@@ -71,6 +71,22 @@ impl Store {
             .connection
             .transaction()
             .map_err(unavailable)?;
+        // A restored grant stays inactive until the user makes a fresh choice.
+        let pending: bool = tx
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='pending_follow_up_work')",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(unavailable)?;
+        if pending {
+            if enable {
+                tx.execute_batch("INSERT INTO follow_up_work SELECT * FROM pending_follow_up_work")
+                    .map_err(unavailable)?;
+            }
+            tx.execute_batch("DROP TABLE pending_follow_up_work")
+                .map_err(unavailable)?;
+        }
         if enable {
             tx.execute(
                 "INSERT OR IGNORE INTO follow_up_work VALUES(1,?1,0)",

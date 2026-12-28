@@ -24,7 +24,15 @@ The registry retains the mailbox revision, account settings, undo target, recove
 
 All three files use the same OS-protected profile key. The service attaches the account files to the registry connection. It keeps rollback journals and full synchronization for commits spanning the registry and account files. A message edit writes one affected row and updates registry metadata. Account renames leave the message files alone.
 
-The schema changes, version stamp and startup draft recovery share a transaction. Each valid checkpoint creates a separate draft and advances the mailbox revision once. The store validates the resulting messages before retiring any checkpoints. A failure rolls back the transaction. After interruption, reopening lets SQLite recover its journal before retrying the upgrade. There is no automatic downgrade. General backup and restore remain open.
+The schema changes, version stamp and startup draft recovery share a transaction. Each valid checkpoint creates a separate draft and advances the mailbox revision once. The store validates the resulting messages before retiring any checkpoints. A failure rolls back the transaction. After interruption, reopening lets SQLite recover its journal before retrying the upgrade. There is no automatic downgrade.
+
+## Offline mailbox backups
+
+The [backup command](../../crates/store/src/database/backup.rs) holds the service and profile locks. It runs the current schema’s startup checks and rolls back draft recovery before copying the encrypted registry, Work and Personal in that order. Backup v1 stores the eight bytes `PLUNDR01`, then three length-prefixed SQLCipher files (little-endian u64 lengths), then an HMAC-SHA256 tag over the preceding bytes. HKDF-SHA256 derives the authentication key from the OS-held profile secret with the context `Plunder preview backup v1`. The format and file sizes are visible. The command syncs the temporary archive before publishing it without replacement.
+
+Restore uses fixed filenames inside a private sibling directory and validates lengths, authentication and exact end of input before opening the databases. Normal startup validation and checkpoint recovery run there. The restored Follow-ups state moves to a pending table until the next grant. Without an active state row, the worker cannot consume the saved queue and incoming mail cannot enqueue headers. Explicit revocation clears both pending state and events.
+
+The new canonical profile path gets the same OS-held key before the directory is published by exclusive rename. A crash can leave private temporary files or an unused credential. A retry accepts the same credential and refuses a different one. The archive is independent of later edits, revocations and deletions. Keep it private and remove obsolete copies. See the [recovery steps](../../README.md#back-up-and-restore-the-sample-mailbox).
 
 ## Local access
 

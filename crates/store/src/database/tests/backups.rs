@@ -1,0 +1,141 @@
+use super::*;
+use plunder_mail::{Attachment, Message};
+use std::{fs, os::unix::fs::PermissionsExt};
+
+const KEY: &[u8] = &[7; 32];
+const PART: Attachment = Attachment {
+    message: MessageKey {
+        account_id: AccountId::Work,
+        id: 1,
+    },
+    revision: 0,
+    part: 1,
+    size: 24,
+};
+const DATA: &[u8] = b"private attachment bytes";
+
+fn snapshot(dir: &Path, file: &Path) -> io::Result<()> {
+    backup::snapshot(dir, file, KEY, SampleTime::default(), 65536)
+}
+
+fn restore(file: &Path, target: &Path, key: &[u8]) -> io::Result<()> {
+    backup::restore(file, target, key, SampleTime::default(), 65536, |_| Ok(()))
+}
+
+#[test]
+fn consistent_snapshot_includes_checkpoints_and_requires_fresh_grant() {
+    let dir = tempfile::tempdir().unwrap();
+    let archive = dir.path().join("backup");
+    let target = dir.path().join("restored");
+    let mut store = open(dir.path(), 7).unwrap();
+    store.enable_follow_ups(true).unwrap();
+    store
+        .receive(Message {
+            key: PART.message,
+            provider_id: Some("provider".into()),
+            attachment: "example".into(),
+            ..Message::default()
+        })
+        .unwrap();
+    store.cache_attachment(PART, DATA).unwrap();
+    store.checkpoint(17, Some(save())).unwrap();
+    assert!(snapshot(dir.path(), &archive).is_err());
+    assert!(!archive.exists());
+    drop(store);
+    snapshot(dir.path(), &archive).unwrap();
+    assert!(snapshot(dir.path(), &archive).is_err());
+    let bytes = fs::read(&archive).unwrap();
+    for value in [DATA, BODY.as_bytes(), b"SQLite format 3", KEY] {
+        assert!(!bytes.windows(value.len()).any(|w| w == value));
+    }
+    assert_eq!(
+        fs::metadata(&archive).unwrap().permissions().mode() & 0o077,
+        0
+    );
+    let db = Database::with_key(dir.path(), |_| Ok(Zeroizing::new(KEY.to_vec()))).unwrap();
+    assert!(db.read(17).unwrap().is_some());
+    drop(db);
+    let mut live = open(dir.path(), 7).unwrap();
+    live.evict_attachment(PART).unwrap();
+    live.enable_follow_ups(false).unwrap();
+    restore(&archive, &target, KEY).unwrap();
+    assert!(restore(&archive, &target, KEY).is_err());
+    assert_eq!(
+        fs::metadata(&target).unwrap().permissions().mode() & 0o077,
+        0
+    );
+    let mut restored = open(&target, 7).unwrap();
+    assert_eq!(restored.detail(TARGET).unwrap()["body"], BODY);
+    assert_eq!(restored.cached_attachment(PART).unwrap().unwrap(), DATA);
+    assert_eq!(restored.follow_up_preferences().unwrap()["enabled"], false);
+    assert!(restored.follow_up_job().unwrap().is_none());
+    restored.enable_follow_ups(true).unwrap();
+    assert!(restored.follow_up_job().unwrap().is_some());
+    assert!(live.cached_attachment(PART).unwrap().is_none());
+}
+
+#[test]
+fn invalid_or_interrupted_restore_never_publishes_a_profile() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("backup");
+    let target = dir.path().join("new");
+    drop(open(dir.path(), 7).unwrap());
+    snapshot(dir.path(), &file).unwrap();
+    assert!(restore(&file, &target, &[8; 32]).is_err());
+    assert!(!target.exists());
+    assert!(
+        backup::restore(&file, &target, KEY, SampleTime::default(), 65536, |_| Err(
+            io::Error::other("credential failure")
+        ))
+        .is_err()
+    );
+    assert!(!target.exists());
+    let original = fs::read(&file).unwrap();
+    let mut corrupt = original.clone();
+    corrupt[250] ^= 1;
+    let mut extra = original.clone();
+    extra.push(0);
+    for data in [
+        &corrupt[..],
+        &extra,
+        &original[..original.len() / 2],
+        &original[..original.len() - 1],
+    ] {
+        fs::write(&file, data).unwrap();
+        assert!(restore(&file, &target, KEY).is_err());
+        assert!(!target.exists());
+    }
+    fs::write(&file, original).unwrap();
+    restore(&file, &target, KEY).unwrap();
+    open(&target, 7).unwrap();
+}
+
+#[test]
+#[ignore = "creates and removes two temporary OS credentials for synthetic profiles"]
+fn platform_backup_restore() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().canonicalize().unwrap();
+    let archive = dir.join("backup");
+    let target = dir.join("new");
+    let entries = [&dir, &target].map(|path| Database::credential(path).unwrap());
+    for entry in &entries {
+        assert!(matches!(entry.get_secret(), Err(keyring::Error::NoEntry)));
+    }
+    let now = SampleTime::default();
+    let result = (|| -> io::Result<_> {
+        let store = Store::open(&dir, vec![], now, 65536)?;
+        store
+            .checkpoint(7, Some(save()))
+            .map_err(io::Error::other)?;
+        drop(store);
+        Store::backup(&dir, &archive, now, 65536)?;
+        Store::restore_backup(&dir, &archive, &target, now, 65536)?;
+        Store::open(&target, vec![], now, 65536)
+    })();
+    for entry in entries {
+        if let Err(e) = entry.delete_credential() {
+            assert!(matches!(e, keyring::Error::NoEntry));
+        }
+    }
+    assert_eq!(result.unwrap().detail(TARGET).unwrap()["body"], BODY);
+}

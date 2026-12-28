@@ -1,5 +1,6 @@
 //! The registry coordinates two encrypted account databases.
 //! The profile lock spans protocol versions, including key creation and recovery.
+mod backup;
 mod migrations;
 mod records;
 use plunder_core::Mailbox;
@@ -58,25 +59,30 @@ impl Database {
     }
 
     pub(super) fn open(dir: &Path) -> io::Result<Self> {
-        Self::with_key(dir, |fresh| {
-            let profile = dir.canonicalize()?;
-            let account = profile
-                .to_str()
-                .ok_or_else(|| io::Error::other("invalid profile path"))?;
-            let entry = keyring::Entry::new("org.plunder.preview", account).map_err(unavailable)?;
-            match entry.get_secret() {
-                Ok(bytes) if bytes.len() == 32 => Ok(Zeroizing::new(bytes)),
-                Err(keyring::Error::NoEntry) if fresh => {
-                    let mut key = Zeroizing::new(vec![0; 32]);
-                    getrandom::fill(&mut key).map_err(unavailable)?;
-                    entry.set_secret(&key).map_err(unavailable)?;
-                    Ok(key)
-                }
-                _ => Err(io::Error::other(
-                    "mailbox key unavailable in OS credential store",
-                )),
+        Self::with_key(dir, |fresh| Self::profile_key(dir, fresh))
+    }
+
+    fn credential(profile: &Path) -> io::Result<keyring::Entry> {
+        let account = profile
+            .to_str()
+            .ok_or_else(|| io::Error::other("invalid profile path"))?;
+        keyring::Entry::new("org.plunder.preview", account).map_err(unavailable)
+    }
+
+    fn profile_key(dir: &Path, fresh: bool) -> io::Result<Zeroizing<Vec<u8>>> {
+        let entry = Self::credential(&dir.canonicalize()?)?;
+        match entry.get_secret() {
+            Ok(bytes) if bytes.len() == 32 => Ok(Zeroizing::new(bytes)),
+            Err(keyring::Error::NoEntry) if fresh => {
+                let mut key = Zeroizing::new(vec![0; 32]);
+                getrandom::fill(&mut key).map_err(unavailable)?;
+                entry.set_secret(&key).map_err(unavailable)?;
+                Ok(key)
             }
-        })
+            _ => Err(io::Error::other(
+                "mailbox key unavailable in OS credential store",
+            )),
+        }
     }
 
     fn with_key(
@@ -152,7 +158,20 @@ impl Database {
         max_bytes: usize,
     ) -> io::Result<(u32, Mailbox)> {
         let tx = self.connection.transaction().map_err(storage_error)?;
-        migrations::upgrade(&tx, self.fresh, initial)?;
+        let state = Self::stage_load(&tx, self.fresh, initial, now, max_bytes)?;
+        tx.commit().map_err(storage_error)?;
+        self.fresh = false;
+        Ok(state)
+    }
+
+    fn stage_load(
+        tx: &rusqlite::Transaction<'_>,
+        fresh: bool,
+        initial: &Mailbox,
+        now: SampleTime,
+        max_bytes: usize,
+    ) -> io::Result<(u32, Mailbox)> {
+        migrations::upgrade(tx, fresh, initial)?;
         let (previous, bytes, count): (u32, Vec<u8>, usize) = tx
             .query_row(
                 "SELECT revision, data, record_count FROM mailbox WHERE id=1",
@@ -162,7 +181,7 @@ impl Database {
             .map_err(storage_error)?;
         let mut mailbox: Mailbox = serde_json::from_slice(&bytes).map_err(unavailable)?;
         mailbox
-            .restore_messages(records::read(&tx, count, previous)?)
+            .restore_messages(records::read(tx, count, previous)?)
             .map_err(io::Error::other)?;
         mailbox.set_sample_time(now);
 
@@ -183,7 +202,7 @@ impl Database {
                 revision = revision
                     .checked_add(1)
                     .ok_or_else(|| io::Error::other("revision exhausted"))?;
-                records::write(&tx, &mailbox.messages()[0], true, true, revision)?;
+                records::write(tx, &mailbox.messages()[0], true, true, revision)?;
             }
         }
         for row in mailbox.messages() {
@@ -203,8 +222,6 @@ impl Database {
                 return Err(io::Error::other("incomplete draft recovery"));
             }
         }
-        tx.commit().map_err(storage_error)?;
-        self.fresh = false;
         Ok((revision, mailbox))
     }
 
@@ -274,6 +291,7 @@ impl Database {
 #[cfg(test)]
 mod tests {
     mod attachments;
+    mod backups;
     mod upgrades;
     use super::*;
     use crate::Store;

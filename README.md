@@ -39,7 +39,7 @@ The desktop starts [the local service](docs/decisions/0001-local-service.md) aut
 
 The service keeps the fictional mailbox in `~/.plunder/preview/`. SQLCipher encrypts the registry (`mail.sqlite`) and the two message databases (`work.sqlite` and `personal.sqlite`) with the profile key. Unlock macOS Keychain or Linux Secret Service to access it. Keep the complete directory, including journals, together. Moving it changes the credential lookup. The service refuses to reset a missing or inconsistent upgraded database.
 
-**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 4](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds empty attachment caches without making a new copy. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. General backup, restore and key recovery remain open. If space runs out, free space and relaunch.
+**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 4](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds empty attachment caches without making a new copy. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
 
 While connected, the editor requests a local recovery copy every 500 ms while edits are pending. **Recovery copy saved** confirms that the current text reached the store. An unexpected disconnect or restart restores that copy as a separate draft. **Save draft** commits the draft and clears the recovery copy together. **Discard changes** clears the connected editor’s copy. Edits since the last confirmation can still be lost if the app crashes. Keep the editor open on save failure or while disconnected.
 
@@ -96,6 +96,22 @@ build/plunder attachment evict work:1
 The first fetch on a cache miss reports `provider`. Later fetches report `cache`, including after a normal profile restart. The CLI reports the actual byte count of the small [sample JPEG](fixtures/cover.jpg). The reader's 2.4 MB label is fictional. Eviction removes the cached copy and leaves the preview, message and drafts available. These commands never open or export the file.
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
+
+### Back up and restore the sample mailbox
+
+Choose **Quit Plunder** first. Closing a window leaves the service running. After building and opening the current preview at least once, run the following from the repository root. Choose a new archive filename and a short, unused profile path.
+
+```sh
+build/plunderd backup "$HOME/sample.plunder"
+build/plunderd restore "$HOME/sample.plunder" "$HOME/.plunder/recovered"
+PLUNDER_RUNTIME_DIR="$HOME/.plunder/recovered" bin/run
+```
+
+For a custom source profile, set `PLUNDER_RUNTIME_DIR` to its original absolute path for both commands. Only switch to the recovered path after restore succeeds. Neither command replaces an existing destination.
+
+**Keep the original Keychain or Secret Service entry.** The archive requires that key even if the source files are gone. Restore registers the same key for the new profile. The original mailbox stays in place. The [archive](docs/decisions/0001-local-service.md#offline-mailbox-backups) includes account settings, messages, saved drafts, confirmed recovery copies, cached attachments and Follow-ups data. Check the recovered mailbox before enabling Follow-ups again. Queued work resumes only after you grant access.
+
+This is a manual snapshot of the sample databases, limited to 256 MiB each. It excludes desktop preferences, OS credentials and older migration copies. Selective and scheduled backups remain open.
 
 ### Start at login
 

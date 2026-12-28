@@ -177,15 +177,20 @@ async fn send(stream: &mut UnixStream, reply: Reply) -> io::Result<()> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    match std::env::args().nth(1).as_deref() {
-        Some("--help" | "-h") => {
+    const USAGE: &str =
+        "Usage: plunderd | plunderd backup FILE | plunderd restore FILE NEW_PROFILE";
+    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    match args.as_slice() {
+        [arg] if matches!(arg.to_str(), Some("--help" | "-h")) => {
             println!(
-                "plunderd — run the encrypted Plunder sample service in the foreground.\nSet PLUNDER_RUNTIME_DIR for an isolated instance. Stop with plunder shutdown."
+                "{USAGE}\nSet PLUNDER_RUNTIME_DIR to select the source profile. Quit Plunder before backup or restore. Restore needs the original profile key and a new directory."
             );
             return Ok(());
         }
-        Some(_) => return Err(io::Error::other("usage: plunderd")),
-        None => {}
+        [] => {}
+        [cmd, _] if cmd.as_os_str() == "backup" => {}
+        [cmd, _, _] if cmd.as_os_str() == "restore" => {}
+        _ => return Err(io::Error::other(USAGE)),
     }
     let path = ipc::socket_path()?;
     // Hold the lock until after the socket is removed. A stale socket can then
@@ -197,13 +202,28 @@ async fn main() -> io::Result<()> {
         .open(path.with_extension("lock"))?;
     lock.try_lock()
         .map_err(|_| io::Error::other("Plunder service already running"))?;
+    let dir = path.parent().expect("absolute socket path");
+    if !args.is_empty() {
+        if std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1") {
+            return Err(io::Error::other(
+                "backup and restore require a persistent profile",
+            ));
+        }
+        if let [_, file, dest] = args.as_slice() {
+            Store::restore_backup(dir, file, dest, plunder_fake::NOW, ipc::MAX_PAYLOAD)?;
+            println!("Restored a new profile. Enable Follow-ups again to resume saved reminders.");
+        } else {
+            Store::backup(dir, &args[1], plunder_fake::NOW, ipc::MAX_PAYLOAD)?;
+            println!("Encrypted backup saved. Keep the original profile key.");
+        }
+        return Ok(());
+    }
     if let Ok(meta) = fs::symlink_metadata(&path) {
         if !meta.file_type().is_socket() {
             return Err(io::Error::other("refusing to replace a non-socket"));
         }
         fs::remove_file(&path)?;
     }
-    let dir = path.parent().expect("absolute socket path");
     let messages = plunder_fake::messages();
     let mailbox = if std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1")
         && std::env::var_os("PLUNDER_RUNTIME_DIR").is_some()
