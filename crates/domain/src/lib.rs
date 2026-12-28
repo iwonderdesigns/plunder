@@ -44,6 +44,35 @@ pub struct MessageKey {
     pub id: u32,
 }
 
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Hue {
+    Blue,
+    Purple,
+    Teal,
+    Orange,
+    Pink,
+    Gray,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Account {
+    pub account_id: AccountId,
+    pub name: String,
+    pub hue: Hue,
+    pub unified: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum AccountChange {
+    Name(String),
+    Hue(Hue),
+    Unified(bool),
+    DefaultSender,
+}
+
 #[derive(Deserialize, Serialize)]
 pub struct DraftOriginal {
     pub address: String,
@@ -54,6 +83,10 @@ pub struct DraftOriginal {
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Command {
+    Account {
+        account: AccountId,
+        change: AccountChange,
+    },
     Star {
         target: MessageKey,
     },

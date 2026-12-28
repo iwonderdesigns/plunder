@@ -55,12 +55,16 @@ ApplicationWindow {
             messages.splice(update.index, 0, update.header)
             update.messages = messages
         }
+        if (JSON.stringify(accounts) !== JSON.stringify(update.accounts)) accounts = update.accounts
+        if (!update.messages) {
+            // Account changes don't fetch message bodies or alter message keys.
+            update.messages = state.messages.map(m => Object.assign({}, m, {
+                account: accounts.find(a => a.accountId === m.accountId).name
+            }))
+        }
         state = update
     }
-    readonly property var accounts: [
-        {accountId: "work", name: "Work", icon: "briefcase", hue: "blue"},
-        {accountId: "personal", name: "Personal", icon: "user", hue: "purple"}
-    ]
+    property var accounts: []
     readonly property var labels: [
         {name: "Studio", icon: "tag", hue: "teal"},
         {name: "Travel", icon: "tag", hue: "orange"},
@@ -76,16 +80,18 @@ ApplicationWindow {
         ...section(accounts, qsTr("Accounts")),
         ...section(labels, qsTr("Labels"))
     ]
-    readonly property string viewTitle: views.find(item => item.key === view).name
+    readonly property string viewTitle: views.find(item => item.key === view)?.name ?? ""
     function section(items, title) {
-        return items.map((item, i) => Object.assign({key: item.name, section: i ? "" : title}, item))
+        return items.map((item, i) => Object.assign({key: item.accountId ? "account:" + item.accountId : item.name,
+            icon: item.accountId === "work" ? "briefcase" : "user", section: i ? "" : title}, item))
     }
     function hueOf(name) {
-        return [...accounts, ...labels].find(item => item.name === name)?.hue ?? "gray"
+        return labels.find(item => item.name === name)?.hue ?? "gray"
     }
     function matches(m, key) {
         if (key === "stars") return m.starred && m.folder !== "trash"
-        const account = accounts.find(item => item.name === key)
+        if (key === "inbox") return m.folder === key && accounts.some(a => a.accountId === m.accountId && a.unified)
+        const account = accounts.find(item => "account:" + item.accountId === key)
         if (account) return m.folder === "inbox" && m.accountId === account.accountId
         return m.folder === key || (m.folder !== "trash" && m.label === key)
     }
@@ -187,6 +193,10 @@ ApplicationWindow {
             }
         }
         onRejected: action => {
+            if (action === "account") {
+                prefs.failed = true
+                return
+            }
             if (action === "save") {
                 editor.saving = false
                 editor.saveFailed = true
@@ -263,7 +273,7 @@ ApplicationWindow {
         }
         pendingEdit = ""
         drawer.close()
-        editor.edit(fromSelection ? current : null, accounts.find(item => item.name === view)?.name ?? accounts[0].name)
+        editor.edit(fromSelection ? current : null, accounts.find(item => "account:" + item.accountId === view)?.accountId ?? state.defaultSender)
     }
     function sendCommand(args) {
         if (backend.dispatch(JSON.stringify(args))) return true
@@ -347,7 +357,7 @@ ApplicationWindow {
         onOpened: drawerSidebar.reveal()
     }
     SearchSheet { id: find; objectName: "searchSheet"; app: win }
-    PreferencesSheet { id: prefs; objectName: "preferencesSheet" }
+    PreferencesSheet { id: prefs; app: win; objectName: "preferencesSheet" }
     ShortcutsSheet { id: help; objectName: "shortcutsSheet"; commands: registry.shortcuts }
     DraftEditor { id: editor; app: win }
     Toast {

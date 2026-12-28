@@ -9,6 +9,7 @@ Sheet {
     readonly property bool canSave: visible && !saving && !confirmDiscard.visible && (app.ready || app.disconnected)
     property bool saving: false
     property bool saveFailed: false
+    property string fromId: ""
     property int draftId: 0
     // Keep the original for atomic comparison by the service, even after reconnect.
     property var saved: null
@@ -32,7 +33,7 @@ Sheet {
         Ink { Layout.preferredWidth: 56; muted: true; text: line.label }
     }
     function contents() {
-        return JSON.stringify([identity.currentIndex, recipient.text, subject.text, body.text])
+        return JSON.stringify([fromId, recipient.text, subject.text, body.text])
     }
     function cancel(leave = false) {
         leaving = leave
@@ -45,7 +46,7 @@ Sheet {
         draftId = m?.folder === "drafts" ? m.id : 0
         saved = m
         heading = draftId ? qsTr("Edit draft") : m ? qsTr("Reply") : qsTr("New message")
-        identity.currentIndex = app.accounts.findIndex(item => m ? item.accountId === m.accountId : item.name === account)
+        fromId = m?.accountId ?? account
         recipient.text = m?.address ?? ""
         subject.text = !m ? "" : draftId || /^re:/i.test(m.subject) ? m.subject : "Re: " + m.subject
         body.text = draftId ? m.body : ""
@@ -61,7 +62,7 @@ Sheet {
             return
         }
         saveFailed = false
-        const account = app.accounts[identity.currentIndex].accountId
+        const account = fromId
         // A different From account always gets a new draft.
         const editExisting = draftId && saved.accountId === account
         if (!saving && app.ready && app.sendCommand({action: "save", account,
@@ -95,7 +96,9 @@ Sheet {
                 objectName: "draftAccount"
                 model: editor.app.accounts
                 textRole: "name"
-                hue: editor.app.hueOf(currentText)
+                currentIndex: editor.app.accounts.findIndex(a => a.accountId === editor.fromId)
+                onActivated: index => editor.fromId = editor.app.accounts[index].accountId
+                hue: editor.app.accounts[currentIndex]?.hue ?? ""
                 Accessible.name: qsTr("From")
             }
             Item { Layout.fillWidth: true }

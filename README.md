@@ -51,7 +51,9 @@ Press **?** for keyboard help. Use **J/K** to select a conversation, **Enter** t
 
 The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. The More menu and keyboard help use the same bindings. Mailbox shortcuts pause while a menu, drawer or sheet has focus.
 
-Resize below 1120 pixels to move mailboxes into a drawer. Below 900 pixels, the list and reader share one pane. Use Preferences to switch palettes for this session. System follows Omarchy's active theme when available and otherwise follows the OS. Set `PLUNDER_THEME` to `light`, `mac-dark`, `tokyo-night`, `catppuccin-latte` or `vantablack` to preview a specific palette at launch.
+Resize below 1120 pixels to move mailboxes into a drawer. Below 900 pixels, the list and reader share one pane. In **Preferences → Accounts**, rename or recolor either sample account, choose the default sender for new messages or change which accounts appear in the unified inbox and CLI list. The service keeps these choices until shutdown. Replies and saved drafts keep their sender.
+
+Use **Preferences → Appearance** to switch palettes for this session. System follows Omarchy's active theme when available and otherwise follows the OS. Set `PLUNDER_THEME` to `light`, `mac-dark`, `tokyo-night`, `catppuccin-latte` or `vantablack` to preview a specific palette at launch.
 
 ### Try the other programs
 
@@ -72,7 +74,7 @@ The service returns up to eight headers per page. `build/plunder --json list` in
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
 
-The desktop, CLI and service use protocol v3. Before upgrading from an older version, copy any sample drafts you want to keep and quit the old service using its matching client.
+The desktop, CLI and service use protocol v4. Before upgrading from an older version, copy any sample drafts you want to keep and quit the old service using its matching client.
 
 For a headless session, run `bin/build` and start `build/plunderd` in the foreground. Use `build/plunder shutdown` from another terminal to reset the sample mailbox. The mail CLI expects a running service. Use `--help` on each command-line program for its options.
 
@@ -99,7 +101,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - The other four list layouts, and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
-- The full Preferences window, including Accounts and editable shortcut presets (section 2)
+- A separate Preferences window, live account management, full Appearance settings and editable shortcut presets (section 2)
 - Native platform menus (the preview has in-window menus)
 
 Update this list when you build one of them.

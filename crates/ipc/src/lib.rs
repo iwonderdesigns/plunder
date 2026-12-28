@@ -15,11 +15,11 @@ use tokio::{
     time::timeout,
 };
 
-pub const VERSION: u32 = 3;
+pub const VERSION: u32 = 4;
 pub const DEADLINE: Duration = Duration::from_secs(5);
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 /// Reserve space for page metadata and the serialized reply envelope.
-pub const MAX_PAYLOAD: usize = MAX_FRAME - 1024;
+pub const MAX_PAYLOAD: usize = MAX_FRAME - 2048;
 
 #[derive(Serialize, Deserialize)]
 pub struct Request {

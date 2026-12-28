@@ -130,6 +130,12 @@ private slots:
     QTRY_COMPARE(count(), initial);
 
     QTest::keyClick(win, Qt::Key_Comma, Qt::ControlModifier);
+    auto *search = win->findChild<QQuickItem *>("preferencesSearch");
+    QTRY_VERIFY(search && search->isVisible());
+    search->forceActiveFocus();
+    QTest::keyClick(win, Qt::Key_A);
+    QTest::keyClick(win, Qt::Key_P);
+    QTest::keyClick(win, Qt::Key_Return);
     auto *chooser = win->findChild<QQuickItem *>("themeChooser");
     QVERIFY(chooser);
     QTRY_VERIFY(chooser->isVisible());
@@ -441,6 +447,57 @@ private slots:
     QTRY_VERIFY(app.win->property("navigating").toBool());
     QCOMPARE(app.current("id").toInt(), 1);
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void accountPreferences() {
+    Desktop other, app;
+    QVERIFY(other.open());
+    other.call("compose", false);
+    auto *from = other.item("draftAccount");
+    QTRY_VERIFY(from->isVisible());
+    other.item("draftBody")->setProperty("text", "Unsent");
+    QVERIFY(app.open());
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    auto *name = app.item("accountName");
+    QTRY_VERIFY(name->isVisible());
+    QTRY_COMPARE(name->property("text").toString(), QString("Work"));
+    QTest::keyClick(app.win, Qt::Key_Tab);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_COMPARE(name->property("text").toString(), QString("Personal"));
+    QTest::keyClick(app.win, Qt::Key_Tab, Qt::ShiftModifier);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_COMPARE(name->property("text").toString(), QString("Work"));
+    name->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(app.win, Qt::Key_X);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(from->property("currentText").toString(), QString("x"));
+    app.item("accountColor")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(app.item("accountColor")->property("hue").toString(), QString("purple"));
+    app.item("defaultSender")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(other.win->property("state").value<QJSValue>().property("defaultSender").toString(), QString("personal"));
+    app.click("accountUnified");
+    QTRY_COMPARE(other.current("accountId").toString(), QString("personal"));
+    QCOMPARE(from->property("currentText").toString(), QString("x"));
+    QCOMPARE(other.item("draftBody")->property("text").toString(), QString("Unsent"));
+    QProcess cli;
+    cli.start(QCoreApplication::applicationDirPath() + "/plunder", {"--json", "list"});
+    QVERIFY(cli.waitForFinished());
+    auto messages = QJsonDocument::fromJson(cli.readAllStandardOutput()).array();
+    QVERIFY(!messages.isEmpty());
+    for (const auto &message : messages)
+      QCOMPARE(message.toObject()["accountId"].toString(), QString("personal"));
+    app.win->resize(640, 480);
+    QTRY_VERIFY(name->mapToScene(QPointF()).x() < 150);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    app.call("compose", false);
+    QTRY_COMPARE(app.item("draftAccount")->property("currentText").toString(), QString("Personal"));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+    QVERIFY2(other.errors.isEmpty(), qPrintable(other.errors.join('\n')));
   }
 
   void archiveAndRestoreKeepTheMailRole() {
@@ -759,6 +816,12 @@ private slots:
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(app.win->property("navigating").toBool());
     app.call("preferences");
+    QTRY_VERIFY(app.item("accountName")->isVisible());
+    QTRY_VERIFY(left(app.item("accountColor")) < left(app.item("accountName")));
+    QVERIFY(mirrored(app.item("accountColor")));
+    app.item("preferencesSearch")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_P);
+    QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(app.item("themeChooser")->isVisible());
     QVERIFY(mirrored(app.item("themeChooser")));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));

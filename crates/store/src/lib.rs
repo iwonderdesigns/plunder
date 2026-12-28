@@ -62,7 +62,8 @@ impl MemoryStore {
 
     fn metadata(&self) -> Value {
         json!({"revision": self.revision, "moveRevision": self.mailbox.move_revision(),
-            "undo": self.mailbox.can_undo()})
+            "undo": self.mailbox.can_undo(), "accounts": self.mailbox.accounts(),
+            "defaultSender": self.mailbox.default_sender()})
     }
 
     pub fn page(&self, offset: usize, query: Option<&str>) -> Value {
@@ -108,20 +109,33 @@ impl MemoryStore {
 
     pub fn apply(&mut self, command: Command) -> Result<(), &'static str> {
         // Validate user-supplied text before publishing the new revision.
-        let target = if matches!(command, Command::Save { .. } | Command::Label { .. }) {
+        let target = if matches!(
+            command,
+            Command::Save { .. }
+                | Command::Label { .. }
+                | Command::Account {
+                    change: plunder_domain::AccountChange::Name(_),
+                    ..
+                }
+        ) {
             let mut next = self.mailbox.clone();
             let key = next.apply(command)?;
-            let row = next
+            // Renaming can also grow existing headers near the frame limit.
+            for row in next
                 .messages()
                 .iter()
-                .find(|m| m.key == key)
-                .ok_or("missing updated row")?;
-            check_size(row, self.max_bytes)?;
+                .filter(|m| key.is_none_or(|k| m.key == k))
+            {
+                check_size(row, self.max_bytes)?;
+            }
             self.mailbox = next;
             key
         } else {
             self.mailbox.apply(command)?
         };
+        self.revision += 1;
+        self.latest = self.metadata();
+        let Some(target) = target else { return Ok(()) };
         let (index, row) = self
             .mailbox
             .messages()
@@ -129,8 +143,6 @@ impl MemoryStore {
             .enumerate()
             .find(|(_, m)| m.key == target)
             .expect("accepted command has a row");
-        self.revision += 1;
-        self.latest = self.metadata();
         self.latest["index"] = json!(index);
         self.latest["header"] = header(row);
         Ok(())
@@ -145,6 +157,38 @@ mod tests {
         date: "fixture date",
         time: "fixture time",
     };
+
+    #[test]
+    fn account_edits_publish_metadata_without_changing_message_identity() {
+        use plunder_domain::{AccountChange, AccountId};
+        let row = Message {
+            account: "Work".into(),
+            ..Default::default()
+        };
+        let key = row.key;
+        let mut store = MemoryStore::new(vec![row], NOW, 8192).unwrap();
+        let rename = |value: &str| Command::Account {
+            account: AccountId::Work,
+            change: AccountChange::Name(value.into()),
+        };
+        for invalid in ["  ", "PERSONAL", "a\nb", &"x".repeat(33)] {
+            assert!(store.apply(rename(invalid)).is_err());
+        }
+        assert_eq!(store.latest()["revision"], 0);
+        store.apply(rename("  Office  ")).unwrap();
+        assert_eq!(store.latest()["revision"], 1);
+        assert!(store.latest().get("header").is_none());
+        assert_eq!(store.latest()["accounts"][0]["name"], "Office");
+        assert_eq!(store.page(0, None)["messages"][0]["account"], "Office");
+        assert_eq!(store.mailbox.messages()[0].key, key);
+        assert_eq!(
+            store.page(0, Some("office"))["messages"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+    }
 
     #[test]
     fn pages_and_updates_do_not_expose_details() {

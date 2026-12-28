@@ -125,7 +125,15 @@ async fn run() -> io::Result<()> {
 
 fn list(mut page: Value, json: bool) -> io::Result<()> {
     let mut messages: Vec<Value> = serde_json::from_value(page["messages"].take())?;
-    messages.retain(|m| m["folder"] == "inbox");
+    let accounts = page["accounts"]
+        .as_array()
+        .ok_or_else(|| io::Error::other("missing accounts"))?;
+    messages.retain(|m| {
+        m["folder"] == "inbox"
+            && accounts
+                .iter()
+                .any(|a| a["unified"] == true && a["accountId"] == m["accountId"])
+    });
     if json {
         println!("{}", serde_json::to_string(&messages)?);
     } else {

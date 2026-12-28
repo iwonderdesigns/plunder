@@ -172,6 +172,7 @@ impl ffi::Mailbox {
                         let action = match &op {
                             Operation::Apply { command, .. } => match command {
                                 Command::Save { .. } => "save",
+                                Command::Account { .. } => "account",
                                 Command::Archive { .. } => "archive",
                                 Command::Restore { .. } => "restore",
                                 Command::Trash { .. } => "trash",

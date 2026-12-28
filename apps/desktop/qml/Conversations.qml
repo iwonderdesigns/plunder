@@ -117,7 +117,7 @@ FocusScope {
                 message: pane.app.rows[index] ?? ({})
                 selected: index === pane.app.position
                 listFocused: rows.activeFocus
-                accountHue: pane.app.hueOf(message.account)
+                accountHue: pane.app.accounts.find(a => a.accountId === message.accountId)?.hue ?? "gray"
                 onActivated: pane.app.openRow(index)
             }
         }

@@ -16,11 +16,11 @@ A file lock ensures a single service per directory and allows stale socket clean
 
 ## Requests and subscriptions
 
-[Protocol v3](../../crates/ipc/src/lib.rs) carries JSON frames with a four-byte big-endian length and an 8 MiB limit. A connection serves one request. Status, page, detail, apply and shutdown each return one reply. Watch stays open for changes. The preview supports 32 concurrent connections.
+[Protocol v4](../../crates/ipc/src/lib.rs) carries JSON frames with a four-byte big-endian length and an 8 MiB limit. A connection serves one request. Status, page, detail, apply and shutdown each return one reply. Watch stays open for changes. The preview supports 32 concurrent connections.
 
 A page covers at most eight records. It returns headers with bounded previews, or matching keys for a local search. Follow the returned `next` offset until it is null, including when a search page has no matches. Restart from zero if the revision changes between pages. The preview collects all fixture headers for counts, filtering and navigation. A large store will need a windowed model.
 
-The desktop subscribes before reading the first page. Watch reports the current revision and then sends the latest changed header, its index and Undo state. The client skips revisions it already has and reloads pages after a gap. Intermediate notifications may coalesce. Use the command reply to confirm success. The move revision advances separately so a stale Undo cannot reverse another client's move.
+The desktop subscribes before reading the first page. Watch reports the current revision. Pages and subsequent updates carry account settings, the default sender and Undo state. Message updates include the changed header and its index. An account update has no header. Clients refresh cached names and inbox membership by stable account ID, leaving draft identities and body revisions intact. The client skips revisions it already has and reloads pages after a gap. Intermediate notifications may coalesce. Use the command reply to confirm success. The move revision advances separately so a stale Undo cannot reverse another client's move.
 
 Detail requests carry both `accountId` and `id`. The reader accepts a response only for its current request, account, message and content revision. Selection changes and edits invalidate outstanding reads. The fake provider uses a fixed clock and can delay `work:3` by up to three seconds with `PLUNDER_FAKE_DELAY_MS`.
 

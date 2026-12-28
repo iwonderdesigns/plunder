@@ -1,9 +1,11 @@
 //! Mailbox state transitions, independent of the desktop and transport.
-use plunder_domain::{Command, Folder, MessageKey};
+use plunder_domain::{Account, AccountChange, AccountId, Command, Folder, Hue, MessageKey};
 use plunder_mail::{Message, SampleTime};
 
 #[derive(Clone)]
 pub struct Mailbox {
+    accounts: [Account; 2],
+    default_sender: AccountId,
     messages: Vec<Message>,
     undo: Option<(MessageKey, Folder)>,
     now: SampleTime,
@@ -14,6 +16,17 @@ pub struct Mailbox {
 impl Mailbox {
     pub fn new(messages: Vec<Message>, now: SampleTime) -> Self {
         Self {
+            accounts: [
+                (AccountId::Work, Hue::Blue),
+                (AccountId::Personal, Hue::Purple),
+            ]
+            .map(|(account_id, hue)| Account {
+                account_id,
+                name: account_id.name().into(),
+                hue,
+                unified: true,
+            }),
+            default_sender: AccountId::Work,
             messages,
             now,
             undo: None,
@@ -31,9 +44,55 @@ impl Mailbox {
         self.undo.is_some()
     }
 
-    /// Every preview command affects at most one row.
-    pub fn apply(&mut self, command: Command) -> Result<MessageKey, &'static str> {
+    pub fn accounts(&self) -> &[Account] {
+        &self.accounts
+    }
+
+    pub fn default_sender(&self) -> AccountId {
+        self.default_sender
+    }
+
+    fn account_index(&self, id: AccountId) -> usize {
+        self.accounts
+            .iter()
+            .position(|a| a.account_id == id)
+            .expect("both sample accounts exist")
+    }
+
+    fn configure(&mut self, id: AccountId, change: AccountChange) -> Result<(), &'static str> {
+        let index = self.account_index(id);
+        match change {
+            AccountChange::DefaultSender => self.default_sender = id,
+            AccountChange::Unified(value) => self.accounts[index].unified = value,
+            AccountChange::Hue(value) => self.accounts[index].hue = value,
+            AccountChange::Name(value) => {
+                let name = value.trim();
+                if name.is_empty()
+                    || name.chars().count() > 32
+                    || value.chars().any(char::is_control)
+                    || self
+                        .accounts
+                        .iter()
+                        .any(|a| a.account_id != id && a.name.to_lowercase() == name.to_lowercase())
+                {
+                    return Err("invalid account name");
+                }
+                self.accounts[index].name = name.into();
+                for message in self.messages.iter_mut().filter(|m| m.key.account_id == id) {
+                    message.account = name.into();
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Account updates have no single changed message.
+    pub fn apply(&mut self, command: Command) -> Result<Option<MessageKey>, &'static str> {
         let changed = match command {
+            Command::Account { account, change } => {
+                self.configure(account, change)?;
+                return Ok(None);
+            }
             Command::Undo { revision } => {
                 if revision.is_some_and(|expected| expected != self.move_revision) {
                     return Err("the last move changed");
@@ -91,7 +150,7 @@ impl Mailbox {
                             account_id: account,
                             id,
                         },
-                        account: account.name().into(),
+                        account: self.accounts[self.account_index(account)].name.clone(),
                         folder: Folder::Drafts,
                         ..Default::default()
                     }
@@ -136,7 +195,7 @@ impl Mailbox {
                 };
                 // A repeated move must not replace the undo of the real one.
                 if destination == row.folder {
-                    return Ok(target);
+                    return Ok(Some(target));
                 }
                 if !stored {
                     row.origin = Some(row.folder);
@@ -148,7 +207,7 @@ impl Mailbox {
                 target
             }
         };
-        Ok(changed)
+        Ok(Some(changed))
     }
 
     fn message(&mut self, target: MessageKey) -> Result<&mut Message, &'static str> {
