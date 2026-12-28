@@ -101,6 +101,15 @@ static bool plunder(const QStringList &args) {
   return cli.waitForFinished(5000) && cli.exitCode() == 0;
 }
 
+static QJsonObject reminders() {
+  QProcess cli;
+  cli.start(QCoreApplication::applicationDirPath() + "/plunder",
+            {"--json", "follow-ups"});
+  if (!cli.waitForFinished(5000) || cli.exitCode() != 0)
+    return {};
+  return QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+}
+
 class DesktopTest : public QObject {
   Q_OBJECT
   std::optional<SampleService> service;
@@ -502,6 +511,81 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void reminderPreset() {
+    QVERIFY(plunder({"follow-ups", "enable", "work"}));
+    Desktop app;
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa"));
+    app.win->resize(900, 640);
+    auto *button = app.item("followUp");
+    QTRY_VERIFY(button && button->isVisible() && button->property("iconOnly").toBool());
+    button->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.popupVisible("reminderPopover"));
+    auto *tomorrow = app.item("remindTomorrow");
+    QTRY_VERIFY(tomorrow->hasActiveFocus());
+    QVERIFY(tomorrow->mapToScene({0, 0}).x() >= 0);
+    QVERIFY(tomorrow->mapToScene({tomorrow->width(), 0}).x() <= app.win->width());
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QVERIFY(!tomorrow->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Up);
+    QVERIFY(tomorrow->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(!app.popupVisible("reminderPopover"));
+    QTRY_COMPARE(reminders()["active"].toInt(), 1);
+    QVERIFY(plunder({"receive-sample"}));
+    QTRY_COMPARE(reminders()["completed"].toInt(), 1);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
+  void reminderPopover() {
+    Desktop app;
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa"));
+    app.theme.setChoice("tokyo-night");
+    app.win->resize(1440, 1024);
+    auto *button = app.item("followUp");
+    QVERIFY(button);
+    QVERIFY(!button->isVisible());
+    QVERIFY(plunder({"follow-ups", "enable", "work"}));
+    QTRY_VERIFY(button->isVisible());
+    app.click("followUp");
+    QTRY_VERIFY(app.popupVisible("reminderPopover"));
+    QTRY_VERIFY(app.item("remindTomorrow")->hasActiveFocus());
+    if (const auto path = qEnvironmentVariable("PLUNDER_REMINDER_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(250);
+      QCOMPARE(app.win->size(), QSize(1440, 1024));
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("reminderPopover"));
+    app.click("followUp");
+    QTRY_VERIFY(app.popupVisible("reminderPopover"));
+    app.click("cancelOnReply");
+    QVERIFY(!app.item("cancelOnReply")->property("checked").toBool());
+    app.click("chooseReminder");
+    QTRY_VERIFY(app.item("reminderTime")->isVisible());
+    auto *day = app.item("reminderDay");
+    day->setProperty("currentIndex", 27);
+    QVERIFY(!app.item("saveReminder")->isEnabled());
+    day->setProperty("currentIndex", 28);
+    QVERIFY(app.item("saveReminder")->isEnabled());
+    app.item("reminderTime")->setProperty("text", "25:00");
+    QVERIFY(!app.item("saveReminder")->isEnabled());
+    app.item("reminderTime")->setProperty("text", "14:15");
+    QVERIFY(app.item("saveReminder")->isEnabled());
+    app.click("saveReminder");
+    QTRY_VERIFY(!app.popupVisible("reminderPopover"));
+    QTRY_COMPARE(reminders()["active"].toInt(), 1);
+    QVERIFY(plunder({"receive-sample"}));
+    QTRY_COMPARE(reminders()["delivered"].toInt(), 1);
+    QCOMPARE(reminders()["active"].toInt(), 1);
+    app.click("followUp");
+    QTRY_VERIFY(app.popupVisible("reminderPopover"));
+    QVERIFY(plunder({"follow-ups", "disable", "work"}));
+    QTRY_VERIFY(!button->isVisible());
+    QTRY_VERIFY(!app.popupVisible("reminderPopover"));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
   void manualLock() {
     AppLock::Reply reply;
     int attempts = 0;
@@ -523,13 +607,6 @@ private slots:
     QVERIFY(body);
     QTRY_VERIFY(body->isVisible());
     body->setProperty("text", "Draft for later");
-    auto reminders = [] {
-      QProcess cli;
-      cli.start(QCoreApplication::applicationDirPath() + "/plunder", {"--json", "follow-ups"});
-      if (!cli.waitForFinished(5000) || cli.exitCode() != 0)
-        return QJsonObject{};
-      return QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
-    };
     QVERIFY(plunder({"follow-ups", "enable", "work"}));
     QVERIFY(plunder({"follow-ups", "remind", "work:1"}));
     QTRY_COMPARE(reminders()["active"].toInt(), 1);

@@ -4,7 +4,7 @@
   if (plugin.id !== 'plunder.follow-ups' || plugin.apiVersion !== 1 ||
       plugin.permissions.join(',') !== 'mail.headers,storage' ||
       !plugin.events.includes('afterReceive')) throw Error('Unexpected manifest')
-  const { mail, items, received } = JSON.parse(input)
+  const { mail, items, received, reminder } = JSON.parse(input)
   let stored = items
   const ui = plugin.activate({
     settings: Object.fromEntries(Object.entries(plugin.preferences).map(([k, f]) => [k, f.default])),
@@ -19,9 +19,9 @@
       }
     }
   })
-  // The reviewed fixture uses synchronous hooks and a fixed next-day reminder.
+  // The reviewed fixture uses synchronous hooks.
   const result = received ? ui.hooks.afterReceive(mail)
-    : ui.messageActions.remind.run(mail, { time: mail.timestamp + 86400000, checked: true })
+    : ui.messageActions.remind.run(mail, reminder ?? { time: mail.timestamp + 86400000, checked: true })
   if (result !== undefined) throw Error('Unsupported callback result')
   return JSON.stringify(stored)
 })

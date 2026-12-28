@@ -199,7 +199,7 @@ impl Database {
                 .iter()
                 .find(|m| m.key == key)
                 .ok_or_else(|| io::Error::other("missing delivery"))?;
-            super::follow_ups::enqueue(&tx, row, true)?;
+            super::follow_ups::enqueue(&tx, row, true, None)?;
         }
         if let Some(id) = session {
             tx.execute("DELETE FROM recovery WHERE session=?1", [id])

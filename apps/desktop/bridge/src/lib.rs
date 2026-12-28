@@ -18,12 +18,15 @@ mod ffi {
         #[qobject]
         #[qml_element]
         #[qproperty(bool, disconnected)]
+        #[qproperty(bool, follow_ups_enabled)]
         type Mailbox = super::Backend;
 
         #[qinvokable]
         fn start(self: Pin<&mut Self>);
         #[qinvokable]
         fn checkpoint(&self, payload: &QString) -> bool;
+        #[qinvokable]
+        fn remind(&self, payload: &QString) -> bool;
         #[qinvokable]
         fn dispatch(&self, payload: &QString) -> bool;
         #[qinvokable]
@@ -52,6 +55,7 @@ pub struct Backend {
     details: Option<watch::Sender<Option<(u32, MessageKey)>>>,
     searches: Option<watch::Sender<(u32, String)>>,
     disconnected: bool,
+    follow_ups_enabled: bool,
     session: i64,
     commands: Option<mpsc::Sender<Operation>>,
 }
@@ -114,6 +118,14 @@ impl ffi::Mailbox {
                     let mut revision = None;
                     loop {
                         let event = ipc::receive(&mut stream).await?;
+                        // Grants can change without a mailbox revision.
+                        let enabled = event["followUpsEnabled"] == true;
+                        if gui
+                            .queue(move |obj| obj.set_follow_ups_enabled(enabled))
+                            .is_err()
+                        {
+                            return Ok(());
+                        }
                         let next = event["revision"]
                             .as_u64()
                             .ok_or_else(|| io::Error::other("invalid revision"))?;
@@ -192,6 +204,7 @@ impl ffi::Mailbox {
                                 Command::Undo { .. } => "undo",
                                 _ => "",
                             },
+                            Operation::FollowUps(_) => "remind",
                             Operation::Shutdown => {
                                 ipc::call(op).await?;
                                 let _ = gui.queue(|obj| obj.stopped());
@@ -262,6 +275,16 @@ impl ffi::Mailbox {
             })
             .is_ok()
         })
+    }
+
+    fn remind(&self, payload: &QString) -> bool {
+        let Ok((key, time, cancel)) = serde_json::from_str(&payload.to_string()) else {
+            return false;
+        };
+        let op = Operation::FollowUps(ipc::FollowUps::Schedule { key, time, cancel });
+        self.commands
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(op).is_ok())
     }
 
     fn dispatch(&self, payload: &QString) -> bool {

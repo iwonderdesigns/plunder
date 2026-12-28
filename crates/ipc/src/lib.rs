@@ -34,6 +34,11 @@ pub enum FollowUps {
     EnableWork,
     DisableWork,
     Remind(MessageKey),
+    Schedule {
+        key: MessageKey,
+        time: i64,
+        cancel: bool,
+    },
 }
 
 #[derive(Serialize, Deserialize)]

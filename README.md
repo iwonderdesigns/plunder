@@ -132,7 +132,7 @@ With a tray, expect one live subscription while the window is closed. Without a 
 
 ### Follow-ups while locked
 
-The bundled Follow-ups worker is off by default. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The CLI currently supports one fixture conversation.
+The bundled Follow-ups worker is off by default. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The CLI and desktop currently support one fixture conversation.
 
 Use a running sample profile that has **not** received the reply yet. Schedule a reminder for Maya’s **Winter field notes**.
 
@@ -141,6 +141,8 @@ build/plunder follow-ups enable work
 build/plunder follow-ups remind work:1
 build/plunder follow-ups
 ```
+
+To schedule from the desktop, run only the enable command, then open **Winter field notes** and choose **Follow up** beside the sender time. In a narrow reader, use the clock icon. Choose a preset or pick a date and enter a 24-hour time. The picker covers December 2026 through November 2028 on the sample clock. Scheduling again replaces the reminder for this conversation. Leave **Cancel if Maya replies** checked for the following test.
 
 Once the queue drains, expect one active reminder. Lock Plunder or close its window, then deliver the reply twice.
 
@@ -178,7 +180,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Follow-ups message popover, sidebar, agenda and preferences (section 10)
+- Follow-ups sidebar, agenda and preferences (section 10)
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)

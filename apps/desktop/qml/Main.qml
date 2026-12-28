@@ -89,6 +89,14 @@ ApplicationWindow {
     // The selected message, so the selection follows it when rows move.
     property string selectedKey: ""
     function messageKey(m) { return m ? m.accountId + ":" + m.id : "" }
+    readonly property bool followUpsEnabled: visible && !locked && !backend.disconnected && backend.follow_ups_enabled
+    function scheduleReminder(time, cancel) {
+        if (!followUpsEnabled || !backend.remind(JSON.stringify([target(current), time, cancel]))) {
+            toast.show(qsTr("Couldn’t queue reminder. Try again."), false)
+            return false
+        }
+        return true
+    }
     function target(m) { return {accountId: m.accountId, id: m.id} }
     readonly property bool disconnected: backend.disconnected
     function checkpoint(draft) { return backend.checkpoint(JSON.stringify(draft)) }
@@ -254,6 +262,10 @@ ApplicationWindow {
             }
         }
         onRejected: action => {
+            if (action === "remind") {
+                if (!win.locked) toast.show(qsTr("Couldn’t queue reminder. Try again."), false)
+                return
+            }
             if (action === "checkpoint" || action === "clear") {
                 editor.recoveryResult(false)
                 return
@@ -268,6 +280,10 @@ ApplicationWindow {
             } else toast.show(qsTr("Couldn’t update this mailbox."), false)
         }
         onApplied: (action, revision) => {
+            if (action === "remind") {
+                if (!win.locked) toast.show(qsTr("Reminder queued"), false)
+                return
+            }
             if (action === "checkpoint" || action === "clear") {
                 editor.recoveryResult(true)
                 return

@@ -22,6 +22,14 @@ pub struct Worker {
 }
 
 impl Service {
+    pub fn watch_update(&self) -> io::Result<Value> {
+        let store = self.mailbox()?;
+        let mut update = store.latest().clone();
+        update["followUpsEnabled"] =
+            json!(!self.worker.paused.load(Ordering::Relaxed) && store.follow_ups_enabled()?);
+        Ok(update)
+    }
+
     pub fn follow_ups(&self, action: FollowUps) -> io::Result<Reply> {
         let mut store = self.mailbox()?;
         match action {
@@ -29,9 +37,20 @@ impl Service {
             FollowUps::EnableWork | FollowUps::DisableWork => {
                 store.enable_follow_ups(matches!(action, FollowUps::EnableWork))?;
                 self.worker.paused.store(false, Ordering::Relaxed);
+                self.changes.send_replace(());
                 self.worker.wake.notify_one();
             }
-            FollowUps::Remind(key) => {
+            FollowUps::Remind(key) | FollowUps::Schedule { key, .. } => {
+                let reminder = match action {
+                    FollowUps::Schedule { time, cancel, .. } => {
+                        // After the sample clock and within the four-digit calendar.
+                        if !(1_798_454_700_001..253_402_300_800_000).contains(&time) {
+                            return Ok(Err("choose a future reminder time".into()));
+                        }
+                        Some((time, cancel))
+                    }
+                    _ => None,
+                };
                 if self.worker.paused.load(Ordering::Relaxed) {
                     return Ok(Err(
                         "Follow-ups paused. Run follow-ups enable work to retry".into(),
@@ -40,7 +59,7 @@ impl Service {
                 if key.account_id.as_str() != "work" || key.id != 1 {
                     return Ok(Err("the sample reminder requires work:1".into()));
                 }
-                if !store.remind(key)? {
+                if !store.remind(key, reminder)? {
                     return Ok(Err("enable Follow-ups for Work first".into()));
                 }
                 self.worker.wake.notify_one();
@@ -65,6 +84,7 @@ impl Service {
                     failures += 1;
                     if failures >= 3 {
                         self.worker.paused.store(true, Ordering::Relaxed);
+                        self.changes.send_replace(());
                         failures = 0;
                         eprintln!("Follow-ups paused after three failures");
                     } else {
@@ -102,7 +122,7 @@ fn execute(job: FollowUpJob) -> Option<Value> {
         return None;
     }
     let mail = plunder_fake::follow_up_headers(&job.header)?;
-    let input = json!({"mail":mail,"items":job.items,"received":job.received}).to_string();
+    let input = json!({"mail":mail,"items":job.items,"received":job.received,"reminder":job.header["reminder"]}).to_string();
     let runtime = Runtime::new().ok()?;
     runtime.set_memory_limit(64 * 1024 * 1024);
     runtime.set_max_stack_size(512 * 1024);
@@ -158,6 +178,48 @@ mod tests {
         let completed = execute(reply).unwrap();
         assert_eq!(completed[0]["done"], true);
         assert_eq!(completed.as_array().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn selected_time_and_opt_out_survive_a_reply() {
+        let messages = plunder_fake::messages();
+        let key = messages
+            .iter()
+            .find(|m| m.key.id == 1 && m.key.account_id.as_str() == "work")
+            .unwrap()
+            .key;
+        let store =
+            plunder_store::Store::disposable(messages, plunder_fake::NOW, plunder_ipc::MAX_PAYLOAD)
+                .unwrap();
+        let service = Service {
+            mailbox: std::sync::Mutex::new(store),
+            changes: tokio::sync::watch::channel(()).0,
+            stop: Notify::new(),
+            new_mail: Box::new(|| {}),
+            worker: Worker::default(),
+        };
+        let schedule = |time| {
+            service
+                .follow_ups(FollowUps::Schedule {
+                    key,
+                    time,
+                    cancel: false,
+                })
+                .unwrap()
+        };
+        let later = 1_798_470_000_000;
+        assert!(schedule(later).is_err());
+        service.follow_ups(FollowUps::EnableWork).unwrap().unwrap();
+        assert!(schedule(1_798_454_700_000).is_err());
+        schedule(later).unwrap();
+        let action = service.mailbox().unwrap().follow_up_job().unwrap().unwrap();
+        let scheduled = execute(action).unwrap();
+        assert_eq!(scheduled[0]["time"], later);
+        assert_eq!(scheduled[0]["cancel"], false);
+        let mut reply = event(true);
+        reply.header["from"] = scheduled[0]["contact"].clone();
+        reply.items = scheduled.clone();
+        assert_eq!(execute(reply).unwrap(), scheduled);
     }
 
     #[tokio::test]

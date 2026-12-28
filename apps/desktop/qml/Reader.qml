@@ -13,7 +13,7 @@ FocusScope {
     // Archived and trashed mail keeps its original role.
     readonly property string role: mail.origin ?? mail.folder ?? ""
     readonly property bool outgoing: role === "drafts" || role === "sent"
-    readonly property bool popupOpen: toolbar.popupOpen || preview.visible
+    readonly property bool popupOpen: toolbar.popupOpen || preview.visible || reminder.visible
     readonly property string cover: "data:image/svg+xml," + encodeURIComponent(theme.assets.cover)
     property bool showAddress: false
     readonly property string displayedKey: app.messageKey(app.current)
@@ -160,6 +160,25 @@ FocusScope {
                         styleName: "key"
                         font.weight: Font.Normal
                         muted: true
+                    }
+                    Tool {
+                        id: followUp
+                        objectName: "followUp"
+                        visible: reader.app.followUpsEnabled && reader.displayedKey === "work:1"
+                        iconOnly: reader.width < 560
+                        framed: true
+                        text: qsTr("Follow up")
+                        glyph: "clock"
+                        glyphSize: 18
+                        onClicked: reminder.open()
+                        onVisibleChanged: if (!visible) reminder.close()
+                        ReminderPopover {
+                            id: reminder
+                            contact: reader.replyName
+                            onSchedule: (time, cancel) => {
+                                if (followUp.visible && reader.app.scheduleReminder(time, cancel)) close()
+                            }
+                        }
                     }
                     Tool {
                         objectName: "star"

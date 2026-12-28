@@ -24,12 +24,20 @@ pub(super) fn initialize(db: &Connection) -> io::Result<()> {
     .map_err(unavailable)
 }
 
-pub(super) fn enqueue(db: &Connection, row: &Message, received: bool) -> io::Result<bool> {
+pub(super) fn enqueue(
+    db: &Connection,
+    row: &Message,
+    received: bool,
+    reminder: Option<(i64, bool)>,
+) -> io::Result<bool> {
     if row.key.account_id != AccountId::Work {
         return Ok(false);
     }
-    let header = json!({"id":row.key.id.to_string(), "account":"work",
+    let mut header = json!({"id":row.key.id.to_string(), "account":"work",
         "subject":row.subject, "from":row.address, "providerId":row.provider_id});
+    if let Some((time, cancel)) = reminder {
+        header["reminder"] = json!({"time":time,"checked":cancel});
+    }
     db.execute(
         "INSERT INTO follow_up_events(received,header)
          SELECT ?1,?2 FROM follow_up_work WHERE id=1",
@@ -59,11 +67,20 @@ impl Store {
         tx.commit().map_err(unavailable)
     }
 
-    pub fn remind(&self, key: MessageKey) -> io::Result<bool> {
+    pub fn follow_ups_enabled(&self) -> io::Result<bool> {
+        self.database
+            .connection
+            .query_row("SELECT EXISTS(SELECT 1 FROM follow_up_work)", [], |row| {
+                row.get(0)
+            })
+            .map_err(unavailable)
+    }
+
+    pub fn remind(&self, key: MessageKey, reminder: Option<(i64, bool)>) -> io::Result<bool> {
         let Some(row) = self.mailbox.messages().iter().find(|m| m.key == key) else {
             return Ok(false);
         };
-        enqueue(&self.database.connection, row, false)
+        enqueue(&self.database.connection, row, false, reminder)
     }
 
     pub fn follow_up_job(&self) -> io::Result<Option<FollowUpJob>> {

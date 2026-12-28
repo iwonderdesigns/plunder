@@ -134,7 +134,7 @@ impl Service {
                 let mut changes = self.changes.subscribe();
                 let mut disconnect = [0_u8; 1];
                 loop {
-                    let update = self.mailbox()?.latest().clone();
+                    let update = self.watch_update()?;
                     send(&mut stream, Ok(update)).await?;
                     tokio::select! {
                         _ = stream.read(&mut disconnect) => return Ok(()),
