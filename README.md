@@ -70,6 +70,14 @@ Run `bin/test -R '^installed$'` to build and stage all four programs in a tempor
 
 Run `bin/test -R '^(installed|desktop)$'` to include the native keyboard test that confirms Quit stops the service. Both suites also run in CI. This checks the installed layout using the host's Qt libraries and Node for the test harness. Clean-machine package checks are tracked in [M0](MILESTONES.md).
 
+On Omarchy, run the optional launcher check from a live Wayland session with `gtk-launch`, `dbus-run-session` and the desktop portal available.
+
+```sh
+PLUNDER_TEST_WAYLAND=1 bin/test -R '^installed$' -V
+```
+
+This briefly opens the staged desktop in your compositor. A private session bus and temporary data paths let the launcher find the desktop entry without installing it in your profile. The check looks for an inbox capture and successful Qt portal registration as `plunder` without a duplicate registration error. It uses the Qt 6.12 portal diagnostic messages. The regular CI run stays offscreen.
+
 ### Designed but not built yet
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:

@@ -14,11 +14,13 @@
 #include <optional>
 
 int main(int argc, char *argv[]) {
+  // Qt can contact the Wayland desktop portal during construction. Register
+  // the desktop ID before that first use of the session bus.
+  QGuiApplication::setDesktopFileName("plunder");
   QGuiApplication app(argc, argv);
   app.setApplicationName("Plunder");
   app.setApplicationVersion("0.1.0");
 
-  app.setDesktopFileName("plunder");
   app.setWindowIcon(QIcon::fromTheme("internet-mail"));
 
   QQuickStyle::setStyle("Basic");

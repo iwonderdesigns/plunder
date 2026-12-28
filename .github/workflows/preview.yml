@@ -1,13 +1,29 @@
 name: Desktop preview
-on: [push, pull_request]
+on: [push, pull_request, workflow_dispatch]
 permissions:
   contents: read
 
 jobs:
   linux:
-    runs-on: ubuntu-latest
-    container: archlinux:base
+    name: Arch Linux (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-latest
+            image: archlinux:base
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            # Native Arch Linux ARM environment from omacom/omarchy-pkgs.
+            image: ghcr.io/omacom/omarchy-pkg-builder@sha256:1aad53a7fd87710cbf7ea9110bc1875ff4365b038ddd411b3e96e02dcc89466b
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+      options: --user 0
     steps:
+      - name: Check runner architecture
+        run: test "$(uname -m)" = "${{ matrix.arch }}"
       - run: pacman -Syu --noconfirm --needed base-devel cmake git rustup nodejs npm qt6-base qt6-declarative qt6-svg noto-fonts
       - uses: actions/checkout@v4
       - run: rustup default stable
@@ -23,8 +39,11 @@ jobs:
       - name: Check workspace and installed applications
         run: bin/check
   macos:
+    name: macOS (Apple Silicon)
     runs-on: macos-latest
     steps:
+      - name: Check runner architecture
+        run: test "$(uname -m)" = arm64
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { accessSync, constants, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { delimiter, join, resolve } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
 
 const [cmake, build, config, bindir, datadir] = process.argv.slice(2)
@@ -59,6 +60,36 @@ try {
   const png = readFileSync(capture('reader.png', ''))
   assert.equal(png.toString('ascii', 1, 4), 'PNG')
   assert.equal(existsSync(capture('quit.png', 'Ctrl+Q')), false, 'Quit shortcut did not exit')
+
+  // Opt in from a live Omarchy session. The portal and GTK launcher must both
+  // discover the temporary desktop entry and its executable on the same bus.
+  if (process.env.PLUNDER_TEST_WAYLAND === '1') {
+    assert.ok(!mac && env.WAYLAND_DISPLAY && env.XDG_RUNTIME_DIR, 'A Linux Wayland session is required')
+    const shot = join(root, 'wayland.png')
+    const probe = fileURLToPath(new URL('wayland.sh', import.meta.url))
+    const runtime = join(root, 'session')
+    mkdirSync(runtime, { mode: 0o700 })
+    execFileSync('dbus-run-session', ['--', 'bash', probe], {
+      cwd: '/', stdio: 'inherit', timeout: 20000,
+      env: {
+        ...env, PATH: bin + delimiter + env.PATH,
+        XDG_DATA_DIRS: join(prefix, datadir) + delimiter + (env.XDG_DATA_DIRS || '/usr/local/share:/usr/share'),
+        XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: resolve(env.XDG_RUNTIME_DIR, env.WAYLAND_DISPLAY),
+        QT_QPA_PLATFORM: 'wayland', GDK_BACKEND: 'wayland', GIO_USE_VFS: 'local',
+        QT_LOGGING_RULES: 'qt.qpa.services.debug=true', QT_FORCE_STDERR_LOGGING: '1',
+        PLUNDER_RUNTIME_DIR: join(root, 'wayland-runtime'),
+        OMARCHY_LOOK_SCREENSHOT: shot, OMARCHY_LOOK_KEYS: '', OMARCHY_LOOK_DELAY_MS: '600',
+      },
+    })
+    assert.equal(readFileSync(shot).toString('ascii', 1, 4), 'PNG')
+  }
 } finally {
-  rmSync(root, { recursive: true, force: true })
+  // The private D-Bus session can exit before the documents portal unmounts
+  // its FUSE filesystem. Never traverse a mounted portal during cleanup.
+  if (process.platform === 'linux' && process.env.PLUNDER_TEST_WAYLAND === '1') {
+    const mounted = () => readFileSync('/proc/self/mountinfo', 'utf8').includes(' ' + root + '/')
+    for (let i = 0; i < 100 && mounted(); i++) await sleep(50)
+    assert.ok(!mounted(), 'Portal still mounted, leaving temporary installation at ' + root)
+  }
+  rmSync(root, { recursive: true, force: true, maxRetries: 3 })
 }
