@@ -46,11 +46,9 @@ Design OpenPGP and S/MIME boundaries now. Schedule implementation after core mai
 
 ## Repository and contributor handoff
 
-Use the workspace layout in section 3 of the plan. Add a service executable and shared IPC types before implementing the CLI. Keep provider adapters, UI models and mail-domain tests independent. Preserve the existing SDK fixture and mockups as regression references.
+The [implementation milestones](MILESTONES.md) track the next changes and evidence for each stage. Use the [build guide](README.md#run-the-desktop-preview) and [contributor instructions](AGENTS.md) to reproduce the current preview with fictional data.
 
-For the first implementation change, create a build guide, contribution guide, public roadmap, proposal template and repository-specific agent instructions. Document fixture-only testing, no use of personal mail or signing credentials in routine tests, exact verified build commands, architectural boundaries, screenshot sizes and when to update decision records. Keep generated artifacts and local profiles outside tracked source.
-
-**Current evidence.** The workspace contains nine static mockups and a simulator with five passing tests. Those tests cover reminder matching, lifecycle order, failed transport, send cancellation and observer errors. They provide no evidence of live provider integration, installed application behavior or worker isolation.
+**Current evidence.** At `e239531` the native desktop and mail CLI share an in-memory mailbox through the [local service](docs/decisions/0001-local-service.md). The developer CLI runs trusted plugin tests separately. The Linux installation check passed locally. Live providers, isolated plugin execution and the full package matrix still need verification.
 
 ## Decisions still needing the owner
 

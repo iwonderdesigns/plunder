@@ -20,7 +20,7 @@
 12. [Distribution and maintenance](#12-distribution-and-maintenance)
 13. [Decision gates and references](#13-decision-gates-and-references)
 
-Start with the release table in section 11. The detailed checklists cover the full roadmap. A checked task requires evidence in the repository or release record.
+Start with the [current milestones and next changes](MILESTONES.md). Section 11 keeps the detailed checklists for the full roadmap. A checked task requires evidence in the repository or release record.
 
 ## 1. Product and decisions
 
@@ -565,7 +565,7 @@ The owner chose a minimal usable first release. The following sequence is propos
 
 | Stage | Required work | What can wait |
 | --- | --- | --- |
-| Before implementation | Use the approved name Plunder. Settle license text before publishing code. | Final artwork and marketing |
+| Before publishing source | Use the approved name Plunder. Settle license text and review bundled assets. | Final artwork and marketing |
 | Internal proof | M0 build, M1 fixture inbox, local IPC and safe renderer smoke tests | Full preference parity and plugin demonstration |
 | First usable preview | M2 encrypted stores and recovery, M3 basic sync for all three providers, M4 read, organize, compose and send subset, applicable M6 packaging checks | Advanced customization, external automation, AI and third-party plugins |
 | Stable v1 | Complete agreed mail features, contacts and invitations, core AI feature set, Follow-ups and reviewed plugin foundation, M6 | Advanced agents, full calendar implementation, advanced productivity integrations |
@@ -577,7 +577,7 @@ Start packaging and provider approval work early. Estimate duration after measur
 
 - [ ] M0.1 Establish repository metadata, build instructions, contribution guidelines, review process, issue templates and decision log. Preserve all existing files. Use the approved name before creating application IDs or implementation packages.
 - [ ] M0.2 Inventory toolchains on Omarchy and macOS. Build one QML window from CMake with a Rust-backed CXX-Qt property and one queued async update. Test teardown while an update is pending.
-- [ ] M0.3 Add Cargo formatting, linting, Rust tests, QML lint, SDK tests and TypeScript checking to CI. Keep fixture jobs free of signing and provider credentials.
+- [x] M0.3 Add Cargo formatting, linting, Rust tests, QML lint, SDK tests and TypeScript checking to CI. Keep fixture jobs free of signing and provider credentials. See the [workflow](.github/workflows/preview.yml) and [local checks](bin/check) at `e239531`. Platform run evidence remains under M0.2 and M0.4.
 - [ ] M0.4 Produce unsigned development artifacts for both systems. Verify Qt plugins, QML resources, WebEngine helpers, fonts and icons on clean machines.
 - [ ] M0.5 Record setup and test requirements for all three initial providers, chosen name, license and distribution requirements. Start any provider submission work that requires lead time.
 
