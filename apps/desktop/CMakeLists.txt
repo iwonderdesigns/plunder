@@ -12,7 +12,7 @@ add_custom_command(
 add_custom_target(design_assets DEPENDS "${assets}")
 
 qt_add_library(platform STATIC platform/translator.cpp platform/theme.cpp)
-target_link_libraries(platform PUBLIC Qt6::Quick Qt6::QuickControls2)
+target_link_libraries(platform PUBLIC Qt6::Quick Qt6::QuickControls2 Qt6::Network)
 target_include_directories(platform PUBLIC platform)
 add_subdirectory(qml)
 

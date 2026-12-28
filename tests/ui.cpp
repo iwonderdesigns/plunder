@@ -1,4 +1,6 @@
+#include "offlinenetwork.h"
 #include "sampleservice.h"
+#include <QTcpServer>
 #include "theme.h"
 #include <QDir>
 #include <QFileInfo>
@@ -24,10 +26,12 @@ struct Desktop {
   QTemporaryDir dir;
   Theme theme{dir.path()};
   QStringList errors;
+  OfflineNetwork network;
   QQmlApplicationEngine engine;
   QQuickWindow *win = nullptr;
 
   bool open(bool cocoa = false) {
+    engine.setNetworkAccessManagerFactory(&network);
     QObject::connect(&engine, &QQmlEngine::warnings, &engine,
                      [this](const QList<QQmlError> &warnings) {
                        for (const auto &warning : warnings)
@@ -1117,6 +1121,178 @@ private slots:
     app.click("unreadFilter");
     QTRY_VERIFY(app.ids().contains("6"));
     QCOMPARE(app.current("id").toInt(), 5);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void offlineReader() {
+    QTcpServer listener;
+    QVERIFY(listener.listen(QHostAddress::LocalHost, 0));
+    QSignalSpy connections(&listener, &QTcpServer::newConnection);
+    service.reset();
+    qputenv("PLUNDER_FAKE_HTTP_PORT", QByteArray::number(listener.serverPort()));
+    const bool started = service.emplace().start();
+    qunsetenv("PLUNDER_FAKE_HTTP_PORT");
+    QVERIFY(started);
+    Desktop app;
+    app.theme.setChoice("tokyo-night");
+    QElapsedTimer timer;
+    timer.start();
+    QVERIFY(app.open());
+    app.win->resize(1100, 800);
+    QTRY_VERIFY(app.win->property("loaded").toBool());
+    QTRY_VERIFY(app.item("previewAttachment")->isVisible());
+    QVERIFY(!app.win->grabWindow().isNull());
+    const auto initial = timer.elapsed();
+    app.click("previewAttachment");
+    QTRY_VERIFY(app.popupVisible("attachmentPreview"));
+    auto *image = app.item("attachmentImage");
+    QVERIFY(image);
+    QTRY_COMPARE(image->property("status").toInt(), 1); // Image.Ready
+    QVERIFY(image->property("source").toUrl().scheme() == "data");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("attachmentPreview"));
+    QTRY_VERIFY(image->property("source").toUrl().isEmpty());
+
+    timer.restart();
+    app.call("openRow", 4);
+    auto *sheet = app.item("newsletterSheet");
+    QVERIFY(sheet);
+    QTRY_VERIFY(sheet->isVisible());
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QCOMPARE(app.current("id").toInt(), 5);
+    QCOMPARE(sheet->property("color").value<QColor>(), QColor(Qt::white));
+    QCOMPARE(app.item("newsletterTitle")->property("text").toString(),
+             QString("The winter issue is here"));
+    QCOMPARE(app.item("replyPrompt")->property("text").toString(),
+             QString("Reply to The Paris Review"));
+    QCOMPARE(app.item("imageNotice")->property("text").toString(),
+             QString("Remote images blocked"));
+    QVERIFY(!app.item("plainBody")->isVisible());
+    const auto capture = app.win->grabWindow();
+    QVERIFY(!capture.isNull());
+    const auto newsletter = timer.elapsed();
+    const auto dir = qEnvironmentVariable("PLUNDER_READER_CAPTURE");
+    if (!dir.isEmpty())
+      QVERIFY(capture.save(QDir(dir).filePath("Html-Dark.png")));
+    app.click("togglePlain");
+    QTRY_VERIFY(!sheet->isVisible() && app.item("plainBody")->isVisible());
+    QVERIFY(app.current("body").toString().contains("winter issue"));
+    app.call("openRow", 0);
+    QTRY_VERIFY(app.item("previewAttachment")->isVisible());
+    app.call("openRow", 4);
+    QTRY_VERIFY(sheet->isVisible());
+    app.win->resize(640, 480);
+    QTRY_COMPARE(sheet->width(), 592.0);
+    QVERIFY(app.item("togglePlain")->isVisible());
+    app.win->resize(1100, 800);
+
+    // A draft with image-shaped text must stay literal on the plain path.
+    const QString url = QString("http://127.0.0.1:%1/image").arg(listener.serverPort());
+    const QString literal = QString("<img src=\"%1\">").arg(url);
+    app.call("compose", false);
+    QTRY_VERIFY(app.item("draftBody")->isVisible());
+    app.item("draftBody")->setProperty("text", literal);
+    app.click("saveDraft");
+    QTRY_COMPARE(app.current("body").toString(), literal);
+    QTRY_VERIFY(app.item("plainBody")->isVisible() && !sheet->isVisible());
+    QVERIFY(!app.win->grabWindow().isNull());
+    QTest::qWait(150);
+    QCOMPARE(app.network.blocked.load(), 0);
+    QCOMPARE(connections.count(), 0);
+    qInfo() << "First reader frame (ms)" << initial << "newsletter frame (ms)"
+            << newsletter << "mail requests" << connections.count();
+
+    // Exercise the independent request guard, even when extraction is working.
+    auto *reply = app.engine.networkAccessManager()->get(QNetworkRequest(QUrl(url)));
+    QTRY_VERIFY(reply->isFinished());
+    QCOMPARE(reply->error(), QNetworkReply::ContentAccessDenied);
+    QCOMPARE(app.network.blocked.load(), 1);
+    QCOMPARE(connections.count(), 0);
+    reply->deleteLater();
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void keyboardRoundTrip_data() {
+    QTest::addColumn<QSize>("size");
+    for (auto size : {QSize(1440, 1024), QSize(1120, 800), QSize(1119, 800),
+                      QSize(1024, 768), QSize(900, 800), QSize(899, 800),
+                      QSize(800, 1000), QSize(640, 480)})
+      QTest::addRow("%dx%d", size.width(), size.height()) << size;
+  }
+
+  void keyboardRoundTrip() {
+    QFETCH(QSize, size);
+    Desktop app;
+    QVERIFY(app.open());
+    auto *win = app.win;
+    auto *list = app.item("conversations");
+    auto *reader = app.item("messageScroll");
+    QVERIFY(list && reader);
+    win->resize(size);
+    const bool tiled = size.width() < 900;
+    const bool sidebar = size.width() >= 1120;
+    QTRY_COMPARE(win->property("wide").toBool(), sidebar);
+    QTRY_COMPARE(win->property("narrow").toBool(), tiled);
+    if (tiled) {
+      QTRY_VERIFY(reader->hasActiveFocus());
+      QTest::keyClick(win, Qt::Key_Escape);
+    }
+    QTRY_VERIFY(list->isVisible() && list->hasActiveFocus());
+    QTRY_COMPARE(reader->isVisible(), !tiled);
+    // ListView has four pixels of inset on both sides. The split includes
+    // the one-pixel divider in the 360-pixel list allocation.
+    QTRY_COMPARE(list->width(), tiled ? size.width() - 8 : 351);
+    QTRY_COMPARE(list->mapToScene({0, 0}).x(), sidebar ? 236 : 4);
+    QTest::keyClick(win, Qt::Key_Tab);
+    QVERIFY(win->activeFocusItem() && win->activeFocusItem()->isVisible());
+    QVERIFY(!list->hasActiveFocus());
+    QTest::keyClick(win, Qt::Key_Tab, Qt::ShiftModifier);
+    QVERIFY(list->hasActiveFocus());
+    QTest::keyClick(win, Qt::Key_J);
+    QTest::keyClick(win, Qt::Key_K);
+    QTRY_COMPARE(win->property("position").toInt(), 0);
+    const int last = list->property("count").toInt() - 1;
+    QVERIFY(last > 1);
+    for (int i = 0; i < last; ++i)
+      QTest::keyClick(win, Qt::Key_Down);
+    QTRY_COMPARE(win->property("position").toInt(), last);
+    auto offset = [&] {
+      return list->property("contentY").toDouble() -
+             list->property("originY").toDouble();
+    };
+    QTRY_VERIFY(offset() > 0);
+    const auto before = offset();
+    const auto key = win->property("selectedKey").toString();
+    QVERIFY(!key.isEmpty());
+    auto capture = [&](const QString &name) {
+      const auto path = qEnvironmentVariable("PLUNDER_NAVIGATION_CAPTURE");
+      if (path.isEmpty() || size != QSize(800, 1000))
+        return;
+      QTest::qWait(100);
+      QVERIFY(win->grabWindow().save(QDir(path).filePath(name + ".png")));
+    };
+    capture("01-list");
+    QTest::keyClick(win, Qt::Key_Return);
+    QTRY_VERIFY(reader->isVisible() && win->property("loaded").toBool());
+    QTRY_COMPARE(list->isVisible(), !tiled);
+    QTRY_VERIFY(tiled ? reader->hasActiveFocus() : list->hasActiveFocus());
+    if (tiled) {
+      QTest::keyClick(win, Qt::Key_Tab);
+      QVERIFY(win->activeFocusItem() && win->activeFocusItem()->isVisible());
+      QVERIFY(!reader->hasActiveFocus());
+      QTest::keyClick(win, Qt::Key_Tab, Qt::ShiftModifier);
+      QVERIFY(reader->hasActiveFocus());
+    }
+    QCOMPARE(win->property("selectedKey").toString(), key);
+    capture("02-reader");
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(list->isVisible() && list->hasActiveFocus());
+    QTRY_COMPARE(reader->isVisible(), !tiled);
+    QCOMPARE(win->property("selectedKey").toString(), key);
+    QTRY_COMPARE(offset(), before);
+    capture("03-back");
+    QTest::keyClick(win, Qt::Key_Up);
+    QTRY_COMPARE(win->property("position").toInt(), last - 1);
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 

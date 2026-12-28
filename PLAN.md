@@ -590,7 +590,7 @@ Depends on M0. Use the fixture shell for the first review. Complete the plugin d
 
 - [ ] M1.1 Create synthetic accounts, fixed clock and inbox fixtures. Implement the fake provider, paged models and command registry.
 - [ ] M1.2 Build the three-pane shell, keyboard navigation, tiled layout, platform menus, theme adapter and six core/reference preference flows across Accounts, Appearance, Shortcuts and the three plugin surfaces.
-- [ ] M1.3 Display safe plain text, a sanitized local HTML fixture and attachment preview. Record renderer startup time and network-denial results.
+- [x] M1.3 Display safe plain text, a sanitized local HTML fixture and attachment preview. [Frame timings and network-denial results](docs/reader-review.md).
 - [ ] M1.4 Bundle the reviewed Follow-ups example. Demonstrate real worker-to-host invocation, a message popover, sidebar navigation, agenda and preferences. Keep arbitrary plugin installation off.
 - [ ] M1.5 Create preview packages and a screenshot report for all nine reference states. Include keyboard traversal and a recorded list-to-reader-to-list transition.
 - [ ] M1.6 Test login startup and opt-out, tray actions and unread counts. Close every window, inject mail, verify the plugin runs and a generic alert appears under lock. Reconnect the UI without duplicate events or workers.

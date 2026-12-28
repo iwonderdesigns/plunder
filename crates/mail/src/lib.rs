@@ -1,4 +1,5 @@
 //! Mail display data for the offline preview.
+pub mod sheet;
 use plunder_domain::Folder;
 pub use plunder_domain::MessageKey;
 use serde::{Deserialize, Serialize};

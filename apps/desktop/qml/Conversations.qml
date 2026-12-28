@@ -92,6 +92,7 @@ FocusScope {
             Layout.fillHeight: true
             Layout.margins: 4
             focus: true
+            activeFocusOnTab: true
             clip: true
             model: pane.app.rows.length
             currentIndex: pane.app.position

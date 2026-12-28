@@ -32,3 +32,35 @@ pub fn messages() -> Vec<Message> {
     }
     messages
 }
+
+/// These optional local resources belong only to the matching fixture keys.
+/// Keep them off the header and search paths, including for existing profiles.
+pub fn enrich_detail(key: MessageKey, detail: &mut serde_json::Value) {
+    match (key.account_id.as_str(), key.id) {
+        ("personal", 5) => {
+            let source = include_str!("../../../../fixtures/winter-issue.html");
+            let test_source;
+            let html = if let Some(port) = std::env::var("PLUNDER_FAKE_HTTP_PORT")
+                .ok()
+                .and_then(|s| s.parse::<u16>().ok())
+            {
+                test_source = source.replace(
+                    "https://images.example.invalid",
+                    &format!("http://127.0.0.1:{port}"),
+                );
+                &test_source
+            } else {
+                source
+            };
+            if let Some(sheet) = plunder_mail::sheet::newsletter(html) {
+                detail["sheet"] = serde_json::json!(sheet);
+            }
+        }
+        ("work", 1) if detail["attachment"] == "Cover.jpg" => {
+            detail["previewCover"] = true.into();
+            // Fictional JPEG size. The preview is a separate bundled illustration.
+            detail["coverSizeMB"] = 2.4.into();
+        }
+        _ => {}
+    }
+}

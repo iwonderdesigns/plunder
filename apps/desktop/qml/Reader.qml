@@ -8,6 +8,8 @@ FocusScope {
     required property var app
     readonly property var mail: app.current ?? ({})
     readonly property bool draft: mail.folder === "drafts"
+    readonly property string sender: mail.sender ?? ""
+    readonly property string replyName: /^the\s/i.test(sender) ? sender : sender.split(" ")[0]
     // Archived and trashed mail keeps its original role.
     readonly property string role: mail.origin ?? mail.folder ?? ""
     readonly property bool outgoing: role === "drafts" || role === "sent"
@@ -21,6 +23,8 @@ FocusScope {
         scroll.forceActiveFocus()
     }
     onDisplayedKeyChanged: {
+        newsletter.plain = false
+        preview.close()
         showAddress = false
         earlier.expanded = false
         scroll.contentY = 0
@@ -129,7 +133,11 @@ FocusScope {
                 }
                 RowLayout {
                     spacing: 4
-                    Avatar { name: reader.mail.sender ?? ""; Layout.rightMargin: 8 }
+                    Avatar {
+                        name: reader.sender.replace(/^the\s+/i, "")
+                        color: theme.colors[reader.mail.sheet ? "chip-orange" : "chip-teal"]
+                        Layout.rightMargin: 8
+                    }
                     ColumnLayout {
                         Layout.fillWidth: true
                         spacing: 0
@@ -175,8 +183,16 @@ FocusScope {
                     text: qsTr("Couldn’t load message. Retry")
                     onClicked: reader.app.fetchDetail()
                 }
+                Newsletter {
+                    id: newsletter
+                    Layout.fillWidth: true
+                    visible: !!sheet
+                    sheet: reader.mail.sheet ?? null
+                    messageSize: reader.app.messageSize
+                }
                 ColumnLayout {
-                    visible: reader.app.loaded
+                    objectName: "plainBody"
+                    visible: reader.app.loaded && (!newsletter.sheet || newsletter.plain)
                     Layout.maximumWidth: 640
                     spacing: 14
                     Repeater {
@@ -194,7 +210,7 @@ FocusScope {
                     }
                 }
                 Image {
-                    visible: reader.app.loaded && !!reader.mail.attachment
+                    visible: !!reader.mail.previewCover
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(240, article.width * .35)
                     source: visible ? reader.cover : ""
@@ -217,7 +233,14 @@ FocusScope {
                         spacing: 10
                         Glyph { name: "image" }
                         Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: reader.mail.attachment ?? "" }
+                        Ink {
+                            muted: true
+                            styleName: "small"
+                            text: reader.mail.previewCover ? qsTr("%1 MB").arg(reader.mail.coverSizeMB) : qsTr("Unavailable")
+                        }
                         Tool {
+                            objectName: "previewAttachment"
+                            visible: !!reader.mail.previewCover
                             plain: true
                             text: qsTr("Preview")
                             Accessible.name: qsTr("Preview %1").arg(reader.mail.attachment ?? "")
@@ -235,7 +258,8 @@ FocusScope {
             Layout.preferredHeight: 48
             framed: true
             muted: true
-            text: reader.draft ? qsTr("Edit draft") : qsTr("Reply to %1").arg((reader.mail.sender || "").split(" ")[0])
+            objectName: "replyPrompt"
+            text: reader.draft ? qsTr("Edit draft") : qsTr("Reply to %1").arg(reader.replyName)
             glyph: reader.draft ? "square-pen" : "reply"
             glyphSize: 18
             action: reader.app.commands.reply
@@ -243,11 +267,13 @@ FocusScope {
     }
     Sheet {
         id: preview
+        objectName: "attachmentPreview"
         width: Math.min(900, parent.width - 64)
         height: (width - 24) * .35 + 24
         padding: 12
         contentItem: Image {
-            source: preview.visible ? reader.cover : ""
+            objectName: "attachmentImage"
+            source: preview.visible && reader.mail.previewCover ? reader.cover : ""
             fillMode: Image.PreserveAspectFit
             Accessible.role: Accessible.Graphic
             Accessible.name: reader.mail.attachment ?? ""

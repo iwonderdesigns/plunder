@@ -8,6 +8,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "offlinenetwork.h"
 #include "sampleservice.h"
 #include "theme.h"
 #include "translator.h"
@@ -38,7 +39,9 @@ int main(int argc, char *argv[]) {
   }
   Theme theme;
 
+  OfflineNetwork network;
   QQmlApplicationEngine engine;
+  engine.setNetworkAccessManagerFactory(&network);
   QObject::connect(&translator, &Translator::changed, &engine,
                    &QQmlEngine::retranslate);
   engine.rootContext()->setContextProperty("translator", &translator);

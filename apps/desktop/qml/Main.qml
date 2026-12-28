@@ -138,7 +138,8 @@ ApplicationWindow {
     property string pendingEdit: ""
     readonly property var current: {
         if (!detail || contentKey(detail) !== contentKey(selectedHeader)) return selectedHeader
-        return Object.assign({}, selectedHeader, {body: detail.body, earlier: detail.earlier})
+        return Object.assign({}, selectedHeader, {body: detail.body, earlier: detail.earlier,
+            sheet: detail.sheet, previewCover: detail.previewCover, coverSizeMB: detail.coverSizeMB})
     }
     readonly property bool loaded: current?.body !== undefined
     readonly property string requestedContent: !narrow || reading || pendingEdit ? selectedContent : ""

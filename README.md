@@ -80,6 +80,8 @@ Use the IDs printed by `list` to target a specific account. For example, `build/
 
 The service returns up to eight headers per page. `build/plunder --json list` includes previews and omits full bodies and earlier messages. Use `build/plunder --json show work:1` for detail. The desktop collects the fixture headers for local navigation and fetches the selected message when the reader or draft editor needs it. Search checks the service’s in-memory sample text.
 
+Open **The winter issue** in Personal to see the local newsletter with remote images blocked. Choose **Show plain text** to read its alternative. **Winter field notes** in Work has a bundled attachment preview. The [offline reader review](docs/reader-review.md) explains the limits and network test.
+
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
 
 The desktop, CLI and service use protocol v5. This build starts a separate sample mailbox if an older service is still running on an unversioned socket or another protocol. Earlier drafts stay in the older service until it exits. Use its matching client to copy any drafts you need before quitting that service.
@@ -104,6 +106,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
+- General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)

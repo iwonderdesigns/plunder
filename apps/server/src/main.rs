@@ -74,7 +74,10 @@ impl Service {
             Operation::Status => Ok(json!({"version": VERSION, "mode": "sample", "running": true})),
             Operation::Page { offset, query } => Ok(self.mailbox()?.page(offset, query.as_deref())),
             Operation::Detail { target } => {
-                let result = self.mailbox()?.detail(target).map_err(String::from);
+                let mut result = self.mailbox()?.detail(target).map_err(String::from);
+                if let Ok(detail) = &mut result {
+                    plunder_fake::enrich_detail(target, detail);
+                }
                 let delay = plunder_fake::detail_delay(target);
                 if !delay.is_zero() {
                     // Abandoned reads must not occupy a server slot for the delay.
