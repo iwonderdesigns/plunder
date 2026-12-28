@@ -1,6 +1,6 @@
 # Plunder implementation milestones
 
-**Next change · M1.1** — Scope message IDs to their accounts. Give two fictional accounts the same remote ID and verify that Archive, Undo and draft edits affect only the selected account. Continue M0 packaging and provider registration in parallel.
+**Next change · M1.1** — Page the inbox. Fetch bounded header pages and request details for the selected account and message. Verify that delayed responses cannot replace a newer selection. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
@@ -40,7 +40,7 @@ Commit `e239531` runs a fictional mailbox shared by the desktop and CLI. The ser
 
 Use the existing shell and [local service](docs/decisions/0001-local-service.md). The first two changes below establish the model used by M2.
 
-- [ ] **M1.1 · Scope message identity to the account.** Carry account and message identity through the fake provider, commands, IPC, CLI and Qt selection. Give two accounts the same remote ID. Archive, Undo and draft edits in one must leave the other untouched.
+- [x] **M1.1 · Scope message identity to the account.** Local changes on top of `584a066` use inbox ID 3 and draft ID 12 in both Work and Personal. On macOS 27.2.1 arm64 with Qt 6.12.1, the [core](crates/core/src/lib.rs), [CLI](tests/apps.test.mjs) and [desktop](tests/ui.cpp) tests verified isolated Archive, Undo and draft edits, ambiguous ID rejection and selection across CLI moves.
 - [ ] **M1.1 · Page the inbox.** Replace whole-mailbox transfers with bounded header pages, explicit detail requests and revisioned updates. Add a predictable clock and delayed responses to the fake provider. Change selection during a fetch and verify that the old result cannot replace the new reader.
 - [ ] **M1.2 / M1.5 · Complete the shell review.** Share command availability across menus, shortcuts and toolbar actions. Exercise Accounts, Appearance and Shortcuts. Compare desktop and tiled navigation with the [design system](design/README.md) and capture the remaining reference states as their screens land.
 - [ ] **M1.3 · Prove safe reading.** Exercise plain text, sanitized HTML and attachment fixtures. Record network requests with remote images blocked. Keep plain text available if HTML fails the isolation checks.

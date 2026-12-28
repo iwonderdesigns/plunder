@@ -24,7 +24,7 @@ mod ffi {
         #[qinvokable]
         fn start(self: Pin<&mut Self>);
         #[qinvokable]
-        fn dispatch(&self, id: u32, payload: &QString) -> bool;
+        fn dispatch(&self, payload: &QString) -> bool;
         #[qinvokable]
         fn shutdown(&self) -> bool;
         #[qsignal]
@@ -102,9 +102,9 @@ impl ffi::Mailbox {
                         let action = match &op {
                             Operation::Apply { command, .. } => match command {
                                 Command::Save { .. } => "save",
-                                Command::Archive => "archive",
-                                Command::Restore => "restore",
-                                Command::Trash => "trash",
+                                Command::Archive { .. } => "archive",
+                                Command::Restore { .. } => "restore",
+                                Command::Trash { .. } => "trash",
                                 Command::Undo { .. } => "undo",
                                 _ => "",
                             },
@@ -158,13 +158,13 @@ impl ffi::Mailbox {
         });
     }
 
-    fn dispatch(&self, id: u32, payload: &QString) -> bool {
+    fn dispatch(&self, payload: &QString) -> bool {
         let Ok(command) = serde_json::from_str(&payload.to_string()) else {
             return false;
         };
         self.commands
             .as_ref()
-            .is_some_and(|tx| tx.try_send(Operation::Apply { id, command }).is_ok())
+            .is_some_and(|tx| tx.try_send(Operation::Apply { command }).is_ok())
     }
 
     fn shutdown(&self) -> bool {

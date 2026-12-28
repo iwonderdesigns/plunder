@@ -15,7 +15,7 @@ use tokio::{
     time::timeout,
 };
 
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const DEADLINE: Duration = Duration::from_secs(5);
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 /// Leave space for the serialized reply envelope.
@@ -33,7 +33,7 @@ pub enum Operation {
     Status,
     Snapshot,
     Watch,
-    Apply { id: u32, command: Command },
+    Apply { command: Command },
     Shutdown,
 }
 

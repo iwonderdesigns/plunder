@@ -16,8 +16,10 @@ A file lock ensures a single service per directory and allows stale socket clean
 
 ## Requests and subscriptions
 
-[Protocol v1](../../crates/ipc/src/lib.rs) carries JSON frames with a four-byte big-endian length and an 8 MiB limit. A connection serves one request. Status, snapshot, apply and shutdown each return one reply. Watch sends an initial snapshot followed by the latest state after changes. Intermediate updates may coalesce. Clients should use the command reply to confirm success.
+[Protocol v2](../../crates/ipc/src/lib.rs) carries JSON frames with a four-byte big-endian length and an 8 MiB limit. A connection serves one request. Status, snapshot, apply and shutdown each return one reply. Watch sends an initial snapshot followed by the latest state after changes. Intermediate updates may coalesce. Clients should use the command reply to confirm success.
+
+Message commands carry a `target` with both `accountId` and `id`. The sample provider uses `work` and `personal` as stable account IDs. A save with a null target creates a draft in the specified account. An edit requires a draft in that same account. Undo stores the full target with the previous folder.
 
 The service serializes mutations through the [memory store](../../crates/store/). Each accepted change produces a bounded snapshot before replacing the current state. An oversized draft leaves the previous state intact. Undo applies to the last move across both clients. The desktop includes the move revision so a stale notification cannot reverse a newer action. Selection and search remain local to each window.
 
-The preview supports 32 concurrent connections. Full snapshots suit the small fixture. Account-backed mail will need encrypted persistence, scoped identifiers, paged reads and revision-aware updates. The [plugin simulator](../../sdk/) remains a separate trusted development tool.
+The preview supports 32 concurrent connections. Full snapshots suit the small fixture. Account-backed mail will need encrypted persistence, paged reads and revision-aware updates. The [plugin simulator](../../sdk/) remains a separate trusted development tool.

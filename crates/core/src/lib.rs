@@ -1,12 +1,12 @@
 //! Mailbox state transitions, independent of the desktop and transport.
-use plunder_domain::{Command, Folder};
+use plunder_domain::{Command, Folder, MessageKey};
 use plunder_mail::Message;
 use serde::Serialize;
 
 #[derive(Clone, Serialize)]
 pub struct Mailbox {
     messages: Vec<Message>,
-    undo: Option<(u32, Folder)>,
+    undo: Option<(MessageKey, Folder)>,
     // A toast may be clicked after another client moved a different message.
     #[serde(rename = "moveRevision")]
     move_revision: u32,
@@ -21,14 +21,14 @@ impl Mailbox {
         }
     }
 
-    pub fn apply(&mut self, id: u32, command: Command) -> Result<(), &'static str> {
+    pub fn apply(&mut self, command: Command) -> Result<(), &'static str> {
         match command {
             Command::Undo { revision } => {
                 if revision.is_some_and(|expected| expected != self.move_revision) {
                     return Err("the last move changed");
                 }
                 if let Some((target, previous)) = self.undo.take()
-                    && let Some(row) = self.messages.iter_mut().find(|row| row.id == target)
+                    && let Some(row) = self.messages.iter_mut().find(|row| row.key == target)
                 {
                     row.folder = previous;
                     self.move_revision += 1;
@@ -37,85 +37,117 @@ impl Mailbox {
                 }
             }
             Command::Save {
+                target,
                 recipient,
                 subject,
                 account,
                 body,
             } => {
                 // Put the saved draft at the top, preserving its identity and flags.
-                let mut draft = if id == 0 {
+                let mut draft = if let Some(key) = target {
+                    if key.account_id != account {
+                        return Err("draft belongs to another account");
+                    }
+                    let index = self
+                        .messages
+                        .iter()
+                        .position(|m| m.key == key && m.folder == Folder::Drafts)
+                        .ok_or("unknown draft ID")?;
+                    self.messages.remove(index)
+                } else {
+                    let id = self
+                        .messages
+                        .iter()
+                        .filter(|m| m.key.account_id == account)
+                        .map(|m| m.key.id)
+                        .max()
+                        .unwrap_or(0)
+                        .checked_add(1)
+                        .ok_or("no draft IDs available")?;
                     Message {
-                        id: self.messages.iter().map(|m| m.id).max().unwrap_or(0) + 1,
+                        key: MessageKey {
+                            account_id: account,
+                            id,
+                        },
+                        account: account.name().into(),
                         folder: Folder::Drafts,
                         ..Default::default()
                     }
-                } else if let Some(index) = self
-                    .messages
-                    .iter()
-                    .position(|m| m.id == id && m.folder == Folder::Drafts)
-                {
-                    self.messages.remove(index)
-                } else {
-                    return Err("unknown draft ID");
                 };
                 if draft.address != recipient {
                     draft.sender.clone_from(&recipient);
                     draft.address = recipient;
                 }
-                draft.account = account;
                 draft.subject = subject;
                 draft.body = body;
                 draft.time = "10:45 AM".into();
                 draft.date = "Mon, Dec 28, 2026".into();
                 self.messages.insert(0, draft);
             }
-            other => {
-                let Some(row) = self.messages.iter_mut().find(|row| row.id == id) else {
-                    return Err("unknown message ID");
+            Command::Star { target } => {
+                let row = self.message(target)?;
+                row.starred = !row.starred;
+            }
+            Command::Read { target } => {
+                let row = self.message(target)?;
+                row.unread = !row.unread;
+            }
+            Command::Label { target, label } => self.message(target)?.label = label,
+            Command::Archive { target }
+            | Command::Trash { target }
+            | Command::Restore { target } => {
+                let row = self.message(target)?;
+                let stored = matches!(row.folder, Folder::Archive | Folder::Trash);
+                let destination = match command {
+                    Command::Archive { .. } => Folder::Archive,
+                    Command::Trash { .. } => Folder::Trash,
+                    _ if stored => row.origin.unwrap_or_default(),
+                    _ => row.folder,
                 };
-                match other {
-                    Command::Star => row.starred = !row.starred,
-                    Command::Read => row.unread = !row.unread,
-                    Command::Label { label } => row.label = label,
-                    Command::Archive | Command::Trash | Command::Restore => {
-                        let stored = matches!(row.folder, Folder::Archive | Folder::Trash);
-                        let destination = match other {
-                            Command::Archive => Folder::Archive,
-                            Command::Trash => Folder::Trash,
-                            _ if stored => row.origin.unwrap_or_default(),
-                            _ => row.folder,
-                        };
-                        // A repeated move must not replace the undo of the real one.
-                        if destination == row.folder {
-                            return Ok(());
-                        }
-                        if !stored {
-                            row.origin = Some(row.folder);
-                        }
-                        self.move_revision += 1;
-                        self.undo = Some((id, row.folder));
-                        row.folder = destination;
-                    }
-                    _ => unreachable!(),
+                // A repeated move must not replace the undo of the real one.
+                if destination == row.folder {
+                    return Ok(());
                 }
+                if !stored {
+                    row.origin = Some(row.folder);
+                }
+                let previous = row.folder;
+                row.folder = destination;
+                self.move_revision += 1;
+                self.undo = Some((target, previous));
             }
         }
         Ok(())
+    }
+
+    fn message(&mut self, target: MessageKey) -> Result<&mut Message, &'static str> {
+        self.messages
+            .iter_mut()
+            .find(|row| row.key == target)
+            .ok_or("unknown message ID")
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use plunder_domain::AccountId::{Personal, Work};
+
+    fn work(id: u32) -> MessageKey {
+        MessageKey {
+            account_id: Work,
+            id,
+        }
+    }
 
     #[test]
     fn undo_targets_the_original_message_without_losing_flags() {
         let mut mailbox = Mailbox::new(plunder_fake::messages());
         assert_eq!(mailbox.messages.iter().filter(|m| m.unread).count(), 8);
-        mailbox.apply(1, Command::Archive).unwrap();
-        mailbox.apply(1, Command::Trash).unwrap();
-        mailbox.apply(1, Command::Star).unwrap();
-        mailbox.apply(2, Command::Undo { revision: None }).unwrap();
+        mailbox.apply(Command::Archive { target: work(1) }).unwrap();
+        mailbox.apply(Command::Trash { target: work(1) }).unwrap();
+        mailbox.apply(Command::Star { target: work(1) }).unwrap();
+        mailbox.apply(Command::Undo { revision: None }).unwrap();
         assert_eq!(mailbox.messages[0].folder, Folder::Archive);
         assert!(mailbox.messages[0].starred);
     }
@@ -123,26 +155,20 @@ mod tests {
     #[test]
     fn stale_undo_does_not_reverse_another_clients_move() {
         let mut mailbox = Mailbox::new(plunder_fake::messages());
-        mailbox.apply(1, Command::Archive).unwrap();
+        mailbox.apply(Command::Archive { target: work(1) }).unwrap();
         let first = mailbox.move_revision;
-        mailbox.apply(2, Command::Trash).unwrap();
+        mailbox.apply(Command::Trash { target: work(2) }).unwrap();
         assert_eq!(
-            mailbox.apply(
-                0,
-                Command::Undo {
-                    revision: Some(first)
-                }
-            ),
+            mailbox.apply(Command::Undo {
+                revision: Some(first)
+            }),
             Err("the last move changed")
         );
         assert_eq!(mailbox.messages[1].folder, Folder::Trash);
         mailbox
-            .apply(
-                0,
-                Command::Undo {
-                    revision: Some(mailbox.move_revision),
-                },
-            )
+            .apply(Command::Undo {
+                revision: Some(mailbox.move_revision),
+            })
             .unwrap();
         assert_eq!(mailbox.messages[1].folder, Folder::Inbox);
         assert_eq!(mailbox.messages[0].folder, Folder::Archive);
@@ -151,18 +177,15 @@ mod tests {
     #[test]
     fn repeating_a_move_keeps_the_undo_of_the_real_one() {
         let mut mailbox = Mailbox::new(plunder_fake::messages());
-        mailbox.apply(1, Command::Archive).unwrap();
+        mailbox.apply(Command::Archive { target: work(1) }).unwrap();
         let revision = mailbox.move_revision;
-        mailbox.apply(1, Command::Archive).unwrap();
-        mailbox.apply(2, Command::Restore).unwrap();
+        mailbox.apply(Command::Archive { target: work(1) }).unwrap();
+        mailbox.apply(Command::Restore { target: work(2) }).unwrap();
         assert_eq!(mailbox.move_revision, revision);
         mailbox
-            .apply(
-                0,
-                Command::Undo {
-                    revision: Some(revision),
-                },
-            )
+            .apply(Command::Undo {
+                revision: Some(revision),
+            })
             .unwrap();
         assert_eq!(mailbox.messages[0].folder, Folder::Inbox);
     }
@@ -172,44 +195,86 @@ mod tests {
         let mut mailbox = Mailbox::new(plunder_fake::messages());
         for (id, home) in [(1, Folder::Inbox), (12, Folder::Drafts), (14, Folder::Sent)] {
             // Archive then Trash must still remember the first folder.
-            mailbox.apply(id, Command::Archive).unwrap();
-            mailbox.apply(id, Command::Trash).unwrap();
-            mailbox.apply(id, Command::Restore).unwrap();
+            mailbox
+                .apply(Command::Archive { target: work(id) })
+                .unwrap();
+            mailbox.apply(Command::Trash { target: work(id) }).unwrap();
+            mailbox
+                .apply(Command::Restore { target: work(id) })
+                .unwrap();
             let folder = |mailbox: &Mailbox| {
-                let row = mailbox.messages.iter().find(|m| m.id == id);
+                let row = mailbox.messages.iter().find(|m| m.key == work(id));
                 row.unwrap().folder
             };
             assert_eq!(folder(&mailbox), home);
             // Undoing the restore keeps the origin for the next one.
-            mailbox.apply(0, Command::Undo { revision: None }).unwrap();
+            mailbox.apply(Command::Undo { revision: None }).unwrap();
             assert_eq!(folder(&mailbox), Folder::Trash);
-            mailbox.apply(id, Command::Restore).unwrap();
+            mailbox
+                .apply(Command::Restore { target: work(id) })
+                .unwrap();
             assert_eq!(folder(&mailbox), home);
         }
         // Archived before this preview recorded origins.
-        mailbox.apply(15, Command::Restore).unwrap();
-        let row = mailbox.messages.iter().find(|m| m.id == 15).unwrap();
+        mailbox
+            .apply(Command::Restore { target: work(15) })
+            .unwrap();
+        let row = mailbox.messages.iter().find(|m| m.key == work(15)).unwrap();
         assert_eq!(row.folder, Folder::Inbox);
+    }
+
+    #[test]
+    fn undo_and_flags_are_scoped_to_the_account() {
+        let mut mailbox = Mailbox::new(plunder_fake::messages());
+        let target = MessageKey {
+            account_id: Personal,
+            id: 3,
+        };
+        let original = mailbox.message(work(3)).unwrap().starred;
+        mailbox.apply(Command::Archive { target }).unwrap();
+        mailbox.apply(Command::Star { target }).unwrap();
+        assert_eq!(mailbox.message(target).unwrap().folder, Folder::Archive);
+        assert_eq!(mailbox.message(work(3)).unwrap().folder, Folder::Inbox);
+        assert_eq!(mailbox.message(work(3)).unwrap().starred, original);
+        mailbox.apply(Command::Undo { revision: None }).unwrap();
+        assert_eq!(mailbox.message(target).unwrap().folder, Folder::Inbox);
+        assert_eq!(mailbox.message(work(3)).unwrap().origin, None);
     }
 
     #[test]
     fn updating_an_older_draft_preserves_flags_and_selects_it_first() {
         let mut mailbox = Mailbox::new(plunder_fake::messages());
         let count = mailbox.messages.len();
-        mailbox.apply(13, Command::Star).unwrap();
+        let target = MessageKey {
+            account_id: Personal,
+            id: 12,
+        };
+        let original = mailbox.message(work(12)).unwrap().body.clone();
+        mailbox.apply(Command::Star { target }).unwrap();
+        assert!(
+            mailbox
+                .apply(Command::Save {
+                    target: Some(work(12)),
+                    account: Personal,
+                    recipient: String::new(),
+                    subject: String::new(),
+                    body: String::new()
+                })
+                .is_err()
+        );
         mailbox
-            .apply(
-                13,
-                Command::Save {
-                    recipient: "nora.ellis@example.com".into(),
-                    subject: "Lunch".into(),
-                    account: "Personal".into(),
-                    body: "Noon".into(),
-                },
-            )
+            .apply(Command::Save {
+                target: Some(target),
+                recipient: "nora.ellis@example.com".into(),
+                subject: "Lunch".into(),
+                account: Personal,
+                body: "Noon".into(),
+            })
             .unwrap();
         assert_eq!(mailbox.messages.len(), count);
-        assert_eq!(mailbox.messages[0].id, 13);
+        assert_eq!(mailbox.message(work(12)).unwrap().body, original);
+        assert_eq!(mailbox.message(target).unwrap().body, "Noon");
+        assert_eq!(mailbox.messages[0].key, target);
         assert_eq!(mailbox.messages[0].sender, "Nora Ellis");
         assert!(mailbox.messages[0].starred);
     }
@@ -217,17 +282,18 @@ mod tests {
     #[test]
     fn saving_a_draft_keeps_existing_message_ids() {
         let mut mailbox = Mailbox::new(plunder_fake::messages());
-        let save = || Command::Save {
+        let save = |target| Command::Save {
+            target,
             recipient: "Maya".into(),
             subject: "Proof".into(),
-            account: "Work".into(),
+            account: Work,
             body: "Ready".into(),
         };
-        mailbox.apply(0, save()).unwrap();
-        let id = mailbox.messages[0].id;
-        mailbox.apply(id, save()).unwrap();
-        assert_eq!(mailbox.apply(1, save()), Err("unknown draft ID"));
-        assert_eq!(mailbox.messages[1].id, 1);
+        mailbox.apply(save(None)).unwrap();
+        let key = mailbox.messages[0].key;
+        mailbox.apply(save(Some(key))).unwrap();
+        assert_eq!(mailbox.apply(save(Some(work(1)))), Err("unknown draft ID"));
+        assert_eq!(mailbox.messages[1].key, work(1));
         assert_eq!(mailbox.messages[1].folder, Folder::Inbox);
         assert_eq!(mailbox.messages[0].folder, Folder::Drafts);
     }

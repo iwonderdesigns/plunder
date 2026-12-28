@@ -31,11 +31,11 @@ impl MemoryStore {
         &self.snapshot
     }
 
-    pub fn apply(&mut self, id: u32, command: Command) -> Result<(), &'static str> {
+    pub fn apply(&mut self, command: Command) -> Result<(), &'static str> {
         // Copy-on-write is for the small preview. Reject updates that would
         // leave clients unable to read the next snapshot.
         let mut next = self.mailbox.clone();
-        next.apply(id, command)?;
+        next.apply(command)?;
         *self = Self::prepare(next, self.max_bytes)?;
         Ok(())
     }
@@ -53,9 +53,10 @@ mod tests {
             recipient: "test@example.com".into(),
             subject: "A large draft".into(),
             body: "x".repeat(1024),
-            account: "Work".into(),
+            account: plunder_domain::AccountId::Work,
+            target: None,
         };
-        assert!(store.apply(0, draft).is_err());
+        assert!(store.apply(draft).is_err());
         assert_eq!(store.snapshot(), &before);
     }
 }

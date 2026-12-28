@@ -40,11 +40,13 @@ Sheet {
         else close()
     }
     // A restarted service forgets saved drafts and may give their IDs to others.
-    function savedId() {
-        const draft = app.state.messages.find(m => m.id === draftId && m.folder === "drafts")
-        if (!draft) return 0
+    function savedTarget(accountId) {
+        // Changing From creates a separate draft in the destination account.
+        if (!draftId || saved.accountId !== accountId) return null
+        const draft = app.state.messages.find(m => m.accountId === accountId && m.id === draftId && m.folder === "drafts")
+        if (!draft) return null
         const same = ["address", "subject", "account", "body"].every(key => draft[key] === saved[key])
-        return reconnected && !same ? 0 : draftId
+        return reconnected && !same ? null : app.target(saved)
     }
     onClosed: confirmDiscard.close()
     // Edits a saved draft, replies to any other message, or starts empty.
@@ -53,7 +55,7 @@ Sheet {
         saved = m
         reconnected = false
         heading = draftId ? qsTr("Edit draft") : m ? qsTr("Reply") : qsTr("New message")
-        identity.currentIndex = app.accounts.findIndex(item => item.name === (m?.account ?? account))
+        identity.currentIndex = app.accounts.findIndex(item => m ? item.accountId === m.accountId : item.name === account)
         recipient.text = m?.address ?? ""
         subject.text = !m ? "" : draftId || /^re:/i.test(m.subject) ? m.subject : "Re: " + m.subject
         body.text = draftId ? m.body : ""
@@ -69,7 +71,8 @@ Sheet {
             return
         }
         saveFailed = false
-        if (!saving && app.ready && app.sendCommand(savedId(), {action: "save", account: identity.currentText,
+        const account = app.accounts[identity.currentIndex].accountId
+        if (!saving && app.ready && app.sendCommand({action: "save", account, target: savedTarget(account),
             recipient: recipient.text, subject: subject.text, body: body.text})) {
             saving = true
         }
@@ -90,6 +93,7 @@ Sheet {
             label: qsTr("From")
             Select {
                 id: identity
+                objectName: "draftAccount"
                 model: editor.app.accounts
                 textRole: "name"
                 hue: editor.app.hueOf(currentText)

@@ -1,5 +1,5 @@
 //! Mail display data for the offline preview.
-use plunder_domain::Folder;
+use plunder_domain::{Folder, MessageKey};
 use serde::{Deserialize, Serialize};
 
 /// The previous message in a conversation, collapsed in the reader.
@@ -12,7 +12,8 @@ pub struct Earlier {
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub struct Message {
-    pub id: u32,
+    #[serde(flatten)]
+    pub key: MessageKey,
     pub sender: String,
     pub address: String,
     pub subject: String,

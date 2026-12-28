@@ -359,6 +359,77 @@ private slots:
     QGuiApplication::setQuitOnLastWindowClosed(quits);
   }
 
+  void selectionFollowsAccountAcrossCliMoves() {
+    Desktop app;
+    QVERIFY(app.open());
+    for (int i = 0; i < 3; ++i)
+      QTest::keyClick(app.win, Qt::Key_J);
+    QCOMPARE(app.current("id").toInt(), 3);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QVERIFY(plunder({"archive", "work:3"}));
+    QTRY_COMPARE(app.win->property("position").toInt(), 2);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QVERIFY(plunder({"undo"}));
+    QTRY_COMPARE(app.win->property("position").toInt(), 3);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_COMPARE(app.current("id").toInt(), 5);
+    app.call("navigate", "archive");
+    QTRY_COMPARE(app.current("id").toInt(), 3);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
+  void draftEditStaysInAccount() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.call("navigate", "drafts");
+    QTRY_COMPARE(app.current("id").toInt(), 12);
+    const auto original = app.current("body");
+    QTest::keyClick(app.win, Qt::Key_J);
+    QCOMPARE(app.current("id").toInt(), 12);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    app.call("compose", true);
+    auto *body = app.item("draftBody");
+    QTRY_VERIFY(body->hasActiveFocus());
+    body->setProperty("text", "Personal edit");
+    app.click("saveDraft");
+    QTRY_COMPARE(app.current("body").toString(), QString("Personal edit"));
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QCOMPARE(app.ids().size(), 2);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QTest::keyClick(app.win, Qt::Key_J);
+    QCOMPARE(app.current("accountId").toString(), QString("work"));
+    QCOMPARE(app.current("body"), original);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
+  void changingFromCreatesSeparateDraft() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.call("navigate", "drafts");
+    QTRY_COMPARE(app.current("accountId").toString(), QString("work"));
+    const auto original = app.current("body");
+    app.call("compose", true);
+    auto *body = app.item("draftBody");
+    QTRY_VERIFY(body->hasActiveFocus());
+    auto *account = app.item("draftAccount");
+    QVERIFY(account);
+    account->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(account->property("currentText").toString(), QString("Personal"));
+    body->setProperty("text", "New copy");
+    app.click("saveDraft");
+    QTRY_COMPARE(app.current("body").toString(), QString("New copy"));
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QCOMPARE(app.ids(), QStringList({"13", "12", "12"}));
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QTest::keyClick(app.win, Qt::Key_J);
+    QCOMPARE(app.current("accountId").toString(), QString("work"));
+    QCOMPARE(app.current("body"), original);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
   void draftSurvivesServiceRestart_data() {
     QTest::addColumn<bool>("reused");
     QTest::newRow("ID is gone") << false;
@@ -403,8 +474,8 @@ private slots:
     app.click("saveDraft");
     QTRY_COMPARE(app.win->property("view").toString(), QString("drafts"));
     QTRY_COMPARE(app.current("body").toString(), QString("second"));
-    const auto expected = reused ? QStringList({"17", "16", "12", "13"})
-                                 : QStringList({"16", "12", "13"});
+    const auto expected = reused ? QStringList({"17", "16", "12", "12"})
+                                 : QStringList({"16", "12", "12"});
     QCOMPARE(app.ids(), expected);
     // This service was started by the window, not the fixture.
     QVERIFY(plunder({"shutdown"}));

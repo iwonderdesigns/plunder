@@ -38,9 +38,9 @@ impl Service {
         Ok(state.snapshot().clone())
     }
 
-    fn apply(&self, id: u32, command: Command) -> Reply {
+    fn apply(&self, command: Command) -> Reply {
         let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
-        state.apply(id, command)?;
+        state.apply(command)?;
         self.changes.send_replace(());
         Ok(json!({"updated":true, "moveRevision": state.snapshot()["moveRevision"]}))
     }
@@ -54,7 +54,7 @@ impl Service {
         let response = match request.operation {
             Operation::Status => Ok(json!({"version": VERSION, "mode": "sample", "running": true})),
             Operation::Snapshot => Ok(self.snapshot()?),
-            Operation::Apply { id, command } => self.apply(id, command),
+            Operation::Apply { command } => self.apply(command),
             Operation::Shutdown => {
                 send(&mut stream, Ok(json!({"stopped":true}))).await?;
                 self.stop.notify_one();

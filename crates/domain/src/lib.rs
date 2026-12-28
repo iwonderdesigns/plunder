@@ -12,15 +12,58 @@ pub enum Folder {
     Sent,
 }
 
+/// Fixed account identifiers for the synthetic provider, independent of labels.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AccountId {
+    #[default]
+    Work,
+    Personal,
+}
+
+impl AccountId {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Work => "work",
+            Self::Personal => "personal",
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Work => "Work",
+            Self::Personal => "Personal",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MessageKey {
+    pub account_id: AccountId,
+    pub id: u32,
+}
+
 #[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Command {
-    Star,
-    Read,
-    Archive,
-    Trash,
-    Restore,
+    Star {
+        target: MessageKey,
+    },
+    Read {
+        target: MessageKey,
+    },
+    Archive {
+        target: MessageKey,
+    },
+    Trash {
+        target: MessageKey,
+    },
+    Restore {
+        target: MessageKey,
+    },
     Label {
+        target: MessageKey,
         label: String,
     },
     Undo {
@@ -29,7 +72,8 @@ pub enum Command {
     Save {
         recipient: String,
         subject: String,
-        account: String,
+        target: Option<MessageKey>,
+        account: AccountId,
         body: String,
     },
 }

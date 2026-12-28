@@ -64,6 +64,10 @@ build/plunder undo
 build/plunder-dev plugin test plugins/follow-ups
 ```
 
+Use the IDs printed by `list` to target a specific account. For example, `build/plunder archive personal:3` leaves `work:3` in the inbox. A bare number works only when unique across all folders and accounts. JSON output includes both `accountId` and `id`. Changing **From** while editing a saved draft creates a copy in the other account and keeps the original.
+
+The desktop, CLI and service use protocol v2. Before upgrading from v1, copy any sample drafts you want to keep and quit the old service using its matching client.
+
 For a headless session, run `bin/build` and start `build/plunderd` in the foreground. Use `build/plunder shutdown` from another terminal to reset the sample mailbox. The mail CLI expects a running service. Use `--help` on each command-line program for its options.
 
 ### Verify an installation

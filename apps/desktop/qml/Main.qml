@@ -41,14 +41,16 @@ ApplicationWindow {
     property bool onlyUnread: false
     property int position: 0
     // The selected message, so the selection follows it when rows move.
-    property int selectedId: 0
+    property string selectedKey: ""
+    function messageKey(m) { return m ? m.accountId + ":" + m.id : "" }
+    function target(m) { return {accountId: m.accountId, id: m.id} }
     readonly property bool disconnected: backend.disconnected
     function reconnect() { backend.start() }
     readonly property bool ready: !!backend.snapshot
     readonly property var state: ready ? JSON.parse(backend.snapshot) : ({messages: []})
     readonly property var accounts: [
-        {name: "Work", icon: "briefcase", hue: "blue"},
-        {name: "Personal", icon: "user", hue: "purple"}
+        {accountId: "work", name: "Work", icon: "briefcase", hue: "blue"},
+        {accountId: "personal", name: "Personal", icon: "user", hue: "purple"}
     ]
     readonly property var labels: [
         {name: "Studio", icon: "tag", hue: "teal"},
@@ -74,7 +76,8 @@ ApplicationWindow {
     }
     function matches(m, key) {
         if (key === "stars") return m.starred && m.folder !== "trash"
-        if (accounts.some(item => item.name === key)) return m.folder === "inbox" && m.account === key
+        const account = accounts.find(item => item.name === key)
+        if (account) return m.folder === "inbox" && m.accountId === account.accountId
         return m.folder === key || (m.folder !== "trash" && m.label === key)
     }
     function countFor(key) {
@@ -89,12 +92,12 @@ ApplicationWindow {
     readonly property var rows: search(query)
     readonly property var current: rows[position] ?? null
     onRowsChanged: {
-        const moved = rows.findIndex(m => m.id === selectedId)
+        const moved = rows.findIndex(m => messageKey(m) === selectedKey)
         position = moved >= 0 ? moved : Math.max(0, Math.min(position, rows.length - 1))
-        selectedId = rows[position]?.id ?? 0
+        selectedKey = messageKey(rows[position])
         if (!rows.length && ready) reading = false
     }
-    onPositionChanged: selectedId = rows[position]?.id ?? 0
+    onPositionChanged: selectedKey = messageKey(rows[position])
     onWideChanged: if (wide) drawer.close()
     // The list and its focus go away when the window shrinks to the reader.
     onNarrowChanged: if (narrow && reading && navigating) reader.read()
@@ -143,7 +146,7 @@ ApplicationWindow {
     // The saved draft arrives at the top of the next snapshot.
     function showSavedDraft() {
         navigate("drafts")
-        selectedId = 0
+        selectedKey = ""
     }
     function filterUnread() {
         onlyUnread = !onlyUnread
@@ -183,8 +186,8 @@ ApplicationWindow {
         drawer.close()
         editor.edit(fromSelection ? current : null, accounts.find(item => item.name === view)?.name ?? accounts[0].name)
     }
-    function sendCommand(id, args) {
-        if (backend.dispatch(id,JSON.stringify(args))) return true
+    function sendCommand(args) {
+        if (backend.dispatch(JSON.stringify(args))) return true
         toast.show(qsTr("Mailbox busy. Try again."), false)
         return false
     }
@@ -192,7 +195,8 @@ ApplicationWindow {
         if (!current && action !== "undo") return
         if (action === "undo" && args.revision === undefined) args.revision = state.moveRevision
         args.action = action
-        sendCommand(current?.id ?? 0,args)
+        if (action !== "undo") args.target = target(current)
+        sendCommand(args)
     }
     function archive() {
         if (!current || current.folder === "drafts") return

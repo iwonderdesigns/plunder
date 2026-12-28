@@ -14,13 +14,13 @@ FocusScope {
     readonly property bool popupOpen: toolbar.popupOpen || preview.visible
     readonly property string cover: "data:image/svg+xml," + encodeURIComponent(theme.assets.cover)
     property bool showAddress: false
-    property int displayedId: mail.id ?? 0
+    readonly property string displayedKey: app.messageKey(app.current)
     // Focus the message itself, without a ring because the user just opened it.
     function read() {
         scroll.quietFocus = true
         scroll.forceActiveFocus()
     }
-    onDisplayedIdChanged: {
+    onDisplayedKeyChanged: {
         showAddress = false
         earlier.expanded = false
         scroll.contentY = 0
