@@ -50,7 +50,7 @@ fn assert_original(db: &Database) {
 fn assert_recovered(dir: &Path) {
     for _ in 0..2 {
         let store = open(dir, 7).unwrap();
-        assert_eq!(version(&store.database), 2);
+        assert_eq!(version(&store.database), 3);
         assert_eq!(store.latest()["revision"], 2);
         assert_eq!(store.detail(TARGET).unwrap()["body"], BODY);
         assert_eq!(
@@ -100,7 +100,7 @@ fn upgrade_preserves_worker_queue_and_optional_settings() {
         drop(db);
         for _ in 0..2 {
             let store = open(dir.path(), 7).unwrap();
-            assert_eq!(version(&store.database), 2);
+            assert_eq!(version(&store.database), 3);
             let job = store.follow_up_job().unwrap().unwrap();
             assert_eq!(job.id, 13);
             assert_eq!(job.items, items);
@@ -188,7 +188,7 @@ fn bad_second_checkpoint_leaves_both_copies_and_schema_intact() {
 fn unknown_or_incomplete_profiles_are_never_reseeded() {
     for sql in [
         "PRAGMA user_version=0",
-        "PRAGMA user_version=3",
+        "PRAGMA user_version=4",
         "CREATE TABLE follow_up_work(id INTEGER PRIMARY KEY)",
         "PRAGMA user_version=2",
         "UPDATE mailbox SET data=x'00'",
@@ -202,4 +202,222 @@ fn unknown_or_incomplete_profiles_are_never_reseeded() {
         assert!(open(dir.path(), 7).is_err(), "{sql}");
         assert_eq!(before, std::fs::read(&path).unwrap(), "{sql}");
     }
+}
+
+#[test]
+fn split_v2_preserves_scoped_ids_order_and_draft_recovery() {
+    use plunder_mail::Message;
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let dir = tempfile::tempdir().unwrap();
+    let db = legacy(dir.path());
+    let work = MessageKey {
+        account_id: AccountId::Work,
+        id: 1,
+    };
+    let fixture = |key: MessageKey| Message {
+        key,
+        account: key.account_id.name().into(),
+        provider_id: Some("same-remote-id".into()),
+        body: format!("{} synthetic body", key.account_id.as_str()),
+        unread: true,
+        ..Default::default()
+    };
+    let mut mailbox = Mailbox::new(vec![fixture(TARGET), fixture(work)], SampleTime::default());
+    mailbox.apply(Command::Archive { target: work }).unwrap();
+    db.connection
+        .execute(
+            "UPDATE mailbox SET data=?1",
+            [serde_json::to_vec(&mailbox).unwrap()],
+        )
+        .unwrap();
+    db.connection.execute_batch(
+        "CREATE TABLE follow_up_work (id INTEGER PRIMARY KEY CHECK(id=1), items BLOB NOT NULL, delivered INTEGER NOT NULL);
+         CREATE TABLE follow_up_events (id INTEGER PRIMARY KEY AUTOINCREMENT, received INTEGER NOT NULL, header BLOB NOT NULL);
+         CREATE TABLE follow_up_preferences (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, options BLOB NOT NULL);
+         PRAGMA user_version=2;"
+    ).unwrap();
+    let options =
+        json!({"time":"09:00","cancel":true,"automatic":false,"action":true,"sidebar":true});
+    db.connection
+        .execute(
+            "INSERT INTO follow_up_preferences VALUES(1,0,?1)",
+            [serde_json::to_vec(&options).unwrap()],
+        )
+        .unwrap();
+    let mut other = save();
+    if let Command::Save { account, body, .. } = &mut other {
+        *account = AccountId::Work;
+        *body = "second synthetic checkpoint".into();
+    }
+    db.checkpoint(43, Some(serde_json::to_vec(&other).unwrap()))
+        .unwrap();
+    drop(db);
+    let bytes = |name: &str| fs::read(dir.path().join(name)).unwrap();
+    let old = bytes("mail.sqlite");
+    let mut store = open(dir.path(), 7).unwrap();
+    assert!(old == bytes("mail.before-v3.sqlite"));
+    let keys = |store: &Store| {
+        store
+            .mailbox
+            .messages()
+            .iter()
+            .map(|m| m.key)
+            .collect::<Vec<_>>()
+    };
+    let expected = vec![
+        MessageKey { id: 2, ..work },
+        MessageKey { id: 2, ..TARGET },
+        TARGET,
+        work,
+    ];
+    assert_eq!(keys(&store), expected);
+    assert_eq!(store.unified_unread(), 1);
+    assert_eq!(
+        store.detail(expected[0]).unwrap()["body"],
+        "second synthetic checkpoint"
+    );
+    assert_eq!(store.detail(expected[1]).unwrap()["body"], BODY);
+    assert_eq!(
+        store.detail(TARGET).unwrap()["body"],
+        "personal synthetic body"
+    );
+    assert_eq!(store.detail(work).unwrap()["body"], "work synthetic body");
+    assert_eq!(
+        store.page(0, Some("synthetic body"))["messages"],
+        json!([TARGET, work])
+    );
+    let data: Vec<u8> = store
+        .database
+        .connection
+        .query_row("SELECT data FROM mailbox", [], |r| r.get(0))
+        .unwrap();
+    assert!(
+        serde_json::from_slice::<Mailbox>(&data)
+            .unwrap()
+            .messages()
+            .is_empty()
+    );
+    let personal = bytes("personal.sqlite");
+    store.apply(Command::Undo { revision: Some(1) }).unwrap();
+    store.apply(Command::Star { target: work }).unwrap();
+    store
+        .apply(Command::Account {
+            account: AccountId::Work,
+            change: AccountChange::Name("Office".into()),
+        })
+        .unwrap();
+    assert_eq!(store.unified_unread(), 2);
+    assert!(personal == bytes("personal.sqlite"));
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    assert_eq!(keys(&store), expected);
+    assert_eq!(store.detail(work).unwrap()["account"], "Office");
+    assert_eq!(store.detail(work).unwrap()["starred"], true);
+    assert_eq!(store.detail(TARGET).unwrap()["starred"], false);
+    assert!(!store.receive(fixture(work)).unwrap());
+    assert!(!store.receive(fixture(TARGET)).unwrap());
+    for name in [
+        "mail.sqlite",
+        "mail.before-v3.sqlite",
+        "work.sqlite",
+        "personal.sqlite",
+    ] {
+        let file = bytes(name);
+        assert!(!file.starts_with(b"SQLite format"));
+        assert!(!file.windows(9).any(|w| w == b"synthetic"));
+        assert_eq!(
+            fs::metadata(dir.path().join(name))
+                .unwrap()
+                .permissions()
+                .mode()
+                & 0o077,
+            0
+        );
+    }
+}
+
+#[test]
+fn missing_swapped_or_stale_account_file_cannot_reset_the_profile() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("personal.sqlite");
+    let mut store = open(dir.path(), 7).unwrap();
+    store.apply(save()).unwrap();
+    let stale = fs::read(&path).unwrap();
+    store.apply(Command::Star { target: TARGET }).unwrap();
+    drop(store);
+    let good = dir.path().join("original");
+    fs::rename(&path, &good).unwrap();
+    assert!(open(dir.path(), 7).is_err());
+    assert!(!path.exists());
+    fs::copy(dir.path().join("work.sqlite"), &path).unwrap();
+    assert!(open(dir.path(), 7).is_err());
+    fs::write(&path, stale).unwrap();
+    assert!(open(dir.path(), 7).is_err());
+    fs::rename(good, &path).unwrap();
+    assert_eq!(
+        open(dir.path(), 7).unwrap().detail(TARGET).unwrap()["starred"],
+        true
+    );
+}
+
+#[test]
+fn failed_account_write_preserves_revision_and_checkpoint() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path(), 7).unwrap();
+    store.checkpoint(55, Some(save())).unwrap();
+    store
+        .database
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_draft BEFORE INSERT ON personal.messages
+         BEGIN SELECT RAISE(ABORT,'test'); END;",
+        )
+        .unwrap();
+    assert!(store.apply_for(save(), Some(55)).is_err());
+    assert_eq!(store.latest()["revision"], 0);
+    assert!(store.database.read(55).unwrap().is_some());
+    drop(store);
+    let store = open(dir.path(), 7).unwrap();
+    assert_eq!(store.latest()["revision"], 1);
+    assert_eq!(store.detail(TARGET).unwrap()["body"], BODY);
+}
+
+#[test]
+fn surviving_account_files_prevent_accidental_reinitialization() {
+    let dir = tempfile::tempdir().unwrap();
+    drop(open(dir.path(), 7).unwrap());
+    let registry = dir.path().join("mail.sqlite");
+    std::fs::rename(&registry, dir.path().join("detached")).unwrap();
+    assert!(Database::with_key(dir.path(), |_| panic!("must not create a new key")).is_err());
+    assert!(!registry.exists());
+}
+
+#[test]
+fn editing_an_older_draft_preserves_its_identity_and_new_position() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path(), 7).unwrap();
+    store.apply(save()).unwrap();
+    store.apply(save()).unwrap();
+    store
+        .apply(Command::Save {
+            account: AccountId::Personal,
+            target: Some(TARGET),
+            original: Some(plunder_domain::DraftOriginal {
+                address: String::new(),
+                subject: "test".into(),
+                body: BODY.into(),
+            }),
+            recipient: String::new(),
+            subject: "updated".into(),
+            body: "edited text".into(),
+        })
+        .unwrap();
+    drop(store);
+    let store = open(dir.path(), 7).unwrap();
+    let rows = store.mailbox.messages();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(rows[0].key, TARGET);
+    assert_eq!(rows[0].body, "edited text");
+    assert_eq!(rows[1].body, BODY);
 }

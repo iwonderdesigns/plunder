@@ -1,15 +1,16 @@
 # Plunder implementation milestones
 
-**Next change · M2.1** — Separate account-scoped message records from the encrypted preview snapshot while preserving unified views and draft recovery. Continue M0 packaging and provider registration in parallel.
+**Next change · M2.1** — Add encrypted, account-scoped attachment storage and recovery for the sample mailbox. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
 ## Early M2 work · encrypted preview storage
 
-Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commits the fictional mailbox and draft recovery copies to SQLCipher. Tests on macOS arm64 cover a temporary Keychain credential, abrupt exit, missing or incorrect keys, failed writes, editor loss and a second window. The preview uses a single snapshot. Linux Secret Service verification, scalable per-account storage, attachments, outbox and backup remain open.
+Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commits the fictional mailbox and draft recovery copies to SQLCipher. Tests on macOS arm64 cover a temporary Keychain credential, abrupt exit, missing or incorrect keys, failed writes, editor loss and a second window. The initial preview used a single snapshot. Linux Secret Service verification, scalable paging, attachments, outbox and general backup remain open.
 
-- [x] **M2.1 · Versioned preview migrations and recovery.** [Schema 2](crates/store/src/database/migrations.rs) upgrades the three version 1 layouts and recovers startup drafts in one transaction. [Encrypted profile tests](crates/store/src/database/tests/upgrades.rs) on macOS arm64 cover interruption, disk exhaustion, rejected profiles, retained Follow-ups state and retry. The isolated Keychain test also passed.
-- [ ] **M2.1 · Account-scoped storage.** Move messages into account-scoped records. Verify that identical message IDs in different accounts remain distinct through migration, restart and recovery.
+- [x] **M2.1 · Versioned preview migrations and recovery.** Commit `b2c3c00` introduced [schema 2](crates/store/src/database/migrations.rs) to upgrade the three version 1 layouts and recover startup drafts in one transaction. [Encrypted profile tests](crates/store/src/database/tests/upgrades.rs) on macOS arm64 cover interruption, disk exhaustion, rejected profiles, retained Follow-ups state and retry. The isolated Keychain test also passed.
+- [x] **M2.1 · Account-scoped message storage.** [Schema 3](crates/store/src/database/records.rs) splits Work and Personal into separate SQLCipher files. Verified overlapping local and provider IDs, unified order, recovery of drafts from both accounts, isolated edits, stale files and interrupted migration on macOS arm64.
+- [ ] **M2.1 · Attachment lifecycle.** Store the sample attachment under an account-scoped identity, load on demand and test restart, failed writes and safe cache eviction.
 
 ## Starting point
 

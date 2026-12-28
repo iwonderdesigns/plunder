@@ -200,7 +200,7 @@ impl Store {
         // readers, subscribers and the next command on the previous revision.
         let mut next = self.mailbox.clone();
         let target = next.apply(command)?;
-        self.publish(next, target, session, None)
+        self.publish(next, target, session, false)
     }
 
     pub fn unified_unread(&self) -> usize {
@@ -212,7 +212,7 @@ impl Store {
         let Some(target) = next.receive(message)? else {
             return Ok(false);
         };
-        self.publish(next, Some(target), None, Some(target))?;
+        self.publish(next, Some(target), None, true)?;
         Ok(true)
     }
 
@@ -221,27 +221,37 @@ impl Store {
         next: Mailbox,
         target: Option<MessageKey>,
         session: Option<i64>,
-        arrival: Option<MessageKey>,
+        arrival: bool,
     ) -> Result<(), &'static str> {
-        for row in next.messages() {
-            check_size(row, self.max_bytes)?;
-        }
+        let changed = if let Some(key) = target {
+            let index = next
+                .messages()
+                .iter()
+                .position(|row| row.key == key)
+                .ok_or("missing changed message")?;
+            check_size(&next.messages()[index], self.max_bytes)?;
+            Some(database::MessageChange {
+                index,
+                insert: next.messages().len() > self.mailbox.messages().len(),
+                arrival,
+            })
+        } else {
+            // Renaming an account can change the size of every visible header.
+            for row in next.messages() {
+                check_size(row, self.max_bytes)?;
+            }
+            None
+        };
         let revision = self.revision.checked_add(1).ok_or("revision exhausted")?;
         self.database
-            .commit(revision, &next, session, arrival)
+            .commit(revision, &next, session, changed)
             .map_err(|_| "could not save mailbox")?;
         self.mailbox = next;
         self.revision = revision;
         self.latest = self.metadata();
-        let Some(target) = target else { return Ok(()) };
-        let (index, row) = self
-            .mailbox
-            .messages()
-            .iter()
-            .enumerate()
-            .find(|(_, m)| m.key == target)
-            .expect("accepted command has a row");
-        self.latest["index"] = json!(index);
+        let Some(change) = changed else { return Ok(()) };
+        let row = &self.mailbox.messages()[change.index];
+        self.latest["index"] = json!(change.index);
         self.latest["header"] = header(row);
         Ok(())
     }

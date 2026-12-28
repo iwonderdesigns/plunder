@@ -1,4 +1,4 @@
-//! Ordered, additive upgrades for the encrypted preview. The caller owns the
+//! Ordered upgrades for the encrypted preview. The caller owns the
 //! transaction so draft recovery and the version stamp share a commit.
 use super::{storage_error, unavailable};
 use plunder_core::Mailbox;
@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-const CURRENT: u32 = 2;
+pub(super) const CURRENT: u32 = 3;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -28,6 +28,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
         match version {
             0 => seed(tx, initial)?,
             1 => add_follow_ups(tx)?,
+            2 => super::records::split(tx)?,
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;

@@ -35,6 +35,38 @@ impl Mailbox {
         }
     }
 
+    /// The profile stores only account settings and undo state. Message data
+    /// is persisted independently by account.
+    pub fn metadata(&self) -> Self {
+        Self {
+            accounts: self.accounts.clone(),
+            default_sender: self.default_sender,
+            messages: Vec::new(),
+            undo: self.undo,
+            now: self.now,
+            move_revision: self.move_revision,
+        }
+    }
+
+    /// Rebuild the unified view using current account names, including after
+    /// a rename that did not rewrite the account's message records.
+    pub fn restore_messages(&mut self, mut rows: Vec<Message>) -> Result<(), &'static str> {
+        if !self.messages.is_empty()
+            || self.accounts[0].account_id == self.accounts[1].account_id
+            || self
+                .undo
+                .is_some_and(|(key, _)| !rows.iter().any(|row| row.key == key))
+        {
+            return Err("invalid mailbox metadata");
+        }
+        for row in &mut rows {
+            row.account
+                .clone_from(&self.accounts[self.account_index(row.key.account_id)].name);
+        }
+        self.messages = rows;
+        Ok(())
+    }
+
     pub fn set_sample_time(&mut self, now: SampleTime) {
         self.now = now;
     }

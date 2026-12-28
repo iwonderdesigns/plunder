@@ -1,11 +1,19 @@
-//! A single versioned snapshot is sufficient for the small fictional mailbox.
+//! The registry coordinates two encrypted account databases.
 //! The profile lock spans protocol versions, including key creation and recovery.
 mod migrations;
+mod records;
 use plunder_core::Mailbox;
 use plunder_mail::SampleTime;
 use rusqlite::Connection;
 use std::{fs::File, io, os::unix::fs::OpenOptionsExt, path::Path};
 use zeroize::Zeroizing;
+
+#[derive(Clone, Copy)]
+pub(super) struct MessageChange {
+    pub index: usize,
+    pub insert: bool,
+    pub arrival: bool,
+}
 
 pub(super) struct Database {
     pub(super) connection: Connection,
@@ -30,8 +38,10 @@ fn storage_error(error: rusqlite::Error) -> io::Error {
 
 impl Database {
     pub(super) fn disposable() -> io::Result<Self> {
+        let connection = Connection::open_in_memory().map_err(unavailable)?;
+        records::attach(&connection, None)?;
         Ok(Self {
-            connection: Connection::open_in_memory().map_err(unavailable)?,
+            connection,
             fresh: true,
             _lock: None,
         })
@@ -73,6 +83,15 @@ impl Database {
             .map_err(|_| io::Error::other("mailbox already open"))?;
         let path = dir.join("mail.sqlite");
         let fresh = !path.try_exists()?;
+        if fresh {
+            // A lost registry must not cause a new credential or empty profile
+            // to be created over surviving account files.
+            for file in ["work.sqlite", "personal.sqlite", "mail.before-v3.sqlite"] {
+                if dir.join(file).try_exists()? {
+                    return Err(io::Error::other("missing mailbox registry"));
+                }
+            }
+        }
         let key = key_for(fresh)?;
         if fresh {
             File::options()
@@ -107,6 +126,7 @@ impl Database {
                 "PRAGMA temp_store=MEMORY; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;",
             )
             .map_err(unavailable)?;
+        records::attach(&connection, Some((dir, &raw)))?;
         Ok(Self {
             connection,
             fresh,
@@ -122,12 +142,17 @@ impl Database {
     ) -> io::Result<(u32, Mailbox)> {
         let tx = self.connection.transaction().map_err(storage_error)?;
         migrations::upgrade(&tx, self.fresh, initial)?;
-        let (previous, bytes): (u32, Vec<u8>) = tx
-            .query_row("SELECT revision, data FROM mailbox WHERE id=1", [], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })
+        let (previous, bytes, count): (u32, Vec<u8>, usize) = tx
+            .query_row(
+                "SELECT revision, data, record_count FROM mailbox WHERE id=1",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
             .map_err(storage_error)?;
         let mut mailbox: Mailbox = serde_json::from_slice(&bytes).map_err(unavailable)?;
+        mailbox
+            .restore_messages(records::read(&tx, count, previous)?)
+            .map_err(io::Error::other)?;
         mailbox.set_sample_time(now);
 
         // At startup the profile lock excludes active editors. Stage every
@@ -147,6 +172,7 @@ impl Database {
                 revision = revision
                     .checked_add(1)
                     .ok_or_else(|| io::Error::other("revision exhausted"))?;
+                records::write(&tx, &mailbox.messages()[0], true, true, revision)?;
             }
         }
         for row in mailbox.messages() {
@@ -155,8 +181,8 @@ impl Database {
         if revision != previous {
             let updated = tx
                 .execute(
-                    "UPDATE mailbox SET revision=?1, data=?2 WHERE id=1",
-                    (revision, serde_json::to_vec(&mailbox).map_err(unavailable)?),
+                    "UPDATE mailbox SET revision=?1, record_count=?2 WHERE id=1",
+                    (revision, mailbox.messages().len()),
                 )
                 .map_err(storage_error)?;
             let consumed = tx
@@ -202,29 +228,29 @@ impl Database {
         revision: u32,
         mailbox: &Mailbox,
         session: Option<i64>,
-        arrival: Option<plunder_mail::MessageKey>,
+        changed: Option<MessageChange>,
     ) -> io::Result<()> {
         let tx = self.connection.transaction().map_err(unavailable)?;
         let count = tx
             .execute(
-                "UPDATE mailbox SET revision=?1, data=?2 WHERE id=1 AND revision=?3",
+                "UPDATE mailbox SET revision=?1, data=?2, record_count=?4 WHERE id=1 AND revision=?3",
                 (
                     revision,
-                    serde_json::to_vec(mailbox).map_err(unavailable)?,
+                    serde_json::to_vec(&mailbox.metadata()).map_err(unavailable)?,
                     revision - 1,
+                    mailbox.messages().len(),
                 ),
             )
             .map_err(unavailable)?;
         if count != 1 {
             return Err(io::Error::other("mailbox revision mismatch"));
         }
-        if let Some(key) = arrival {
-            let row = mailbox
-                .messages()
-                .iter()
-                .find(|m| m.key == key)
-                .ok_or_else(|| io::Error::other("missing delivery"))?;
-            super::follow_ups::enqueue(&tx, row, true, None)?;
+        if let Some(change) = changed {
+            let row = &mailbox.messages()[change.index];
+            records::write(&tx, row, change.insert, change.index == 0, revision)?;
+            if change.arrival {
+                super::follow_ups::enqueue(&tx, row, true, None)?;
+            }
         }
         if let Some(id) = session {
             tx.execute("DELETE FROM recovery WHERE session=?1", [id])

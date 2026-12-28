@@ -1356,6 +1356,7 @@ dependencies = [
  "plunder-domain",
  "plunder-mail",
  "rusqlite",
+ "rustix",
  "serde_json",
  "tempfile",
  "zeroize",
