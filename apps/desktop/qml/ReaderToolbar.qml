@@ -17,7 +17,7 @@ RowLayout {
         iconOnly: true
     }
     Tool {
-        visible: bar.app.narrow
+        visible: bar.app.narrow && !bar.app.wide
         iconOnly: true
         text: qsTr("Open sidebar")
         glyph: "menu"

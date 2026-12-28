@@ -112,8 +112,18 @@ Theme::Theme(QString directory)
 }
 
 void Theme::setChoice(QString name) {
-  selected = data["palettes"].toMap().contains(name) ? name : "system";
+  // The startup default follows Omarchy when present. An explicit OS
+  // preference keeps following the OS even if a live theme appears later.
+  const bool available = data["palettes"].toMap().contains(name) ||
+                         name == "os" || (name == "omarchy" && !live.isEmpty());
+  selected = available ? name : "system";
   reload();
+}
+
+QString Theme::systemPalette() const {
+  return qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark
+             ? "mac-dark"
+             : "light";
 }
 
 void Theme::reload() {
@@ -136,14 +146,11 @@ void Theme::reload() {
     if (!next.isEmpty())
       live = next;
   }
-  const auto fallback =
-      qGuiApp->styleHints()->colorScheme() == Qt::ColorScheme::Dark ? "mac-dark"
-                                                                    : "light";
   if (palettes.contains(selected))
     palette = palettes[selected].toMap();
-  else if (selected == "system" && !live.isEmpty())
+  else if ((selected == "system" || selected == "omarchy") && !live.isEmpty())
     palette = live;
   else
-    palette = palettes[fallback].toMap();
+    palette = palettes[systemPalette()].toMap();
   emit changed();
 }

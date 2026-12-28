@@ -33,8 +33,20 @@ ApplicationWindow {
     palette.toolTipBase: theme.colors["surface-raised"]
     palette.toolTipText: theme.colors["text-primary"]
     font.pixelSize: theme.assets.type.ui.size
-    readonly property bool wide: width >= 1120
-    readonly property bool narrow: width < 900
+    // Appearance overrides last for this window's lifetime.
+    property string listLayout: "SingleStream"
+    property bool subjectFirst: true
+    property int previewLines: 2
+    property bool senderPhotos: false
+    property int messageSize: theme.assets.type.reading.size
+    property string readerPosition: "right"
+    property bool collapseSidebar: true
+    readonly property bool wide: width >= 1120 || (!collapseSidebar && width >= 960)
+    // Keep at least 288 for the list and 480 for the reader when pinned.
+    readonly property int sidebarWidth: Math.min(232, Math.max(184, width - 769))
+    readonly property bool narrow: width < 900 || readerPosition === "hidden"
+    readonly property bool bottom: !narrow && readerPosition === "bottom"
+    onReaderPositionChanged: if (readerPosition === "hidden") reading = false
     property bool reading: true
     property string view: "inbox"
     property string query: ""
@@ -260,6 +272,10 @@ ApplicationWindow {
         else if (onlyUnread) filterUnread()
         list.reveal()
     }
+    function restoreMailFocus() {
+        if (narrow && reading) reader.read()
+        else list.reveal()
+    }
     function openDrawer() { drawer.open() }
     function openSearch() { drawer.close(); find.begin() }
     function shortcuts() { help.open() }
@@ -302,7 +318,7 @@ ApplicationWindow {
         Sidebar {
             app: win
             visible: win.wide
-            Layout.preferredWidth: 231
+            Layout.preferredWidth: win.sidebarWidth - 1
             Layout.fillHeight: true
         }
         Rectangle {
@@ -311,27 +327,37 @@ ApplicationWindow {
             Layout.fillHeight: true
             implicitWidth: 1
         }
-        Conversations {
-            id: list
-            app: win
-            visible: !win.narrow || !win.reading
-            Layout.preferredWidth: 359
-            Layout.fillWidth: win.narrow
-            Layout.fillHeight: true
-            focus: true
-        }
-        Rectangle {
-            visible: !win.narrow
-            color: theme.colors.divider
-            Layout.fillHeight: true
-            implicitWidth: 1
-        }
-        Reader {
-            id: reader
-            app: win
-            visible: !win.narrow || win.reading
+        GridLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
+            columns: win.bottom ? 1 : 3
+            columnSpacing: 0
+            rowSpacing: 0
+            Conversations {
+                id: list
+                app: win
+                visible: !win.narrow || !win.reading
+                Layout.preferredWidth: win.bottom ? -1 : Math.min(359, win.width - (win.wide ? win.sidebarWidth : 0) - 481)
+                Layout.preferredHeight: win.bottom ? Math.round(win.height * 0.4) : -1
+                Layout.fillWidth: win.narrow || win.bottom
+                Layout.fillHeight: !win.bottom
+                focus: true
+            }
+            Rectangle {
+                visible: !win.narrow
+                color: theme.colors.divider
+                Layout.fillHeight: !win.bottom
+                Layout.fillWidth: win.bottom
+                implicitHeight: 1
+                implicitWidth: 1
+            }
+            Reader {
+                id: reader
+                app: win
+                visible: !win.narrow || win.reading
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
         }
     }
     Drawer {

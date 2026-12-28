@@ -72,6 +72,19 @@ FocusScope {
             }
             Tool { visible: rows.count > 0; plain: true; text: qsTr("Clear search"); onClicked: pane.app.setQuery("") }
         }
+        RowLayout {
+            visible: pane.app.listLayout === "Traditional"
+            Layout.fillWidth: true
+            Layout.preferredHeight: 34
+            Layout.leftMargin: pane.app.senderPhotos ? 68 : 28
+            Layout.rightMargin: 16
+            spacing: 8
+            Ink { styleName: "small"; muted: true; text: qsTr("From"); Layout.preferredWidth: Math.min(104, rows.width * 0.19) }
+            Ink { styleName: "small"; muted: true; text: qsTr("Subject"); Layout.fillWidth: true }
+            Ink { styleName: "small"; muted: true; text: qsTr("Account"); Layout.preferredWidth: Math.min(120, rows.width * 0.17) }
+            Ink { styleName: "small"; muted: true; text: qsTr("Time"); Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
+        }
+        Divider { visible: pane.app.listLayout === "Traditional" }
         ListView {
             id: rows
             objectName: "conversations"
@@ -112,6 +125,9 @@ FocusScope {
                 onAction: pane.app.disconnected ? pane.app.reconnect() : searching ? pane.app.setQuery("") : pane.app.filterUnread()
             }
             delegate: ConversationRow {
+                app: pane.app
+                objectName: "conversation-" + index
+                onHeightChanged: if (selected) Qt.callLater(rows.showCurrent)
                 required property int index
                 width: rows.width
                 message: pane.app.rows[index] ?? ({})

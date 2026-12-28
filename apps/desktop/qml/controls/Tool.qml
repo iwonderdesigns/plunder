@@ -25,7 +25,7 @@ AbstractButton {
                                      : muted ? "text-muted" : "text-primary"]
     property color iconInk: current ? theme.colors["accent-text"] : ink
     readonly property bool mac: Qt.platform.os === "osx"
-    readonly property string shortcutText: mac ? hint.replace("Ctrl", "Command").replace(" ", "+") : hint.replace(" ", "+")
+    readonly property string shortcutText: mac ? hint.replace(/Ctrl/g, "Command") : hint
     implicitHeight: 36
     implicitWidth: Math.max(36, implicitContentWidth + leftPadding + rightPadding)
     verticalPadding: 0
@@ -34,7 +34,7 @@ AbstractButton {
     opacity: enabled ? 1 : 0.5
     focusPolicy: Qt.StrongFocus
     Accessible.name: text
-    ToolTip.text: text + (hint ? " (" + shortcutText + ")" : "")
+    ToolTip.text: text + (hint ? " (" + shortcutText.split(" → ").map(s => s.split(" ").join("+")).join(", ") + ")" : "")
     ToolTip.visible: hovered && (iconOnly || (hint.length > 0 && (mac || !showKeys)))
     ToolTip.delay: 500
     background: Rectangle {

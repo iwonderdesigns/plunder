@@ -9,7 +9,6 @@ ScrollView {
     readonly property var app: sheet.app
     property int selected: 0
     readonly property var account: app.accounts[selected]
-    readonly property bool stacked: availableWidth < 714
     clip: true
     contentWidth: availableWidth
     function focusSelected() {
@@ -24,31 +23,6 @@ ScrollView {
         sheet.failed = !app.ready || !app.sendCommand({action: "account", account: id, change: value})
     }
 
-    component Setting: GridLayout {
-        id: setting
-        required property string label
-        property string help: ""
-        Layout.fillWidth: true
-        Layout.minimumHeight: 51
-        Layout.topMargin: pane.stacked ? 8 : 0
-        Layout.bottomMargin: pane.stacked ? 8 : 0
-        columns: pane.stacked ? 1 : 2
-        columnSpacing: 24
-        rowSpacing: 4
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 0
-            Ink { Layout.fillWidth: true; text: setting.label }
-            Ink {
-                visible: !!text
-                Layout.fillWidth: true
-                text: setting.help
-                muted: true
-                styleName: "small"
-                wrapMode: Text.Wrap
-            }
-        }
-    }
     component PreviewChoice: Select {
         Layout.preferredWidth: 380
         enabled: false
@@ -135,7 +109,7 @@ ScrollView {
             text: pane.account?.name ?? ""
             styleName: "heading"
         }
-        Setting {
+        SettingRow {
             label: qsTr("Name and color")
             RowLayout {
                 Layout.fillWidth: false
@@ -179,59 +153,28 @@ ScrollView {
                 : qsTr("Couldn’t update account. Use a unique name and try again.")
         }
         Divider {}
-        Setting {
+        SettingRow {
             label: qsTr("Include in unified inbox")
-            Item {
-                Layout.preferredWidth: 380
-                implicitHeight: 36
-                Switch {
-                    id: unified
-                    objectName: "accountUnified"
-                    text: qsTr("Include in unified inbox")
-                    width: 44
-                    height: 36
-                    padding: 0
-                    checked: pane.account?.unified ?? false
-                    onToggled: pane.change({unified: checked})
-                    contentItem: Item {}
-                    indicator: Rectangle {
-                        y: 6
-                        width: 44
-                        height: 24
-                        radius: 12
-                        color: theme.colors[unified.checked ? "accent-fill" : "control-border"]
-                        Rectangle {
-                            x: unified.checked !== unified.mirrored ? 24 : 4
-                            y: 4
-                            width: 16; height: 16; radius: 8
-                            color: theme.colors[unified.checked ? "accent-on-fill" : "surface-window"]
-                        }
-                        Rectangle {
-                            visible: unified.visualFocus
-                            anchors.fill: parent
-                            anchors.margins: -3
-                            radius: 15
-                            color: "transparent"
-                            border.width: 2
-                            border.color: theme.colors.focus
-                        }
-                    }
-                }
+            SettingSwitch {
+                objectName: "accountUnified"
+                text: qsTr("Include in unified inbox")
+                checked: pane.account?.unified ?? false
+                onToggled: pane.change({unified: checked})
             }
         }
         Divider {}
-        Setting {
+        SettingRow {
             label: qsTr("Get new mail")
             help: qsTr("Checks every 5 minutes if that isn’t available.")
             PreviewChoice { Accessible.name: qsTr("Get new mail"); model: [qsTr("As it arrives")] }
         }
         Divider {}
-        Setting {
+        SettingRow {
             label: qsTr("Message headers")
             PreviewChoice { Accessible.name: qsTr("Message headers"); model: [qsTr("Last 90 days")] }
         }
         Divider {}
-        Setting {
+        SettingRow {
             label: qsTr("Downloaded messages")
             PreviewChoice { Accessible.name: qsTr("Downloaded messages"); model: [qsTr("Keep until 2 GB is used")] }
         }

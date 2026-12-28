@@ -185,6 +185,8 @@ FocusScope {
                             required property string modelData
                             Layout.fillWidth: true
                             styleName: "reading"
+                            font.pixelSize: reader.app.messageSize
+                            lineHeight: Math.round(spec.height * font.pixelSize / spec.size)
                             text: modelData
                             wrapMode: Text.Wrap
                             elide: Text.ElideNone

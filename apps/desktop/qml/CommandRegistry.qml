@@ -12,21 +12,61 @@ Item {
     readonly property bool draft: mail?.folder === "drafts"
     readonly property bool restorable: mail?.folder === "archive" || mail?.folder === "trash"
 
+    property bool recording: false
+    property bool singleKeys: true
+    property int preset: 0
+    property var overrides: ({})
+    readonly property var presets: [
+        {},
+        {"mailbox.search": "/", "draft.new": "C", "message.reply": "R"},
+        {"mailbox.search": "/", "draft.new": "M", "message.reply": "R"}
+    ]
+    function keyLabels(sequence) {
+        return sequence.split(", ").map(key => key.split("+").join(" ")).join(" → ")
+    }
+    function conflicts(target, sequence) {
+        if (!sequence) return []
+        // A complete binding would intercept the start of a longer sequence.
+        return entries.filter(other => other !== target && other.assigned &&
+            (other.assigned === sequence || other.assigned.startsWith(sequence + ", ")
+             || sequence.startsWith(other.assigned + ", ")))
+    }
+    function assign(target, sequence, reassign) {
+        const taken = conflicts(target, sequence)
+        if (!editable.includes(target) || taken.some(c => !editable.includes(c)) ||
+                (taken.length && !reassign)) return false
+        const next = Object.assign({}, overrides)
+        for (const other of taken) next[other.commandId] = ""
+        if (sequence === target.standard) delete next[target.commandId]
+        else next[target.commandId] = sequence
+        overrides = next
+        return true
+    }
+    function restore(index, resetSingleKeys = false) {
+        overrides = {}
+        preset = index
+        if (resetSingleKeys) singleKeys = true
+    }
+
     component Command: Action {
         id: command
         required property string commandId
         objectName: commandId
         property string scope: "mailbox"
-        property string sequence: ""
+        property string defaultSequence: ""
+        readonly property string standard: registry.presets[registry.preset][commandId] ?? defaultSequence
+        readonly property string assigned: registry.overrides[commandId] ?? standard
+        readonly property bool singleKey: assigned.split(", ")[0].length === 1
+        readonly property string sequence: registry.singleKeys || !singleKey ? assigned : ""
         property bool repeat: false
         property string description: text
-        readonly property string keys: sequence.replace("+", " ")
+        readonly property string keys: registry.keyLabels(sequence)
         // Keep the binding owned by the action so window-level shortcut
         // discovery can reach it. Enter and Save belong to their local controls.
         readonly property Shortcut binding: Shortcut {
             sequence: command.sequence
             autoRepeat: command.repeat
-            enabled: command.enabled && !!command.sequence && (command.scope === "application"
+            enabled: !registry.recording && command.enabled && !!command.sequence && (command.scope === "application"
                 || (command.scope === "mailbox" && registry.app.navigating
                     && !registry.app.activeFocusItem?.inputMethodComposing))
             onActivated: command.trigger()
@@ -36,7 +76,7 @@ Item {
     readonly property Command next: Command {
         commandId: "conversation.next"
         text: qsTr("Next conversation")
-        sequence: "J"
+        defaultSequence: "J"
         repeat: true
         enabled: registry.app.position + 1 < registry.app.rows.length
         onTriggered: registry.app.step(1)
@@ -44,7 +84,7 @@ Item {
     readonly property Command previous: Command {
         commandId: "conversation.previous"
         text: qsTr("Previous conversation")
-        sequence: "K"
+        defaultSequence: "K"
         repeat: true
         enabled: registry.app.position > 0
         onTriggered: registry.app.step(-1)
@@ -53,7 +93,7 @@ Item {
         commandId: "conversation.open"
         scope: "list"
         text: qsTr("Open conversation")
-        sequence: "Enter"
+        defaultSequence: "Enter"
         enabled: registry.selected
         onTriggered: registry.app.openRow(registry.app.position)
     }
@@ -61,7 +101,7 @@ Item {
         commandId: "message.star"
         text: registry.mail?.starred ? qsTr("Remove star") : qsTr("Star")
         description: qsTr("Star or remove star")
-        sequence: "S"
+        defaultSequence: "S"
         enabled: registry.selected
         onTriggered: registry.app.perform("star")
     }
@@ -70,7 +110,7 @@ Item {
         text: !registry.restorable ? qsTr("Archive")
             : (registry.mail?.origin ?? "inbox") === "inbox" ? qsTr("Move to inbox") : qsTr("Restore")
         description: qsTr("Archive or restore")
-        sequence: "E"
+        defaultSequence: "E"
         enabled: registry.selected && !registry.draft
         onTriggered: registry.app.perform(registry.restorable ? "restore" : "archive")
     }
@@ -101,7 +141,7 @@ Item {
     readonly property Command undo: Command {
         commandId: "mailbox.undo"
         text: qsTr("Undo last move")
-        sequence: "Ctrl+Z"
+        defaultSequence: "Ctrl+Z"
         enabled: registry.app.ready && !!registry.app.state.undo
         // The toast keeps the revision it announced, even if selection changed.
         onTriggered: source => registry.app.perform("undo", {revision: source?.revision ?? registry.app.state.moveRevision})
@@ -110,14 +150,14 @@ Item {
         commandId: "mailbox.search"
         text: qsTr("Search")
         description: qsTr("Search this view")
-        sequence: "Ctrl+K"
+        defaultSequence: "Ctrl+K"
         enabled: registry.app.ready
         onTriggered: registry.app.openSearch()
     }
     readonly property Command compose: Command {
         commandId: "draft.new"
         text: qsTr("New message")
-        sequence: "Ctrl+N"
+        defaultSequence: "Ctrl+N"
         enabled: registry.app.ready
         onTriggered: registry.app.compose(false)
     }
@@ -125,7 +165,7 @@ Item {
         commandId: "message.reply"
         text: registry.draft ? qsTr("Edit draft") : qsTr("Reply")
         description: qsTr("Reply or edit draft")
-        sequence: "Ctrl+R"
+        defaultSequence: "Ctrl+R"
         enabled: registry.selected
         onTriggered: registry.app.compose(true)
     }
@@ -134,39 +174,40 @@ Item {
         scope: "editor"
         text: registry.app.disconnected ? qsTr("Reconnect") : qsTr("Save draft")
         description: qsTr("Save draft")
-        sequence: "Ctrl+S"
+        defaultSequence: "Ctrl+S"
         enabled: registry.editor.canSave
         onTriggered: registry.editor.save()
     }
     readonly property Command preferences: Command {
         commandId: "window.preferences"
         text: qsTr("Preferences")
-        sequence: "Ctrl+,"
+        defaultSequence: "Ctrl+,"
         onTriggered: registry.app.preferences()
     }
     readonly property Command back: Command {
         commandId: "window.back"
         text: qsTr("Dismiss or go back")
-        sequence: "Esc"
+        defaultSequence: "Esc"
         onTriggered: registry.app.back()
     }
     readonly property Command help: Command {
         commandId: "window.shortcuts"
         text: qsTr("Keyboard shortcuts")
         description: qsTr("Show shortcuts")
-        sequence: "?"
+        defaultSequence: "?"
         onTriggered: registry.app.shortcuts()
     }
     readonly property Command quit: Command {
         commandId: "application.quit"
         scope: "application"
         text: qsTr("Quit Plunder")
-        sequence: "Ctrl+Q"
+        defaultSequence: "Ctrl+Q"
         enabled: !registry.editor.visible
         onTriggered: registry.app.quitService()
     }
 
     readonly property var entries: [next, previous, open, star, archive, trash, read, label,
         removeLabel, undo, search, compose, reply, save, preferences, back, help, quit]
+    readonly property var editable: [search, next, previous, compose, reply, archive, star]
     readonly property var shortcuts: entries.filter(command => command.sequence)
 }

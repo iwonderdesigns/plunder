@@ -126,7 +126,7 @@ Sheet {
                 textFormat: TextEdit.PlainText
                 placeholderText: qsTr("Write a message…")
                 Accessible.name: qsTr("Message")
-                font.pixelSize: theme.assets.type.reading.size
+                font.pixelSize: editor.app.messageSize
                 color: theme.colors["text-primary"]
                 placeholderTextColor: theme.colors["text-muted"]
                 // Tab moves between controls, as everywhere else.

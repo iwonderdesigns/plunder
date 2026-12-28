@@ -2,9 +2,19 @@ import QtQuick
 import QtQuick.Layouts
 import "controls"
 
-// The default SingleStream row, 96 high.
+// All layouts share the unread gutter, account identity and trailing actions.
 Rectangle {
     id: row
+    required property var app
+    property string layoutName: app.listLayout
+    readonly property bool compact: layoutName === "Compact"
+    readonly property bool dense: layoutName === "Dense"
+    readonly property bool columns: layoutName === "Traditional"
+    readonly property bool singleLine: dense || columns
+    readonly property bool swap: layoutName === "Custom" && app.subjectFirst
+    readonly property int lines: compact || singleLine || !message.preview ? 0 : app.previewLines
+    readonly property string sender: message.sender || qsTr("No recipient")
+    readonly property string subject: message.subject || qsTr("No subject")
     required property var message
     required property bool selected
     required property bool listFocused
@@ -13,7 +23,7 @@ Rectangle {
     readonly property bool strong: selected && listFocused
     readonly property color normal: theme.colors[strong ? "selection-on-strong" : "text-primary"]
     readonly property color quiet: strong ? normal : theme.colors["text-muted"]
-    height: 96
+    height: dense ? 32 : columns ? 40 : compact ? 56 : 60 + 18 * lines
     radius: theme.assets.sizes["radius-md"]
     color: strong ? theme.colors["selection-strong"] : selected ? theme.colors["selection-quiet"]
            : hover.hovered ? theme.colors.divider : "transparent"
@@ -31,52 +41,94 @@ Rectangle {
         visible: !!row.message.unread
         anchors.left: parent.left
         anchors.leftMargin: 8
-        y: 16
+        y: row.singleLine ? (row.height - 8) / 2 : row.compact ? 14 : 16
         width: 8; height: 8; radius: 4
         color: row.strong ? row.normal : theme.colors["accent-text"]
     }
+    Avatar {
+        id: avatar
+        visible: row.app.senderPhotos
+        name: row.message.sender ?? ""
+        anchors.left: parent.left
+        anchors.leftMargin: 24
+        y: row.singleLine ? 4 : 8
+        width: row.singleLine ? row.height - 8 : 40
+        height: width
+    }
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 24
+        anchors.leftMargin: 24 + (avatar.visible ? avatar.width + 8 : 0)
         anchors.rightMargin: 12
-        anchors.topMargin: 10
-        anchors.bottomMargin: 10
+        anchors.topMargin: row.singleLine ? 0 : row.compact ? 8 : 10
+        anchors.bottomMargin: anchors.topMargin
         spacing: 0
         RowLayout {
             spacing: 8
             Ink {
-                Layout.fillWidth: true
-                text: row.message.sender || qsTr("No recipient")
+                Layout.fillWidth: !row.singleLine
+                Layout.preferredWidth: row.singleLine ? Math.min(104, row.width * 0.19) : -1
+                Layout.minimumWidth: 0
+                text: row.swap ? row.subject : row.sender
                 color: row.normal
-                styleName: row.message.unread ? "ui-strong" : "ui"
+                styleName: !row.swap && row.message.unread ? "ui-strong" : "ui"
             }
-            Glyph { name: "paperclip"; visible: !!row.message.attachment; size: 14; ink: row.quiet }
-            Glyph {
-                name: "star"
-                visible: !!row.message.starred
-                size: 14
-                filled: true
-                ink: row.strong ? row.normal : theme.colors["status-warning"]
+            Ink {
+                visible: row.singleLine
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: row.subject
+                color: row.dense ? row.quiet : row.normal
             }
-            Ink { text: row.message.time ?? ""; styleName: "key"; font.weight: Font.Normal; color: row.quiet }
+            AccountMark {
+                visible: row.singleLine
+                Layout.fillWidth: false
+                Layout.preferredWidth: Math.min(120, row.width * 0.17)
+                name: row.message.account ?? ""
+                hue: row.accountHue
+                onStrong: row.strong
+            }
+            RowLayout {
+                spacing: 8
+                Layout.fillWidth: false
+                Layout.preferredWidth: row.columns ? 100 : -1
+                Item { visible: row.columns; Layout.fillWidth: true }
+                Glyph { name: "paperclip"; visible: !!row.message.attachment; size: 14; ink: row.quiet }
+                Glyph {
+                    name: "star"
+                    visible: !!row.message.starred
+                    size: 14
+                    filled: true
+                    ink: row.strong ? row.normal : theme.colors["status-warning"]
+                }
+                Ink { text: row.message.time ?? ""; styleName: "key"; font.weight: Font.Normal; color: row.quiet }
+            }
         }
         RowLayout {
+            visible: !row.singleLine
             spacing: 8
             Ink {
                 Layout.fillWidth: true
-                text: row.message.subject || qsTr("No subject")
+                styleName: row.swap && row.message.unread ? "ui-strong" : "ui"
+                text: row.swap ? row.sender : row.subject
                 color: row.normal
             }
-            AccountMark { name: row.message.account ?? ""; hue: row.accountHue; onStrong: row.strong }
+            AccountMark {
+                Layout.fillWidth: false
+                Layout.maximumWidth: row.width * 0.4
+                name: row.message.account ?? ""
+                hue: row.accountHue
+                onStrong: row.strong
+            }
         }
         Ink {
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
+            visible: row.lines > 0
+            Layout.preferredHeight: 18 * row.lines
             styleName: "small"
             text: (row.message.preview || "").replace(/\s+/g, " ")
             color: row.quiet
             wrapMode: Text.Wrap
-            maximumLineCount: 2
+            maximumLineCount: Math.max(1, row.lines)
             verticalAlignment: Text.AlignTop
         }
     }

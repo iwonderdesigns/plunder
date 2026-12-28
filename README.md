@@ -47,13 +47,17 @@ bin/test          # build and run all CTest suites
 cargo test --locked  # Rust tests without Qt
 ```
 
-Press **?** for keyboard help. Use **J/K** to select a conversation, **Enter** to open it, **Esc** to return, **S** to star and **E** to archive. Use **Ctrl+Z** to undo the last move, **Ctrl+K** to search this view, **Ctrl+N** for a new draft and **Ctrl+R** to reply. Use Command in place of Ctrl on macOS.
+With the default bindings, press **?** for keyboard help. Use **J/K** to select a conversation, **Enter** to open it, **Esc** to return, **S** to star and **E** to archive. Use **Ctrl+Z** to undo the last move, **Ctrl+K** to search this view, **Ctrl+N** for a new draft and **Ctrl+R** to reply. Use Command in place of Ctrl on macOS.
 
 The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. The More menu and keyboard help use the same bindings. Mailbox shortcuts pause while a menu, drawer or sheet has focus.
 
-Resize below 1120 pixels to move mailboxes into a drawer. Below 900 pixels, the list and reader share one pane. In **Preferences → Accounts**, rename or recolor either sample account, choose the default sender for new messages or change which accounts appear in the unified inbox and CLI list. The service keeps these choices until shutdown. Replies and saved drafts keep their sender.
+In **Preferences → Shortcuts**, choose Plunder, Gmail or Vim for this window. The sample presets change search, compose and reply. Select a binding to record a letter, number, slash, a supported modified key or two unmodified keys in sequence. Enter applies, Backspace retries and Esc cancels. Reassigning a shortcut explicitly clears the conflicting binding. Reset one changed binding or restore all defaults. Esc stays reserved for going back.
 
-Use **Preferences → Appearance** to switch palettes for this session. System follows Omarchy's active theme when available and otherwise follows the OS. Set `PLUNDER_THEME` to `light`, `mac-dark`, `tokyo-night`, `catppuccin-latte` or `vantablack` to preview a specific palette at launch.
+Below 1120 pixels, mailboxes move into a drawer by default. Below 900 pixels, the list and reader share one pane. In **Preferences → Accounts**, rename or recolor either sample account, choose the default sender for new messages or change which accounts appear in the unified inbox and CLI list. The service keeps these choices until shutdown. Replies and saved drafts keep their sender.
+
+Use **Preferences → Appearance** to compare list layouts, change preview lines, show sender initials, adjust message text size or move the reader to the bottom. Hidden opens messages one at a time. Turn off automatic sidebar collapse to keep it visible down to 960 pixels. These choices last for the window's lifetime.
+
+The default follows Omarchy when available and otherwise follows the OS. Choose **System** to follow only the OS or **Follow Omarchy** to use a detected theme. The current theme menu also offers fixed palettes. Set `PLUNDER_THEME` to `light`, `mac-dark`, `tokyo-night`, `catppuccin-latte` or `vantablack` to preview a specific palette at launch.
 
 ### Try the other programs
 
@@ -98,10 +102,10 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 
 - Inline replies, separate compose windows, sending and draft autosave (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)
-- The other four list layouts, and selecting several conversations (sections 5 and 6)
+- Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
-- A separate Preferences window, live account management, full Appearance settings and editable shortcut presets (section 2)
+- A separate Preferences window, live account management, a theme editor, saved appearance preferences and saved shortcut overrides (section 2)
 - Native platform menus (the preview has in-window menus)
 
 Update this list when you build one of them.

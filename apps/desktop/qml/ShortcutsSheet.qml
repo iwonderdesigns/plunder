@@ -15,7 +15,7 @@ Sheet {
                 required property var modelData
                 Layout.fillWidth: true
                 Ink { Layout.fillWidth: true; text: parent.modelData.description }
-                Keycaps { keys: sheet.mac ? parent.modelData.keys.replace("Ctrl", "Command") : parent.modelData.keys }
+                Keycaps { keys: sheet.mac ? parent.modelData.keys.replace(/Ctrl/g, "Command") : parent.modelData.keys }
             }
         }
         Tool { Layout.alignment: Qt.AlignRight; Layout.topMargin: 8; framed: true; text: qsTr("Done"); onClicked: sheet.close() }

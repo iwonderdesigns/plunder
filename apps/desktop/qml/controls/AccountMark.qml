@@ -17,6 +17,8 @@ RowLayout {
         border.color: theme.colors["selection-on-strong"]
     }
     Ink {
+        Layout.fillWidth: true
+        Layout.minimumWidth: 0
         text: mark.name
         styleName: "small"
         color: theme.colors[mark.onStrong ? "selection-on-strong" : "text-muted"]

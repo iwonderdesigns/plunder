@@ -449,6 +449,202 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void shortcutPreferences() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.win->resize(1100, 800);
+    auto *registry = app.win->property("commands").value<QObject *>();
+    auto sequence = [&](const char *name) {
+      return registry->property(name).value<QObject *>()->property("sequence").toString();
+    };
+    auto key = [&](Qt::Key k, Qt::KeyboardModifiers mods = {}) {
+      QTest::keyClick(app.win, k, mods);
+    };
+    auto open = [&] {
+      app.call("preferences");
+      QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+      key(Qt::Key_Tab, Qt::ControlModifier);
+      key(Qt::Key_Tab, Qt::ControlModifier);
+      QTRY_VERIFY(app.item("shortcutPreset")->isVisible());
+    };
+    auto *archive = app.item("binding-message.archive");
+    auto *use = app.item("reassign-message.archive");
+    QVERIFY(archive && use);
+    const auto initial = app.ids();
+    const auto starred = app.current("starred");
+    open();
+    archive->forceActiveFocus();
+    key(Qt::Key_Return);
+    key(Qt::Key_S);
+    QTRY_VERIFY(use->isVisible());
+    QCOMPARE(sequence("archive"), QString("E"));
+    QCOMPARE(sequence("star"), QString("S"));
+    QCOMPARE(app.current("starred"), starred);
+    QCOMPARE(app.ids(), initial);
+    QTRY_COMPARE(archive->width(), 170.0);
+    key(Qt::Key_Return);
+    QCOMPARE(sequence("archive"), QString("E"));
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(!use->isVisible());
+    QVERIFY(app.popupVisible("preferencesSheet"));
+    QTRY_COMPARE(archive->width(), 44.0);
+    app.click("binding-message.archive");
+    QTRY_VERIFY(registry->property("recording").toBool());
+    key(Qt::Key_Q, Qt::ControlModifier);
+    QVERIFY(app.win->property("ready").toBool());
+    key(Qt::Key_S);
+    QTRY_VERIFY(use->isVisible());
+    key(Qt::Key_Tab);
+    key(Qt::Key_Tab);
+    QTRY_VERIFY(use->hasActiveFocus());
+    key(Qt::Key_Space);
+    QTRY_COMPARE(sequence("archive"), QString("S"));
+    QCOMPARE(sequence("star"), QString());
+    QCOMPARE(app.item("archive")->property("hint").toString(), QString("S"));
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    key(Qt::Key_S);
+    QTRY_COMPARE(app.ids().size(), initial.size() - 1);
+    key(Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(app.ids(), initial);
+    open();
+    app.click("reset-message.archive");
+    QTRY_COMPARE(sequence("archive"), QString("E"));
+    app.click("reset-message.star");
+    QTRY_COMPARE(sequence("star"), QString("S"));
+    app.click("binding-message.star");
+    key(Qt::Key_G);
+    key(Qt::Key_S);
+    key(Qt::Key_Return);
+    QTRY_COMPARE(sequence("star"), QString("G, S"));
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    key(Qt::Key_G);
+    key(Qt::Key_S);
+    QTRY_VERIFY(app.current("starred") != starred);
+    open();
+    app.click("binding-message.archive");
+    key(Qt::Key_G);
+    QTRY_VERIFY(use->isVisible());
+    key(Qt::Key_Escape);
+    app.item("shortcutPreset")->forceActiveFocus();
+    key(Qt::Key_Down);
+    QTRY_VERIFY(app.item("confirmShortcuts")->isVisible());
+    key(Qt::Key_Escape);
+    QTRY_COMPARE(sequence("star"), QString("G, S"));
+    app.item("shortcutPreset")->forceActiveFocus();
+    key(Qt::Key_Down);
+    QTRY_VERIFY(app.item("confirmShortcuts")->isVisible());
+    app.click("confirmShortcuts");
+    QTRY_COMPARE(sequence("compose"), QString("C"));
+    app.item("shortcutPreset")->forceActiveFocus();
+    key(Qt::Key_Down);
+    QTRY_COMPARE(sequence("compose"), QString("M"));
+    app.click("singleKeys");
+    QTRY_COMPARE(sequence("archive"), QString());
+    QCOMPARE(sequence("back"), QString("Esc"));
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    const auto position = app.win->property("position");
+    key(Qt::Key_E);
+    key(Qt::Key_J);
+    QCOMPARE(app.win->property("position"), position);
+    open();
+    QCOMPARE(app.ids(), initial);
+    app.click("restoreShortcuts");
+    QTRY_VERIFY(app.item("confirmShortcuts")->isVisible());
+    app.click("confirmShortcuts");
+    QTRY_COMPARE(sequence("compose"), QString("Ctrl+N"));
+    QCOMPARE(sequence("archive"), QString("E"));
+    app.win->resize(640, 480);
+    QTRY_VERIFY(archive->mapToScene({0, 0}).x() < 150);
+    archive->forceActiveFocus();
+    key(Qt::Key_Return);
+    key(Qt::Key_S);
+    QTRY_VERIFY(use->isVisible());
+    QTRY_VERIFY(use->mapToScene({0, use->height()}).y() <= app.win->height());
+    key(Qt::Key_Tab);
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(!use->isVisible());
+    QVERIFY(app.popupVisible("preferencesSheet"));
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void appearancePreferences() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.win->resize(1100, 800);
+    auto *list = app.item("conversations");
+    auto *scroll = app.item("messageScroll");
+    auto row = [&] { return list->property("currentItem").value<QQuickItem *>(); };
+    QTRY_VERIFY(row());
+    QTRY_COMPARE(row()->height(), 96.0);
+    const auto key = app.win->property("selectedContent");
+    auto openAppearance = [&] {
+      app.call("preferences");
+      QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+      QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+      QTRY_VERIFY(app.item("listLayout")->isVisible());
+    };
+    auto change = [&](const char *name, Qt::Key key = Qt::Key_Down) {
+      app.item(name)->forceActiveFocus();
+      QTest::keyClick(app.win, key);
+    };
+    openAppearance();
+    QTRY_COMPARE(app.item("readerPosition")->width(), 380.0);
+    app.click("darkTheme");
+    QTRY_COMPARE(app.theme.choice(), QString("mac-dark"));
+    change("systemTheme", Qt::Key_Space);
+    QTRY_COMPARE(app.theme.choice(), QString("os"));
+    QVERIFY(!app.item("followTheme")->isEnabled());
+    app.click("compareLayouts");
+    QTRY_VERIFY(app.popupVisible("layoutComparison"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("layoutComparison"));
+    QVERIFY(app.popupVisible("preferencesSheet"));
+    change("previewLines", Qt::Key_Up);
+    QTRY_COMPARE(row()->height(), 78.0);
+    change("senderPhotos", Qt::Key_Space);
+    QVERIFY(app.win->property("senderPhotos").toBool());
+    for (const double height : {56., 32., 40., 78.}) {
+      change("listLayout");
+      QTRY_COMPARE(row()->height(), height);
+      QCOMPARE(app.win->property("selectedContent"), key);
+    }
+    QVERIFY(row()->property("swap").toBool());
+    change("readerPosition");
+    QTRY_VERIFY(app.win->property("bottom").toBool());
+    QTRY_VERIFY(scroll->mapToScene({0, 0}).y() > 320);
+    change("messageSize");
+    QTRY_COMPARE(app.win->property("messageSize").toInt(), 18);
+    change("collapseSidebar", Qt::Key_Space);
+    QTRY_VERIFY(app.win->property("wide").toBool());
+    app.win->resize(959, 768);
+    QTRY_VERIFY(!app.win->property("wide").toBool());
+    app.win->resize(960, 768);
+    QTRY_VERIFY(app.win->property("wide").toBool());
+    change("readerPosition", Qt::Key_Up);
+    QTRY_VERIFY(!app.win->property("bottom").toBool());
+    QTRY_COMPARE(scroll->width(), 480.0);
+    QTRY_COMPARE(list->width(), 280.0);
+    change("readerPosition");
+    change("readerPosition");
+    QTRY_VERIFY(!scroll->isVisible());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(list->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(scroll->isVisible() && !list->isVisible());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(list->hasActiveFocus());
+    app.win->resize(640, 480);
+    openAppearance();
+    QTRY_VERIFY(app.item("readerPosition")->mapToScene({0, 0}).x() < 150);
+    QCOMPARE(app.item("readerPosition")->property("currentIndex").toInt(), 2);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void accountPreferences() {
     Desktop other, app;
     QVERIFY(other.open());
@@ -824,6 +1020,10 @@ private slots:
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(app.item("themeChooser")->isVisible());
     QVERIFY(mirrored(app.item("themeChooser")));
+    QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("shortcutPreset")->isVisible());
+    QVERIFY(mirrored(app.item("shortcutPreset")));
+    QVERIFY(left(app.item("binding-message.star")) < 480);
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
@@ -877,6 +1077,10 @@ private slots:
     QTRY_COMPARE(theme.colors()["surface-window"].toString(),
                  QString("#010203"));
     QVERIFY(theme.colors()["text-muted"] != "#333333");
+    theme.setChoice("os");
+    QVERIFY(theme.colors() != theme.omarchy());
+    theme.setChoice("omarchy");
+    QCOMPARE(theme.colors(), theme.omarchy());
     // Named hues are repaired against every live surface, too.
     QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
     file.write("background=\"#7aa2f7\"\n"

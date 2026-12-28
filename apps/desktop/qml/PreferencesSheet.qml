@@ -7,19 +7,30 @@ Sheet {
     id: sheet
     required property var app
     property bool failed: false
-    property bool appearance: false
+    readonly property var panes: ["inbox", "paintbrush", "keyboard"]
+    readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts")]
+    property int page: 0
     readonly property bool compact: width < 940
     width: Math.min(1100, parent.width)
     height: Math.min(800, parent.height)
     padding: 0
     background: Rectangle { color: theme.colors["surface-window"] }
     onOpened: accounts.focusSelected()
+    onClosed: app.restoreMailFocus()
     onAboutToShow: {
-        appearance = false
+        page = 0
         search.clear()
         accounts.reset()
     }
 
+    Shortcut {
+        sequence: "Ctrl+Tab"
+        enabled: sheet.visible && !shortcuts.recording
+        onActivated: {
+            search.clear()
+            sheet.page = (sheet.page + 1) % sheet.panes.length
+        }
+    }
     contentItem: RowLayout {
         spacing: 0
         Rectangle {
@@ -72,12 +83,12 @@ Sheet {
                                 text: modelData[0]
                                 glyph: modelData[1]
                                 iconOnly: sheet.compact
-                                enabled: glyph === "inbox" || glyph === "paintbrush"
+                                enabled: sheet.panes.includes(glyph)
                                 visible: text.toLowerCase().includes(search.text.trim().toLowerCase())
-                                current: glyph === (sheet.appearance ? "paintbrush" : "inbox")
+                                current: glyph === sheet.panes[sheet.page]
                                 Accessible.selected: current
                                 iconInk: theme.colors[current ? "accent-text" : "text-muted"]
-                                onClicked: sheet.appearance = glyph === "paintbrush"
+                                onClicked: sheet.page = sheet.panes.indexOf(glyph)
                             }
                         }
                     }
@@ -105,7 +116,7 @@ Sheet {
                 Ink {
                     Layout.fillWidth: true
                     styleName: "heading"
-                    text: sheet.appearance ? qsTr("Appearance") : qsTr("Accounts")
+                    text: sheet.titles[sheet.page]
                 }
                 Field {
                     id: search
@@ -116,8 +127,8 @@ Sheet {
                     glyph: "search"
                     onAccepted: {
                         const term = text.trim().toLowerCase()
-                        if (qsTr("Appearance").toLowerCase().includes(term) && term) sheet.appearance = true
-                        else if (qsTr("Accounts").toLowerCase().includes(term)) sheet.appearance = false
+                        const index = sheet.titles.findIndex(title => title.toLowerCase().includes(term))
+                        if (index >= 0) sheet.page = index
                     }
                 }
             }
@@ -126,44 +137,22 @@ Sheet {
                 id: accounts
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                visible: !sheet.appearance
+                visible: sheet.page === 0
                 sheet: sheet
             }
-            RowLayout {
-                visible: sheet.appearance
-                Layout.margins: 24
-                spacing: 24
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    spacing: 0
-                    Ink { Layout.fillWidth: true; text: qsTr("Appearance") }
-                    Ink {
-                        Layout.fillWidth: true
-                        styleName: "small"
-                        muted: true
-                        wrapMode: Text.Wrap
-                        text: qsTr("System follows Omarchy when available.")
-                    }
-                }
-                Select {
-                    objectName: "themeChooser"
-                    Layout.preferredWidth: 240
-                    Accessible.name: qsTr("Appearance")
-                    textRole: "name"
-                    valueRole: "key"
-                    model: [
-                        {key: "system", name: qsTr("System")},
-                        {key: "light", name: qsTr("Light")},
-                        {key: "mac-dark", name: qsTr("Mac dark")},
-                        {key: "tokyo-night", name: "Tokyo Night"},
-                        {key: "catppuccin-latte", name: "Catppuccin Latte"},
-                        {key: "vantablack", name: "Vantablack"}
-                    ]
-                    currentIndex: model.findIndex(item => item.key === theme.choice)
-                    onActivated: index => theme.choice = model[index].key
-                }
+            ShortcutsPane {
+                id: shortcuts
+                commands: sheet.app.commands
+                visible: sheet.page === 2
+                Layout.fillWidth: true
+                Layout.fillHeight: true
             }
-            Item { visible: sheet.appearance; Layout.fillHeight: true }
+            AppearancePane {
+                app: sheet.app
+                visible: sheet.page === 1
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
         }
     }
 }
