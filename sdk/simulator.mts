@@ -1,0 +1,79 @@
+// Only run trusted local code. This fixture is not a plugin sandbox.
+import type { Settings, Plugin, Context, Headers, Event, Events, Contributions } from './index.mts'
+
+export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Partial<Context<S>['settings']> = {}) {
+  if (plugin.apiVersion !== 1) throw Error('Incompatible API')
+  const values = new Map<string, unknown>()
+  const settings = Object.fromEntries(Object.entries(plugin.preferences).map(([k, f]) => [k, f.default]))
+  const requireAccess = (permission: Plugin<S>['permissions'][number]) => {
+    if (!plugin.permissions.includes(permission)) throw Error('Missing permission: ' + permission)
+  }
+  const ui: Contributions = plugin.activate({
+    settings: Object.assign(settings, overrides) as Context<S>['settings'],
+    storage: {
+      get<T>(key: string) { requireAccess('storage'); return structuredClone(values.get(key)) as T | undefined },
+      set(key, value) { requireAccess('storage'); values.set(key, structuredClone(value)) }
+    }
+  })
+  if (ui.messageActions) requireAccess('mail.headers')
+  for (const key of Object.keys(ui.hooks ?? {}) as Event[]) {
+    if (!plugin.events.includes(key)) throw Error('Undeclared event: ' + key)
+    if (/Send|Receive/.test(key)) requireAccess('mail.headers')
+  }
+  const trace: string[] = []
+  const errors: unknown[] = []
+  let phase: 'cold' | 'starting' | 'ready' | 'closing' | 'closed' = 'cold'
+  async function emit<K extends Event>(key: K, data: Events[K]) {
+    trace.push(key)
+    try {
+      const result = await ui.hooks?.[key]?.(structuredClone(data))
+      if (key === 'beforeSend' && result) {
+        requireAccess('send.cancel')
+        if (!result.cancel?.trim()) throw Error('Cancellation needs a reason')
+        return result.cancel
+      }
+    } catch (error) {
+      if (key === 'beforeSend') throw error
+      errors.push(error)
+    }
+  }
+  function check(expected: string) {
+    if (phase !== expected) throw Error('Host is ' + phase)
+  }
+  const received = new Set<string>()
+  return {
+    ui, trace, errors,
+    async start() {
+      check('cold')
+      phase = 'starting'
+      await emit('beforeStartup', null)
+      phase = 'ready'
+      await emit('afterStartup', null)
+    },
+    async send(mail: Headers, transport: () => Promise<void> = async () => {}) {
+      check('ready')
+      const reason = await emit('beforeSend', mail)
+      if (reason) return { sent: false, reason }
+      await transport()
+      await emit('afterSend', mail)
+      return { sent: true }
+    },
+    async receive(mail: Headers) {
+      check('ready')
+      const key = JSON.stringify([mail.account, mail.id])
+      if (received.has(key)) return
+      received.add(key)
+      await emit('beforeReceive', mail)
+      trace.push('stored')
+      await emit('afterReceive', mail)
+    },
+    async shutdown() {
+      check('ready')
+      phase = 'closing'
+      await emit('beforeShutdown', null)
+      phase = 'closed'
+      trace.push('servicesClosed')
+      await emit('afterShutdown', null)
+    }
+  }
+}
