@@ -1,6 +1,6 @@
 # Plunder implementation milestones
 
-**Next change · M0.2 and M0.4** — Record native Apple Silicon and Linux ARM64 results from the [preview workflow](.github/workflows/preview.yml). Use the [installation check](README.md#verify-an-installation) to reproduce the automated part. Contributor setup can proceed independently.
+**Next change · M1.1** — Scope message IDs to their accounts. Give two fictional accounts the same remote ID and verify that Archive, Undo and draft edits affect only the selected account. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
@@ -10,27 +10,31 @@ Commit `e239531` runs a fictional mailbox shared by the desktop and CLI. The ser
 
 | Evidence at the checkpoint | Coverage |
 | --- | --- |
-| [CI configuration](.github/workflows/preview.yml) and [local checks](bin/check) | `bin/check` passed on Omarchy x86-64 with Rust 1.100.1, Qt 6.12.1, CMake 4.5.1 and Node 26.13.1. Apple Silicon and Linux ARM64 still need recorded runs. |
+| [CI configuration](.github/workflows/preview.yml) and [local checks](bin/check) | `bin/check` passed on Omarchy x86-64 with Rust 1.100.1, Qt 6.12.1, CMake 4.5.1 and Node 26.13.1. |
 | [Application tests](tests/apps.test.mjs) and [window tests](tests/ui.cpp) | Local install and launch, shared mailbox, service recovery, draft protection, selection, keyboard navigation and right-to-left layout. |
 | [Design comparisons](.agents/skills/plunder-test/SKILL.md#inspect-native-rendering) | Five Linux captures covered the desktop inbox in three palettes and the tiled list and reader. Native macOS behavior and the remaining reference states are open. |
 
 ## M0 · Reproducible builds — in progress
 
 - [x] **M0.2 / M0.4 · Automate the installation check.** The [installed application suite](tests/installed.mjs) landed in `acfb94d`. The local Omarchy x86-64 run verified all four installed programs from an empty directory, an offscreen capture and early exit on Quit. The [native shortcut test](tests/ui.cpp) checks service shutdown before fixture cleanup.
-- [ ] **M0.2 / M0.4 · Record the platform matrix.** Test Apple Silicon macOS, Arch-family Linux x86-64 and ARM64. Check Omarchy under Wayland separately. Record toolchain versions, Qt resources, native launch, missing dependencies and teardown results. Keep a clean-machine launch without development tools separate from developer CLI tests that use Node.
-- [ ] **M0.1 · Finish contributor setup.** Verify the build guide from a fresh clone. Add contribution and review guidance, issue and proposal templates and private security reporting instructions.
-- [ ] **M0.5 · Prepare provider and distribution requirements in parallel.** Document controlled accounts, Gmail consent, IMAP with SMTP, JMAP submission capabilities, package identifiers and signing prerequisites. Keep provider and signing credentials out of fixture jobs.
+- [x] **M0.2 / M0.4 · Record the native build and test matrix.** All three jobs passed at `79fda21`. The platform evidence below includes a separate Omarchy Wayland launch.
+- [x] **M0.1 · Finish contributor setup.** The [contributor guide](CONTRIBUTING.md) links the issue, proposal and review templates and [private reporting instructions](SECURITY.md). In a fresh Omarchy x86-64 clone of `79fda21`, `npm ci --ignore-scripts`, `bin/check` and all seven suites in `ctest --preset desktop` passed. With the desktop running offscreen in an isolated profile, the CLI archived and restored message 1. The service survived desktop exit and stopped on request. The checkout stayed clean.
+- [x] **M0.5 · Document provider and distribution requirements.** The [readiness checklist](docs/provider-and-release-readiness.md) covers controlled accounts, Gmail consent, IMAP with SMTP, JMAP submission capabilities, package identifiers and signing prerequisites. Fixture jobs use no provider or signing credentials.
+- [ ] **M0.4 · Verify development packages on clean systems.** Test unsigned artifacts on all three targets without developer tools or Node. Check Qt plugins, QML, fonts, icons and any required WebEngine helpers.
+- [ ] **M0.5 · Start provider registration.** Confirm the owner, domains and consent materials before submitting. Track each approval independently.
 
 **Exit** — A contributor can reproduce the fixture build, launch and tests on both desktops. Record outstanding package limitations by architecture before claiming support.
 
 ### Platform evidence · 28 December 2026
 
+[Preview run #1](https://github.com/iwonderdesigns/plunder/actions/runs/52337736588) built `79fda21` on native CPUs. Each job checks its architecture before building. The [installed suite](tests/installed.mjs) stages all four programs, starts the desktop outside the checkout and checks offscreen rendering and Quit. It uses the runner's Qt installation and Node test harness. Use the [installation guide](README.md#verify-an-installation) to reproduce these checks.
+
 | Target | Observed result | Still needed |
 | --- | --- | --- |
 | Omarchy 4.6.3 x86-64, Hyprland 0.57.2, Qt 6.12.1 | The native launcher opened a tiled 939 × 970 inbox. Setting the desktop ID before Qt startup resolved the duplicate portal registration. The [Wayland check](tests/wayland.sh) verifies registration and capture. The 1440 × 1024 headless Sway capture still matched the earlier Tokyo Night reference. | Verify the eventual native package, upgrades and removal. |
-| Arch Linux x86-64 | A fresh Arch base container with Qt 6.12.1 and fonts ran the staged release binaries without Node, Rust, CMake or a C++ compiler. The desktop started the service, the CLI listed the sample inbox, shutdown succeeded and an offscreen capture rendered. | Clean graphical machine with the native package. |
-| Arch Linux ARM64 | The pinned Omarchy builder started under QEMU and resolved the CI dependency list including Qt 6.12.1. | Record the native `aarch64` CI build and installed tests, then verify a clean native installation. |
-| Apple Silicon macOS | The CI job checks for `arm64` before building and testing the app bundle. | Record a native CI run and verify the bundled frameworks on a clean Mac. |
+| Arch Linux x86-64 | [Native x86-64 job](https://github.com/iwonderdesigns/plunder/actions/runs/52337736588/job/161872809654) passed `bin/check`, including all five CTest suites, with Qt 6.12.1, Rust 1.101.0, CMake 4.5.2 and Node 26.15.1. Separately, a fresh Arch base container with Qt and fonts ran the staged binaries without Node, Rust, CMake or a C++ compiler. Service startup, CLI listing, shutdown and offscreen rendering worked. | Clean graphical machine with the native package. |
+| Arch Linux ARM64 | [Native aarch64 job](https://github.com/iwonderdesigns/plunder/actions/runs/52337736588/job/161872809514) passed `bin/check` in the pinned Omarchy builder, including all five CTest suites, with Qt 6.12.1, Rust 1.101.0, CMake 4.5.2 and Node 26.15.1. | Verify a clean native installation and a Wayland session on ARM64. |
+| macOS 26.7.3, Apple Silicon | [Native arm64 job](https://github.com/iwonderdesigns/plunder/actions/runs/52337736588/job/161872809191) passed all seven CTest suites, including the installed app bundle, with Homebrew Qt 6.12.1, Rust 1.100.1, CMake 4.5.1 and Node 24.24.0. | Verify the bundled frameworks on a clean Mac and review a native interactive session. |
 
 ## M1 · Internal mailbox demonstration — in progress
 

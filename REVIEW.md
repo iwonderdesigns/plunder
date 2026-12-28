@@ -46,7 +46,7 @@ Design OpenPGP and S/MIME boundaries now. Schedule implementation after core mai
 
 ## Repository and contributor handoff
 
-The [implementation milestones](MILESTONES.md) track the next changes and evidence for each stage. Use the [build guide](README.md#run-the-desktop-preview) and [contributor instructions](AGENTS.md) to reproduce the current preview with fictional data.
+The [implementation milestones](MILESTONES.md) track the next changes and evidence for each stage. Use the [build guide](README.md#run-the-desktop-preview) and [contributor instructions](CONTRIBUTING.md) to reproduce the current preview with fictional data. Review the [provider and release prerequisites](docs/provider-and-release-readiness.md) before testing live accounts or distributing builds.
 
 **Current evidence.** At `e239531` the native desktop and mail CLI share an in-memory mailbox through the [local service](docs/decisions/0001-local-service.md). The developer CLI runs trusted plugin tests separately. The Linux installation check passed locally. Live providers, isolated plugin execution and the full package matrix still need verification.
 

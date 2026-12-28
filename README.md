@@ -8,6 +8,8 @@ This repository contains a Qt Quick desktop app, a mail CLI, a local Rust servic
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
 - [Mac inbox](mockups/macos.png) · [Omarchy inbox](mockups/omarchy.png) · [Tiled reader](mockups/omarchy-tiled.png)
 - [Plugin authoring guide](sdk/README.md) · [Follow-ups example](plugins/follow-ups/index.mts)
+- [Contributing and review](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Report a security issue privately](SECURITY.md)
+- [Provider and release prerequisites](docs/provider-and-release-readiness.md)
 - [Coding agent guide](AGENTS.md) · [Plunder skills](.agents/skills/) · [Optional external skills](.agents/external-skills.md)
 
 The original mockups show the earlier working name, KMail.
@@ -37,7 +39,7 @@ The desktop starts [the local service](docs/decisions/0001-local-service.md) aut
 
 Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
 
-On Omarchy or Arch Linux with Rust installed via rustup, install the remaining build packages with `sudo pacman -S --needed base-devel git cmake nodejs qt6-base qt6-declarative qt6-svg`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
+On Omarchy or Arch Linux with Rust installed via rustup, install the build and check packages with `sudo pacman -S --needed base-devel git cmake nodejs npm qt6-base qt6-declarative qt6-svg noto-fonts`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
 
 ```sh
 bin/run           # build all four programs and launch the desktop
@@ -93,7 +95,7 @@ Update this list when you build one of them.
 
 ## Check the whole repository
 
-With the desktop prerequisites, npm, rustfmt and Clippy installed, run the same checks as Linux CI.
+With the desktop prerequisites and npm installed, run the same checks as Linux CI. If you manage Rust with rustup, install the check tools with `rustup component add rustfmt clippy`.
 
 ```sh
 npm ci --ignore-scripts

@@ -575,11 +575,12 @@ Start packaging and provider approval work early. Estimate duration after measur
 
 ### M0 · Reproducible foundation
 
-- [ ] M0.1 Establish repository metadata, build instructions, contribution guidelines, review process, issue templates and decision log. Preserve all existing files. Use the approved name before creating application IDs or implementation packages.
-- [ ] M0.2 Inventory toolchains on Omarchy and macOS. Build one QML window from CMake with a Rust-backed CXX-Qt property and one queued async update. Test teardown while an update is pending.
+- [x] M0.1 Establish repository metadata, [build instructions](README.md#run-the-desktop-preview), [contribution and review guidance](CONTRIBUTING.md), [issue templates](.github/ISSUE_TEMPLATE/) and a [decision log](DECISIONS.md). Preserve all existing files. Use the approved name before creating application IDs or implementation packages.
+- [x] M0.2 Inventory toolchains on Omarchy and macOS. Build one QML window from CMake with a Rust-backed CXX-Qt property and one queued async update. The [desktop tests](tests/ui.cpp) cover teardown while an update is pending. See the [platform evidence](MILESTONES.md) for `79fda21`.
 - [x] M0.3 Add Cargo formatting, linting, Rust tests, QML lint, SDK tests and TypeScript checking to CI. Keep fixture jobs free of signing and provider credentials. See the [workflow](.github/workflows/preview.yml) and [local checks](bin/check) at `e239531`. Platform run evidence remains under M0.2 and M0.4.
 - [ ] M0.4 Produce unsigned development artifacts for both systems. Verify Qt plugins, QML resources, WebEngine helpers, fonts and icons on clean machines.
-- [ ] M0.5 Record setup and test requirements for all three initial providers, chosen name, license and distribution requirements. Start any provider submission work that requires lead time.
+- [x] M0.5 Document [provider setup, controlled tests and distribution requirements](docs/provider-and-release-readiness.md), including the approved name and open license decision.
+- [ ] M0.5 Confirm registration ownership and begin provider submissions that require lead time. Record submission and approval separately.
 
 **Exit** A contributor can clone, build, launch and run fixture tests on both desktops using documented commands. Record actual versions and build logs. If CXX-Qt proves unworkable, test a small C++ Qt facade over a narrow Rust API before replacing the UI stack.
 
