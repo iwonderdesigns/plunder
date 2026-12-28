@@ -64,6 +64,12 @@ build/plunder-dev plugin test plugins/follow-ups
 
 For a headless session, run `bin/build` and start `build/plunderd` in the foreground. Use `build/plunder shutdown` from another terminal to reset the sample mailbox. The mail CLI expects a running service. Use `--help` on each command-line program for its options.
 
+### Verify an installation
+
+Run `bin/test -R '^installed$'` to build and stage all four programs in a temporary directory. The test starts outside the checkout, checks the Linux desktop entry or macOS app bundle, runs the process tests against installed binaries and exercises the desktop's offscreen capture and Quit shortcut. It uses isolated sample mailboxes and removes the temporary installation afterward.
+
+Run `bin/test -R '^(installed|desktop)$'` to include the native keyboard test that confirms Quit stops the service. Both suites also run in CI. This checks the installed layout using the host's Qt libraries and Node for the test harness. Clean-machine package checks are tracked in [M0](MILESTONES.md).
+
 ### Designed but not built yet
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:

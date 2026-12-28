@@ -13,6 +13,7 @@ Run from the repository root. Reproduce a reported failure with a fixed fixture 
 | --- | --- |
 | Mailbox state | Add Rust tests in `crates/core/src/lib.rs`. Run `cargo test --locked -p plunder-core`. Check IDs, folder membership and flags across changes. |
 | Service, CLI or developer CLI | Extend `tests/apps.test.mjs` and run `bin/test -R apps`. Use a private temporary `PLUNDER_RUNTIME_DIR` for each service. |
+| Install paths, app bundles or service discovery | Run `bin/test -R installed` to stage all four programs outside the checkout. Include `bin/test -R desktop` for the `quitStopsService` check before fixture cleanup. |
 | QML or bridge | Extend `tests/ui.cpp`. Run `bin/test -R '^(desktop|qml)$'`. The desktop executable uses C++ Qt Test. The optional qml check is qmllint. |
 | Plugin or SDK | Run `node --test sdk/plugin.test.mjs` and relevant trusted plugin tests separately. Check lifecycle, effective permissions, transport and observer failures. |
 | Design sources | Run `node design/build.mjs --check` to check generated files. |

@@ -46,3 +46,9 @@ add_test(NAME apps
         $<TARGET_FILE:plunder-desktop>
 )
 set_tests_properties(apps PROPERTIES TIMEOUT 45)
+add_test(NAME installed
+    COMMAND "${NODE}" "${CMAKE_SOURCE_DIR}/tests/installed.mjs"
+        "${CMAKE_COMMAND}" "${CMAKE_BINARY_DIR}" "$<CONFIG>"
+        "${CMAKE_INSTALL_BINDIR}" "${CMAKE_INSTALL_DATADIR}"
+)
+set_tests_properties(installed PROPERTIES TIMEOUT 75)

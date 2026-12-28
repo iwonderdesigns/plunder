@@ -1,5 +1,6 @@
 #include "sampleservice.h"
 #include "theme.h"
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -163,6 +164,22 @@ private slots:
     QTRY_COMPARE(win->property("view").toString(), QString("drafts"));
     QTRY_COMPARE(current().property("body").toString(), QString("je"));
     QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
+  }
+
+  void quitStopsService() {
+    Desktop app;
+    QVERIFY(app.open());
+    QSignalSpy quit(&app.engine, &QQmlEngine::quit);
+    const auto socket =
+        qEnvironmentVariable("PLUNDER_RUNTIME_DIR") + "/mail.sock";
+    QVERIFY(QFileInfo::exists(socket));
+    QVERIFY(plunder({"status"}));
+    QTest::keyClick(app.win, Qt::Key_Q, Qt::ControlModifier);
+    QTRY_COMPARE(quit.count(), 1);
+    // Observe shutdown before the test fixture can terminate the service.
+    QTRY_VERIFY(!QFileInfo::exists(socket));
+    QVERIFY(!plunder({"status"}));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
   void sharedMailbox() {

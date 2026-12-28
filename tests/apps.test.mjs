@@ -72,7 +72,7 @@ test('desktop starts the adjacent service and exiting the GUI leaves it availabl
   const options = profile(t)
   const child = spawn(desktop, [], options)
   const done = once(child, 'exit')
-  const call = arg => execFileSync(cli, [arg], options)
+  const call = (...args) => execFileSync(cli, args, options)
   try {
     let output
     for (let i = 0; i < 100 && child.exitCode === null; i++) {
@@ -80,9 +80,10 @@ test('desktop starts the adjacent service and exiting the GUI leaves it availabl
       try { output = call('list'); break } catch { /* waiting for startup */ }
     }
     assert.match(output ?? '', /Winter field notes/)
+    call('archive', '1')
     child.kill('SIGTERM')
-    await done
-    assert.match(call('status'), /running/)
+    assert.equal((await done)[1], 'SIGTERM')
+    assert.equal(JSON.parse(call('--json', 'show', '1')).folder, 'archive')
   } finally {
     child.kill()
     try { call('shutdown') } catch { /* already stopped */ }
