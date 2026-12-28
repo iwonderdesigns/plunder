@@ -1,3 +1,4 @@
+#include "login.h"
 #include "offlinenetwork.h"
 #include "sampleservice.h"
 #include "statustray.h"
@@ -32,7 +33,8 @@ struct Desktop {
   QQmlApplicationEngine engine;
   QQuickWindow *win = nullptr;
 
-  bool open(bool cocoa = false) {
+  bool open(bool cocoa = false, LoginStartup *login = nullptr,
+            bool background = false) {
     engine.setNetworkAccessManagerFactory(&network);
     QObject::connect(&engine, &QQmlEngine::warnings, &engine,
                      [this](const QList<QQmlError> &warnings) {
@@ -40,11 +42,14 @@ struct Desktop {
                          errors.append(warning.toString());
                      });
     engine.rootContext()->setContextProperty("theme", &theme);
-    engine.setInitialProperties({{"cocoa", cocoa}});
+    engine.setInitialProperties({{"cocoa", cocoa}, {"visible", !background},
+                                 {"login", QVariant::fromValue(login)}});
     engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
     if (engine.rootObjects().isEmpty())
       return false;
     win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    if (background)
+      return win && waitReady();
     // A native test launched from a terminal may be exposed in the background.
     return win && (cocoa ? QTest::qWaitForWindowExposed(win)
                           : QTest::qWaitForWindowActive(win)) && waitReady();
@@ -331,6 +336,95 @@ private slots:
 
 #endif
 
+  void loginBackground() {
+    Desktop app;
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa", nullptr, true));
+    QVERIFY(!app.win->isVisible());
+    QVERIFY(app.win->property("requestedContent").toString().isEmpty());
+    StatusTray tray(app.win, app.theme);
+    tray.open();
+    QTRY_VERIFY(app.win->isVisible());
+    QTRY_VERIFY(app.win->property("loaded").toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void loginEntries() {
+    for (auto format : {LoginStartup::LaunchAgent, LoginStartup::DesktopEntry}) {
+      QTemporaryDir dir;
+      QVERIFY(dir.isValid());
+      const QString exe = "/Applications/Mail & 100% $test/Plunder";
+      LoginStartup startup(format, exe, dir.path());
+      QVERIFY(startup.enabled());
+      QFile entry(dir.filePath(format == LoginStartup::LaunchAgent
+                                   ? "LaunchAgents/org.plunder.preview.plist"
+                                   : "autostart/org.plunder.preview.desktop"));
+      QVERIFY(entry.open(QIODevice::ReadOnly));
+      const auto data = entry.readAll();
+      entry.close();
+      QVERIFY(data.contains("--background"));
+      if (format == LoginStartup::LaunchAgent) {
+        QVERIFY(data.contains("Mail &amp; 100% $test"));
+#ifdef Q_OS_MACOS
+        QCOMPARE(QProcess::execute("/usr/bin/plutil", {"-lint", entry.fileName()}), 0);
+#endif
+      } else {
+        QVERIFY(data.contains(R"(Exec="/Applications/Mail & 100%% \\$test/Plunder" --background)"));
+      }
+      startup.setEnabled(false);
+      QVERIFY(!entry.exists());
+      LoginStartup reopened(format, exe, dir.path());
+      QVERIFY(!reopened.enabled());
+      reopened.setEnabled(true);
+      QVERIFY(entry.remove());
+      LoginStartup removed(format, exe, dir.path());
+      QVERIFY(!removed.enabled());
+      QVERIFY(entry.open(QIODevice::WriteOnly));
+      entry.write("Hidden=true");
+      entry.close();
+      removed.setEnabled(true);
+      QVERIFY(!removed.available());
+      QVERIFY(entry.open(QIODevice::ReadOnly));
+      QCOMPARE(entry.readAll(), "Hidden=true");
+    }
+  }
+
+  void loginStartup() {
+    Desktop app;
+    LoginStartup login(LoginStartup::DesktopEntry, "/bin/plunder", app.dir.path());
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa", &login));
+    app.theme.setChoice("tokyo-night");
+    app.win->resize(1100, 800);
+    QTest::keyClick(app.win, Qt::Key_Comma, Qt::ControlModifier);
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    for (int i = 0; i < 3; ++i)
+      QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    auto *toggle = app.item("loginStartup");
+    QVERIFY(toggle);
+    QTRY_VERIFY(toggle->hasActiveFocus());
+    QVERIFY(toggle->property("checked").toBool());
+    if (const auto capture = qEnvironmentVariable("PLUNDER_LOGIN_CAPTURE"); !capture.isEmpty()) {
+      QTest::qWait(250);
+      QVERIFY(app.win->grabWindow().save(capture));
+    }
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QVERIFY(!login.enabled());
+    QVERIFY(!toggle->property("checked").toBool());
+    app.win->resize(640, 480);
+    QTRY_VERIFY(toggle->width() <= toggle->parentItem()->width());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QVERIFY(login.enabled());
+    QVERIFY(toggle->property("checked").toBool());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QVERIFY(QDir(app.dir.path()).rmdir("autostart"));
+    QFile blocker(app.dir.filePath("autostart"));
+    QVERIFY(blocker.open(QIODevice::WriteOnly));
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QVERIFY(!login.enabled());
+    QVERIFY(!toggle->property("checked").toBool());
+    QVERIFY(!login.help().isEmpty());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void statusTray() {
     const auto quits = QGuiApplication::quitOnLastWindowClosed();
     const auto restore = qScopeGuard([quits] {
@@ -344,6 +438,11 @@ private slots:
     const auto address = app.dir.filePath("tray");
     TrayLaunch owner(address);
     QCOMPARE(owner.start(), TrayLaunch::Owner);
+    TrayLaunch background(address);
+    QSignalSpy requests(&owner, &TrayLaunch::requested);
+    QCOMPARE(background.start(false), TrayLaunch::Forwarded);
+    QCoreApplication::processEvents();
+    QCOMPARE(requests.count(), 0);
     connect(&owner, &TrayLaunch::requested, &tray, &StatusTray::open);
     auto item = [&](const char *name) {
       return tray.menu().findChild<QAction *>(name);

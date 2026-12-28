@@ -84,6 +84,14 @@ Open **The winter issue** in Personal to see the local newsletter with remote im
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
 
+### Start at login
+
+On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. The remaining General settings are read-only previews.
+
+Plunder writes a per-user LaunchAgent (`~/Library/LaunchAgents/org.plunder.preview.plist`) or XDG autostart entry (`$XDG_CONFIG_HOME/autostart/org.plunder.preview.desktop`, normally under `~/.config`). It starts the desktop with `--background` and leaves the window hidden. Without a tray, the desktop exits after connecting to the service.
+
+Turning the switch off removes the entry for future logins. Removing the file outside Plunder also persists across launches. Plunder leaves edited entries alone. The switch reports the installed entry. OS permissions and session settings can still prevent it from running.
+
 ### Menu bar and system tray
 
 When a tray is available, closing the window keeps a menu bar item on macOS or a tray icon on Linux. The number counts unread inbox messages in accounts included in Unified inbox. The menu shows the breakdown and sample service connection state. Select the count to open the inbox, or choose **Open Plunder** to return to the current view. **New message**, **Search** and **Preferences** use the same actions as the window. Reopening the desktop for the same profile activates the existing window.
@@ -129,7 +137,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Automatic login startup and opt-out, pause syncing, application lock and system notifications (Tray-Notifications)
+- Pause syncing, application lock and system notifications (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)

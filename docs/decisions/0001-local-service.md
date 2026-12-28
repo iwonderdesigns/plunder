@@ -55,4 +55,4 @@ The [Qt lifecycle test](../../tests/ui.cpp) ran offscreen and with AppKit on mac
 | Mark the reply read and retry delivery | 1 | 7 | Only the read action changes the revision. |
 | Quit Plunder | — | — | The service stops answering. |
 
-The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any desktop process. The [storage tests](../../crates/store/src/database.rs) verify deduplication after reopening encrypted SQLite. This demonstration uses synthetic delivery. Provider synchronization, login registration, locked notifications and plugin workers remain open.
+The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any desktop process. The [storage tests](../../crates/store/src/database.rs) verify deduplication after reopening encrypted SQLite. This demonstration uses synthetic delivery. Provider synchronization, real login-session checks, locked notifications and plugin workers remain open.

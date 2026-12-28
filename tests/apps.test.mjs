@@ -123,6 +123,20 @@ test('running out of file descriptors does not stop the service', async t => {
   assert.equal(child.exitCode, null)
 })
 
+test('login without a tray leaves just the service running', async t => {
+  const options = profile(t)
+  const child = spawn(desktop, ['--background'], options)
+  try {
+    assert.deepEqual(await once(child, 'exit'), [0, null])
+    const status = JSON.parse(execFileSync(cli, ['--json', 'status'], options))
+    assert.equal(status.mode, 'sample')
+    assert.equal(status.subscribers, 0)
+  } finally {
+    child.kill()
+    try { execFileSync(cli, ['shutdown'], options) } catch { /* already stopped */ }
+  }
+})
+
 test('desktop starts its own service alongside a legacy mailbox and leaves both running on close', async t => {
   const options = profile(t)
   const runtime = options.env.PLUNDER_RUNTIME_DIR

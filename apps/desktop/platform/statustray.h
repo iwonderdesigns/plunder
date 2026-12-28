@@ -14,7 +14,7 @@ class TrayLaunch final : public QObject {
 public:
   enum Result { Owner, Forwarded, Unavailable };
   explicit TrayLaunch(const QString &path);
-  Result start();
+  Result start(bool activate = true);
 signals:
   void requested();
 private:

@@ -19,8 +19,10 @@ TrayLaunch::TrayLaunch(const QString &path)
   });
 }
 
-TrayLaunch::Result TrayLaunch::start() {
+TrayLaunch::Result TrayLaunch::start(bool activate) {
   if (!lock.tryLock()) {
+    if (!activate && lock.error() == QLockFile::LockFailedError)
+      return Forwarded;
     QLocalSocket client;
     client.connectToServer(path);
     return client.waitForConnected(250) ? Forwarded : Unavailable;

@@ -355,6 +355,10 @@ ApplicationWindow {
         if (command?.available) command.trigger()
     }
 
+    property var login: null
+    property bool exitAfterConnect: false
+    readonly property bool startupFinished: exitAfterConnect && (ready || disconnected)
+    onStartupFinishedChanged: if (startupFinished) Qt.callLater(() => Qt.exit(disconnected ? 1 : 0))
     property bool cocoa: false
     readonly property bool nativeMenus: nativeBar.status === Loader.Ready
     // Load the platform plugin only when a native macOS menu bar is available.

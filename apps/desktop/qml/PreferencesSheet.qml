@@ -7,8 +7,8 @@ Sheet {
     id: sheet
     required property var app
     property bool failed: false
-    readonly property var panes: ["inbox", "paintbrush", "keyboard"]
-    readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts")]
+    readonly property var panes: ["inbox", "paintbrush", "keyboard", "settings"]
+    readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts"), qsTr("General")]
     property int page: 0
     readonly property bool compact: width < 940
     width: Math.min(1100, parent.width)
@@ -133,6 +133,12 @@ Sheet {
                 }
             }
             Divider {}
+            GeneralPane {
+                login: sheet.app.login
+                visible: sheet.page === 3
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
             AccountsPane {
                 id: accounts
                 Layout.fillWidth: true
