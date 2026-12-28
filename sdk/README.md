@@ -11,7 +11,7 @@ build/plunder-dev plugin create example.subject-check
 build/plunder-dev plugin test plugins/subject-check
 ```
 
-The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The desktop and background service do not load plugins yet.
+The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service runs only the reviewed Follow-ups bundle when enabled for Work. Local scaffolds stay in the simulator.
 
 ## Create a plugin with an AI assistant
 
@@ -69,6 +69,12 @@ Observer errors appear in app.errors. Calls are sequential in the demo. Await ea
 - [Preferences](../mockups/plugins/pane.png) are generated from typed settings. The host owns enablement and permission controls.
 
 Follow the [design guide](../DESIGN.md#10-plugins) for plugin interface rules. These are data models and design references. The simulator has no window renderer, background timer, persistent store or live mailbox.
+
+## Bundled worker
+
+The [service demo](../README.md#follow-ups-while-locked) invokes the real `remind` action and `afterReceive` hook with the default settings. It supports synchronous results and the `items` storage key. The service supplies a scoped header and storage snapshot. Each invocation uses a fresh QuickJS context. The simulator remains the place to exercise the full experimental API.
+
+After changing the reviewed SDK or example, run `node plugins/follow-ups/bundle.mjs` with the locked TypeScript compiler installed. Review the generated `bundle.js` diff, then run `npm run typecheck`, `npm test` and `bin/test -R '^(apps|installed|desktop)$'`. The workspace tests verify the checked-in bundle is current. Cargo embeds it at build time. The installed service does not require Node or a plugin directory.
 
 ## Desktop integration roadmap
 

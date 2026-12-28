@@ -523,6 +523,16 @@ private slots:
     QVERIFY(body);
     QTRY_VERIFY(body->isVisible());
     body->setProperty("text", "Draft for later");
+    auto reminders = [] {
+      QProcess cli;
+      cli.start(QCoreApplication::applicationDirPath() + "/plunder", {"--json", "follow-ups"});
+      if (!cli.waitForFinished(5000) || cli.exitCode() != 0)
+        return QJsonObject{};
+      return QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+    };
+    QVERIFY(plunder({"follow-ups", "enable", "work"}));
+    QVERIFY(plunder({"follow-ups", "remind", "work:1"}));
+    QTRY_COMPARE(reminders()["active"].toInt(), 1);
     const auto before = app.ids().size();
     QVERIFY(action("lock")->isVisible());
     action("lock")->trigger();
@@ -552,6 +562,11 @@ private slots:
     QVERIFY(!app.win->isVisible());
     QVERIFY(!shield->close());
     QVERIFY(plunder({"receive-sample"}));
+    QVERIFY(plunder({"receive-sample"}));
+    QTRY_COMPARE(reminders()["completed"].toInt(), 1);
+    QCOMPARE(reminders()["delivered"].toInt(), 1);
+    QCOMPARE(reminders()["pending"].toInt(-1), 0);
+    QVERIFY(lock.locked() && !app.win->isVisible());
     QTRY_COMPARE(app.ids().size(), before + 1);
     QVERIFY(action("unread")->text().isEmpty());
     QTest::keyClick(shield, Qt::Key_Return);

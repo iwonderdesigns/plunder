@@ -29,7 +29,17 @@ pub struct Request {
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum FollowUps {
+    Status,
+    EnableWork,
+    DisableWork,
+    Remind(MessageKey),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Operation {
+    FollowUps(FollowUps),
     Status,
     ReceiveSample,
     Page {

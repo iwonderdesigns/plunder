@@ -1,5 +1,5 @@
 use plunder_domain::{AccountId, MessageKey};
-use plunder_ipc::{self as ipc, Command, Operation};
+use plunder_ipc::{self as ipc, Command, FollowUps, Operation};
 use plunder_mail::Message;
 use serde_json::Value;
 use std::{env, io, process::ExitCode};
@@ -7,6 +7,10 @@ use std::{env, io, process::ExitCode};
 const USAGE: &str = "Usage: plunder [--json] COMMAND
   status                 Check the local service
   list                   List inbox conversations
+  follow-ups             Show Work reminder and delivery counts
+  follow-ups enable work Grant headers and storage to bundled Follow-ups
+  follow-ups remind work:1  Schedule a reminder for the sample conversation
+  follow-ups disable work   Revoke access and erase Work reminders
   receive-sample         Deliver the fictional reply once per profile
   show ID                Read one sample message
   archive ID | trash ID | restore ID
@@ -81,6 +85,27 @@ async fn run() -> io::Result<()> {
             return Ok(());
         }
         ["status"] => Operation::Status,
+        ["follow-ups", rest @ ..] => {
+            let action = match rest {
+                [] => FollowUps::Status,
+                ["enable", "work"] => FollowUps::EnableWork,
+                ["disable", "work"] => FollowUps::DisableWork,
+                ["remind", target] => {
+                    let (account, id) = parse_target(target)?;
+                    FollowUps::Remind(MessageKey {
+                        account_id: account.ok_or_else(|| io::Error::other("use work:1"))?,
+                        id,
+                    })
+                }
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            if call(Operation::Status).await?["supportsFollowUps"] != true {
+                return Err(io::Error::other(
+                    "restart the service with a Follow-ups capable build",
+                ));
+            }
+            Operation::FollowUps(action)
+        }
         ["receive-sample"] => Operation::ReceiveSample,
         ["shutdown"] => Operation::Shutdown,
         ["list"] => return list(ipc::headers(None).await?, json),
@@ -115,6 +140,19 @@ async fn run() -> io::Result<()> {
             println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);
         }
         _ if json => println!("{reply}"),
+        ["follow-ups", ..] if reply["enabled"] == false => println!("Follow-ups disabled"),
+        ["follow-ups", ..] => println!(
+            "Work · {} active · {} completed · {} queued · {} deliveries{}",
+            reply["active"],
+            reply["completed"],
+            reply["pending"],
+            reply["delivered"],
+            if reply["paused"] == true {
+                " · paused, run follow-ups enable work to retry"
+            } else {
+                ""
+            }
+        ),
         ["status"] => println!(
             "Plunder sample service running (protocol {})",
             reply["version"]

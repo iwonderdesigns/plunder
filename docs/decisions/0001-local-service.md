@@ -55,7 +55,7 @@ The [Qt lifecycle test](../../tests/ui.cpp) ran offscreen and with AppKit on mac
 | Mark the reply read and retry delivery | 1 | 7 | Only the read action changes the revision. |
 | Quit Plunder | — | — | The service stops answering. |
 
-The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any desktop process. The [storage tests](../../crates/store/src/database.rs) verify deduplication after reopening encrypted SQLite. This demonstration uses synthetic delivery. Provider synchronization, real login-session checks, native presentation under app lock and plugin workers remain open.
+The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any desktop process. The [storage tests](../../crates/store/src/database.rs) verify deduplication after reopening encrypted SQLite. This demonstration uses synthetic delivery. Provider synchronization, real login-session checks, native notification presentation under app lock and third-party plugin support remain open.
 
 ## New mail alerts
 
@@ -90,3 +90,13 @@ On macOS the observer uses the distributed screen-lock notification, workspace s
 The `automaticTriggers` and `autoLockPreferences` Qt tests exercise settings, input, hidden windows, rejection of an empty trigger set and authentication interrupted by another lock. On macOS, `workspaceTriggers` posts process-local notifications. The native Mac Qt screen was compared with [Prefs-Privacy](../../design/wireframes/Prefs-Privacy.html) in Tokyo Night at 1100 × 800. Independent desktop and sleep switches add two rows. Unimplemented privacy settings are disabled. Keyboard navigation was also checked at 640 × 480.
 
 A Fedora container with a private D-Bus exercised session filtering, Lock, LockedHint, screen saver activation and both values of PrepareForSleep. Testing did not suspend or lock a physical machine. Live Omarchy and macOS lock and sleep checks remain open.
+
+## Follow-ups delivery
+
+The [worker](../../apps/server/src/follow_ups.rs) is a serial service task. Protocol v5 status advertises `supportsFollowUps` so the CLI can detect older services before sending a new operation. Only the bundled plugin can run. Its explicit Work grant covers `mail.headers` for matching replies and `storage` for reminder rows. The host supplies the fixture thread, clock and next-day reminder time. No body, preview, attachment or Personal header crosses the worker boundary.
+
+The [store](../../crates/store/src/follow_ups.rs) adds two tables to the existing encrypted database. A new Work arrival and its queued header commit together. Manual reminder requests join the same ordered queue. The service wakes the consumer on startup and after writes. It releases the mailbox mutex before running JavaScript on a blocking thread. A successful result updates storage and removes the oldest event in a single transaction. A crash can repeat a callback before that commit. It cannot commit its effect twice. Disabling clears the grant, items and queue. Monotonic event IDs prevent a late result from affecting a later grant.
+
+The [adapter](../../apps/server/src/follow_ups.js) accepts JSON data and exposes no OS modules, module loader or host callbacks. Each invocation gets a fresh QuickJS runtime with a 64 MiB memory limit, 512 KiB stack limit and a 250 ms interrupt budget. The host caps output at 64 KiB. Three consecutive failures pause processing in this service session. This in-process pilot does not provide process isolation for untrusted code.
+
+The [process tests](../../tests/apps.test.mjs) exercise the installed CLI and service with zero subscribers. The [Mac desktop test](../../tests/ui.cpp) schedules a reminder, locks an open draft, delivers the reply twice and verifies one completed reminder while the screen remains locked. Simulated authentication restores the draft. Storage tests cover rollback, reopen, repeat acknowledgement and stale results after revocation.

@@ -6,6 +6,6 @@
     "@plunder/sdk": "file:../../sdk"
   },
   "scripts": {
-    "test": "node --test test.mjs"
+    "test": "node bundle.mjs --check && node --test test.mjs"
   }
 }

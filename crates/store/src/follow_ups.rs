@@ -1,0 +1,136 @@
+//! Durable, Work-only pilot. A grant is the existence of the single state row.
+//! The event and its frozen header commit together with incoming mail.
+use crate::{Store, database::unavailable};
+use plunder_domain::{AccountId, MessageKey};
+use plunder_mail::Message;
+use rusqlite::{Connection, OptionalExtension};
+use serde_json::{Value, json};
+use std::io;
+
+pub struct FollowUpJob {
+    pub id: i64,
+    pub received: bool,
+    pub header: Value,
+    pub items: Value,
+}
+
+pub(super) fn initialize(db: &Connection) -> io::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE IF NOT EXISTS follow_up_work (
+           id INTEGER PRIMARY KEY CHECK(id=1), items BLOB NOT NULL, delivered INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS follow_up_events (
+           id INTEGER PRIMARY KEY AUTOINCREMENT, received INTEGER NOT NULL, header BLOB NOT NULL);",
+    )
+    .map_err(unavailable)
+}
+
+pub(super) fn enqueue(db: &Connection, row: &Message, received: bool) -> io::Result<bool> {
+    if row.key.account_id != AccountId::Work {
+        return Ok(false);
+    }
+    let header = json!({"id":row.key.id.to_string(), "account":"work",
+        "subject":row.subject, "from":row.address, "providerId":row.provider_id});
+    db.execute(
+        "INSERT INTO follow_up_events(received,header)
+         SELECT ?1,?2 FROM follow_up_work WHERE id=1",
+        (received, header.to_string().into_bytes()),
+    )
+    .map(|n| n == 1)
+    .map_err(unavailable)
+}
+
+impl Store {
+    pub fn enable_follow_ups(&mut self, enable: bool) -> io::Result<()> {
+        let tx = self
+            .database
+            .connection
+            .transaction()
+            .map_err(unavailable)?;
+        if enable {
+            tx.execute(
+                "INSERT OR IGNORE INTO follow_up_work VALUES(1,?1,0)",
+                [b"[]".as_slice()],
+            )
+            .map_err(unavailable)?;
+        } else {
+            tx.execute_batch("DELETE FROM follow_up_events; DELETE FROM follow_up_work;")
+                .map_err(unavailable)?;
+        }
+        tx.commit().map_err(unavailable)
+    }
+
+    pub fn remind(&self, key: MessageKey) -> io::Result<bool> {
+        let Some(row) = self.mailbox.messages().iter().find(|m| m.key == key) else {
+            return Ok(false);
+        };
+        enqueue(&self.database.connection, row, false)
+    }
+
+    pub fn follow_up_job(&self) -> io::Result<Option<FollowUpJob>> {
+        let job = self
+            .database
+            .connection
+            .query_row(
+                "SELECT e.id,e.received,e.header,w.items FROM follow_up_events e
+             CROSS JOIN follow_up_work w ORDER BY e.id LIMIT 1",
+                [],
+                |row| {
+                    Ok((
+                        row.get(0)?,
+                        row.get(1)?,
+                        row.get::<_, Vec<u8>>(2)?,
+                        row.get::<_, Vec<u8>>(3)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(unavailable)?;
+        job.map(|(id, received, header, items)| {
+            Ok(FollowUpJob {
+                id,
+                received,
+                header: serde_json::from_slice(&header)?,
+                items: serde_json::from_slice(&items)?,
+            })
+        })
+        .transpose()
+    }
+
+    // The acknowledgement and storage update are one transaction. AUTOINCREMENT
+    // keeps late results from a revoked grant out of a later installation.
+    pub fn finish_follow_up(&mut self, id: i64, items: &Value) -> io::Result<()> {
+        let tx = self
+            .database
+            .connection
+            .transaction()
+            .map_err(unavailable)?;
+        let received = tx.query_row(
+            "DELETE FROM follow_up_events WHERE id=?1 AND id=(SELECT min(id) FROM follow_up_events)
+             RETURNING received", [id], |row| row.get::<_,bool>(0),
+        ).optional().map_err(unavailable)?;
+        if let Some(received) = received {
+            tx.execute(
+                "UPDATE follow_up_work SET items=?1, delivered=delivered+?2 WHERE id=1",
+                (serde_json::to_vec(items)?, received),
+            )
+            .map_err(unavailable)?;
+        }
+        tx.commit().map_err(unavailable)
+    }
+
+    pub fn follow_up_status(&self) -> io::Result<Value> {
+        let row = self.database.connection.query_row(
+            "SELECT items, delivered, (SELECT count(*) FROM follow_up_events) FROM follow_up_work",
+            [], |r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,u64>(1)?,r.get::<_,u64>(2)?)),
+        ).optional().map_err(unavailable)?;
+        let Some((bytes, delivered, pending)) = row else {
+            return Ok(json!({"enabled":false}));
+        };
+        let items: Vec<Value> = serde_json::from_slice(&bytes)?;
+        let completed = items.iter().filter(|r| r["done"] == true).count();
+        Ok(
+            json!({"enabled":true,"account":"work","delivered":delivered,"pending":pending,
+            "active":items.len()-completed,"completed":completed}),
+        )
+    }
+}

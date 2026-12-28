@@ -1,6 +1,8 @@
 //! The preview publishes a mailbox revision only after its encrypted commit.
 mod database;
+mod follow_ups;
 use database::Database;
+pub use follow_ups::FollowUpJob;
 use plunder_core::Mailbox;
 use plunder_domain::Command;
 use plunder_mail::{Message, MessageKey, SampleTime};
@@ -199,7 +201,7 @@ impl Store {
         // readers, subscribers and the next command on the previous revision.
         let mut next = self.mailbox.clone();
         let target = next.apply(command)?;
-        self.publish(next, target, session)
+        self.publish(next, target, session, None)
     }
 
     pub fn unified_unread(&self) -> usize {
@@ -211,7 +213,7 @@ impl Store {
         let Some(target) = next.receive(message)? else {
             return Ok(false);
         };
-        self.publish(next, Some(target), None)?;
+        self.publish(next, Some(target), None, Some(target))?;
         Ok(true)
     }
 
@@ -220,13 +222,14 @@ impl Store {
         next: Mailbox,
         target: Option<MessageKey>,
         session: Option<i64>,
+        arrival: Option<MessageKey>,
     ) -> Result<(), &'static str> {
         for row in next.messages() {
             check_size(row, self.max_bytes)?;
         }
         let revision = self.revision.checked_add(1).ok_or("revision exhausted")?;
         self.database
-            .commit(revision, &next, session)
+            .commit(revision, &next, session, arrival)
             .map_err(|_| "could not save mailbox")?;
         self.mailbox = next;
         self.revision = revision;

@@ -1,6 +1,6 @@
 # Plunder implementation milestones
 
-**Next change · M1.4 / M1.6** — Connect the reviewed Follow-ups worker to the service and verify a single delivery while the desktop is locked. Continue M0 packaging and provider registration in parallel.
+**Next change · M1.4** — Connect the Follow-ups message action and reminder popover to the bundled worker. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
@@ -60,8 +60,10 @@ Use the existing shell and [local service](docs/decisions/0001-local-service.md)
 - [x] **M1.6 · Generic new mail alerts.** Commit `57b4a31` added [service tests](apps/server/src/main.rs) that verify one alert on macOS after a headless delivery and silence on failure and replay. Both platform commands use generic text.
 - [x] **M1.6 · Manual Mac desktop lock.** Commit `420d525` and the [lock check](docs/decisions/0001-local-service.md#manual-desktop-lock) cover native menus and the Qt lock screen with simulated authentication results, hidden delivery, draft continuity and locked relaunch.
 - [x] **M1.6 · Linux password unlock.** Commit `86c2090` and the [Linux PAM check](docs/decisions/0001-local-service.md#linux-password-unlock) exercised the lock window with a disposable non-root account on Fedora 45 under headless Weston. The Qt regression test uses a fake verifier.
-- [x] **M1.6 · Configurable automatic locking.** [Privacy preferences and lock triggers](docs/decisions/0001-local-service.md#automatic-locking) cover idle input, simulated Mac workspace notifications and a private Linux session bus.
-- [ ] **M1.6 · Finish background integration.** Check physical lock and sleep events, full Omarchy unlock, live Mac unlock, native alert presentation under lock, real login sessions and native Wayland lifecycle checks. Verify worker continuity with M1.4.
+- [x] **M1.6 · Configurable automatic locking.** Commit `15e35f0` and [Privacy preferences and lock triggers](docs/decisions/0001-local-service.md#automatic-locking) cover idle input, simulated Mac workspace notifications and a private Linux session bus.
+- [x] **M1.4 / M1.6 · Bundled Follow-ups worker.** [Work-only delivery](docs/decisions/0001-local-service.md#follow-ups-delivery) verified on macOS with no desktop and with a locked draft. Replay produced one completion.
+- [ ] **M1.4 · Follow-ups desktop controls.** Add per-message reminders, sidebar navigation, agenda and preferences.
+- [ ] **M1.6 · Finish background integration.** Check physical lock and sleep events, full Omarchy unlock, live Mac unlock, native alert presentation under lock, real login sessions and native Wayland lifecycle checks.
 
 **Internal proof** — Launch an installed fixture build, open a message, switch to tiled mode, close the window and reconnect to the same mailbox. Verify that reading the fixture made no unexpected network requests. Complete the M1.4 Follow-ups demonstration with the M5 worker below. It can proceed alongside mail development.
 

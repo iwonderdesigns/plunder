@@ -20,6 +20,23 @@ pub fn detail_delay(key: MessageKey) -> Duration {
     }
 }
 
+/// The original and reply share one provider thread. The fixture clock uses
+/// 28 December 2026, 10:42 and 10:45 UTC respectively, in SDK milliseconds.
+pub fn follow_up_headers(row: &serde_json::Value) -> Option<serde_json::Value> {
+    const ORIGINAL_MS: i64 = 1_798_454_520_000;
+    let id = row["id"].as_str()?;
+    let timestamp = match (id, row["providerId"].as_str()) {
+        ("1", None) => ORIGINAL_MS,
+        (_, Some("sample-winter-proofs-reply")) => ORIGINAL_MS + 180_000,
+        _ => return None,
+    };
+    Some(serde_json::json!({
+        "account": row["account"].as_str()?, "thread": "1", "id": id,
+        "from": row["from"].as_str()?, "to": [], "subject": row["subject"].as_str()?,
+        "timestamp": timestamp
+    }))
+}
+
 /// Replay the same provider delivery to exercise reconnect and deduplication.
 pub fn reply() -> Message {
     serde_json::from_str(include_str!("../../../../fixtures/reply.json"))

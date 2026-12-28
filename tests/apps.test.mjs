@@ -98,6 +98,40 @@ test('a headless delivery publishes once and stays archived on replay', async t 
   assert.equal((await done)[0], 0)
 })
 
+test('the bundled Work action and receive hook run once without a desktop', async t => {
+  const options = profile(t)
+  const child = spawn(server, [], options)
+  const done = once(child, 'exit')
+  t.after(() => child.kill())
+  await once(child.stdout, 'data')
+  const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
+  const plugin = (...args) => call('follow-ups', ...args)
+  assert.equal(plugin().enabled, false)
+  assert.throws(() => plugin('remind', 'work:1'), /enable Follow-ups/)
+  assert.equal(plugin('enable', 'work').enabled, true)
+  assert.throws(() => plugin('remind', 'personal:1'), /requires work:1/)
+  const before = call('status')
+  assert.equal(before.subscribers, 0)
+  plugin('remind', 'work:1')
+  assert.equal(call('receive-sample').received, true)
+  assert.equal(call('receive-sample').received, false)
+  let summary = plugin()
+  for (let i = 0; i < 100 && summary.pending; ++i) {
+    await sleep(20)
+    summary = plugin()
+  }
+  assert.deepEqual(summary, { enabled: true, account: 'work', pending: 0, active: 0,
+    delivered: 1, completed: 1, paused: false })
+  assert.equal(call('status').revision, before.revision + 1)
+  assert.equal(call('status').pid, before.pid)
+  assert.equal(plugin('disable', 'work').enabled, false)
+  assert.equal(plugin('enable', 'work').completed, 0)
+  assert.equal(call('receive-sample').received, false)
+  assert.equal(plugin().delivered, 0)
+  call('shutdown')
+  assert.equal((await done)[0], 0)
+})
+
 test('running out of file descriptors does not stop the service', async t => {
   const options = profile(t)
   const child = spawn('bash', ['-c', 'ulimit -n 24; exec "$0"', server], options)

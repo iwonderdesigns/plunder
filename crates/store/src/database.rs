@@ -6,12 +6,12 @@ use std::{fs::File, io, os::unix::fs::OpenOptionsExt, path::Path};
 use zeroize::Zeroizing;
 
 pub(super) struct Database {
-    connection: Connection,
+    pub(super) connection: Connection,
     fresh: bool,
     _lock: Option<File>,
 }
 
-fn unavailable(_: impl std::fmt::Debug) -> io::Error {
+pub(super) fn unavailable(_: impl std::fmt::Debug) -> io::Error {
     io::Error::other("cannot access encrypted mailbox")
 }
 
@@ -122,6 +122,7 @@ impl Database {
         if version != 1 {
             return Err(io::Error::other("unsupported mailbox schema"));
         }
+        super::follow_ups::initialize(&self.connection)?;
         let (revision, bytes): (u32, Vec<u8>) = self
             .connection
             .query_row("SELECT revision, data FROM mailbox WHERE id=1", [], |r| {
@@ -176,6 +177,7 @@ impl Database {
         revision: u32,
         mailbox: &Mailbox,
         session: Option<i64>,
+        arrival: Option<plunder_mail::MessageKey>,
     ) -> io::Result<()> {
         let tx = self.connection.transaction().map_err(unavailable)?;
         let count = tx
@@ -190,6 +192,14 @@ impl Database {
             .map_err(unavailable)?;
         if count != 1 {
             return Err(io::Error::other("mailbox revision mismatch"));
+        }
+        if let Some(key) = arrival {
+            let row = mailbox
+                .messages()
+                .iter()
+                .find(|m| m.key == key)
+                .ok_or_else(|| io::Error::other("missing delivery"))?;
+            super::follow_ups::enqueue(&tx, row, true)?;
         }
         if let Some(id) = session {
             tx.execute("DELETE FROM recovery WHERE session=?1", [id])
@@ -319,6 +329,89 @@ mod tests {
         assert!(!restored.receive(delivery()).unwrap());
         assert_eq!(restored.latest()["revision"], 1);
         assert_eq!(restored.unified_unread(), 1);
+    }
+
+    #[test]
+    fn event_and_effect_failures_roll_back_atomically() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open(dir.path(), 7).unwrap();
+        store.enable_follow_ups(true).unwrap();
+        let delivery = plunder_mail::Message {
+            provider_id: Some("sample".into()),
+            ..Default::default()
+        };
+        store
+            .database
+            .connection
+            .execute_batch(
+                "CREATE TEMP TRIGGER reject_event BEFORE INSERT ON follow_up_events
+             BEGIN SELECT RAISE(ABORT,'test'); END;",
+            )
+            .unwrap();
+        assert!(store.receive(delivery.clone()).is_err());
+        assert_eq!(store.latest()["revision"], 0);
+        store
+            .database
+            .connection
+            .execute_batch(
+                "DROP TRIGGER reject_event;
+             CREATE TEMP TRIGGER reject_effect BEFORE UPDATE ON follow_up_work
+             BEGIN SELECT RAISE(ABORT,'test'); END;",
+            )
+            .unwrap();
+        assert!(store.receive(delivery).unwrap());
+        let id = store.follow_up_job().unwrap().unwrap().id;
+        assert!(store.finish_follow_up(id, &serde_json::json!([])).is_err());
+        drop(store);
+        let restored = open(dir.path(), 7).unwrap();
+        assert_eq!(restored.follow_up_job().unwrap().unwrap().id, id);
+        assert_eq!(restored.follow_up_status().unwrap()["delivered"], 0);
+    }
+
+    #[test]
+    fn durable_work_delivery_and_acknowledgement() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open(dir.path(), 7).unwrap();
+        store.enable_follow_ups(true).unwrap();
+        let mut row = plunder_mail::Message {
+            provider_id: Some("sample".into()),
+            body: BODY.into(),
+            preview: BODY.into(),
+            ..Default::default()
+        };
+        row.key.account_id = AccountId::Personal;
+        assert!(store.receive(row.clone()).unwrap());
+        assert!(store.follow_up_job().unwrap().is_none());
+        row.key.account_id = AccountId::Work;
+        assert!(store.receive(row.clone()).unwrap());
+        let first = store.follow_up_job().unwrap().unwrap();
+        assert!(!first.header.to_string().contains(BODY));
+        drop(store);
+        let mut store = open(dir.path(), 7).unwrap();
+        assert_eq!(store.follow_up_job().unwrap().unwrap().id, first.id);
+        assert!(!store.receive(row.clone()).unwrap());
+        let items = serde_json::json!([{"account":"work","done":true}]);
+        store.finish_follow_up(first.id, &items).unwrap();
+        store
+            .finish_follow_up(first.id, &serde_json::json!([]))
+            .unwrap();
+        drop(store);
+        let mut store = open(dir.path(), 7).unwrap();
+        assert!(store.follow_up_job().unwrap().is_none());
+        let status = store.follow_up_status().unwrap();
+        assert_eq!(status["delivered"], 1);
+        assert_eq!(status["completed"], 1);
+        row.provider_id = Some("next".into());
+        assert!(store.receive(row.clone()).unwrap());
+        let obsolete = store.follow_up_job().unwrap().unwrap();
+        store.enable_follow_ups(false).unwrap();
+        store.enable_follow_ups(true).unwrap();
+        row.provider_id = Some("last".into());
+        assert!(store.receive(row).unwrap());
+        store.finish_follow_up(obsolete.id, &items).unwrap();
+        let status = store.follow_up_status().unwrap();
+        assert_eq!(status["completed"], 0);
+        assert_eq!(status["pending"], 1);
     }
 
     #[test]

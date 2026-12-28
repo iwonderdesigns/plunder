@@ -1,4 +1,5 @@
 //! Local sample mailbox. The process owns state independently of any window.
+mod follow_ups;
 mod notifications;
 
 use plunder_ipc::{self as ipc, Command, DEADLINE, Operation, Reply, Request, VERSION};
@@ -30,6 +31,7 @@ struct Service {
     changes: watch::Sender<()>,
     stop: Notify,
     new_mail: notifications::Notifier,
+    worker: follow_ups::Worker,
 }
 
 // A crashed editor can leave the daemon running. Promote its last recovery
@@ -75,6 +77,7 @@ impl Service {
         };
         if received {
             self.changes.send_replace(());
+            self.worker.wake.notify_one();
             (self.new_mail)();
         }
         Ok(json!({"received":received, "revision":revision}))
@@ -90,11 +93,12 @@ impl Service {
             Operation::Status => {
                 let state = self.mailbox()?;
                 Ok(
-                    json!({"version": VERSION, "mode": "sample", "running": true,
+                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,
                     "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
                     "revision": state.latest()["revision"], "unread": state.unified_unread()}),
                 )
             }
+            Operation::FollowUps(action) => self.follow_ups(action)?,
             Operation::ReceiveSample => self.receive_sample(),
             Operation::Page { offset, query } => Ok(self.mailbox()?.page(offset, query.as_deref())),
             Operation::Detail { target } => {
@@ -192,8 +196,10 @@ async fn main() -> io::Result<()> {
         mailbox: Mutex::new(mailbox),
         changes: watch::channel(()).0,
         stop: Notify::new(),
+        worker: follow_ups::Worker::default(),
         new_mail: notifications::for_profile(std::env::var_os("PLUNDER_RUNTIME_DIR").is_some()),
     });
+    let worker = tokio::spawn(service.clone().run_follow_ups());
     let slots = Arc::new(Semaphore::new(32));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     println!("Plunder sample service ready");
@@ -223,6 +229,7 @@ async fn main() -> io::Result<()> {
             }
         }
     }
+    worker.abort();
     Ok(())
 }
 
@@ -237,6 +244,7 @@ mod tests {
             mailbox: Mutex::new(Store::disposable(vec![], plunder_fake::NOW, 1).unwrap()),
             changes: watch::channel(()).0,
             stop: Notify::new(),
+            worker: follow_ups::Worker::default(),
             new_mail: Box::new(|| panic!("unexpected alert")),
         };
         let changes = service.changes.subscribe();
@@ -258,6 +266,7 @@ mod tests {
             mailbox: Mutex::new(mailbox),
             changes: watch::channel(()).0,
             stop: Notify::new(),
+            worker: follow_ups::Worker::default(),
             new_mail: Box::new(move || {
                 captured.fetch_add(1, Ordering::Relaxed);
             }),

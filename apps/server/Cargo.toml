@@ -10,3 +10,4 @@ plunder-fake.workspace = true
 plunder-ipc.workspace = true
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal", "process"] }
+rquickjs = "0.15.0"

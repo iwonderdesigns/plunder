@@ -35,7 +35,7 @@ The root [Cargo workspace](Cargo.toml) builds the three command-line programs an
 
 ## Run the desktop preview
 
-The desktop starts [the local service](docs/decisions/0001-local-service.md) automatically. Closing the window leaves the service running. **Quit** or `plunder shutdown` stops it. The next launch restores saved drafts, account settings and mailbox changes. The preview never connects to an account or sends messages. The plugin simulator runs separately.
+The desktop starts [the local service](docs/decisions/0001-local-service.md) automatically. Closing the window leaves the service running. **Quit** or `plunder shutdown` stops it. The next launch restores saved drafts, account settings and mailbox changes. The preview never connects to an account or sends messages. The service can run the bundled [Follow-ups example](#follow-ups-while-locked). The plugin simulator runs separately.
 
 The service stores the fictional mailbox in `~/.plunder/preview/mail.sqlite` using SQLCipher. It needs an unlocked macOS Keychain or Linux Secret Service to access the profile key. If the key is missing or the database cannot be opened, the service refuses to start. Keep the directory and key together. Moving the directory changes the credential lookup. This preview has no backup or key recovery yet.
 
@@ -130,6 +130,30 @@ The default service requests one **New mail** notification after saving the repl
 
 With a tray, expect one live subscription while the window is closed. Without a tray, expect zero after the last client exits. For an isolated repeatable check, run `bin/test -R '^desktop$'`. On macOS, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests statusTray deliveryWhileClosed` after building to exercise the native Close Window and Quit commands. See the [background delivery check](docs/decisions/0001-local-service.md#background-delivery-check).
 
+### Follow-ups while locked
+
+The bundled Follow-ups worker is off by default. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The CLI currently supports one fixture conversation.
+
+Use a running sample profile that has **not** received the reply yet. Schedule a reminder for Maya’s **Winter field notes**.
+
+```sh
+build/plunder follow-ups enable work
+build/plunder follow-ups remind work:1
+build/plunder follow-ups
+```
+
+Once the queue drains, expect one active reminder. Lock Plunder or close its window, then deliver the reply twice.
+
+```sh
+build/plunder receive-sample
+build/plunder receive-sample
+build/plunder --json follow-ups
+```
+
+When `pending` reaches zero, expect one delivery, one completed reminder and zero active reminders. Replaying an old reply never runs the hook again. For a fresh isolated check without changing your profile, use `bin/test -R '^apps$'`.
+
+`build/plunder follow-ups disable work` revokes access and **deletes the queued events and saved reminders**. If the worker pauses after three failures, repeat the enable command to retry without clearing its data. An older v5 service needs a restart to advertise Follow-ups support.
+
 ### Service compatibility
 
 The desktop, CLI and service use protocol v5. This build starts a separate sample mailbox if an older service is still running on an unversioned socket or another protocol. Earlier drafts stay in the older service until it exits. Use its matching client to copy any drafts you need before quitting that service.
@@ -154,6 +178,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
+- Follow-ups message popover, sidebar, agenda and preferences (section 10)
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
