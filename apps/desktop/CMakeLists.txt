@@ -29,6 +29,7 @@ endfunction()
 qt_add_executable(plunder-desktop MACOSX_BUNDLE platform/main.cpp)
 setup_client(plunder-desktop)
 if(APPLE)
+    set_target_properties(plunder-desktop PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME Plunder)
     add_custom_target(bundle_service ALL
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:plunderd>" "$<TARGET_FILE_DIR:plunder-desktop>/plunderd"
@@ -40,6 +41,11 @@ install(TARGETS plunder-desktop BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE
 qt_add_executable(plunder_tests "${PROJECT_SOURCE_DIR}/tests/ui.cpp")
 set_target_properties(plunder_tests PROPERTIES MACOSX_BUNDLE FALSE)
 setup_client(plunder_tests)
+if(APPLE)
+    enable_language(OBJCXX)
+    target_sources(plunder_tests PRIVATE "${PROJECT_SOURCE_DIR}/tests/macmenus.mm")
+    target_link_libraries(plunder_tests PRIVATE "-framework AppKit")
+endif()
 add_dependencies(plunder_tests plunder)
 target_link_libraries(plunder_tests PRIVATE Qt6::Test)
 add_test(NAME desktop COMMAND plunder_tests)

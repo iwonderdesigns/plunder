@@ -153,7 +153,7 @@ Apply ordinary preferences immediately and persist atomically. Confirm destructi
 
 ### Repository layout
 
-The table describes target responsibilities. See the [current workspace](Cargo.toml) for compiled Rust crates. Only the fake provider and in-memory store run today. The live provider and plugin process directories document planned work.
+The table describes target responsibilities. See the [current workspace](Cargo.toml) for compiled Rust crates. The fake provider and encrypted preview store run today. The live provider and plugin process directories document planned work.
 
 | Path | Responsibility |
 | --- | --- |

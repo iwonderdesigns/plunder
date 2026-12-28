@@ -7,5 +7,13 @@ Menu {
     padding: 8
     margins: 8
     background: Raised {}
-    onOpened: currentIndex = 0
+    onOpened: {
+        for (let i = 0; i < count; ++i) {
+            const item = itemAt(i)
+            if (item instanceof MenuItem && item.enabled && item.visible) {
+                currentIndex = i
+                break
+            }
+        }
+    }
 }

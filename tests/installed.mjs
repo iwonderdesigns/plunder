@@ -77,7 +77,7 @@ try {
         XDG_RUNTIME_DIR: runtime, WAYLAND_DISPLAY: resolve(env.XDG_RUNTIME_DIR, env.WAYLAND_DISPLAY),
         QT_QPA_PLATFORM: 'wayland', GDK_BACKEND: 'wayland', GIO_USE_VFS: 'local',
         QT_LOGGING_RULES: 'qt.qpa.services.debug=true', QT_FORCE_STDERR_LOGGING: '1',
-        PLUNDER_RUNTIME_DIR: join(root, 'wayland-runtime'),
+        PLUNDER_DISPOSABLE_SAMPLE: '1', PLUNDER_RUNTIME_DIR: join(root, 'wayland-runtime'),
         OMARCHY_LOOK_SCREENSHOT: shot, OMARCHY_LOOK_KEYS: '', OMARCHY_LOOK_DELAY_MS: '600',
       },
     })

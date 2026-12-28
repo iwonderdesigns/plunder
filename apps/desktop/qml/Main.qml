@@ -17,7 +17,7 @@ ApplicationWindow {
     LayoutMirroring.enabled: Qt.locale().textDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
     onClosing: close => {
-        if (!editor.dirty) return
+        if (!editor.dirty && !editor.hasRecovery) return
         close.accepted = false
         editor.cancel(true)
     }
@@ -57,6 +57,7 @@ ApplicationWindow {
     function messageKey(m) { return m ? m.accountId + ":" + m.id : "" }
     function target(m) { return {accountId: m.accountId, id: m.id} }
     readonly property bool disconnected: backend.disconnected
+    function checkpoint(draft) { return backend.checkpoint(JSON.stringify(draft)) }
     function reconnect() { backend.start() }
     property var state: ({messages: []})
     readonly property bool ready: state.revision !== undefined
@@ -197,6 +198,7 @@ ApplicationWindow {
         onDisconnectedChanged: {
             if (disconnected) {
                 win.reading = false
+                editor.resetRecovery()
                 editor.saving = false
                 win.state = {messages: []}
                 win.results = Object.create(null)
@@ -205,6 +207,10 @@ ApplicationWindow {
             }
         }
         onRejected: action => {
+            if (action === "checkpoint" || action === "clear") {
+                editor.recoveryResult(false)
+                return
+            }
             if (action === "account") {
                 prefs.failed = true
                 return
@@ -215,7 +221,12 @@ ApplicationWindow {
             } else toast.show(qsTr("Couldn’t update this mailbox."), false)
         }
         onApplied: (action, revision) => {
+            if (action === "checkpoint" || action === "clear") {
+                editor.recoveryResult(true)
+                return
+            }
             if (action === "save") {
+                editor.resetRecovery()
                 editor.saving = false
                 editor.close()
                 win.showSavedDraft()
@@ -308,7 +319,23 @@ ApplicationWindow {
         else if (!backend.shutdown()) toast.show(qsTr("Mailbox busy. Try again."), false)
     }
 
-    readonly property bool navigating: !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen
+    property bool cocoa: false
+    readonly property bool nativeMenus: nativeBar.status === Loader.Ready
+    // Load the platform plugin only when a native macOS menu bar is available.
+    Loader {
+        id: nativeBar
+        Component.onCompleted: {
+            if (win.cocoa) setSource("MacMenuBar.qml", {window: win, commands: registry})
+        }
+    }
+    ApplicationMenu {
+        id: applicationMenu
+        commands: registry
+        parent: win.contentItem
+    }
+    function showApplicationMenu() { applicationMenu.open() }
+    readonly property bool navigating: !applicationMenu.visible && mailActive
+    readonly property bool mailActive: !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 

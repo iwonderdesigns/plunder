@@ -15,7 +15,7 @@ use tokio::{
     time::timeout,
 };
 
-pub const VERSION: u32 = 4;
+pub const VERSION: u32 = 5;
 pub const DEADLINE: Duration = Duration::from_secs(5);
 const MAX_FRAME: usize = 8 * 1024 * 1024;
 /// Reserve space for page metadata and the serialized reply envelope.
@@ -38,7 +38,17 @@ pub enum Operation {
     Detail {
         target: MessageKey,
     },
-    Watch,
+    Watch {
+        session: i64,
+    },
+    Checkpoint {
+        session: i64,
+        draft: Option<Command>,
+    },
+    SaveDraft {
+        session: i64,
+        command: Command,
+    },
     Apply {
         command: Command,
     },
@@ -70,7 +80,10 @@ pub fn socket_path() -> io::Result<PathBuf> {
             "Plunder runtime directory must be private and owned by this user",
         ));
     }
-    Ok(dir.join("mail.sock"))
+    // The preview service outlives its client. A new protocol must not
+    // contact or replace a previous version's in-memory mailbox. The server
+    // derives its lock from this same filename.
+    Ok(dir.join(format!("mail-v{VERSION}.sock")))
 }
 
 pub fn check_peer(stream: &UnixStream) -> io::Result<()> {
@@ -123,8 +136,8 @@ pub async fn receive(stream: &mut UnixStream) -> io::Result<Value> {
     read::<Reply>(stream).await?.map_err(io::Error::other)
 }
 
-pub async fn subscribe() -> io::Result<UnixStream> {
-    timeout(DEADLINE, open(Operation::Watch)).await?
+pub async fn subscribe(session: i64) -> io::Result<UnixStream> {
+    timeout(DEADLINE, open(Operation::Watch { session })).await?
 }
 
 pub async fn call(operation: Operation) -> io::Result<Value> {

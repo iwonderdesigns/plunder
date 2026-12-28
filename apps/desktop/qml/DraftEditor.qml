@@ -9,6 +9,57 @@ Sheet {
     readonly property bool canSave: visible && !saving && !confirmDiscard.visible && (app.ready || app.disconnected)
     property bool saving: false
     property bool saveFailed: false
+    property string recovery: ""
+    property string pending: ""
+    property bool writing: false
+    property bool discarding: false
+    readonly property bool hasRecovery: writing || recovery !== ""
+    readonly property string wanted: dirty ? contents() : ""
+    function resetRecovery() {
+        recovery = ""
+        pending = ""
+        writing = false
+        discarding = false
+    }
+    // Sample periodically so continuous typing cannot postpone recovery forever.
+    Timer {
+        interval: 500
+        repeat: true
+        running: editor.visible && editor.app.ready && !editor.saving && !editor.discarding
+            && !editor.writing && editor.recovery !== editor.wanted
+        onTriggered: editor.checkpoint()
+    }
+    function checkpoint() {
+        pending = discarding ? "" : wanted
+        writing = app.checkpoint(pending === "" ? null : {action: "save", account: fromId,
+            recipient: recipient.text, subject: subject.text, body: body.text,
+            target: null, original: null})
+        if (!writing) recoveryResult(false)
+    }
+    function recoveryResult(ok) {
+        writing = false
+        saveFailed = !ok
+        if (ok) recovery = pending
+        pending = ""
+        if (discarding) {
+            if (!ok) {
+                discarding = false
+                confirmDiscard.close()
+            } else discard()
+        }
+    }
+    function discard() {
+        discarding = true
+        if (writing) return
+        if (recovery !== "") {
+            checkpoint()
+            return
+        }
+        const leave = leaving
+        resetRecovery()
+        close()
+        if (leave) app.close()
+    }
     property string fromId: ""
     property int draftId: 0
     // Keep the original for atomic comparison by the service, even after reconnect.
@@ -38,7 +89,7 @@ Sheet {
     function cancel(leave = false) {
         leaving = leave
         if (dirty) confirmDiscard.open()
-        else close()
+        else discard()
     }
     onClosed: confirmDiscard.close()
     // Edits a saved draft, replies to any other message, or starts empty.
@@ -73,12 +124,12 @@ Sheet {
         }
     }
     contentItem: ColumnLayout {
-        enabled: !editor.saving
+        enabled: !editor.saving && !editor.discarding
         spacing: 0
         Keys.onEscapePressed: editor.cancel()
         Shortcut {
             sequence: editor.app.commands.save.sequence
-            enabled: editor.app.commands.save.enabled
+            enabled: editor.app.commands.save.enabled && !editor.app.commands.save.nativeKey
             autoRepeat: false
             onActivated: editor.app.commands.save.trigger()
         }
@@ -142,12 +193,15 @@ Sheet {
             spacing: 8
             Ink {
                 Layout.fillWidth: true
+                objectName: "draftStatus"
                 styleName: "small"
                 muted: true
                 wrapMode: Text.Wrap
                 text: editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
                     : editor.saveFailed ? qsTr("Couldn’t save. Your draft is still open.")
-                    : editor.saving ? qsTr("Saving…") : qsTr("Drafts last until the service stops. No mail will be sent.")
+                    : editor.saving || editor.writing ? qsTr("Saving…")
+                    : editor.dirty && editor.recovery === editor.wanted ? qsTr("Recovery copy saved")
+                    : qsTr("Drafts stay on this device. No mail will be sent.")
             }
             Tool { id: cancelButton; framed: true; text: qsTr("Cancel"); onClicked: editor.cancel() }
             Tool {
@@ -174,13 +228,10 @@ Sheet {
                     framed: true
                     ink: theme.colors["status-danger"]
                     text: qsTr("Discard changes")
-                    onClicked: {
-                        const leave = editor.leaving
-                        editor.close()
-                        if (leave) editor.app.close()
-                    }
+                    enabled: !editor.discarding
+                    onClicked: editor.discard()
                 }
-                Tool { id: keep; primary: true; text: qsTr("Keep editing"); onClicked: confirmDiscard.close() }
+                Tool { id: keep; enabled: !editor.discarding; primary: true; text: qsTr("Keep editing"); onClicked: confirmDiscard.close() }
             }
         }
     }

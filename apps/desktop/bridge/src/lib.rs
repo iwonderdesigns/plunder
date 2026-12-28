@@ -23,6 +23,8 @@ mod ffi {
         #[qinvokable]
         fn start(self: Pin<&mut Self>);
         #[qinvokable]
+        fn checkpoint(&self, payload: &QString) -> bool;
+        #[qinvokable]
         fn dispatch(&self, payload: &QString) -> bool;
         #[qinvokable]
         fn shutdown(&self) -> bool;
@@ -50,12 +52,13 @@ pub struct Backend {
     details: Option<watch::Sender<Option<(u32, MessageKey)>>>,
     searches: Option<watch::Sender<(u32, String)>>,
     disconnected: bool,
+    session: i64,
     commands: Option<mpsc::Sender<Operation>>,
 }
 
-async fn connect() -> io::Result<tokio::net::UnixStream> {
+async fn connect(session: i64) -> io::Result<tokio::net::UnixStream> {
     use io::ErrorKind::{ConnectionRefused, NotFound};
-    match ipc::subscribe().await {
+    match ipc::subscribe(session).await {
         Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => {}
         result => return result,
     }
@@ -73,7 +76,7 @@ async fn connect() -> io::Result<tokio::net::UnixStream> {
     tokio::time::timeout(ipc::DEADLINE, async {
         loop {
             tokio::time::sleep(Duration::from_millis(30)).await;
-            match ipc::subscribe().await {
+            match ipc::subscribe(session).await {
                 Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => continue,
                 result => return result,
             }
@@ -88,6 +91,13 @@ impl ffi::Mailbox {
             return;
         }
         self.as_mut().set_disconnected(false);
+        let mut random = [0u8; 8];
+        if getrandom::fill(&mut random).is_err() {
+            self.as_mut().set_disconnected(true);
+            return;
+        }
+        let session = i64::from_le_bytes(random);
+        self.as_mut().rust_mut().session = session;
         let gui = self.qt_thread();
         let (send, mut receive) = mpsc::channel(32);
         let (details, mut selection) = watch::channel(None);
@@ -97,7 +107,7 @@ impl ffi::Mailbox {
         self.rust_mut().commands = Some(send);
         std::thread::spawn(move || {
             let run = async {
-                let mut stream = connect().await?;
+                let mut stream = connect(session).await?;
                 // Subscribe before paging. If updates coalesce, recover at a
                 // coherent revision instead of applying a delta across a gap.
                 let headers = async {
@@ -170,6 +180,9 @@ impl ffi::Mailbox {
                 let requests = async {
                     while let Some(op) = receive.recv().await {
                         let action = match &op {
+                            Operation::Checkpoint { draft: Some(_), .. } => "checkpoint",
+                            Operation::Checkpoint { draft: None, .. } => "clear",
+                            Operation::SaveDraft { .. } => "save",
                             Operation::Apply { command, .. } => match command {
                                 Command::Save { .. } => "save",
                                 Command::Account { .. } => "account",
@@ -238,13 +251,33 @@ impl ffi::Mailbox {
         }
     }
 
+    fn checkpoint(&self, payload: &QString) -> bool {
+        let Ok(draft) = serde_json::from_str(&payload.to_string()) else {
+            return false;
+        };
+        self.commands.as_ref().is_some_and(|tx| {
+            tx.try_send(Operation::Checkpoint {
+                session: self.session,
+                draft,
+            })
+            .is_ok()
+        })
+    }
+
     fn dispatch(&self, payload: &QString) -> bool {
         let Ok(command) = serde_json::from_str(&payload.to_string()) else {
             return false;
         };
+        let op = match command {
+            Command::Save { .. } => Operation::SaveDraft {
+                session: self.session,
+                command,
+            },
+            _ => Operation::Apply { command },
+        };
         self.commands
             .as_ref()
-            .is_some_and(|tx| tx.try_send(Operation::Apply { command }).is_ok())
+            .is_some_and(|tx| tx.try_send(op).is_ok())
     }
 
     fn shutdown(&self) -> bool {

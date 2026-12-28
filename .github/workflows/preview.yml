@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Check runner architecture
         run: test "$(uname -m)" = "${{ matrix.arch }}"
-      - run: pacman -Syu --noconfirm --needed base-devel cmake git rustup nodejs npm qt6-base qt6-declarative qt6-svg noto-fonts
+      - run: pacman -Syu --noconfirm --needed base-devel cmake git rustup nodejs npm dbus openssl qt6-base qt6-declarative qt6-svg noto-fonts
       - uses: actions/checkout@v4
       - run: rustup default stable
       - run: rustup component add rustfmt clippy

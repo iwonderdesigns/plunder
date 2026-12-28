@@ -4,7 +4,7 @@ pub use plunder_domain::MessageKey;
 use serde::{Deserialize, Serialize};
 
 /// Display timestamp supplied by the fixture provider.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct SampleTime {
     pub date: &'static str,
     pub time: &'static str,

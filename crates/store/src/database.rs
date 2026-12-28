@@ -1,0 +1,323 @@
+//! A single versioned snapshot is sufficient for the small fictional mailbox.
+//! The profile lock spans protocol versions, including key creation and recovery.
+use plunder_core::Mailbox;
+use rusqlite::Connection;
+use std::{fs::File, io, os::unix::fs::OpenOptionsExt, path::Path};
+use zeroize::Zeroizing;
+
+pub(super) struct Database {
+    connection: Connection,
+    fresh: bool,
+    _lock: Option<File>,
+}
+
+fn unavailable(_: impl std::fmt::Debug) -> io::Error {
+    io::Error::other("cannot access encrypted mailbox")
+}
+
+impl Database {
+    pub(super) fn disposable() -> io::Result<Self> {
+        Ok(Self {
+            connection: Connection::open_in_memory().map_err(unavailable)?,
+            fresh: true,
+            _lock: None,
+        })
+    }
+
+    pub(super) fn open(dir: &Path) -> io::Result<Self> {
+        Self::with_key(dir, |fresh| {
+            let profile = dir.canonicalize()?;
+            let account = profile
+                .to_str()
+                .ok_or_else(|| io::Error::other("invalid profile path"))?;
+            let entry = keyring::Entry::new("org.plunder.preview", account).map_err(unavailable)?;
+            match entry.get_secret() {
+                Ok(bytes) if bytes.len() == 32 => Ok(Zeroizing::new(bytes)),
+                Err(keyring::Error::NoEntry) if fresh => {
+                    let mut key = Zeroizing::new(vec![0; 32]);
+                    getrandom::fill(&mut key).map_err(unavailable)?;
+                    entry.set_secret(&key).map_err(unavailable)?;
+                    Ok(key)
+                }
+                _ => Err(io::Error::other(
+                    "mailbox key unavailable in OS credential store",
+                )),
+            }
+        })
+    }
+
+    fn with_key(
+        dir: &Path,
+        key_for: impl FnOnce(bool) -> io::Result<Zeroizing<Vec<u8>>>,
+    ) -> io::Result<Self> {
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .mode(0o600)
+            .open(dir.join("mailbox.lock"))?;
+        lock.try_lock()
+            .map_err(|_| io::Error::other("mailbox already open"))?;
+        let path = dir.join("mail.sqlite");
+        let fresh = !path.try_exists()?;
+        let key = key_for(fresh)?;
+        if fresh {
+            File::options()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&path)?;
+        } else {
+            let meta = path.symlink_metadata()?;
+            if !meta.is_file() || meta.len() == 0 {
+                return Err(io::Error::other("invalid mailbox file"));
+            }
+        }
+        let connection = Connection::open(&path).map_err(unavailable)?;
+        // SQLCipher raw key syntax. Never interpolate message data into SQL.
+        use std::fmt::Write;
+        let mut raw = Zeroizing::new(String::with_capacity(67));
+        raw.push_str("x'");
+        for byte in key.iter() {
+            write!(&mut *raw, "{byte:02x}").unwrap();
+        }
+        raw.push('\'');
+        connection
+            .pragma_update(None, "key", raw.as_str())
+            .map_err(unavailable)?;
+        // Vanilla SQLite silently ignores unknown pragmas. Fail before writing.
+        connection
+            .query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))
+            .map_err(unavailable)?;
+        connection
+            .execute_batch(
+                "PRAGMA temp_store=MEMORY; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;",
+            )
+            .map_err(unavailable)?;
+        Ok(Self {
+            connection,
+            fresh,
+            _lock: Some(lock),
+        })
+    }
+
+    pub(super) fn load_or_seed(&mut self, initial: &Mailbox) -> io::Result<(u32, Mailbox)> {
+        if self.fresh {
+            let tx = self.connection.transaction().map_err(unavailable)?;
+            tx.execute_batch("CREATE TABLE mailbox (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data BLOB NOT NULL);
+                              CREATE TABLE recovery (session INTEGER PRIMARY KEY, draft BLOB NOT NULL);
+                              PRAGMA user_version=1;").map_err(unavailable)?;
+            tx.execute(
+                "INSERT INTO mailbox VALUES(1, 0, ?1)",
+                [serde_json::to_vec(initial).map_err(unavailable)?],
+            )
+            .map_err(unavailable)?;
+            tx.commit().map_err(unavailable)?;
+            self.fresh = false;
+        }
+        let version: u32 = self
+            .connection
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(unavailable)?;
+        if version != 1 {
+            return Err(io::Error::other("unsupported mailbox schema"));
+        }
+        let (revision, bytes): (u32, Vec<u8>) = self
+            .connection
+            .query_row("SELECT revision, data FROM mailbox WHERE id=1", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .map_err(unavailable)?;
+        Ok((
+            revision,
+            serde_json::from_slice(&bytes).map_err(unavailable)?,
+        ))
+    }
+
+    pub(super) fn sessions(&self) -> io::Result<Vec<i64>> {
+        let mut rows = self
+            .connection
+            .prepare("SELECT session FROM recovery")
+            .map_err(unavailable)?;
+        rows.query_map([], |row| row.get(0))
+            .map_err(unavailable)?
+            .collect::<Result<_, _>>()
+            .map_err(unavailable)
+    }
+
+    pub(super) fn read(&self, session: i64) -> io::Result<Option<Vec<u8>>> {
+        use rusqlite::OptionalExtension;
+        self.connection
+            .query_row(
+                "SELECT draft FROM recovery WHERE session=?1",
+                [session],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(unavailable)
+    }
+
+    pub(super) fn checkpoint(&self, session: i64, draft: Option<Vec<u8>>) -> io::Result<()> {
+        if let Some(data) = draft {
+            self.connection.execute(
+                "INSERT OR REPLACE INTO recovery VALUES (?1, ?2)",
+                (session, data),
+            )
+        } else {
+            self.connection
+                .execute("DELETE FROM recovery WHERE session=?1", [session])
+        }
+        .map_err(unavailable)?;
+        Ok(())
+    }
+
+    pub(super) fn commit(
+        &mut self,
+        revision: u32,
+        mailbox: &Mailbox,
+        session: Option<i64>,
+    ) -> io::Result<()> {
+        let tx = self.connection.transaction().map_err(unavailable)?;
+        let count = tx
+            .execute(
+                "UPDATE mailbox SET revision=?1, data=?2 WHERE id=1 AND revision=?3",
+                (
+                    revision,
+                    serde_json::to_vec(mailbox).map_err(unavailable)?,
+                    revision - 1,
+                ),
+            )
+            .map_err(unavailable)?;
+        if count != 1 {
+            return Err(io::Error::other("mailbox revision mismatch"));
+        }
+        if let Some(id) = session {
+            tx.execute("DELETE FROM recovery WHERE session=?1", [id])
+                .map_err(unavailable)?;
+        }
+        tx.commit().map_err(unavailable)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::Store;
+    use plunder_domain::{AccountChange, AccountId, Command, MessageKey};
+    use plunder_mail::SampleTime;
+
+    const BODY: &str = "synthetic restart canary 549";
+    const TARGET: MessageKey = MessageKey {
+        account_id: AccountId::Personal,
+        id: 1,
+    };
+
+    fn open(dir: &Path, byte: u8) -> io::Result<Store> {
+        let db = Database::with_key(dir, |_| Ok(Zeroizing::new(vec![byte; 32])))?;
+        Store::load(db, vec![], SampleTime::default(), 65536)
+    }
+
+    fn save() -> Command {
+        Command::Save {
+            account: AccountId::Personal,
+            target: None,
+            original: None,
+            recipient: String::new(),
+            subject: "test".into(),
+            body: BODY.into(),
+        }
+    }
+
+    #[test]
+    #[ignore = "creates and deletes a temporary OS credential for a synthetic profile"]
+    fn platform_key_survives_reopen() {
+        let dir = tempfile::tempdir().unwrap();
+        let profile = dir.path().canonicalize().unwrap();
+        let entry = keyring::Entry::new("org.plunder.preview", profile.to_str().unwrap()).unwrap();
+        assert!(matches!(entry.get_secret(), Err(keyring::Error::NoEntry)));
+        let reopen = || Store::open(&profile, vec![], SampleTime::default(), 65536);
+        let store = reopen().unwrap();
+        store.checkpoint(1, Some(save())).unwrap();
+        drop(store);
+        let restored = reopen();
+        entry.delete_credential().unwrap();
+        assert_eq!(restored.unwrap().detail(TARGET).unwrap()["body"], BODY);
+        assert!(reopen().is_err());
+        assert!(matches!(entry.get_secret(), Err(keyring::Error::NoEntry)));
+    }
+
+    #[test]
+    fn recover_after_abrupt_exit() {
+        const ENV: &str = "PLUNDER_STORE_TEST_CHILD_DIR";
+        if let Some(dir) = std::env::var_os(ENV) {
+            let mut store = open(Path::new(&dir), 7).unwrap();
+            store
+                .apply(Command::Account {
+                    account: AccountId::Personal,
+                    change: AccountChange::DefaultSender,
+                })
+                .unwrap();
+            store.apply(save()).unwrap();
+            store.checkpoint(42, Some(save())).unwrap();
+            // No destructors or graceful SQLite close.
+            std::process::exit(0);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let status = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "database::tests::recover_after_abrupt_exit"])
+            .env(ENV, dir.path())
+            .status()
+            .unwrap();
+        assert!(status.success());
+        for file in dir.path().read_dir().unwrap() {
+            let bytes = std::fs::read(file.unwrap().path()).unwrap();
+            assert!(!bytes.starts_with(b"SQLite format"));
+            assert!(!bytes.windows(BODY.len()).any(|w| w == BODY.as_bytes()));
+        }
+        assert!(open(dir.path(), 9).is_err());
+        let store = open(dir.path(), 7).unwrap();
+        assert!(open(dir.path(), 7).is_err());
+        assert_eq!(store.detail(TARGET).unwrap()["body"], BODY);
+        assert_eq!(store.latest()["defaultSender"], "personal");
+        assert_eq!(store.latest()["revision"], 3);
+        let copy = MessageKey { id: 2, ..TARGET };
+        assert_eq!(store.detail(copy).unwrap()["body"], BODY);
+        drop(store);
+        assert_eq!(open(dir.path(), 7).unwrap().latest()["revision"], 3);
+    }
+
+    #[test]
+    fn discard_and_save_clear_only_their_own_recovery_copy() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open(dir.path(), 7).unwrap();
+        for session in 1..=3 {
+            store.checkpoint(session, Some(save())).unwrap();
+        }
+        store.checkpoint(1, None).unwrap();
+        store.apply_for(save(), Some(2)).unwrap();
+        assert!(!store.recover(1).unwrap());
+        assert!(!store.recover(2).unwrap());
+        assert!(store.recover(3).unwrap());
+        drop(store);
+        assert_eq!(open(dir.path(), 7).unwrap().latest()["revision"], 2);
+    }
+
+    #[test]
+    fn failed_commit_does_not_publish_or_replace_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open(dir.path(), 7).unwrap();
+        store.apply(save()).unwrap();
+        let before = store.latest().clone();
+        store
+            .database
+            .connection
+            .execute_batch("PRAGMA query_only=ON")
+            .unwrap();
+        assert!(store.apply(Command::Trash { target: TARGET }).is_err());
+        assert_eq!(store.latest(), &before);
+        assert_eq!(store.detail(TARGET).unwrap()["folder"], "drafts");
+        drop(store);
+        let restored = open(dir.path(), 7).unwrap();
+        assert_eq!(restored.detail(TARGET).unwrap()["folder"], "drafts");
+    }
+}

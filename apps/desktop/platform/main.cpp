@@ -43,6 +43,7 @@ int main(int argc, char *argv[]) {
                    &QQmlEngine::retranslate);
   engine.rootContext()->setContextProperty("translator", &translator);
   engine.rootContext()->setContextProperty("theme", &theme);
+  engine.setInitialProperties({{"cocoa", app.platformName() == "cocoa"}});
   engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
   if (engine.rootObjects().isEmpty())
     return 1;

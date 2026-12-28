@@ -2,12 +2,13 @@
 use plunder_domain::{Account, AccountChange, AccountId, Command, Folder, Hue, MessageKey};
 use plunder_mail::{Message, SampleTime};
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct Mailbox {
     accounts: [Account; 2],
     default_sender: AccountId,
     messages: Vec<Message>,
     undo: Option<(MessageKey, Folder)>,
+    #[serde(skip)]
     now: SampleTime,
     // A toast may be clicked after another client moved a different message.
     move_revision: u32,
@@ -32,6 +33,10 @@ impl Mailbox {
             undo: None,
             move_revision: 0,
         }
+    }
+
+    pub fn set_sample_time(&mut self, now: SampleTime) {
+        self.now = now;
     }
 
     pub fn messages(&self) -> &[Message] {

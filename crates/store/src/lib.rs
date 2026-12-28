@@ -1,4 +1,6 @@
-//! Volatile preview storage. No mail or drafts are written to disk.
+//! The preview publishes a mailbox revision only after its encrypted commit.
+mod database;
+use database::Database;
 use plunder_core::Mailbox;
 use plunder_domain::Command;
 use plunder_mail::{Message, MessageKey, SampleTime};
@@ -6,7 +8,8 @@ use serde_json::{Value, json};
 
 const PAGE_SIZE: usize = 8;
 
-pub struct MemoryStore {
+pub struct Store {
+    database: Database,
     mailbox: Mailbox,
     revision: u32,
     latest: Value,
@@ -39,21 +42,47 @@ fn check_size(message: &Message, max_bytes: usize) -> Result<(), &'static str> {
     Ok(())
 }
 
-impl MemoryStore {
-    pub fn new(
+impl Store {
+    pub fn disposable(
         messages: Vec<Message>,
         now: SampleTime,
         max_bytes: usize,
-    ) -> Result<Self, &'static str> {
-        for message in &messages {
-            check_size(message, max_bytes)?;
+    ) -> std::io::Result<Self> {
+        Self::load(Database::disposable()?, messages, now, max_bytes)
+    }
+
+    pub fn open(
+        dir: &std::path::Path,
+        messages: Vec<Message>,
+        now: SampleTime,
+        max_bytes: usize,
+    ) -> std::io::Result<Self> {
+        Self::load(Database::open(dir)?, messages, now, max_bytes)
+    }
+
+    fn load(
+        mut database: Database,
+        messages: Vec<Message>,
+        now: SampleTime,
+        max_bytes: usize,
+    ) -> std::io::Result<Self> {
+        let (revision, mut mailbox) = database.load_or_seed(&Mailbox::new(messages, now))?;
+        mailbox.set_sample_time(now);
+        for row in mailbox.messages() {
+            check_size(row, max_bytes).map_err(std::io::Error::other)?;
         }
-        Ok(Self {
-            mailbox: Mailbox::new(messages, now),
-            revision: 0,
-            latest: json!({"revision": 0}),
+        let mut store = Self {
+            database,
+            revision,
+            mailbox,
+            latest: Value::Null,
             max_bytes,
-        })
+        };
+        store.latest = store.metadata();
+        for session in store.database.sessions()? {
+            store.recover(session).map_err(std::io::Error::other)?;
+        }
+        Ok(store)
     }
 
     pub fn latest(&self) -> &Value {
@@ -108,32 +137,77 @@ impl MemoryStore {
     }
 
     pub fn apply(&mut self, command: Command) -> Result<(), &'static str> {
-        // Validate user-supplied text before publishing the new revision.
-        let target = if matches!(
-            command,
-            Command::Save { .. }
-                | Command::Label { .. }
-                | Command::Account {
-                    change: plunder_domain::AccountChange::Name(_),
+        self.apply_for(command, None)
+    }
+
+    pub fn checkpoint(&self, session: i64, draft: Option<Command>) -> Result<(), &'static str> {
+        let data = match draft {
+            Some(
+                cmd @ Command::Save {
+                    target: None,
+                    original: None,
                     ..
-                }
-        ) {
-            let mut next = self.mailbox.clone();
-            let key = next.apply(command)?;
-            // Renaming can also grow existing headers near the frame limit.
-            for row in next
-                .messages()
-                .iter()
-                .filter(|m| key.is_none_or(|k| m.key == k))
-            {
-                check_size(row, self.max_bytes)?;
+                },
+            ) => {
+                let encoded = serde_json::to_vec(&cmd).map_err(|_| "cannot encode draft")?;
+                let mut next = self.mailbox.clone();
+                next.apply(cmd)?;
+                check_size(&next.messages()[0], self.max_bytes)?;
+                Some(encoded)
             }
-            self.mailbox = next;
-            key
-        } else {
-            self.mailbox.apply(command)?
+            Some(_) => return Err("invalid recovery draft"),
+            None => None,
         };
-        self.revision += 1;
+        self.database
+            .checkpoint(session, data)
+            .map_err(|_| "cannot checkpoint draft")
+    }
+
+    // A recovery copy never targets an existing message, even if its ID is reused.
+    pub fn recover(&mut self, session: i64) -> Result<bool, &'static str> {
+        let Some(bytes) = self
+            .database
+            .read(session)
+            .map_err(|_| "cannot read recovery copy")?
+        else {
+            return Ok(false);
+        };
+        let command = serde_json::from_slice(&bytes).map_err(|_| "invalid recovery copy")?;
+        if !matches!(
+            command,
+            Command::Save {
+                target: None,
+                original: None,
+                ..
+            }
+        ) {
+            return Err("invalid recovery target");
+        }
+        self.apply_for(command, Some(session))?;
+        Ok(true)
+    }
+
+    pub fn apply_for(
+        &mut self,
+        command: Command,
+        session: Option<i64>,
+    ) -> Result<(), &'static str> {
+        if session.is_some() && !matches!(command, Command::Save { .. }) {
+            return Err("invalid draft save");
+        }
+        // Stage a whole synthetic mailbox. Failed validation or commit leaves
+        // readers, subscribers and the next command on the previous revision.
+        let mut next = self.mailbox.clone();
+        let target = next.apply(command)?;
+        for row in next.messages() {
+            check_size(row, self.max_bytes)?;
+        }
+        let revision = self.revision.checked_add(1).ok_or("revision exhausted")?;
+        self.database
+            .commit(revision, &next, session)
+            .map_err(|_| "could not save mailbox")?;
+        self.mailbox = next;
+        self.revision = revision;
         self.latest = self.metadata();
         let Some(target) = target else { return Ok(()) };
         let (index, row) = self
@@ -166,7 +240,7 @@ mod tests {
             ..Default::default()
         };
         let key = row.key;
-        let mut store = MemoryStore::new(vec![row], NOW, 8192).unwrap();
+        let mut store = Store::disposable(vec![row], NOW, 8192).unwrap();
         let rename = |value: &str| Command::Account {
             account: AccountId::Work,
             change: AccountChange::Name(value.into()),
@@ -202,7 +276,7 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        let mut store = MemoryStore::new(messages, NOW, 8192).unwrap();
+        let mut store = Store::disposable(messages, NOW, 8192).unwrap();
         let page = store.page(0, None);
         assert_eq!(page["messages"].as_array().unwrap().len(), 8);
         assert_eq!(page["next"], 8);
@@ -237,7 +311,7 @@ mod tests {
 
     #[test]
     fn oversize_draft_leaves_readable_state() {
-        let mut store = MemoryStore::new(vec![], NOW, 8192).unwrap();
+        let mut store = Store::disposable(vec![], NOW, 8192).unwrap();
         let before = store.page(0, None);
         let draft = Command::Save {
             recipient: "test@example.com".into(),

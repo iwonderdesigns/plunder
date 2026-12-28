@@ -97,6 +97,12 @@ RowLayout {
             }
             ActionItem { objectName: "menuHelp"; action: bar.commands.help; glyph: "keyboard" }
             ActionItem { action: bar.commands.preferences; glyph: "settings" }
+            ActionItem {
+                objectName: "moreApplicationMenu"
+                visible: !bar.app.nativeMenus
+                action: bar.commands.menu
+                glyph: "menu"
+            }
         }
     }
     Item { Layout.fillWidth: true }

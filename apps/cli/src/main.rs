@@ -11,7 +11,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
   undo                   Undo the last move
-  shutdown               Stop the service and discard sample changes
+  shutdown               Stop the service and keep saved mail
 
 Use work:3 or personal:3. A number alone must be unique across accounts.";
 

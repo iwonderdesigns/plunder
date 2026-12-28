@@ -24,7 +24,7 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [apps/cli](apps/cli/) | `plunder` for interactive and JSON access to mail | `bin/test -R apps` |
 | [apps/server](apps/server/) | `plunderd` owns the shared sample mailbox | `bin/test -R apps` |
 | [apps/dev-cli](apps/dev-cli/) | `plunder-dev` creates and tests trusted plugins | `bin/test -R apps` |
-| [crates](crates/) | Domain types, mail, core, memory store, fake provider and local IPC | `cargo test --locked` |
+| [crates](crates/) | Domain types, mail, core, encrypted preview store, fake provider and local IPC | `cargo test --locked` |
 | [tests](tests/) | Cross-process and native Qt tests | `bin/test` |
 | [sdk](sdk/) | TypeScript plugin contract and simulator | `npm test --workspace @plunder/sdk` |
 | [plugins/follow-ups](plugins/follow-ups/) | Bundled example and its behavior tests | `npm test --workspace @plunder/follow-ups` |
@@ -35,11 +35,15 @@ The root [Cargo workspace](Cargo.toml) builds the three command-line programs an
 
 ## Run the desktop preview
 
-The desktop starts [the local service](docs/decisions/0001-local-service.md) automatically. Closing the window leaves the service running. **Quit** or `plunder shutdown` stops it and discards all sample changes, including drafts. The preview never connects to an account or sends messages. The plugin simulator runs separately.
+The desktop starts [the local service](docs/decisions/0001-local-service.md) automatically. Closing the window leaves the service running. **Quit** or `plunder shutdown` stops it. The next launch restores saved drafts, account settings and mailbox changes. The preview never connects to an account or sends messages. The plugin simulator runs separately.
+
+The service stores the fictional mailbox in `~/.plunder/preview/mail.sqlite` using SQLCipher. It needs an unlocked macOS Keychain or Linux Secret Service to access the profile key. If the key is missing or the database cannot be opened, the service refuses to start. Keep the directory and key together. Moving the directory changes the credential lookup. This preview has no backup or key recovery yet.
+
+While connected, the editor requests a local recovery copy every 500 ms while edits are pending. **Recovery copy saved** confirms that the current text reached the store. An unexpected disconnect or restart restores that copy as a separate draft. **Save draft** commits the draft and clears the recovery copy together. **Discard changes** clears the connected editor’s copy. Edits since the last confirmation can still be lost if the app crashes. Keep the editor open on save failure or while disconnected.
 
 Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
 
-On Omarchy or Arch Linux with Rust installed via rustup, install the build and check packages with `sudo pacman -S --needed base-devel git cmake nodejs npm qt6-base qt6-declarative qt6-svg noto-fonts`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
+On Omarchy or Arch Linux with Rust installed via rustup, install the build and check packages with `sudo pacman -S --needed base-devel git cmake nodejs npm dbus openssl qt6-base qt6-declarative qt6-svg noto-fonts`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
 
 ```sh
 bin/run           # build all four programs and launch the desktop
@@ -49,11 +53,11 @@ cargo test --locked  # Rust tests without Qt
 
 With the default bindings, press **?** for keyboard help. Use **J/K** to select a conversation, **Enter** to open it, **Esc** to return, **S** to star and **E** to archive. Use **Ctrl+Z** to undo the last move, **Ctrl+K** to search this view, **Ctrl+N** for a new draft and **Ctrl+R** to reply. Use Command in place of Ctrl on macOS.
 
-The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. The More menu and keyboard help use the same bindings. Mailbox shortcuts pause while a menu, drawer or sheet has focus.
+The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. On macOS, the system menu bar uses those actions. On Linux, press **F10** or choose **More → Application menu**. F10 also works from the list when the reader is hidden. **Ctrl+W** (Command+W on Mac) closes the window and checks for unsaved edits. **Quit Plunder** stops the shared service. Mailbox shortcuts pause while a menu, drawer or sheet has focus.
 
 In **Preferences → Shortcuts**, choose Plunder, Gmail or Vim for this window. The sample presets change search, compose and reply. Select a binding to record a letter, number, slash, a supported modified key or two unmodified keys in sequence. Enter applies, Backspace retries and Esc cancels. Reassigning a shortcut explicitly clears the conflicting binding. Reset one changed binding or restore all defaults. Esc stays reserved for going back.
 
-Below 1120 pixels, mailboxes move into a drawer by default. Below 900 pixels, the list and reader share one pane. In **Preferences → Accounts**, rename or recolor either sample account, choose the default sender for new messages or change which accounts appear in the unified inbox and CLI list. The service keeps these choices until shutdown. Replies and saved drafts keep their sender.
+Below 1120 pixels, mailboxes move into a drawer by default. Below 900 pixels, the list and reader share one pane. In **Preferences → Accounts**, rename or recolor either sample account, choose the default sender for new messages or change which accounts appear in the unified inbox and CLI list. The service restores these choices on restart. Replies and saved drafts keep their sender.
 
 Use **Preferences → Appearance** to compare list layouts, change preview lines, show sender initials, adjust message text size or move the reader to the bottom. Hidden opens messages one at a time. Turn off automatic sidebar collapse to keep it visible down to 960 pixels. These choices last for the window's lifetime.
 
@@ -78,15 +82,15 @@ The service returns up to eight headers per page. `build/plunder --json list` in
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
 
-The desktop, CLI and service use protocol v4. Before upgrading from an older version, copy any sample drafts you want to keep and quit the old service using its matching client.
+The desktop, CLI and service use protocol v5. This build starts a separate sample mailbox if an older service is still running on an unversioned socket or another protocol. Earlier drafts stay in the older service until it exits. Use its matching client to copy any drafts you need before quitting that service.
 
-For a headless session, run `bin/build` and start `build/plunderd` in the foreground. Use `build/plunder shutdown` from another terminal to reset the sample mailbox. The mail CLI expects a running service. Use `--help` on each command-line program for its options.
+For a headless session, run `bin/build` and start `build/plunderd` in the foreground. Use `build/plunder shutdown` from another terminal to stop the service. The mail CLI expects a running service. Use `--help` on each command-line program for its options.
 
 ### Verify an installation
 
 Run `bin/test -R '^installed$'` to build and stage all four programs in a temporary directory. The test starts outside the checkout, checks the Linux desktop entry or macOS app bundle, runs the process tests against installed binaries and exercises the desktop's offscreen capture and Quit shortcut. It uses isolated sample mailboxes and removes the temporary installation afterward.
 
-Run `bin/test -R '^(installed|desktop)$'` to include the native keyboard test that confirms Quit stops the service. Both suites also run in CI. This checks the installed layout using the host's Qt libraries and Node for the test harness. Clean-machine package checks are tracked in [M0](MILESTONES.md).
+Run `bin/test -R '^(installed|desktop)$'` to include the native keyboard test that confirms Quit stops the service. Both suites also run in CI. On a Mac desktop, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests macMenuBar` after building to exercise the actual AppKit menu bar with an isolated sample service. The offscreen suite covers the F10 menu. This checks the installed layout using the host's Qt libraries and Node for the test harness. Clean-machine package checks are tracked in [M0](MILESTONES.md).
 
 On Omarchy, run the optional launcher check from a live Wayland session with `gtk-launch`, `dbus-run-session` and the desktop portal available.
 
@@ -100,13 +104,12 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Inline replies, separate compose windows, sending and draft autosave (section 6, Composer)
+- Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
 - A separate Preferences window, live account management, a theme editor, saved appearance preferences and saved shortcut overrides (section 2)
-- Native platform menus (the preview has in-window menus)
 
 Update this list when you build one of them.
 

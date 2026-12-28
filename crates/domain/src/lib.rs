@@ -55,7 +55,7 @@ pub enum Hue {
     Gray,
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Account {
     pub account_id: AccountId,

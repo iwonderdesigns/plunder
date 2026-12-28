@@ -1,6 +1,6 @@
 //! Local sample mailbox. The process owns state independently of any window.
 use plunder_ipc::{self as ipc, Command, DEADLINE, Operation, Reply, Request, VERSION};
-use plunder_store::MemoryStore;
+use plunder_store::Store;
 use serde_json::json;
 use std::{
     fs, io,
@@ -24,21 +24,40 @@ impl Drop for Socket {
 }
 
 struct Service {
-    mailbox: Mutex<MemoryStore>,
+    mailbox: Mutex<Store>,
     changes: watch::Sender<()>,
     stop: Notify,
 }
 
+// A crashed editor can leave the daemon running. Promote its last recovery
+// copy when the subscription ends. On daemon failure startup does the same.
+struct RecoverOnDisconnect<'a>(&'a Service, i64);
+impl Drop for RecoverOnDisconnect<'_> {
+    fn drop(&mut self) {
+        match self
+            .0
+            .mailbox()
+            .and_then(|mut store| store.recover(self.1).map_err(io::Error::other))
+        {
+            Ok(true) => {
+                self.0.changes.send_replace(());
+            }
+            Ok(false) => (),
+            Err(_) => eprintln!("Could not restore draft. Recovery copy retained."),
+        }
+    }
+}
+
 impl Service {
-    fn mailbox(&self) -> io::Result<std::sync::MutexGuard<'_, MemoryStore>> {
+    fn mailbox(&self) -> io::Result<std::sync::MutexGuard<'_, Store>> {
         self.mailbox
             .lock()
             .map_err(|_| io::Error::other("mailbox unavailable"))
     }
 
-    fn apply(&self, command: Command) -> Reply {
+    fn apply(&self, command: Command, session: Option<i64>) -> Reply {
         let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
-        state.apply(command)?;
+        state.apply_for(command, session)?;
         self.changes.send_replace(());
         Ok(
             json!({"updated":true, "moveRevision": state.latest()["moveRevision"], "revision":state.latest()["revision"]}),
@@ -67,13 +86,20 @@ impl Service {
                 }
                 result
             }
-            Operation::Apply { command } => self.apply(command),
+            Operation::Apply { command } => self.apply(command, None),
+            Operation::SaveDraft { session, command } => self.apply(command, Some(session)),
+            Operation::Checkpoint { session, draft } => self
+                .mailbox()?
+                .checkpoint(session, draft)
+                .map(|_| json!({"updated": true}))
+                .map_err(String::from),
             Operation::Shutdown => {
                 send(&mut stream, Ok(json!({"stopped":true}))).await?;
                 self.stop.notify_one();
                 return Ok(());
             }
-            Operation::Watch => {
+            Operation::Watch { session } => {
+                let _recovery = RecoverOnDisconnect(self, session);
                 let mut changes = self.changes.subscribe();
                 let mut disconnect = [0_u8; 1];
                 loop {
@@ -99,7 +125,7 @@ async fn main() -> io::Result<()> {
     match std::env::args().nth(1).as_deref() {
         Some("--help" | "-h") => {
             println!(
-                "plunderd — run the in-memory Plunder sample service in the foreground.\nSet PLUNDER_RUNTIME_DIR for an isolated instance. Stop with plunder shutdown."
+                "plunderd — run the encrypted Plunder sample service in the foreground.\nSet PLUNDER_RUNTIME_DIR for an isolated instance. Stop with plunder shutdown."
             );
             return Ok(());
         }
@@ -122,18 +148,21 @@ async fn main() -> io::Result<()> {
         }
         fs::remove_file(&path)?;
     }
+    let dir = path.parent().expect("absolute socket path");
+    let messages = plunder_fake::messages();
+    let mailbox = if std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1")
+        && std::env::var_os("PLUNDER_RUNTIME_DIR").is_some()
+        && !dir.join("mail.sqlite").try_exists()?
+    {
+        Store::disposable(messages, plunder_fake::NOW, ipc::MAX_PAYLOAD)?
+    } else {
+        Store::open(dir, messages, plunder_fake::NOW, ipc::MAX_PAYLOAD)?
+    };
     let listener = UnixListener::bind(&path)?;
     let _cleanup = Socket(path.clone());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     let service = Arc::new(Service {
-        mailbox: Mutex::new(
-            MemoryStore::new(
-                plunder_fake::messages(),
-                plunder_fake::NOW,
-                ipc::MAX_PAYLOAD,
-            )
-            .map_err(io::Error::other)?,
-        ),
+        mailbox: Mutex::new(mailbox),
         changes: watch::channel(()).0,
         stop: Notify::new(),
     });
@@ -149,8 +178,7 @@ async fn main() -> io::Result<()> {
                 let stream = match connection {
                     Ok((stream, _)) => stream,
                     Err(error) => {
-                        // Usually out of file descriptors. Exiting would lose
-                        // every draft, so wait for some to be released.
+                        // Back off on transient failures such as descriptor exhaustion.
                         eprintln!("Plunder could not accept a connection: {error}");
                         sleep(Duration::from_millis(100)).await;
                         continue;

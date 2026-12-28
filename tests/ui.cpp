@@ -1,5 +1,6 @@
 #include "sampleservice.h"
 #include "theme.h"
+#include <QDir>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -14,6 +15,10 @@
 #include <QtTest>
 #include <optional>
 
+#ifdef Q_OS_MACOS
+bool invokeMacMenuItem(const QString &title, const QString &key);
+#endif
+
 // The real window with its own theme, collecting any QML warnings.
 struct Desktop {
   QTemporaryDir dir;
@@ -22,18 +27,21 @@ struct Desktop {
   QQmlApplicationEngine engine;
   QQuickWindow *win = nullptr;
 
-  bool open() {
+  bool open(bool cocoa = false) {
     QObject::connect(&engine, &QQmlEngine::warnings, &engine,
                      [this](const QList<QQmlError> &warnings) {
                        for (const auto &warning : warnings)
                          errors.append(warning.toString());
                      });
     engine.rootContext()->setContextProperty("theme", &theme);
+    engine.setInitialProperties({{"cocoa", cocoa}});
     engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
     if (engine.rootObjects().isEmpty())
       return false;
     win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-    return win && QTest::qWaitForWindowActive(win) && waitReady();
+    // A native test launched from a terminal may be exposed in the background.
+    return win && (cocoa ? QTest::qWaitForWindowExposed(win)
+                          : QTest::qWaitForWindowActive(win)) && waitReady();
   }
   bool waitReady() {
     return QTest::qWaitFor([this] { return win->property("ready").toBool(); });
@@ -176,12 +184,155 @@ private slots:
     QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
   }
 
+  void applicationMenu() {
+    Desktop app;
+    QVERIFY(app.open());
+    auto *commands = app.win->property("commands").value<QObject *>();
+    QVERIFY(commands);
+    auto show = [&] {
+      QTest::keyClick(app.win, Qt::Key_F10);
+      QTRY_VERIFY(app.popupVisible("applicationMenu"));
+    };
+    auto *archive = app.item("appArchive");
+    QVERIFY(archive);
+    QCOMPARE(archive->property("action").value<QObject *>(),
+             commands->property("archive").value<QObject *>());
+    app.click("more");
+    QTRY_VERIFY(app.item("moreApplicationMenu")->isVisible());
+    app.click("moreApplicationMenu");
+    QTRY_VERIFY(app.popupVisible("applicationMenu"));
+    QVERIFY(!app.popupVisible("moreMenu"));
+    const auto initial = app.ids();
+    QTest::keyClick(app.win, Qt::Key_E);
+    QCOMPARE(app.ids(), initial);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    app.win->resize(640, 480);
+    QTRY_VERIFY(app.win->property("narrow").toBool());
+    QTRY_VERIFY(app.item("messageScroll")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.item("conversations")->hasActiveFocus());
+    app.call("shortcuts");
+    auto *scroll = app.item("shortcutScroll");
+    QTRY_VERIFY(scroll->hasActiveFocus());
+    auto *flick = scroll->property("contentItem").value<QQuickItem *>();
+    QVERIFY(flick);
+    QTest::keyClick(app.win, Qt::Key_PageDown);
+    QTRY_VERIFY(flick->property("contentY").toReal() > 0);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    show();
+    QTRY_VERIFY(app.item("appCompose")->hasActiveFocus());
+    QTRY_VERIFY(app.item("appQuit")->mapToScene({0, 36}).y() <= 480);
+    QCOMPARE(archive->height(), 36.0);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(app.item("draftBody")->isVisible());
+    QTest::keyClick(app.win, Qt::Key_F10);
+    QVERIFY(!app.popupVisible("applicationMenu"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    show();
+    app.click("appArchive");
+    QTRY_COMPARE(app.ids().size(), initial.size() - 1);
+    app.call("navigate", "archive");
+    show();
+    QTRY_COMPARE(archive->property("text").toString(), QString("Move to inbox"));
+    app.click("appArchive");
+    app.call("navigate", "inbox");
+    QTRY_COMPARE(app.ids(), initial);
+    QSignalSpy quit(&app.engine, &QQmlEngine::quit);
+    show();
+    app.click("appQuit");
+    QTRY_COMPARE(quit.count(), 1);
+    QVERIFY(!plunder({"status"}));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void disconnectedApplicationMenu() {
+    Desktop app;
+    QVERIFY(app.open());
+    QVERIFY(plunder({"shutdown"}));
+    QTRY_VERIFY(app.win->property("disconnected").toBool());
+    QTest::keyClick(app.win, Qt::Key_F10);
+    QTRY_VERIFY(app.item("appPreferences")->hasActiveFocus());
+    QVERIFY(!app.item("appArchive")->isEnabled());
+    QVERIFY(!app.item("appCompose")->isEnabled());
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void menuCloseLeavesServiceRunning() {
+    const auto quits = QGuiApplication::quitOnLastWindowClosed();
+    QGuiApplication::setQuitOnLastWindowClosed(false);
+    const auto restore = qScopeGuard([&] { QGuiApplication::setQuitOnLastWindowClosed(quits); });
+    Desktop app;
+    QVERIFY(app.open());
+    QTest::keyClick(app.win, Qt::Key_F10);
+    QTRY_VERIFY(app.popupVisible("applicationMenu"));
+    QTRY_VERIFY(app.item("appClose")->isEnabled());
+    app.click("appClose");
+    QTRY_VERIFY(!app.win->isVisible());
+    QVERIFY(plunder({"status"}));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+#ifdef Q_OS_MACOS
+  void macMenuBar() {
+    if (QGuiApplication::platformName() != "cocoa")
+      QSKIP("Run with the Cocoa platform plugin for native menus");
+    Desktop app;
+    QVERIFY(app.open(true));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+    QTRY_VERIFY(app.win->property("nativeMenus").toBool());
+    auto entry = [&](const char *id) {
+      return app.win->findChild<QObject *>(QString("native-") + id);
+    };
+    auto *compose = entry("draft.new");
+    auto *archive = entry("message.archive");
+    auto *quit = entry("application.quit");
+    QVERIFY(compose && archive && quit);
+    QCOMPARE(archive->property("command").value<QObject *>(),
+             app.item("archive")->property("action").value<QObject *>());
+    QVERIFY(invokeMacMenuItem({}, ","));
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    QVERIFY(!compose->property("enabled").toBool());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("preferencesSheet"));
+    QVERIFY(invokeMacMenuItem("New message", "n"));
+    QTRY_VERIFY(app.item("draftBody")->isVisible());
+    app.item("draftBody")->forceActiveFocus();
+    QVERIFY(!archive->property("enabled").toBool());
+    QVERIFY(!entry("conversation.open")->property("enabled").toBool());
+    QVERIFY(!quit->property("enabled").toBool());
+    QTest::keyClick(app.win, Qt::Key_J);
+    QVERIFY(invokeMacMenuItem("Close window", "w"));
+    QTRY_VERIFY(app.popupVisible("confirmDiscard"));
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!app.popupVisible("confirmDiscard"));
+    QCOMPARE(app.item("draftBody")->property("text").toString(), QString("j"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.popupVisible("confirmDiscard"));
+    app.click("discardDraft");
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QTRY_VERIFY(quit->property("enabled").toBool());
+    QSignalSpy stopped(&app.engine, &QQmlEngine::quit);
+    QVERIFY(invokeMacMenuItem({}, "q"));
+    QTRY_COMPARE(stopped.count(), 1);
+    QVERIFY(!plunder({"status"}));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+#endif
+
   void quitStopsService() {
     Desktop app;
     QVERIFY(app.open());
     QSignalSpy quit(&app.engine, &QQmlEngine::quit);
-    const auto socket =
-        qEnvironmentVariable("PLUNDER_RUNTIME_DIR") + "/mail.sock";
+    const QDir runtime(qEnvironmentVariable("PLUNDER_RUNTIME_DIR"));
+    const auto sockets = runtime.entryList({"mail-v*.sock"}, QDir::System);
+    QCOMPARE(sockets.size(), 1);
+    const auto socket = runtime.filePath(sockets.first());
     QVERIFY(QFileInfo::exists(socket));
     QVERIFY(plunder({"status"}));
     QTest::keyClick(app.win, Qt::Key_Q, Qt::ControlModifier);
@@ -714,6 +865,34 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void recoveryCopySurvivesEditorLoss() {
+    Desktop observer;
+    QVERIFY(observer.open());
+    {
+      Desktop app;
+      QVERIFY(app.open());
+      app.win->resize(800, 680);
+      app.call("compose", false);
+      QTRY_VERIFY(app.item("draftBody")->isVisible());
+      app.item("draftBody")->setProperty("text", "unfinished sample");
+      auto *status = app.item("draftStatus");
+      QVERIFY(status);
+      QTRY_COMPARE(status->property("text").toString(), QString("Recovery copy saved"));
+      QVERIFY(!plunder({"show", "work:16"}));
+      app.item("draftBody")->setProperty("text", "newest sample");
+      QTRY_COMPARE(status->property("text").toString(), QString("Recovery copy saved"));
+      QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+      // Destroy the editor without a normal close or an explicit save.
+    }
+    QTRY_VERIFY(plunder({"show", "work:16"}));
+    QTRY_COMPARE(observer.win->property("state").value<QJSValue>()
+                     .property("messages").property(0).property("id").toInt(), 16);
+    observer.call("navigate", "drafts");
+    QTRY_COMPARE(observer.current("body").toString(), QString("newest sample"));
+    QVERIFY(!plunder({"show", "work:17"}));
+    QVERIFY2(observer.errors.isEmpty(), qPrintable(observer.errors.join('\n')));
+  }
+
   void closingAsksAboutUnsavedDraft() {
     const auto quits = QGuiApplication::quitOnLastWindowClosed();
     QGuiApplication::setQuitOnLastWindowClosed(false);
@@ -722,6 +901,8 @@ private slots:
     app.call("compose", true);
     QTRY_VERIFY(app.item("draftBody")->hasActiveFocus());
     QTest::keyClick(app.win, Qt::Key_J);
+    QTRY_COMPARE(app.item("draftStatus")->property("text").toString(),
+                 QString("Recovery copy saved"));
     app.win->close();
     QVERIFY(app.win->isVisible());
     QTRY_VERIFY(app.popupVisible("confirmDiscard"));
@@ -997,6 +1178,11 @@ private slots:
     auto mirrored = [](QQuickItem *item) {
       return item->property("mirrored").toBool();
     };
+    QTest::keyClick(app.win, Qt::Key_F10);
+    QTRY_VERIFY(app.popupVisible("applicationMenu"));
+    QTRY_VERIFY(left(app.item("appCompose")) > 650);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
     app.call("openDrawer");
     QTRY_VERIFY(app.win->activeFocusItem() &&
                 app.win->activeFocusItem()->objectName() == "nav-inbox");

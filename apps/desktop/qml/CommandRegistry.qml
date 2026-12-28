@@ -61,14 +61,16 @@ Item {
         property bool repeat: false
         property string description: text
         readonly property string keys: registry.keyLabels(sequence)
-        // Keep the binding owned by the action so window-level shortcut
-        // discovery can reach it. Enter and Save belong to their local controls.
+        // A native menu registers its own key equivalent. Keep unmodified
+        // and multi-stroke sequences here for focus and repeat handling.
+        readonly property bool nativeKey: registry.app.nativeMenus && sequence.startsWith("Ctrl+")
+        readonly property bool available: !registry.recording && enabled && (scope === "editor" || scope === "application"
+            || (registry.app.navigating && !registry.app.activeFocusItem?.inputMethodComposing))
         readonly property Shortcut binding: Shortcut {
             sequence: command.sequence
             autoRepeat: command.repeat
-            enabled: !registry.recording && command.enabled && !!command.sequence && (command.scope === "application"
-                || (command.scope === "mailbox" && registry.app.navigating
-                    && !registry.app.activeFocusItem?.inputMethodComposing))
+            enabled: command.available && !command.nativeKey && !!command.sequence
+                && (command.scope === "mailbox" || command.scope === "application")
             onActivated: command.trigger()
         }
     }
@@ -197,6 +199,21 @@ Item {
         defaultSequence: "?"
         onTriggered: registry.app.shortcuts()
     }
+    readonly property Command menu: Command {
+        commandId: "window.menu"
+        text: qsTr("Application menu")
+        enabled: !registry.app.nativeMenus
+        defaultSequence: enabled ? "F10" : ""
+        onTriggered: registry.app.showApplicationMenu()
+    }
+    readonly property Command closeWindow: Command {
+        commandId: "window.close"
+        text: qsTr("Close window")
+        scope: "application"
+        defaultSequence: "Ctrl+W"
+        enabled: registry.app.mailActive || registry.editor.canSave
+        onTriggered: registry.app.close()
+    }
     readonly property Command quit: Command {
         commandId: "application.quit"
         scope: "application"
@@ -207,7 +224,7 @@ Item {
     }
 
     readonly property var entries: [next, previous, open, star, archive, trash, read, label,
-        removeLabel, undo, search, compose, reply, save, preferences, back, help, quit]
+        removeLabel, undo, search, compose, reply, save, preferences, back, help, menu, closeWindow, quit]
     readonly property var editable: [search, next, previous, compose, reply, archive, star]
     readonly property var shortcuts: entries.filter(command => command.sequence)
 }

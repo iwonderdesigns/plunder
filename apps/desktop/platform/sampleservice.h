@@ -11,6 +11,7 @@ public:
   bool start() {
     if (!directory.isValid())
       return false;
+    qputenv("PLUNDER_DISPOSABLE_SAMPLE", "1");
     qputenv("PLUNDER_RUNTIME_DIR", directory.path().toUtf8());
     process.start(QCoreApplication::applicationDirPath() + "/plunderd",
                   QStringList{});
@@ -26,6 +27,10 @@ public:
         process.waitForFinished();
       }
     }
+    if (disposable.isNull())
+      qunsetenv("PLUNDER_DISPOSABLE_SAMPLE");
+    else
+      qputenv("PLUNDER_DISPOSABLE_SAMPLE", disposable);
     if (previous.isNull())
       qunsetenv("PLUNDER_RUNTIME_DIR");
     else
@@ -33,6 +38,7 @@ public:
   }
 
 private:
+  QByteArray disposable = qgetenv("PLUNDER_DISPOSABLE_SAMPLE");
   QByteArray previous = qgetenv("PLUNDER_RUNTIME_DIR");
   QTemporaryDir directory;
   QProcess process;

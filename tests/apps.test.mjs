@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { connect } from 'node:net'
+import { connect, createServer } from 'node:net'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -13,7 +13,7 @@ const [cli, server, dev, desktop] = process.argv.slice(2)
 function profile(t) {
   const cwd = mkdtempSync(join(tmpdir(), 'plunder-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
-  const env = { ...process.env, HOME: cwd, PLUNDER_RUNTIME_DIR: join(cwd, 'runtime'),
+  const env = { ...process.env, HOME: cwd, PLUNDER_DISPOSABLE_SAMPLE: '1', PLUNDER_RUNTIME_DIR: join(cwd, 'runtime'),
     QT_QPA_PLATFORM: 'offscreen', QT_QUICK_BACKEND: 'software' }
   delete env.OMARCHY_LOOK_SCREENSHOT
   delete env.QT_QPA_PLATFORMTHEME
@@ -31,7 +31,7 @@ test('the service owns one mailbox and rejects a second instance', async t => {
   assert.equal(statSync(options.env.PLUNDER_RUNTIME_DIR).mode & 0o777, 0o700)
   assert.throws(() => execFileSync(server, [], options), /already running/)
   assert.equal(call('status').mode, 'sample')
-  assert.equal(call('status').version, 4)
+  assert.equal(call('status').version, 5)
   const inbox = call('list')
   assert.equal(inbox.length, 11)
   assert.ok(inbox.every(m => !('body' in m) && !('earlier' in m)))
@@ -73,7 +73,8 @@ test('running out of file descriptors does not stop the service', async t => {
   child.stderr.on('data', data => { log += data })
   await once(child.stdout, 'data')
   execFileSync(cli, ['archive', '1'], options)
-  const socket = join(options.env.PLUNDER_RUNTIME_DIR, 'mail.sock')
+  const { version } = JSON.parse(execFileSync(cli, ['--json', 'status'], options))
+  const socket = join(options.env.PLUNDER_RUNTIME_DIR, `mail-v${version}.sock`)
   for (let i = 0; i < 30; i++) {
     const client = connect(socket)
     client.on('error', () => {})
@@ -88,8 +89,20 @@ test('running out of file descriptors does not stop the service', async t => {
   assert.equal(child.exitCode, null)
 })
 
-test('desktop starts the adjacent service and exiting the GUI leaves it available', async t => {
+test('desktop starts its own service alongside a legacy mailbox and leaves both running on close', async t => {
   const options = profile(t)
+  const runtime = options.env.PLUNDER_RUNTIME_DIR
+  mkdirSync(runtime, { mode: 0o700 })
+  const oldSocket = join(runtime, 'mail.sock')
+  let connections = 0
+  const legacy = createServer(stream => {
+    connections++
+    stream.destroy()
+  })
+  legacy.listen(oldSocket)
+  await once(legacy, 'listening')
+  t.after(() => legacy.close())
+  const original = statSync(oldSocket).ino
   const child = spawn(desktop, [], options)
   const done = once(child, 'exit')
   const call = (...args) => execFileSync(cli, args, options)
@@ -104,10 +117,14 @@ test('desktop starts the adjacent service and exiting the GUI leaves it availabl
     child.kill('SIGTERM')
     assert.equal((await done)[1], 'SIGTERM')
     assert.equal(JSON.parse(call('--json', 'show', '1')).folder, 'archive')
+    const { version } = JSON.parse(call('--json', 'status'))
+    assert.ok(statSync(join(runtime, `mail-v${version}.lock`)).isFile())
   } finally {
     child.kill()
     try { call('shutdown') } catch { /* already stopped */ }
   }
+  assert.equal(statSync(oldSocket).ino, original)
+  assert.equal(connections, 0)
 })
 
 test('developer CLI scaffolds, refuses overwrites and runs the plugin smoke test', t => {
