@@ -1,12 +1,15 @@
 # Plunder implementation milestones
 
-**Next change · M2.1** — Add versioned migrations and recovery checks for the encrypted preview store before splitting account data. Continue M0 packaging and provider registration in parallel.
+**Next change · M2.1** — Separate account-scoped message records from the encrypted preview snapshot while preserving unified views and draft recovery. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
 ## Early M2 work · encrypted preview storage
 
-Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commits the fictional mailbox and draft recovery copies to SQLCipher. Tests on macOS arm64 cover a temporary Keychain credential, abrupt exit, missing or incorrect keys, failed writes, editor loss and a second window. The preview uses a single snapshot. Linux Secret Service verification, scalable per-account storage, migration, attachments, outbox and backup remain open.
+Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commits the fictional mailbox and draft recovery copies to SQLCipher. Tests on macOS arm64 cover a temporary Keychain credential, abrupt exit, missing or incorrect keys, failed writes, editor loss and a second window. The preview uses a single snapshot. Linux Secret Service verification, scalable per-account storage, attachments, outbox and backup remain open.
+
+- [x] **M2.1 · Versioned preview migrations and recovery.** [Schema 2](crates/store/src/database/migrations.rs) upgrades the three version 1 layouts and recovers startup drafts in one transaction. [Encrypted profile tests](crates/store/src/database/tests/upgrades.rs) on macOS arm64 cover interruption, disk exhaustion, rejected profiles, retained Follow-ups state and retry. The isolated Keychain test also passed.
+- [ ] **M2.1 · Account-scoped storage.** Move messages into account-scoped records. Verify that identical message IDs in different accounts remain distinct through migration, restart and recovery.
 
 ## Starting point
 
@@ -64,7 +67,7 @@ Use the existing shell and [local service](docs/decisions/0001-local-service.md)
 - [x] **M1.4 / M1.6 · Bundled Follow-ups worker.** Commit `4b13dd0` adds [Work-only delivery](docs/decisions/0001-local-service.md#follow-ups-delivery), verified on macOS with no desktop and with a locked draft. Replay produced one completion.
 - [x] **M1.4 · Follow-ups message action.** Commit `ec4214c` adds the [reader popover](apps/desktop/qml/ReminderPopover.qml) for Winter field notes. Compared Plugin-Action at 1440 × 1024 in Tokyo Night on macOS. Verified keyboard scheduling, custom time, optional reply cancellation and live revocation.
 - [x] **M1.4 · Follow-ups sidebar and agenda.** Commit `c47cd7c` adds the [workspace](apps/desktop/qml/FollowUpAgenda.qml) with the saved Work reminder, host preview and actions. Compared Plugin-Workspace at 1440 × 1024 in Tokyo Night on macOS. Checked drawer navigation, filtering, completion, rescheduling and revocation.
-- [x] **M1.4 · Follow-ups preferences.** [Follow-ups pane](apps/desktop/qml/FollowUpPane.qml) manages the Work grant, five persistent settings and separate reminder removal. Compared Plugin-Pane at 1100 × 800 in Tokyo Night on macOS. Automatic reminders await a send path.
+- [x] **M1.4 · Follow-ups preferences.** Commit `f3b53e4` adds the [Follow-ups pane](apps/desktop/qml/FollowUpPane.qml) for the Work grant, five persistent settings and separate reminder removal. Compared Plugin-Pane at 1100 × 800 in Tokyo Night on macOS. Automatic reminders await a send path.
 - [ ] **M1.6 · Finish background integration.** Check physical lock and sleep events, full Omarchy unlock, live Mac unlock, native alert presentation under lock, real login sessions and native Wayland lifecycle checks.
 
 **Internal proof** — Launch an installed fixture build, open a message, switch to tiled mode, close the window and reconnect to the same mailbox. Verify that reading the fixture made no unexpected network requests. Complete the M1.4 Follow-ups demonstration with the M5 worker below. It can proceed alongside mail development.

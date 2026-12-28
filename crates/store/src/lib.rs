@@ -44,6 +44,21 @@ fn check_size(message: &Message, max_bytes: usize) -> Result<(), &'static str> {
     Ok(())
 }
 
+fn recovery_command(bytes: &[u8]) -> Result<Command, &'static str> {
+    let command = serde_json::from_slice(bytes).map_err(|_| "invalid recovery copy")?;
+    if !matches!(
+        command,
+        Command::Save {
+            target: None,
+            original: None,
+            ..
+        }
+    ) {
+        return Err("invalid recovery target");
+    }
+    Ok(command)
+}
+
 impl Store {
     pub fn disposable(
         messages: Vec<Message>,
@@ -68,11 +83,8 @@ impl Store {
         now: SampleTime,
         max_bytes: usize,
     ) -> std::io::Result<Self> {
-        let (revision, mut mailbox) = database.load_or_seed(&Mailbox::new(messages, now))?;
-        mailbox.set_sample_time(now);
-        for row in mailbox.messages() {
-            check_size(row, max_bytes).map_err(std::io::Error::other)?;
-        }
+        let (revision, mailbox) =
+            database.load_or_seed(&Mailbox::new(messages, now), now, max_bytes)?;
         let mut store = Self {
             database,
             revision,
@@ -81,9 +93,6 @@ impl Store {
             max_bytes,
         };
         store.latest = store.metadata();
-        for session in store.database.sessions()? {
-            store.recover(session).map_err(std::io::Error::other)?;
-        }
         Ok(store)
     }
 
@@ -174,17 +183,7 @@ impl Store {
         else {
             return Ok(false);
         };
-        let command = serde_json::from_slice(&bytes).map_err(|_| "invalid recovery copy")?;
-        if !matches!(
-            command,
-            Command::Save {
-                target: None,
-                original: None,
-                ..
-            }
-        ) {
-            return Err("invalid recovery target");
-        }
+        let command = recovery_command(&bytes)?;
         self.apply_for(command, Some(session))?;
         Ok(true)
     }

@@ -10,6 +10,14 @@ Without a tray, closing the last window releases the subscription. With a tray, 
 
 Each desktop subscription has a random editor session ID. A checkpoint holds only the fields needed to create a fresh draft. Save and recovery remove the checkpoint in the same transaction as the mailbox update. Discard deletes only that session’s checkpoint. Subscription loss promotes a pending copy into Drafts. Startup does the same for copies left by interrupted processes. A reconnect can therefore leave a separate recovered draft alongside the open editor.
 
+## Encrypted profile upgrades
+
+The [migration runner](../../crates/store/src/database/migrations.rs) uses SQLite’s `user_version`, independent of the IPC protocol. The service holds the profile lock, opens SQLCipher and checks the version before modifying the schema. Only an exclusively created database can start at version 0. Existing profiles must pass SQLite’s quick check. Unknown versions, incomplete table sets and unreadable snapshots stop startup without reseeding.
+
+Version 1 originally had only the mailbox and recovery tables. Later builds added the Follow-ups worker and queue together, then preferences. Version 2 creates only the missing tables for those known layouts. Existing grants, preferences, event IDs, saved reminders and deliveries stay in place. A profile without a grant starts with Follow-ups off.
+
+The schema changes, version stamp and startup draft recovery share a transaction. Each valid checkpoint creates a separate draft and advances the mailbox revision once. The store validates the resulting messages before retiring any checkpoints. A failure rolls back the transaction. After interruption, reopening lets SQLite recover its journal before retrying the upgrade. This additive migration has no downgrade path. Backup and restore remain open.
+
 ## Local access
 
 The service creates `~/.plunder/preview/mail-v5.sock` in a private directory. The protocol version in the socket and lock names lets a new build start alongside an older service without stopping it or touching its drafts. Legacy builds used `mail.sock`. Older memory-only services retain their own sample state until stopped by their matching clients. For independent sessions, set `PLUNDER_RUNTIME_DIR` to a short absolute path shared by the clients and their service. Its directory must belong to the current user and exclude group and other access. Tests and captures use temporary directories with `PLUNDER_DISPOSABLE_SAMPLE=1` to run SQLite in memory without touching the OS credential store. The flag requires an explicit runtime directory and no existing mailbox file.

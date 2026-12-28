@@ -1,0 +1,102 @@
+//! Ordered, additive upgrades for the encrypted preview. The caller owns the
+//! transaction so draft recovery and the version stamp share a commit.
+use super::{storage_error, unavailable};
+use plunder_core::Mailbox;
+use rusqlite::{Connection, Transaction};
+use serde_json::json;
+use std::io;
+
+const CURRENT: u32 = 2;
+
+pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
+    let mut version: u32 = tx
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .map_err(storage_error)?;
+    // Only the process that exclusively created this file may seed it.
+    if fresh != (version == 0) || version > CURRENT {
+        return Err(io::Error::other("unsupported mailbox schema"));
+    }
+    if !fresh {
+        let result: String = tx
+            .query_row("PRAGMA quick_check(1)", [], |r| r.get(0))
+            .map_err(storage_error)?;
+        if result != "ok" {
+            return Err(io::Error::other("mailbox integrity check failed"));
+        }
+    }
+    while version < CURRENT {
+        match version {
+            0 => seed(tx, initial)?,
+            1 => add_follow_ups(tx)?,
+            _ => return Err(io::Error::other("missing mailbox migration")),
+        }
+        version += 1;
+        tx.pragma_update(None, "user_version", version)
+            .map_err(storage_error)?;
+    }
+    // Never recreate a missing table on an already upgraded profile.
+    for query in [
+        "SELECT id, items, delivered FROM follow_up_work LIMIT 0",
+        "SELECT id, received, header FROM follow_up_events LIMIT 0",
+        "SELECT session, draft FROM recovery LIMIT 0",
+    ] {
+        tx.prepare(query).map_err(storage_error)?;
+    }
+    crate::follow_ups::preferences(tx).map_err(unavailable)?;
+    Ok(())
+}
+
+fn seed(db: &Connection, initial: &Mailbox) -> io::Result<()> {
+    db.execute_batch(
+        "CREATE TABLE mailbox (
+           id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data BLOB NOT NULL);
+         CREATE TABLE recovery (session INTEGER PRIMARY KEY, draft BLOB NOT NULL);",
+    )
+    .map_err(storage_error)?;
+    db.execute(
+        "INSERT INTO mailbox VALUES(1, 0, ?1)",
+        [serde_json::to_vec(initial).map_err(unavailable)?],
+    )
+    .map_err(storage_error)?;
+    Ok(())
+}
+
+fn add_follow_ups(db: &Connection) -> io::Result<()> {
+    // Three v1 layouts shipped in development: mailbox only, worker with
+    // queue, and worker with preferences. Never infer a grant from a queue.
+    let exists = |name: &str| {
+        db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1)",
+            [name],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(storage_error)
+    };
+    let worker = exists("follow_up_work")?;
+    let preferences = exists("follow_up_preferences")?;
+    if worker != exists("follow_up_events")? || (preferences && !worker) {
+        return Err(io::Error::other("incomplete Follow-ups schema"));
+    }
+    if !worker {
+        db.execute_batch(
+            "CREATE TABLE follow_up_work (
+               id INTEGER PRIMARY KEY CHECK(id=1), items BLOB NOT NULL, delivered INTEGER NOT NULL);
+             CREATE TABLE follow_up_events (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, received INTEGER NOT NULL, header BLOB NOT NULL);",
+        ).map_err(storage_error)?;
+    }
+    if !preferences {
+        db.execute_batch(
+            "CREATE TABLE follow_up_preferences (
+               id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, options BLOB NOT NULL);",
+        ).map_err(storage_error)?;
+        let defaults =
+            json!({"time":"09:00","cancel":true,"automatic":false,"action":true,"sidebar":true});
+        db.execute(
+            "INSERT INTO follow_up_preferences VALUES(1,0,?1)",
+            [serde_json::to_vec(&defaults)?],
+        )
+        .map_err(storage_error)?;
+    }
+    Ok(())
+}

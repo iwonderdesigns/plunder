@@ -14,26 +14,6 @@ pub struct FollowUpJob {
     pub items: Value,
 }
 
-pub(super) fn initialize(db: &Connection) -> io::Result<()> {
-    db.execute_batch(
-        "CREATE TABLE IF NOT EXISTS follow_up_work (
-           id INTEGER PRIMARY KEY CHECK(id=1), items BLOB NOT NULL, delivered INTEGER NOT NULL);
-         CREATE TABLE IF NOT EXISTS follow_up_preferences (
-           id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, options BLOB NOT NULL);
-         CREATE TABLE IF NOT EXISTS follow_up_events (
-           id INTEGER PRIMARY KEY AUTOINCREMENT, received INTEGER NOT NULL, header BLOB NOT NULL);",
-    )
-    .map_err(unavailable)?;
-    let defaults =
-        json!({"time":"09:00","cancel":true,"automatic":false,"action":true,"sidebar":true});
-    db.execute(
-        "INSERT OR IGNORE INTO follow_up_preferences VALUES(1,0,?1)",
-        [serde_json::to_vec(&defaults)?],
-    )
-    .map_err(unavailable)?;
-    Ok(())
-}
-
 // The desktop offers half-hour slots. Keep persisted values in that domain.
 fn valid_default_time(time: &str) -> bool {
     let Some((hour, minute)) = time.split_once(':') else {
@@ -45,7 +25,7 @@ fn valid_default_time(time: &str) -> bool {
         && matches!(minute, "00" | "30")
 }
 
-fn preferences(db: &Connection) -> io::Result<Value> {
+pub(super) fn preferences(db: &Connection) -> io::Result<Value> {
     let (version,bytes,enabled) = db.query_row(
         "SELECT version,options,EXISTS(SELECT 1 FROM follow_up_work) FROM follow_up_preferences WHERE id=1",
         [], |r| Ok((r.get::<_,u64>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,bool>(2)?))

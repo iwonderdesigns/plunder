@@ -39,6 +39,8 @@ The desktop starts [the local service](docs/decisions/0001-local-service.md) aut
 
 The service stores the fictional mailbox in `~/.plunder/preview/mail.sqlite` using SQLCipher. It needs an unlocked macOS Keychain or Linux Secret Service to access the profile key. If the key is missing or the database cannot be opened, the service refuses to start. Keep the directory and key together. Moving the directory changes the credential lookup. This preview has no backup or key recovery yet.
 
+**Profile upgrade.** On first open, the rebuilt service upgrades version 1 profiles to [schema 2](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). Older services cannot open an upgraded profile. Use **Quit Plunder** before switching builds so the previous service releases the profile. If the upgrade runs out of space, free space and relaunch. Keep the database and its journal together.
+
 While connected, the editor requests a local recovery copy every 500 ms while edits are pending. **Recovery copy saved** confirms that the current text reached the store. An unexpected disconnect or restart restores that copy as a separate draft. **Save draft** commits the draft and clears the recovery copy together. **Discard changes** clears the connected editor’s copy. Edits since the last confirmation can still be lost if the app crashes. Keep the editor open on save failure or while disconnected.
 
 Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, Widgets, Network, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.

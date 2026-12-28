@@ -1,6 +1,8 @@
 //! A single versioned snapshot is sufficient for the small fictional mailbox.
 //! The profile lock spans protocol versions, including key creation and recovery.
+mod migrations;
 use plunder_core::Mailbox;
+use plunder_mail::SampleTime;
 use rusqlite::Connection;
 use std::{fs::File, io, os::unix::fs::OpenOptionsExt, path::Path};
 use zeroize::Zeroizing;
@@ -13,6 +15,17 @@ pub(super) struct Database {
 
 pub(super) fn unavailable(_: impl std::fmt::Debug) -> io::Error {
     io::Error::other("cannot access encrypted mailbox")
+}
+
+fn storage_error(error: rusqlite::Error) -> io::Error {
+    if error.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+        io::Error::new(
+            io::ErrorKind::StorageFull,
+            "insufficient space for encrypted mailbox",
+        )
+    } else {
+        unavailable(error)
+    }
 }
 
 impl Database {
@@ -101,49 +114,61 @@ impl Database {
         })
     }
 
-    pub(super) fn load_or_seed(&mut self, initial: &Mailbox) -> io::Result<(u32, Mailbox)> {
-        if self.fresh {
-            let tx = self.connection.transaction().map_err(unavailable)?;
-            tx.execute_batch("CREATE TABLE mailbox (id INTEGER PRIMARY KEY CHECK(id=1), revision INTEGER NOT NULL, data BLOB NOT NULL);
-                              CREATE TABLE recovery (session INTEGER PRIMARY KEY, draft BLOB NOT NULL);
-                              PRAGMA user_version=1;").map_err(unavailable)?;
-            tx.execute(
-                "INSERT INTO mailbox VALUES(1, 0, ?1)",
-                [serde_json::to_vec(initial).map_err(unavailable)?],
-            )
-            .map_err(unavailable)?;
-            tx.commit().map_err(unavailable)?;
-            self.fresh = false;
-        }
-        let version: u32 = self
-            .connection
-            .query_row("PRAGMA user_version", [], |r| r.get(0))
-            .map_err(unavailable)?;
-        if version != 1 {
-            return Err(io::Error::other("unsupported mailbox schema"));
-        }
-        super::follow_ups::initialize(&self.connection)?;
-        let (revision, bytes): (u32, Vec<u8>) = self
-            .connection
+    pub(super) fn load_or_seed(
+        &mut self,
+        initial: &Mailbox,
+        now: SampleTime,
+        max_bytes: usize,
+    ) -> io::Result<(u32, Mailbox)> {
+        let tx = self.connection.transaction().map_err(storage_error)?;
+        migrations::upgrade(&tx, self.fresh, initial)?;
+        let (previous, bytes): (u32, Vec<u8>) = tx
             .query_row("SELECT revision, data FROM mailbox WHERE id=1", [], |r| {
                 Ok((r.get(0)?, r.get(1)?))
             })
-            .map_err(unavailable)?;
-        Ok((
-            revision,
-            serde_json::from_slice(&bytes).map_err(unavailable)?,
-        ))
-    }
+            .map_err(storage_error)?;
+        let mut mailbox: Mailbox = serde_json::from_slice(&bytes).map_err(unavailable)?;
+        mailbox.set_sample_time(now);
 
-    pub(super) fn sessions(&self) -> io::Result<Vec<i64>> {
-        let mut rows = self
-            .connection
-            .prepare("SELECT session FROM recovery")
-            .map_err(unavailable)?;
-        rows.query_map([], |row| row.get(0))
-            .map_err(unavailable)?
-            .collect::<Result<_, _>>()
-            .map_err(unavailable)
+        // At startup the profile lock excludes active editors. Stage every
+        // checkpoint before consuming any, even on a current-schema reopen.
+        let mut revision = previous;
+        {
+            let mut stmt = tx
+                .prepare("SELECT draft FROM recovery ORDER BY session")
+                .map_err(storage_error)?;
+            let drafts = stmt
+                .query_map([], |r| r.get::<_, Vec<u8>>(0))
+                .map_err(storage_error)?;
+            for draft in drafts {
+                let command = super::recovery_command(&draft.map_err(storage_error)?)
+                    .map_err(io::Error::other)?;
+                mailbox.apply(command).map_err(io::Error::other)?;
+                revision = revision
+                    .checked_add(1)
+                    .ok_or_else(|| io::Error::other("revision exhausted"))?;
+            }
+        }
+        for row in mailbox.messages() {
+            super::check_size(row, max_bytes).map_err(io::Error::other)?;
+        }
+        if revision != previous {
+            let updated = tx
+                .execute(
+                    "UPDATE mailbox SET revision=?1, data=?2 WHERE id=1",
+                    (revision, serde_json::to_vec(&mailbox).map_err(unavailable)?),
+                )
+                .map_err(storage_error)?;
+            let consumed = tx
+                .execute("DELETE FROM recovery", [])
+                .map_err(storage_error)?;
+            if updated != 1 || consumed != (revision - previous) as usize {
+                return Err(io::Error::other("incomplete draft recovery"));
+            }
+        }
+        tx.commit().map_err(storage_error)?;
+        self.fresh = false;
+        Ok((revision, mailbox))
     }
 
     pub(super) fn read(&self, session: i64) -> io::Result<Option<Vec<u8>>> {
@@ -211,6 +236,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
+    mod upgrades;
     use super::*;
     use crate::Store;
     use plunder_domain::{AccountChange, AccountId, Command, MessageKey};
