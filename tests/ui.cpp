@@ -9,6 +9,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QSet>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <optional>
@@ -228,6 +229,13 @@ private slots:
     QVERIFY(cli.waitForFinished(5000));
     QCOMPARE(cli.exitCode(), 0);
     QTRY_VERIFY(win->property("disconnected").toBool());
+    auto *compose = win->findChild<QQuickItem *>("composeButton");
+    auto *menuCompose = win->findChild<QQuickItem *>("menuCompose");
+    QVERIFY(compose && menuCompose);
+    QTRY_VERIFY(!compose->isEnabled());
+    QVERIFY(!menuCompose->isEnabled());
+    QTest::keyClick(win, Qt::Key_N, Qt::ControlModifier);
+    QVERIFY(win->property("navigating").toBool());
   }
 
   void selectionAndFocus() {
@@ -320,6 +328,121 @@ private slots:
     QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
   }
 
+  void sharedCommandAvailability() {
+    Desktop app;
+    QVERIFY(app.open());
+    auto *commands = app.win->property("commands").value<QObject *>();
+    QVERIFY(commands);
+    const auto entries = commands->property("entries").value<QJSValue>();
+    QSet<QString> ids, shortcuts;
+    for (int i = 0; i < entries.property("length").toInt(); ++i) {
+      auto *command = entries.property(i).toQObject();
+      QVERIFY(command);
+      const auto id = command->objectName();
+      QVERIFY(!id.isEmpty() && !ids.contains(id));
+      ids.insert(id);
+      const auto sequence = command->property("sequence").toString();
+      if (!sequence.isEmpty()) {
+        QVERIFY2(!shortcuts.contains(sequence), qPrintable(sequence));
+        shortcuts.insert(sequence);
+      }
+    }
+    QVERIFY(ids.contains("mailbox.undo"));
+    QVERIFY(shortcuts.contains("Ctrl+N"));
+    auto *archive = app.item("archive");
+    auto *reply = app.item("reply");
+    auto *undo = app.item("menuUndo");
+    auto *compose = app.item("composeButton");
+    auto *menuCompose = app.item("menuCompose");
+    QVERIFY(archive && reply && undo && compose && menuCompose);
+    auto action = [](QObject *item) {
+      return item->property("action").value<QObject *>();
+    };
+    QVERIFY(action(archive));
+    QVERIFY(action(compose));
+    QCOMPARE(action(compose), action(menuCompose));
+    QCOMPARE(action(archive)->objectName(), QString("message.archive"));
+    QCOMPARE(archive->property("hint").toString(), QString("E"));
+    QCOMPARE(archive->width(), 36.0);
+    QCOMPARE(archive->height(), 36.0);
+    QCOMPARE(reply->property("hint").toString(), QString("Ctrl R"));
+    QVERIFY(!undo->isEnabled());
+
+    QTRY_VERIFY(app.win->property("loaded").toBool());
+    QTRY_VERIFY(archive->isEnabled() && archive->isVisible());
+    QSignalSpy triggered(action(archive), SIGNAL(triggered(QObject*)));
+    app.click("archive");
+    QCOMPARE(triggered.count(), 1);
+    QTRY_COMPARE(app.current("id").toInt(), 2);
+    app.click("more");
+    QTRY_VERIFY(app.popupVisible("moreMenu"));
+    QTRY_VERIFY(undo->isEnabled());
+    QCOMPARE(undo->height(), 36.0);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(!app.popupVisible("moreMenu"));
+    QTRY_COMPARE(app.win->property("position").toInt(), 1);
+    QCOMPARE(app.current("id").toInt(), 2);
+    QVERIFY(!undo->isEnabled());
+
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_VERIFY(app.item("toastUndo")->isVisible());
+    app.click("toastUndo");
+    QTRY_VERIFY(!app.item("moveToast")->isVisible());
+    QTRY_COMPARE(app.win->property("position").toInt(), 2);
+
+    app.call("navigate", "drafts");
+    QTRY_VERIFY(!archive->isVisible());
+    QVERIFY(!action(archive)->property("enabled").toBool());
+    QCOMPARE(reply->property("text").toString(), QString("Edit draft"));
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTest::keyClick(app.win, Qt::Key_R, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("draftBody")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_S, Qt::ControlModifier);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QCOMPARE(app.ids().size(), 2);
+    QVERIFY(!undo->isEnabled());
+
+    app.call("navigate", "trash");
+    QTRY_VERIFY(app.ids().isEmpty());
+    QVERIFY(!archive->isEnabled());
+    QVERIFY(!reply->isEnabled());
+    QVERIFY(compose->isEnabled());
+    QTest::keyClick(app.win, Qt::Key_R, Qt::ControlModifier);
+    QVERIFY(app.win->property("navigating").toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void commandHelpAndModalFocus() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.win->resize(800, 1000);
+    QTRY_VERIFY(app.win->property("narrow").toBool());
+    QTRY_VERIFY(app.item("more")->mapToScene({0, 0}).x() < app.win->width());
+    app.click("more");
+    QTRY_VERIFY(app.popupVisible("moreMenu"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("moreMenu"));
+    QVERIFY(app.win->property("reading").toBool());
+    app.click("more");
+    QTRY_VERIFY(app.popupVisible("moreMenu"));
+    app.click("menuHelp");
+    QTRY_VERIFY(app.popupVisible("shortcutsSheet"));
+    QVERIFY(!app.popupVisible("moreMenu"));
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTest::keyClick(app.win, Qt::Key_J);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QVERIFY(app.win->property("reading").toBool());
+    QCOMPARE(app.current("id").toInt(), 1);
+    QTest::keyClick(app.win, Qt::Key_Comma, Qt::ControlModifier);
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QCOMPARE(app.current("id").toInt(), 1);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void archiveAndRestoreKeepTheMailRole() {
     Desktop app;
     QVERIFY(app.open());
@@ -330,6 +453,7 @@ private slots:
     app.call("navigate", "archive");
     QTRY_COMPARE(app.ids(), QStringList({"14", "15"}));
     QCOMPARE(app.current("id").toInt(), 14);
+    QCOMPARE(app.item("archive")->property("text").toString(), QString("Restore"));
     QTest::keyClick(app.win, Qt::Key_E);
     QTRY_COMPARE(app.ids(), QStringList({"15"}));
     app.call("navigate", "sent");
@@ -660,8 +784,9 @@ private slots:
       };
       const int before = selected();
       QVERIFY(before > 0);
-      QVERIFY(
-          QMetaObject::invokeMethod(window, "archive", Qt::DirectConnection));
+      auto *archive = window->findChild<QQuickItem *>("archive");
+      QVERIFY(archive);
+      QVERIFY(QMetaObject::invokeMethod(archive, "click", Qt::DirectConnection));
       // The GUI cannot apply the asynchronous update without an event loop.
       QCOMPARE(selected(), before);
     }

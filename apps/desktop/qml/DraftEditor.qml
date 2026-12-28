@@ -6,6 +6,7 @@ import "controls"
 Sheet {
     id: editor
     required property var app
+    readonly property bool canSave: visible && !saving && !confirmDiscard.visible && (app.ready || app.disconnected)
     property bool saving: false
     property bool saveFailed: false
     property int draftId: 0
@@ -74,7 +75,12 @@ Sheet {
         enabled: !editor.saving
         spacing: 0
         Keys.onEscapePressed: editor.cancel()
-        Shortcut { sequence: "Ctrl+S"; enabled: editor.visible && !confirmDiscard.visible; onActivated: editor.save() }
+        Shortcut {
+            sequence: editor.app.commands.save.sequence
+            enabled: editor.app.commands.save.enabled
+            autoRepeat: false
+            onActivated: editor.app.commands.save.trigger()
+        }
         Ink {
             Layout.preferredHeight: 55
             Layout.leftMargin: 16
@@ -144,9 +150,8 @@ Sheet {
             Tool {
                 objectName: "saveDraft"
                 primary: true
-                text: editor.app.disconnected ? qsTr("Reconnect") : qsTr("Save draft")
-                enabled: editor.app.ready || editor.app.disconnected
-                onClicked: editor.save()
+                action: editor.app.commands.save
+                showKeys: false
             }
         }
     }

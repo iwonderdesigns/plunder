@@ -8,7 +8,7 @@ AbstractButton {
     property string glyph: ""
     property int glyphSize: 20
     // Space-separated Linux keys, such as "Ctrl K".
-    property string hint: ""
+    property string hint: action?.keys ?? ""
     property bool showKeys: true
     property bool framed: false
     property bool primary: false

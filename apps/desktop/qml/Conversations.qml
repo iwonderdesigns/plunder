@@ -46,19 +46,16 @@ FocusScope {
                 Layout.preferredWidth: 240
                 framed: true
                 muted: true
-                text: qsTr("Search")
+                action: pane.app.commands.search
                 glyph: "search"
                 glyphSize: 18
-                hint: "Ctrl K"
-                onClicked: pane.app.openSearch()
             }
             Tool {
                 visible: pane.app.narrow
                 iconOnly: true
                 text: qsTr("Compose")
                 glyph: "square-pen"
-                hint: "Ctrl N"
-                onClicked: pane.app.compose(false)
+                action: pane.app.commands.compose
             }
         }
         Divider {}
@@ -93,11 +90,11 @@ FocusScope {
             }
             // A new row count resets the view, so keep the selection on screen.
             onCountChanged: Qt.callLater(showCurrent)
-            Keys.onDownPressed: pane.app.step(1)
-            Keys.onUpPressed: pane.app.step(-1)
-            Keys.onReturnPressed: pane.app.openRow(pane.app.position)
-            Keys.onEnterPressed: pane.app.openRow(pane.app.position)
-            Keys.onSpacePressed: pane.app.openRow(pane.app.position)
+            Keys.onDownPressed: pane.app.commands.next.trigger()
+            Keys.onUpPressed: pane.app.commands.previous.trigger()
+            Keys.onReturnPressed: pane.app.commands.open.trigger()
+            Keys.onEnterPressed: pane.app.commands.open.trigger()
+            Keys.onSpacePressed: pane.app.commands.open.trigger()
             ScrollBar.vertical: ScrollBar {}
             EmptyState {
                 anchors.centerIn: parent

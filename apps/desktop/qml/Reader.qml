@@ -156,12 +156,10 @@ FocusScope {
                     Tool {
                         objectName: "star"
                         iconOnly: true
-                        text: reader.mail.starred ? qsTr("Remove star") : qsTr("Star")
-                        hint: "S"
+                        action: reader.app.commands.star
                         glyph: "star"
                         filled: !!reader.mail.starred
                         iconInk: theme.colors[filled ? "status-warning" : "text-primary"]
-                        onClicked: reader.app.perform("star")
                     }
                     Tool {
                         visible: !!reader.mail.address
@@ -238,8 +236,7 @@ FocusScope {
             text: reader.draft ? qsTr("Edit draft") : qsTr("Reply to %1").arg((reader.mail.sender || "").split(" ")[0])
             glyph: reader.draft ? "square-pen" : "reply"
             glyphSize: 18
-            hint: "Ctrl R"
-            onClicked: reader.app.compose(true)
+            action: reader.app.commands.reply
         }
     }
     Sheet {

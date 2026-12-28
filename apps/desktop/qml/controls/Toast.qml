@@ -28,6 +28,6 @@ Item {
         anchors.rightMargin: 10
         spacing: 16
         Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: toast.text }
-        Tool { visible: toast.undoable; framed: true; text: qsTr("Undo"); onClicked: toast.undo() }
+        Tool { objectName: "toastUndo"; visible: toast.undoable; framed: true; text: qsTr("Undo"); onClicked: toast.undo() }
     }
 }

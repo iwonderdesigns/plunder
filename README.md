@@ -49,6 +49,8 @@ cargo test --locked  # Rust tests without Qt
 
 Press **?** for keyboard help. Use **J/K** to select a conversation, **Enter** to open it, **Esc** to return, **S** to star and **E** to archive. Use **Ctrl+Z** to undo the last move, **Ctrl+K** to search this view, **Ctrl+N** for a new draft and **Ctrl+R** to reply. Use Command in place of Ctrl on macOS.
 
+The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. The More menu and keyboard help use the same bindings. Mailbox shortcuts pause while a menu, drawer or sheet has focus.
+
 Resize below 1120 pixels to move mailboxes into a drawer. Below 900 pixels, the list and reader share one pane. Use Preferences to switch palettes for this session. System follows Omarchy's active theme when available and otherwise follows the OS. Set `PLUNDER_THEME` to `light`, `mac-dark`, `tokyo-night`, `catppuccin-latte` or `vantablack` to preview a specific palette at launch.
 
 ### Try the other programs
@@ -97,7 +99,8 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - The other four list layouts, and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
-- The full Preferences window (section 2)
+- The full Preferences window, including Accounts and editable shortcut presets (section 2)
+- Native platform menus (the preview has in-window menus)
 
 Update this list when you build one of them.
 

@@ -15,6 +15,11 @@ MenuItem {
         spacing: 12
         Glyph { visible: name.length > 0; name: item.glyph; ink: item.glyphInk }
         Ink { Layout.fillWidth: true; text: item.text }
+        Keycaps {
+            visible: keys.length > 0
+            keys: Qt.platform.os === "osx" ? (item.action?.keys ?? "").replace("Ctrl", "Command")
+                                         : item.action?.keys ?? ""
+        }
         Glyph { visible: item.chosen; name: "check"; size: 16 }
     }
     background: MenuHighlight { on: item.highlighted }

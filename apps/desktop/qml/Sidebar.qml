@@ -30,11 +30,10 @@ Rectangle {
             text: qsTr("Compose")
             glyph: "square-pen"
             glyphSize: 18
-            hint: "Ctrl N"
+            action: side.app.commands.compose
             framed: true
             centered: true
             fill: theme.colors["surface-window"]
-            onClicked: side.app.compose(false)
         }
         ListView {
             id: nav
@@ -96,10 +95,8 @@ Rectangle {
             spacing: 12
             glyph: "settings"
             iconInk: theme.colors["text-muted"]
-            text: qsTr("Preferences")
-            hint: "Ctrl ,"
+            action: side.app.commands.preferences
             showKeys: false
-            onClicked: side.app.preferences()
         }
     }
 }

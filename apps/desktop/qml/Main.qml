@@ -277,31 +277,14 @@ ApplicationWindow {
         if (action !== "undo") args.target = target(current)
         sendCommand(args)
     }
-    function archive() {
-        if (!current || current.folder === "drafts") return
-        perform(["archive", "trash"].includes(current.folder) ? "restore" : "archive")
+    function quitService() {
+        if (disconnected) Qt.quit()
+        else if (!backend.shutdown()) toast.show(qsTr("Mailbox busy. Try again."), false)
     }
 
     readonly property bool navigating: !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen
-    Shortcut { sequence: "Ctrl+N"; enabled: win.navigating; onActivated: win.compose(false) }
-    Shortcut { sequence: "Ctrl+R"; enabled: win.navigating; onActivated: win.compose(true) }
-    Shortcut { sequence: "Ctrl+K"; enabled: win.navigating; onActivated: win.openSearch() }
-    Shortcut { sequence: "Ctrl+Z"; enabled: win.navigating && !!win.state.undo; onActivated: win.perform("undo") }
-    Shortcut { sequence: "J"; enabled: win.navigating; onActivated: win.step(1) }
-    Shortcut { sequence: "K"; enabled: win.navigating; onActivated: win.step(-1) }
-    Shortcut { sequence: "E"; autoRepeat: false; enabled: win.navigating; onActivated: win.archive() }
-    Shortcut { sequence: "S"; enabled: win.navigating; onActivated: win.perform("star") }
-    Shortcut { sequence: "Escape"; enabled: win.navigating; onActivated: win.back() }
-    Shortcut { sequence: "Ctrl+,"; enabled: win.navigating; onActivated: win.preferences() }
-    Shortcut { sequence: "?"; enabled: win.navigating; onActivated: win.shortcuts() }
-    Shortcut {
-        sequence: "Ctrl+Q"
-        enabled: !editor.visible
-        onActivated: {
-            if (win.disconnected) Qt.quit()
-            else if (!backend.shutdown()) toast.show(qsTr("Mailbox busy. Try again."), false)
-        }
-    }
+    readonly property alias commands: registry
+    CommandRegistry { id: registry; app: win; editor: editor }
 
     RowLayout {
         anchors.fill: parent
@@ -364,8 +347,8 @@ ApplicationWindow {
         onOpened: drawerSidebar.reveal()
     }
     SearchSheet { id: find; objectName: "searchSheet"; app: win }
-    PreferencesSheet { id: prefs }
-    ShortcutsSheet { id: help }
+    PreferencesSheet { id: prefs; objectName: "preferencesSheet" }
+    ShortcutsSheet { id: help; objectName: "shortcutsSheet"; commands: registry.shortcuts }
     DraftEditor { id: editor; app: win }
     Toast {
         id: toast
@@ -377,6 +360,6 @@ ApplicationWindow {
         property double revision: 0
         readonly property double latest: win.state.moveRevision ?? 0
         onLatestChanged: if (undoable && latest > revision) hide()
-        onUndo: win.perform("undo", {revision: revision})
+        onUndo: registry.undo.trigger(toast)
     }
 }
