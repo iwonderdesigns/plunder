@@ -199,6 +199,28 @@ impl Store {
         // readers, subscribers and the next command on the previous revision.
         let mut next = self.mailbox.clone();
         let target = next.apply(command)?;
+        self.publish(next, target, session)
+    }
+
+    pub fn unified_unread(&self) -> usize {
+        self.mailbox.unified_unread()
+    }
+
+    pub fn receive(&mut self, message: Message) -> Result<bool, &'static str> {
+        let mut next = self.mailbox.clone();
+        let Some(target) = next.receive(message)? else {
+            return Ok(false);
+        };
+        self.publish(next, Some(target), None)?;
+        Ok(true)
+    }
+
+    fn publish(
+        &mut self,
+        next: Mailbox,
+        target: Option<MessageKey>,
+        session: Option<i64>,
+    ) -> Result<(), &'static str> {
         for row in next.messages() {
             check_size(row, self.max_bytes)?;
         }

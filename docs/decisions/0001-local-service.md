@@ -18,7 +18,7 @@ A file lock ensures one service per protocol version in each directory and allow
 
 ## Requests and subscriptions
 
-[Protocol v5](../../crates/ipc/src/lib.rs) carries JSON frames with a four-byte big-endian length and an 8 MiB limit. A connection serves one request. Status, page, detail, checkpoint, save, apply and shutdown each return one reply. Watch stays open for changes. The preview supports 32 concurrent connections.
+[Protocol v5](../../crates/ipc/src/lib.rs) carries JSON frames with a four-byte big-endian length and an 8 MiB limit. A connection serves one request. Status, sample delivery, page, detail, checkpoint, save, apply and shutdown each return one reply. Watch stays open for changes. The preview supports 32 concurrent connections.
 
 A page covers at most eight records. It returns headers with bounded previews, or matching keys for a local search. Follow the returned `next` offset until it is null, including when a search page has no matches. Restart from zero if the revision changes between pages. The preview collects all fixture headers for counts, filtering and navigation. A large store will need a windowed model.
 
@@ -27,3 +27,22 @@ The desktop subscribes before reading the first page. Watch reports the current 
 Detail requests carry both `accountId` and `id`. The reader accepts a response only for its current request, account, message and content revision. Selection changes and edits invalidate outstanding reads. The fake provider uses a fixed clock and can delay `work:3` by up to three seconds with `PLUNDER_FAKE_DELAY_MS`.
 
 The service serializes mutations through the [encrypted store](../../crates/store/). A null save target creates a new draft. An edit includes the original recipient, subject and body. The service checks these against the account-scoped draft under the same lock as the write. If the draft disappeared or changed, the service preserves both versions by creating a fresh draft. Oversized edits leave the previous state intact. The [plugin simulator](../../sdk/) remains a separate trusted development tool.
+
+## Background delivery check
+
+The `receive-sample` CLI operation asks the server to load one [compiled reply](../../fixtures/reply.json). Clients cannot supply arbitrary mail through this operation. The account and provider ID identify a delivery. The server assigns its own local ID using the same allocator as drafts and uses the current account name. It commits the row and provider identity together before publishing a header update. Receiving the same item again skips the write and notification, even after an archive or a database reopen.
+
+`plunder --json status` reports the service PID, live watch subscription count, committed revision and unread count for the unified inbox. A CLI read does not subscribe. The count excludes unread mail outside Inbox and accounts excluded from the unified view.
+
+The [Qt lifecycle test](../../tests/ui.cpp) ran offscreen and with AppKit on macOS 27.2.1 arm64, Qt 6.12.1. It checked the following sequence with an isolated service.
+
+| Action | Subscribers | Unified unread | Result |
+| --- | ---: | ---: | --- |
+| Open the first window and archive Work 1 | 1 | 7 | The next message becomes selected. |
+| Close the last window and release the client | 0 | 7 | The same process still answers status. |
+| Deliver the same reply twice | 0 | 8 | One revision is committed. |
+| Open a new window | 1 | 8 | The reply appears once. Work 1 remains archived. |
+| Mark the reply read and retry delivery | 1 | 7 | Only the read action changes the revision. |
+| Quit Plunder | — | — | The service stops answering. |
+
+The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any desktop process. The [storage tests](../../crates/store/src/database.rs) verify deduplication after reopening encrypted SQLite. This demonstration uses synthetic delivery. Provider synchronization, login registration, a tray or menu bar status item, locked notifications and plugin workers remain open.

@@ -73,6 +73,31 @@ test('the service owns one mailbox and rejects a second instance', async t => {
   assert.throws(() => call('status'), /service unavailable/)
 })
 
+test('a headless delivery publishes once and stays archived on replay', async t => {
+  const options = profile(t)
+  const child = spawn(server, [], options)
+  t.after(() => { child.kill() })
+  const done = once(child, 'exit')
+  await once(child.stdout, 'data')
+  const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
+  const initial = call('status')
+  assert.equal(initial.pid, child.pid)
+  assert.equal(initial.subscribers, 0)
+  assert.deepEqual(call('receive-sample'), { received: true, revision: initial.revision + 1 })
+  const row = call('list')[0]
+  assert.equal(row.subject, 'Re: Winter field notes')
+  assert.equal(call('status').unread, initial.unread + 1)
+  const target = row.accountId + ':' + row.id
+  call('archive', target)
+  const archived = call('status')
+  assert.equal(archived.unread, initial.unread)
+  assert.deepEqual(call('receive-sample'), { received: false, revision: archived.revision })
+  assert.deepEqual(call('status'), archived)
+  assert.equal(call('show', target).folder, 'archive')
+  call('shutdown')
+  assert.equal((await done)[0], 0)
+})
+
 test('running out of file descriptors does not stop the service', async t => {
   const options = profile(t)
   const child = spawn('bash', ['-c', 'ulimit -n 24; exec "$0"', server], options)

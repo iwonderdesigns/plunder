@@ -303,6 +303,25 @@ mod tests {
     }
 
     #[test]
+    fn delivery_is_deduplicated_after_reopening_the_profile() {
+        let dir = tempfile::tempdir().unwrap();
+        let delivery = || plunder_mail::Message {
+            provider_id: Some("sample-delivery".into()),
+            unread: true,
+            ..Default::default()
+        };
+        let mut store = open(dir.path(), 7).unwrap();
+        assert!(store.receive(delivery()).unwrap());
+        assert_eq!(store.latest()["index"], 0);
+        assert!(store.latest()["header"].get("body").is_none());
+        drop(store);
+        let mut restored = open(dir.path(), 7).unwrap();
+        assert!(!restored.receive(delivery()).unwrap());
+        assert_eq!(restored.latest()["revision"], 1);
+        assert_eq!(restored.unified_unread(), 1);
+    }
+
+    #[test]
     fn failed_commit_does_not_publish_or_replace_state() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = open(dir.path(), 7).unwrap();

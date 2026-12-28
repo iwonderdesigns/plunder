@@ -23,6 +23,13 @@ pub struct Earlier {
 pub struct Message {
     #[serde(flatten)]
     pub key: MessageKey,
+    /// Stable provider identity, independent of local row IDs and folders.
+    #[serde(
+        default,
+        rename = "providerId",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub provider_id: Option<String>,
     pub sender: String,
     pub address: String,
     pub subject: String,

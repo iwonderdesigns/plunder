@@ -20,6 +20,12 @@ pub fn detail_delay(key: MessageKey) -> Duration {
     }
 }
 
+/// Replay the same provider delivery to exercise reconnect and deduplication.
+pub fn reply() -> Message {
+    serde_json::from_str(include_str!("../../../../fixtures/reply.json"))
+        .expect("the checked-in reply must be valid")
+}
+
 pub fn messages() -> Vec<Message> {
     let mut messages: Vec<Message> =
         serde_json::from_str(include_str!("../../../../fixtures/inbox.json"))

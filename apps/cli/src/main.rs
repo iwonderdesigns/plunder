@@ -7,6 +7,7 @@ use std::{env, io, process::ExitCode};
 const USAGE: &str = "Usage: plunder [--json] COMMAND
   status                 Check the local service
   list                   List inbox conversations
+  receive-sample         Deliver the fictional reply once per profile
   show ID                Read one sample message
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
@@ -80,6 +81,7 @@ async fn run() -> io::Result<()> {
             return Ok(());
         }
         ["status"] => Operation::Status,
+        ["receive-sample"] => Operation::ReceiveSample,
         ["shutdown"] => Operation::Shutdown,
         ["list"] => return list(ipc::headers(None).await?, json),
         ["show", number] => Operation::Detail {
@@ -117,6 +119,8 @@ async fn run() -> io::Result<()> {
             "Plunder sample service running (protocol {})",
             reply["version"]
         ),
+        ["receive-sample"] if reply["received"] == true => println!("Sample reply received"),
+        ["receive-sample"] => println!("Sample reply already received"),
         ["shutdown"] => println!("Service stopped"),
         _ => println!("Mailbox updated"),
     }

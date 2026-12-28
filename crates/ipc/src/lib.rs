@@ -31,6 +31,7 @@ pub struct Request {
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     Status,
+    ReceiveSample,
     Page {
         offset: usize,
         query: Option<String>,

@@ -1,0 +1,14 @@
+{
+  "providerId": "sample-winter-proofs-reply",
+  "accountId": "work",
+  "id": 0,
+  "account": "Work",
+  "sender": "Maya Chen",
+  "address": "maya.chen@example.com",
+  "time": "10:45 AM",
+  "date": "Mon, Dec 28, 2026",
+  "subject": "Re: Winter field notes",
+  "preview": "The revised proofs are ready. Let’s use the wider crop.",
+  "body": "The revised proofs are ready. Let’s use the wider crop.\n\nMaya",
+  "unread": true
+}

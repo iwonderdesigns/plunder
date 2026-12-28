@@ -84,6 +84,23 @@ Open **The winter issue** in Personal to see the local newsletter with remote im
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
 
+### Try a delivery with no windows open
+
+Close the last window with **Command+W** on Mac or **Ctrl+W** on Linux. Leave the service running. From the checkout, run the following commands.
+
+```sh
+build/plunder --json status
+build/plunder --json receive-sample
+build/plunder --json receive-sample
+build/plunder --json status
+```
+
+On a fresh profile, the first delivery adds Maya’s fictional **Re: Winter field notes** to Work. The retry reports `received: false`. The service process ID stays the same and the revision advances once. The unread count goes up by one if Work is in the unified inbox. Reopen the desktop to see the reply. Repeating the command preserves any read or archive changes. The reply is stored once per profile.
+
+For an isolated repeatable check, run `bin/test -R '^desktop$'`. On macOS, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests deliveryWhileClosed` after building to exercise the native Close Window and Quit commands. See the [background delivery check](docs/decisions/0001-local-service.md#background-delivery-check).
+
+### Service compatibility
+
 The desktop, CLI and service use protocol v5. This build starts a separate sample mailbox if an older service is still running on an unversioned socket or another protocol. Earlier drafts stay in the older service until it exits. Use its matching client to copy any drafts you need before quitting that service.
 
 For a headless session, run `bin/build` and start `build/plunderd` in the foreground. Use `build/plunder shutdown` from another terminal to stop the service. The mail CLI expects a running service. Use `--help` on each command-line program for its options.

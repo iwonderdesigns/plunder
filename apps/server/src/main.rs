@@ -71,7 +71,26 @@ impl Service {
             return send(&mut stream, Err("incompatible protocol version".into())).await;
         }
         let response = match request.operation {
-            Operation::Status => Ok(json!({"version": VERSION, "mode": "sample", "running": true})),
+            Operation::Status => {
+                let state = self.mailbox()?;
+                Ok(
+                    json!({"version": VERSION, "mode": "sample", "running": true,
+                    "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
+                    "revision": state.latest()["revision"], "unread": state.unified_unread()}),
+                )
+            }
+            Operation::ReceiveSample => {
+                let mut state = self.mailbox()?;
+                state
+                    .receive(plunder_fake::reply())
+                    .map(|received| {
+                        if received {
+                            self.changes.send_replace(());
+                        }
+                        json!({"received":received, "revision":state.latest()["revision"]})
+                    })
+                    .map_err(String::from)
+            }
             Operation::Page { offset, query } => Ok(self.mailbox()?.page(offset, query.as_deref())),
             Operation::Detail { target } => {
                 let mut result = self.mailbox()?.detail(target).map_err(String::from);

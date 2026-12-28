@@ -12,6 +12,7 @@
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
+#include <QScopeGuard>
 #include <QSet>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -328,6 +329,78 @@ private slots:
   }
 
 #endif
+
+  void deliveryWhileClosed() {
+    const bool cocoa = QGuiApplication::platformName() == "cocoa";
+    const auto quits = QGuiApplication::quitOnLastWindowClosed();
+    const auto restore = qScopeGuard([quits] {
+      QGuiApplication::setQuitOnLastWindowClosed(quits);
+    });
+    QGuiApplication::setQuitOnLastWindowClosed(false);
+    auto status = [] {
+      QProcess cli;
+      cli.start(QCoreApplication::applicationDirPath() + "/plunder",
+                {"--json", "status"});
+      if (!cli.waitForFinished(5000) || cli.exitCode() != 0)
+        return QJsonObject{};
+      return QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
+    };
+    const auto initial = status();
+    const int pid = initial["pid"].toInt();
+    QVERIFY(pid > 0);
+    QCOMPARE(initial["unread"].toInt(), 8);
+    {
+      Desktop first;
+      QVERIFY(first.open(cocoa));
+      QTRY_COMPARE(status()["subscribers"].toInt(-1), 1);
+      QVERIFY(plunder({"archive", "1"}));
+      QTRY_COMPARE(first.current("id").toInt(), 2);
+#ifdef Q_OS_MACOS
+      if (cocoa)
+        QVERIFY(invokeMacMenuItem("Close window", "w"));
+      else
+#endif
+        QTest::keyClick(first.win, Qt::Key_W, Qt::ControlModifier);
+      QTRY_VERIFY(!first.win->isVisible());
+      QVERIFY2(first.errors.isEmpty(), qPrintable(first.errors.join('\n')));
+    }
+    // Wait for the service to observe release of the first subscription.
+    QTRY_COMPARE(status()["subscribers"].toInt(-1), 0);
+    const auto closed = status();
+    QCOMPARE(closed["pid"].toInt(), pid);
+    QCOMPARE(closed["unread"].toInt(), 7);
+    QVERIFY(plunder({"receive-sample"}));
+    QVERIFY(plunder({"receive-sample"}));
+    const auto delivered = status();
+    QCOMPARE(delivered["revision"].toInt(), closed["revision"].toInt() + 1);
+    QCOMPARE(delivered["unread"].toInt(), 8);
+    QCOMPARE(delivered["subscribers"].toInt(-1), 0);
+
+    Desktop next;
+    QVERIFY(next.open(cocoa));
+    QTRY_COMPARE(status()["subscribers"].toInt(-1), 1);
+    QCOMPARE(status()["pid"].toInt(), pid);
+    QCOMPARE(next.current("accountId").toString(), QString("work"));
+    QCOMPARE(next.current("id").toInt(), 16);
+    QTRY_VERIFY(next.current("body").toString().contains("wider crop"));
+    QCOMPARE(next.ids().count("16"), 1);
+    QVERIFY(!next.ids().contains("1"));
+    QVERIFY(plunder({"read", "work:16"}));
+    QTRY_VERIFY(!next.current("unread").toBool());
+    QVERIFY(plunder({"receive-sample"}));
+    QCOMPARE(status()["unread"].toInt(), 7);
+    QCOMPARE(status()["revision"].toInt(), delivered["revision"].toInt() + 1);
+    QSignalSpy quit(&next.engine, &QQmlEngine::quit);
+#ifdef Q_OS_MACOS
+    if (cocoa)
+      QVERIFY(invokeMacMenuItem({}, "q"));
+    else
+#endif
+      QTest::keyClick(next.win, Qt::Key_Q, Qt::ControlModifier);
+    QTRY_COMPARE(quit.count(), 1);
+    QTRY_VERIFY(!plunder({"status"}));
+    QVERIFY2(next.errors.isEmpty(), qPrintable(next.errors.join('\n')));
+  }
 
   void quitStopsService() {
     Desktop app;

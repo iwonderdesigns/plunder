@@ -57,6 +57,54 @@ impl Mailbox {
         self.default_sender
     }
 
+    fn next_key(&self, account_id: AccountId) -> Result<MessageKey, &'static str> {
+        let id = self
+            .messages
+            .iter()
+            .filter(|m| m.key.account_id == account_id)
+            .map(|m| m.key.id)
+            .max()
+            .unwrap_or(0)
+            .checked_add(1)
+            .ok_or("no message IDs available")?;
+        Ok(MessageKey { account_id, id })
+    }
+
+    pub fn unified_unread(&self) -> usize {
+        self.messages
+            .iter()
+            .filter(|m| {
+                m.unread
+                    && m.folder == Folder::Inbox
+                    && self.accounts[self.account_index(m.key.account_id)].unified
+            })
+            .count()
+    }
+
+    /// A retried delivery must not undo a read, move or account rename.
+    pub fn receive(&mut self, mut message: Message) -> Result<Option<MessageKey>, &'static str> {
+        let account = message.key.account_id;
+        let provider_id = message
+            .provider_id
+            .as_deref()
+            .filter(|id| !id.is_empty())
+            .ok_or("missing provider ID")?;
+        if self
+            .messages
+            .iter()
+            .any(|m| m.key.account_id == account && m.provider_id.as_deref() == Some(provider_id))
+        {
+            return Ok(None);
+        }
+        let target = self.next_key(account)?;
+        message.key = target;
+        message
+            .account
+            .clone_from(&self.accounts[self.account_index(account)].name);
+        self.messages.insert(0, message);
+        Ok(Some(target))
+    }
+
     fn account_index(&self, id: AccountId) -> usize {
         self.accounts
             .iter()
@@ -141,20 +189,8 @@ impl Mailbox {
                 let mut draft = if let Some(index) = existing {
                     self.messages.remove(index)
                 } else {
-                    let id = self
-                        .messages
-                        .iter()
-                        .filter(|m| m.key.account_id == account)
-                        .map(|m| m.key.id)
-                        .max()
-                        .unwrap_or(0)
-                        .checked_add(1)
-                        .ok_or("no draft IDs available")?;
                     Message {
-                        key: MessageKey {
-                            account_id: account,
-                            id,
-                        },
+                        key: self.next_key(account)?,
                         account: self.accounts[self.account_index(account)].name.clone(),
                         folder: Folder::Drafts,
                         ..Default::default()
@@ -241,6 +277,43 @@ mod tests {
             account_id: Work,
             id,
         }
+    }
+
+    #[test]
+    fn incoming_mail_uses_account_identity_and_keeps_local_edits_on_replay() {
+        let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
+        mailbox
+            .apply(Command::Account {
+                account: Work,
+                change: AccountChange::Name("Team".into()),
+            })
+            .unwrap();
+        let before = mailbox.unified_unread();
+        let key = mailbox.receive(plunder_fake::reply()).unwrap().unwrap();
+        assert_eq!(key, work(16));
+        assert_eq!(mailbox.messages[0].account, "Team");
+        assert_eq!(mailbox.unified_unread(), before + 1);
+        mailbox.apply(Command::Read { target: key }).unwrap();
+        mailbox.apply(Command::Archive { target: key }).unwrap();
+        assert_eq!(mailbox.receive(plunder_fake::reply()).unwrap(), None);
+        assert_eq!(mailbox.messages[0].folder, Folder::Archive);
+        assert!(!mailbox.messages[0].unread);
+        assert_eq!(mailbox.unified_unread(), before);
+
+        let mut other = plunder_fake::reply();
+        other.key.account_id = Personal;
+        mailbox
+            .apply(Command::Account {
+                account: Personal,
+                change: AccountChange::Unified(false),
+            })
+            .unwrap();
+        let visible = mailbox.unified_unread();
+        assert_eq!(
+            mailbox.receive(other).unwrap().unwrap().account_id,
+            Personal
+        );
+        assert_eq!(mailbox.unified_unread(), visible);
     }
 
     #[test]
