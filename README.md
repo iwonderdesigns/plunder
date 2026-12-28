@@ -43,7 +43,7 @@ While connected, the editor requests a local recovery copy every 500 ms while ed
 
 Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, Widgets, Network, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
 
-On Omarchy or Arch Linux with Rust installed via rustup, install the build and check packages with `sudo pacman -S --needed base-devel git cmake nodejs npm dbus openssl qt6-base qt6-declarative qt6-svg noto-fonts`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
+On Omarchy or Arch Linux with Rust installed via rustup, install the build and check packages with `sudo pacman -S --needed base-devel git cmake nodejs npm dbus openssl pam qt6-base qt6-declarative qt6-svg noto-fonts`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
 
 ```sh
 bin/run           # build all four programs and launch the desktop
@@ -98,9 +98,14 @@ When a tray is available, closing the window keeps a menu bar item on macOS or a
 
 **Quit Plunder** stops the desktop and its service. If the service stops separately, the menu drops the count and **Open Plunder** reconnects. Without a tray, closing the last window releases the desktop subscription. The mail service still runs and the CLI remains available.
 
-### Lock Plunder on macOS
+### Lock Plunder
 
-Choose **File → Lock Plunder**, use **Command+Shift+L** or select **Lock Plunder** in the menu bar item. The desktop hides mail, drafts and unread counts. Reopening or restarting the app returns to the lock screen. Choose **Unlock** to authenticate with macOS. A cancelled or failed attempt keeps the desktop locked.
+Choose **Lock Plunder** from the tray or menu bar to hide mail, drafts and unread counts. The lock survives closing and restarting the desktop.
+
+- **macOS** — Use **File → Lock Plunder** or **Command+Shift+L**. Choose **Unlock** to authenticate with macOS.
+- **Linux** — Use **F10 → Lock Plunder** or **Ctrl+Shift+L**. Enter your Linux login password and press **Enter**. The desktop uses PAM for the current OS account. The preview requires a single password prompt. Accounts requiring additional challenges or password changes cannot unlock through this screen.
+
+A cancelled or failed attempt keeps the desktop locked.
 
 The lock protects the desktop interface. The service continues to receive sample mail and the CLI remains available to your OS user. Lock your Mac before leaving it unattended. The preview has no inactivity or sleep trigger.
 
@@ -145,7 +150,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Pause syncing, Linux app lock, automatic lock triggers, notification controls and interactive alerts (Tray-Notifications)
+- Pause syncing, Linux fingerprint unlock, automatic lock triggers, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)

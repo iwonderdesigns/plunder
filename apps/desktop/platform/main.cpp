@@ -63,6 +63,9 @@ int main(int argc, char *argv[]) {
 #ifdef Q_OS_MACOS
   if (!sample)
     lock.emplace(profile, authenticateMac);
+#elif defined(Q_OS_LINUX)
+  if (!sample)
+    lock.emplace(profile, nullptr, authenticateLinux);
 #endif
   auto login = LoginStartup::current();
   Theme theme;

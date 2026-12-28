@@ -8,20 +8,29 @@ ActionMenu {
     id: menu
     required property var commands
     objectName: "applicationMenu"
+    readonly property bool canLock: !!commands.app.appLock
+    readonly property int separatorPadding: canLock && commands.app.height < 520 ? 2 : 8
     width: 320
     x: mirrored ? parent.width - width - 8 : 8
     y: 8
     ActionItem { objectName: "appCompose"; action: menu.commands.compose; glyph: "square-pen" }
     ActionItem { action: menu.commands.search; glyph: "search" }
     ActionItem { action: menu.commands.undo; glyph: "undo-2" }
-    MenuSeparator { padding: 8; contentItem: Divider {} }
+    MenuSeparator { padding: menu.separatorPadding; contentItem: Divider {} }
     ActionItem { action: menu.commands.reply; glyph: "reply" }
     ActionItem { objectName: "appStar"; action: menu.commands.star; glyph: "star" }
     ActionItem { objectName: "appArchive"; action: menu.commands.archive; glyph: menu.commands.restorable ? "inbox" : "archive" }
     ActionItem { action: menu.commands.trash; glyph: "trash-2" }
-    MenuSeparator { padding: 8; contentItem: Divider {} }
+    MenuSeparator { padding: menu.separatorPadding; contentItem: Divider {} }
     ActionItem { objectName: "appPreferences"; action: menu.commands.preferences; glyph: "settings" }
     ActionItem { action: menu.commands.help; glyph: "keyboard" }
+    ActionItem {
+        objectName: "appLock"
+        visible: menu.canLock
+        height: visible ? 36 : 0
+        action: menu.commands.lock
+        glyph: "lock"
+    }
     ActionItem { objectName: "appClose"; action: menu.commands.closeWindow }
     ActionItem { objectName: "appQuit"; action: menu.commands.quit }
 }

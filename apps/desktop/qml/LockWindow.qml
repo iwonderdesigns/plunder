@@ -14,11 +14,28 @@ Window {
     minimumHeight: 480
     width: 900
     height: 680
+    readonly property bool passwordMode: guard?.needsPassword ?? false
+    onVisibleChanged: if (!visible) password.clear()
+    function submit() {
+        if (!guard || guard.busy) return
+        if (passwordMode) {
+            if (!password.length) {
+                password.forceActiveFocus()
+                return
+            }
+            guard.unlock(password.text)
+            password.clear()
+        } else guard.unlock()
+    }
+    function focusControl() {
+        const control = passwordMode ? password : unlock
+        control.forceActiveFocus(Qt.TabFocusReason)
+    }
     function present() {
         if (visibility === Window.Minimized) showNormal()
         else show()
         requestActivate()
-        unlock.forceActiveFocus(Qt.TabFocusReason)
+        focusControl()
     }
     ColumnLayout {
         anchors.centerIn: parent
@@ -29,6 +46,23 @@ Window {
             styleName: "title"
             text: qsTr("Plunder is locked")
         }
+        ColumnLayout {
+            visible: screenLock.passwordMode
+            Layout.alignment: Qt.AlignHCenter
+            spacing: 4
+            Ink { text: qsTr("Login password"); styleName: "small" }
+            Field {
+                id: password
+                objectName: "loginPassword"
+                Layout.preferredWidth: 300
+                Accessible.name: qsTr("Login password")
+                echoMode: TextInput.Password
+                passwordMaskDelay: 0
+                inputMethodHints: Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
+                enabled: visible && !screenLock.guard?.busy
+                onAccepted: screenLock.submit()
+            }
+        }
         Tool {
             id: unlock
             objectName: "unlockButton"
@@ -38,10 +72,11 @@ Window {
             primary: true
             centered: true
             enabled: !!screenLock.guard && !screenLock.guard.busy
-            onClicked: screenLock.guard.unlock()
+            Layout.topMargin: screenLock.passwordMode ? -4 : 0
+            onClicked: screenLock.submit()
             Keys.onReturnPressed: click()
             Keys.onEnterPressed: click()
-            onEnabledChanged: if (enabled && screenLock.visible) forceActiveFocus(Qt.TabFocusReason)
+            onEnabledChanged: if (enabled && screenLock.visible) Qt.callLater(screenLock.focusControl)
         }
         Ink {
             Layout.alignment: Qt.AlignHCenter

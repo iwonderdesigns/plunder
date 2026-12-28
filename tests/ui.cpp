@@ -338,6 +338,52 @@ private slots:
 
 #endif
 
+  void passwordLock() {
+    QTemporaryDir profile;
+    AppLock lock(profile.path(), nullptr, [](const QByteArray &input) {
+      return input.size() == 2 && QThread::currentThread() != qApp->thread();
+    });
+    Desktop app;
+    QVERIFY(app.open(false, nullptr, false, &lock));
+    app.win->resize(640, 480);
+    QTest::keyClick(app.win, Qt::Key_F10);
+    QTRY_VERIFY(app.popupVisible("applicationMenu"));
+    QTRY_VERIFY(app.item("appQuit")->mapToScene({0, 36}).y() <= 480);
+    app.click("appLock");
+    QTRY_VERIFY(lock.locked());
+    auto *shield = app.win->findChild<QQuickWindow *>("lockWindow");
+    QVERIFY(shield);
+    auto *field = shield->findChild<QQuickItem *>("loginPassword");
+    QVERIFY(field);
+    QTRY_VERIFY(field->hasActiveFocus());
+    QCOMPARE(field->width(), 300);
+    QCOMPARE(field->height(), 36);
+    QTest::keyClick(shield, Qt::Key_Return);
+    QVERIFY(!lock.busy() && !lock.failed());
+    QTest::keyClick(shield, Qt::Key_X);
+    QCOMPARE(field->property("length").toInt(), 1);
+    QVERIFY(field->property("displayText") != field->property("text"));
+    QTest::keyClick(shield, Qt::Key_Return);
+    QCOMPARE(field->property("length").toInt(), 0);
+    QTRY_VERIFY(lock.failed());
+    QVERIFY(lock.locked() && !app.win->isVisible());
+    QTRY_VERIFY(field->hasActiveFocus());
+    QTest::keyClick(shield, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(field->property("length").toInt(), 0);
+    QTest::keyClick(shield, Qt::Key_X);
+    QVERIFY(shield->close());
+    QCOMPARE(field->property("length").toInt(), 0);
+    app.call("trayAction", "open");
+    QTRY_VERIFY(field->hasActiveFocus());
+    QTest::keyClick(shield, Qt::Key_Y);
+    QTest::keyClick(shield, Qt::Key_Y);
+    QTest::keyClick(shield, Qt::Key_Return);
+    QTRY_VERIFY(!lock.locked());
+    QVERIFY(app.win->isVisible() && !shield->isVisible());
+    QCOMPARE(field->property("length").toInt(), 0);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void manualLock() {
     AppLock::Reply reply;
     int attempts = 0;

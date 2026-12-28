@@ -2,12 +2,14 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QPointer>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
 #include <cerrno>
 #include <sys/stat.h>
 #include <unistd.h>
 
-AppLock::AppLock(const QString &profile, Authenticate authenticate)
-    : marker(profile + "/desktop.locked"), authenticate(std::move(authenticate)) {
+AppLock::AppLock(const QString &profile, Authenticate authenticate, PasswordCheck check)
+    : marker(profile + "/desktop.locked"), authenticate(std::move(authenticate)), verify(check) {
   // Another window may lock the profile. Only a successful local authentication
   // can reveal this window, even if the marker disappears.
   connect(&watcher, &QFileSystemWatcher::directoryChanged, this, &AppLock::checkMarker);
@@ -44,13 +46,13 @@ bool AppLock::lock() {
   return true;
 }
 
-void AppLock::unlock() {
-  if (!sealed || pending)
+void AppLock::unlock(const QString &password) {
+  if (!sealed || pending || (verify && password.isEmpty()))
     return;
   pending = true;
   rejected = false;
   emit changed();
-  authenticate([self = QPointer<AppLock>(this)](bool success) {
+  auto finish = [self = QPointer<AppLock>(this)](bool success) {
     if (!self || !self->pending)
       return;
     self->pending = false;
@@ -59,5 +61,19 @@ void AppLock::unlock() {
       self->sealed = false;
     self->rejected = self->sealed;
     emit self->changed();
+  };
+  if (!verify) {
+    authenticate(finish);
+    return;
+  }
+  auto *watch = new QFutureWatcher<bool>(this);
+  connect(watch, &QFutureWatcher<bool>::finished, this, [watch, finish] {
+    watch->deleteLater();
+    finish(watch->result());
   });
+  watch->setFuture(QtConcurrent::run([check = verify, bytes = password.toUtf8()]() mutable {
+    const bool accepted = check(bytes);
+    bytes.fill(0);
+    return accepted;
+  }));
 }
