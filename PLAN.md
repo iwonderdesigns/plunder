@@ -1,6 +1,6 @@
 # Plunder desktop client · Engineering and delivery plan
 
-**Status** Implementation baseline, 28 December 2026. See the [product discovery log](DECISIONS.md) for confirmed decisions and open questions.  
+**Status** Implementation baseline, 28 December 2026. See the [product discovery log](DECISIONS.md) for confirmed decisions and open questions, and the [design guide](DESIGN.md) for interface rules.  
 **Platforms** macOS and Linux, with Omarchy on Wayland as the reference Linux desktop.  
 **First public deliverable** A minimal usable email client. The offline demonstration is an internal checkpoint. See the [release review](REVIEW.md) for the proposed cut.
 
@@ -60,6 +60,8 @@ A new user can install an artifact, sign in to two accounts, distinguish them, t
 
 ## 2. Design and desktop behavior
 
+Build the interface from the [design guide](DESIGN.md). It defines tokens, components, states and wording, lists where to depart from the mockups below, and links to the browsable design system and wireframes.
+
 ### Reference map
 
 | Reference | Target | Reproduce and verify |
@@ -68,7 +70,7 @@ A new user can install an artifact, sign in to two accounts, distinguish them, t
 | [Omarchy inbox](mockups/omarchy.png) | 1440 × 1024 | Borderless tiled layout, keyboard hints, restrained dark surfaces, visible selection and focus. |
 | [Tiled reader](mockups/omarchy-tiled.png) | 800 × 1000 | Reader fills window, Inbox and Escape restore the list and scroll position. |
 | [Accounts](mockups/preferences/accounts.png) | 1100 × 800 | Account selector, status, identity, inclusion in Unified Inbox, sync range and default sender. |
-| [Appearance](mockups/preferences/appearance.png) | 1100 × 800 | Theme previews, density, line count, photos, reading position and type size. |
+| [Appearance](mockups/preferences/appearance.png) | 1100 × 800 | Theme previews, list layout in place of the density control (U14), line count, photos, reading position and type size. |
 | [Shortcuts](mockups/preferences/shortcuts.png) | 1100 × 800 | Presets, capture, focus state, keyboard-only editing and restore defaults. |
 | [Message action](mockups/plugins/action.png) | 1440 × 1024 | Anchored Follow up menu, presets, date picker and reply cancellation. |
 | [Plugin workspace](mockups/plugins/workspace.png) | 1440 × 1024 | Sidebar counts, agenda, selected detail and actions replace the list and reader. |
@@ -135,7 +137,7 @@ Use one deterministic fixture clock, Monday 28 December 2026 at 10:45 local time
 | General | Start at login (on by default), default opening view, mark-read delay, archive behavior and notification privacy defaults. |
 | Profiles | Separate accounts, preferences, notifications and plugin configurations. Offer manual switching and scheduled switching with notification rules via the bundled automation plugin. |
 | Accounts | Add, reconnect, pause, remove, customize name, icon and color, unified inclusion, default sender, sync mode, initial history, folder and label policies, offline behavior. Explain local removal and pending work. |
-| Appearance | System/light/dark plus Follow Omarchy when available. Density, previews, sender photos, right/bottom/hidden reader, text size and narrow-window behavior. |
+| Appearance | System/light/dark plus Follow Omarchy when available. List layout, previews, sender photos, right/bottom/hidden reader, text size and narrow-window behavior. |
 | Composing | Rich text initially, per-identity format, Markdown mode, external editor, quotation style, spell checking and per-account draft sync. |
 | Signatures | Multiple signatures per identity, previews, manual choice and rules by recipient, domain and new/reply/forward context. |
 | Notifications | Per-account enablement, quiet hours, generic lock-screen wording, test alert and permission status. |
@@ -175,7 +177,7 @@ Use a Cargo workspace with a committed lockfile. CMake presets drive desktop bui
 - Keep platform services behind interfaces for credential storage, system appearance, notifications, opening URLs, file dialogs, sleep/wake and application lifecycle. Provide fake implementations for headless tests.
 - Start the service at desktop login by default with a user opt-out. Closing the last window leaves sync, notifications and enabled plugins running. Provide a tray or menu bar icon with unread count, quick actions and sync status. A missing tray must not prevent service operation.
 - While app lock is active, keep sync and authorized plugins running. Apply generic notification text to both core and plugin alerts. Require unlock before showing mail through interactive actions. Distinguish this UI lock from loss of access to OS credentials.
-- Bind plugin startup and shutdown hooks to the service lifecycle. Closing or reconnecting the UI does not fire them. Explicit Quit behavior remains open. Drain work with deadlines on service stop. Do not depend on shutdown callbacks to save user data.
+- Bind plugin startup and shutdown hooks to the service lifecycle. Closing or reconnecting the UI does not fire them. Quit stops the service (B06). Drain work with deadlines on service stop. Do not depend on shutdown callbacks to save user data.
 
 ### External clients and automation
 
@@ -281,6 +283,7 @@ Use a small application registry and one encrypted SQLite database plus content 
 ### Message rendering
 
 - Parse MIME away from the GUI thread with bounds on bytes, nesting, number of parts and decoded output. Handle multipart alternatives, related images, nested messages, encoded names, unsupported charsets and malformed headers. Offer a plain-text display and safe fallback when limits are hit.
+- Show HTML mail on a white background in every theme and do not recolor sender content (R11).
 - Render plain text using a text-only control. For HTML, sanitize through a maintained allowlist parser. Strip active content, unsafe CSS, forms, embedded browsing contexts, automatic navigation and untrusted URL handlers. Do not inject sender markup into QML or evaluate it as script.
 - Use a dedicated off-the-record Qt WebEngine profile for mail, with JavaScript, plugins, local filesystem access, unsolicited downloads, popups and persistent cookies disabled. Keep the browser sandbox enabled. Block network requests by default at the request layer. Serve only sanitized content and authorized inline parts through message-scoped opaque URLs.
 - Block remote images by default. Support per-message approval and trusted senders and domains scoped to each account. Enable tracking pixel suppression by default even when ordinary images are allowed. Independently enable tracking parameter removal by default at link opening, preserving the original URL and an option to open it unchanged. Fetch through a restricted image path with no ambient cookies or credentials, size/time limits, destination and redirect checks and decoded-image bounds. Keep the feature disabled until its tests pass. Open confirmed external links in the system browser and display their destination. Restrict mailto handling to reviewed compose fields.

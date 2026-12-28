@@ -51,7 +51,7 @@ Observer errors appear in app.errors. Calls are sequential in the demo. Await ea
 - [Sidebar and main views](../mockups/plugins/workspace.png) supply named views, sorted rows and actions. The host can use row counts as badges and account plus thread to open conversations.
 - [Preferences](../mockups/plugins/pane.png) are generated from typed settings. The host owns enablement and permission controls.
 
-These are data models and design references. The simulator has no window renderer, background timer, persistent store or live mailbox.
+Follow the [design guide](../DESIGN.md#10-plugins) for plugin interface rules. These are data models and design references. The simulator has no window renderer, background timer, persistent store or live mailbox.
 
 ## Desktop integration roadmap
 

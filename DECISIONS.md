@@ -24,8 +24,9 @@ This log records product choices for the [implementation plan](PLAN.md). Confirm
 | B03 | Run an independent per-user mail service | Mail processing works without the graphical client. |
 | B04 | Continue syncing and running authorized plugins under app lock | Hide sensitive notification content. The lock protects the interactive UI while the service retains needed access. |
 | B05 | Provide a tray or menu bar icon | Show unread count, quick actions and sync status. |
+| B06 | Quit also stops the mail service | Sync, notifications and plugins stop until Plunder is reopened or starts at the next login (B02). Closing the last window still leaves them running (B01). |
 
-Explicit Quit behavior is still open. Distinguish closing the interface from stopping the service in any controls.
+Distinguish closing the interface from quitting in any controls.
 
 ## Round 2A · Plugin installation and trust
 
@@ -87,6 +88,7 @@ B04 applies after initial storage unlock. A later app lock hides the interface w
 | R08 | Configure read receipts by account and sender. Ask by default. |
 | R09 | Provide a bundled privacy dashboard plugin backed by core reporting APIs. |
 | R10 | Offer a manual privacy screen and automatic activation during screen sharing where supported. |
+| R11 | Show HTML mail on a white background in every theme, including dark ones. Do not recolor sender content. |
 
 ## Round 4A · Accounts and synchronization
 
@@ -259,6 +261,7 @@ These choices define product capabilities. They do not authorize sharing actual 
 | U11 | Offer direct manipulation, live preview and undo on all supported customization surfaces. |
 | U12 | Share configuration bundles via archives and Git repositories with selective import, dependency resolution and permission review. |
 | U13 | Expose an inspector in the application and CLI with machine-readable output for coding agents. |
+| U14 | Leave out the Relaxed density shown in the Appearance mockup for now. The U09 layouts cover density. |
 
 SingleStream is the working name for the layout showing sender, subject and a two-line preview.
 
@@ -299,5 +302,7 @@ SingleStream is the working name for the layout showing sender, subject and a tw
 | L14 | Release a minimal usable mail client first and add functionality incrementally. |
 
 ## After discovery
+
+The [design guide](DESIGN.md) applies these decisions to the interface and links to the design system and wireframes.
 
 See the [release review](REVIEW.md) for proposed sequencing and unresolved choices. The MVP is an early usable release. F13 and K12 remain commitments for v1. Specific release assignments beyond confirmed choices are planning recommendations.

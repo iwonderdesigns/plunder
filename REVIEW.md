@@ -1,6 +1,6 @@
 # Plunder · Product discovery review and proposed release roadmap
 
-**28 December 2026 · Planning only.** [DECISIONS.md](DECISIONS.md) records owner choices. [PLAN.md](PLAN.md) describes the architecture and work queue. This review proposes how to release it in smaller steps. The public name is Plunder. The exact permissive license remains open.
+**28 December 2026 · Planning only.** [DECISIONS.md](DECISIONS.md) records owner choices. [PLAN.md](PLAN.md) describes the architecture and work queue. [DESIGN.md](DESIGN.md) sets the interface rules. This review proposes how to release it in smaller steps. The public name is Plunder. The exact permissive license remains open.
 
 ## What to build first
 
@@ -29,7 +29,7 @@ Design OpenPGP and S/MIME boundaries now. Schedule implementation after core mai
 | Decision intersection | Recommended resolution and test |
 | --- | --- |
 | Independent service, profiles and experimental channels | Run one service per OS user per channel, with logical profiles inside it. Keep channel state, credentials, grants and login registration separate. Test concurrent launches and restore. |
-| Automatic login, master password and app lock | Distinguish initial storage unlock from locking the interface later. Verify launch while locked, unlock, sync, relock and hidden notification content. Decide explicit Quit behavior before finalizing tray commands. |
+| Automatic login, master password and app lock | Distinguish initial storage unlock from locking the interface later. Verify launch while locked, unlock, sync, relock and hidden notification content. Verify that Quit stops the service and closing the last window does not (B06). |
 | Header-first sync, search and privacy | Use local metadata immediately. Retrieve remote results only in permitted search modes. Keep on-demand content, authorized pins and background processing of already cached files distinct. Report incomplete results. |
 | Profiles, TOML and encrypted state | Keep portable preferences in TOML. Store secrets, sensitive rules and account data in protected storage. Keep grants device-local. Test importing a bundle on another machine. |
 | AI local-only mode and powerful extensions | Do not grant unrestricted tool access alongside protected data. Verify brokered paths, fallback and policy revocation before enabling a combination. Keep unverified combinations unavailable. |
@@ -55,5 +55,4 @@ For the first implementation change, create a build guide, contribution guide, p
 ## Decisions still needing the owner
 
 1. **Before publishing source** choose the exact permissive license. MIT is the suggested starting point for a concise project license. Apache-2.0 is the other candidate. Review dependencies and bundled assets independently.
-2. **Before lifecycle UX is finalized** decide whether Quit stops everything or closes only the UI. Suggested default is for Quit to stop the service, with ordinary window close keeping it active.
-3. **Before real-data beta** choose the recovery model for encrypted backups and master-password loss. Resolve the initial decrypted-message cache policy before OpenPGP or S/MIME ships.
+2. **Before real-data beta** choose the recovery model for encrypted backups and master-password loss. Resolve the initial decrypted-message cache policy before OpenPGP or S/MIME ships.
