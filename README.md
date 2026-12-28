@@ -5,7 +5,7 @@ Plunder is an open-source desktop email client in development for macOS and Linu
 This repository contains design mockups, an engineering plan and a runnable plugin simulator. The desktop client is still in planning.
 
 - [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release roadmap](REVIEW.md) · [Design guide](DESIGN.md)
-- [Design system](https://claude.ai/artifact/U9t7PVUiVAQ3uMJrsQjbqR) · [Wireframes](https://claude.ai/artifact/5nTAzP31GyLUi8bBRptj6P) (private until shared; the design guide is the source)
+- [Design system and wireframes](design/README.md): open `design/index.html` in a browser
 - [Mac inbox](mockups/macos.png) · [Omarchy inbox](mockups/omarchy.png) · [Tiled reader](mockups/omarchy-tiled.png)
 - [Plugin authoring guide](sdk/README.md) · [Follow-ups example](plugins/follow-ups/index.mts)
 

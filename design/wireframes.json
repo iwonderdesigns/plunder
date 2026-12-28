@@ -1,0 +1,84 @@
+[
+ {"page": "Core mail", "screens": [
+  {"id":"Main","title":"Inbox · Mac","width":1440,"height":1024},
+  {"id":"Omarchy-Inbox","title":"Inbox · Omarchy","width":1440,"height":1024},
+  {"id":"Omarchy-Reader","title":"Tiled reader","width":800,"height":1000},
+  {"id":"Omarchy-List","title":"Tiled list","width":800,"height":1000},
+  {"id":"Drawer","title":"900–1119 · Sidebar drawer","width":1024,"height":768},
+  {"id":"Inbox-Mac-Dark","title":"Inbox · Mac dark","width":1440,"height":1024},
+  {"id":"Bulk-Select","title":"Selecting several conversations","width":1440,"height":1024},
+  {"id":"Bulk-Progress","title":"Bulk action · partial failure","width":1440,"height":1024},
+  {"id":"List-Layouts","title":"Message list layouts","width":1200,"height":1024}
+ ]},
+ {"page": "Getting started", "screens": [
+  {"id":"Start-Welcome","title":"1 · Welcome","width":900,"height":680},
+  {"id":"Start-Email","title":"2 · Email address","width":900,"height":680},
+  {"id":"Start-Settings","title":"3 · Settings found","width":900,"height":680},
+  {"id":"Start-Signin","title":"4 · Sign in","width":900,"height":680},
+  {"id":"Start-Manual","title":"3b · Manual settings","width":900,"height":680},
+  {"id":"Start-Sync","title":"5 · First sync","width":900,"height":680},
+  {"id":"Start-Sample","title":"Sample inbox","width":1440,"height":1024}
+ ]},
+ {"page": "Composing", "screens": [
+  {"id":"Compose","title":"New message","width":800,"height":680},
+  {"id":"Compose-Autocomplete","title":"Recipient suggestions","width":800,"height":680},
+  {"id":"Compose-Markdown","title":"Markdown · split preview","width":1100,"height":680},
+  {"id":"Reply-Inline","title":"Inline reply","width":1440,"height":1024},
+  {"id":"Undo-Send","title":"Undo send","width":1440,"height":1024},
+  {"id":"Send-Check","title":"Before sending · warnings","width":800,"height":680},
+  {"id":"Schedule-Send","title":"Schedule send","width":800,"height":680},
+  {"id":"Quick-Compose","title":"Quick compose · global","width":560,"height":360},
+  {"id":"Drafts","title":"Drafts · two versions","width":1440,"height":1024}
+ ]},
+ {"page": "Search and commands", "screens": [
+  {"id":"Search-Mail","title":"Palette · mail","width":1440,"height":1024},
+  {"id":"Search-Commands","title":"Palette · commands","width":1440,"height":1024},
+  {"id":"Search-Workspace","title":"Search workspace","width":1440,"height":1024},
+  {"id":"Smart-Folder","title":"Smart folder editor","width":800,"height":680},
+  {"id":"Search-Empty","title":"Search · no results","width":1440,"height":1024}
+ ]},
+ {"page": "Status and safety", "screens": [
+  {"id":"Pending","title":"Pending mail","width":1440,"height":1024},
+  {"id":"Send-Again","title":"Send again · warning","width":560,"height":320},
+  {"id":"Account-Problems","title":"Offline and sign-in needed","width":1440,"height":1024},
+  {"id":"Suspicious","title":"Suspicious message","width":1100,"height":800},
+  {"id":"Html-Dark","title":"HTML mail on a white sheet","width":1100,"height":800},
+  {"id":"Lock","title":"App lock","width":900,"height":680},
+  {"id":"Privacy-Screen","title":"Privacy screen","width":1440,"height":1024},
+  {"id":"Tray-Notifications","title":"Menu bar and notifications","width":900,"height":680},
+  {"id":"Empty-Inbox","title":"Empty inbox","width":1440,"height":1024}
+ ]},
+ {"page": "Preferences", "screens": [
+  {"id":"Prefs-General","title":"General","width":1100,"height":800},
+  {"id":"Prefs-Profiles","title":"Profiles","width":1100,"height":800},
+  {"id":"Prefs-Accounts","title":"Accounts","width":1100,"height":800},
+  {"id":"Prefs-Accounts-Mac","title":"Accounts · Mac","width":1100,"height":800},
+  {"id":"Prefs-Appearance","title":"Appearance","width":1100,"height":800},
+  {"id":"Prefs-Composing","title":"Composing","width":1100,"height":800},
+  {"id":"Prefs-Signatures","title":"Signatures","width":1100,"height":800},
+  {"id":"Prefs-Notifications","title":"Notifications","width":1100,"height":800},
+  {"id":"Prefs-Shortcuts","title":"Shortcuts · conflict","width":1100,"height":800},
+  {"id":"Prefs-Privacy","title":"Privacy and security","width":1100,"height":800},
+  {"id":"Prefs-AI","title":"AI","width":1100,"height":800},
+  {"id":"Prefs-Plugins","title":"Plugins","width":1100,"height":800},
+  {"id":"Prefs-Advanced","title":"Advanced","width":1100,"height":800},
+  {"id":"Remove-Account","title":"Remove account · confirm","width":560,"height":360}
+ ]},
+ {"page": "Plugins", "screens": [
+  {"id":"Plugin-Action","title":"Message action","width":1440,"height":1024},
+  {"id":"Plugin-Workspace","title":"Plugin workspace","width":1440,"height":1024},
+  {"id":"Plugin-Pane","title":"Plugin preferences","width":1100,"height":800},
+  {"id":"Plugin-Install","title":"Install · review access","width":800,"height":720},
+  {"id":"Rule-Editor","title":"Automation · rule and dry run","width":1100,"height":800}
+ ]},
+ {"page": "People and AI", "screens": [
+  {"id":"Contacts","title":"Contacts","width":1440,"height":1024},
+  {"id":"Contact-Sidebar","title":"Contact sidebar","width":1440,"height":1024},
+  {"id":"Invitation","title":"Meeting invitation","width":1100,"height":800},
+  {"id":"AI-Summary","title":"Summarize · choose what to share","width":1440,"height":1024},
+  {"id":"AI-Result","title":"Summary in the reader","width":1440,"height":1024},
+  {"id":"AI-Draft","title":"Assisted reply","width":800,"height":680},
+  {"id":"AI-Workspace","title":"AI workspace","width":1440,"height":1024},
+  {"id":"Activity","title":"Activity history","width":1440,"height":1024}
+ ]}
+]

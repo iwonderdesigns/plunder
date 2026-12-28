@@ -4,12 +4,15 @@
 
 This guide turns the [plan](PLAN.md), the [product decisions](DECISIONS.md) and the nine [mockups](mockups) into rules you can build from. When sources disagree, follow this order: DECISIONS.md, PLAN.md, this guide, then the mockups.
 
-Two browsable companions show these rules in use. They are private until the owner shares them:
+The [design folder](design/README.md) shows these rules in use, as plain files any person or tool can open:
 
-- [Design system](https://claude.ai/artifact/U9t7PVUiVAQ3uMJrsQjbqR): tokens in five themes and 22 components with previews and usage notes.
-- [Wireframes](https://claude.ai/artifact/5nTAzP31GyLUi8bBRptj6P): 66 screens across mail, setup, composing, search, status, preferences, plugins, contacts and AI.
+- [Tokens](design/tokens.json) in five themes.
+- [Components](design/components): 22, each with usage notes and an HTML preview.
+- [Wireframes](design/wireframes): 66 screens across mail, setup, composing, search, status, preferences, plugins, contacts and AI.
 
-This file is the source. If a companion disagrees with it, follow this file and correct the companion.
+Open `design/index.html` in a browser to browse them all. The same material is on claude.ai as a [design system](https://claude.ai/artifact/U9t7PVUiVAQ3uMJrsQjbqR) and a [canvas](https://claude.ai/artifact/5nTAzP31GyLUi8bBRptj6P), for people the owner has shared them with.
+
+This file is the source for the rules. If anything else disagrees with it, follow this file and correct the other.
 
 - A code such as **U06** points to a confirmed decision.
 - **Plan** marks a rule already in PLAN.md.

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>3b · Manual settings</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<script src="../view.js" defer></script>
+</head>
+<body>
+<div class="pl-app" data-theme="light" style="width: 900px; height: 680px"><div class="pl-stack" style="height: 100%"><div class="pl-bar" style="gap: 12px; border: 0"><span class="pl-lights" aria-hidden="true"><i></i><i></i><i></i></span><span class="pl-grow"></span><span class="pl-help">Step 2 of 4</span></div>
+<div class="pl-stack pl-grow" style="width: 520px; margin: 0 auto; justify-content: center; gap: 20px; min-height: 0"><div><h1 class="text-title">Enter settings</h1><p class="pl-muted" style="margin-top: 8px">Your provider’s help pages list these.</p></div>
+<div style="display: grid; grid-template-columns: minmax(0, 1fr) 96px; gap: 14px"><label class="pl-stack" style="gap: 6px"><span class="pl-strong">Incoming server (IMAP)</span><span class="pl-field  " ><input aria-label="Incoming server" type="text" value="imap.northline.studio" placeholder="" readonly></span></label><label class="pl-stack" style="gap: 6px"><span class="pl-strong">Port</span><span class="pl-field  " ><input aria-label="Incoming port" type="text" value="993" placeholder="" readonly></span></label><label class="pl-stack" style="gap: 6px"><span class="pl-strong">Outgoing server (SMTP)</span><span class="pl-field  is-bad" ><input aria-label="Outgoing server" type="text" value="smtp.northline" placeholder="" readonly></span></label><label class="pl-stack" style="gap: 6px"><span class="pl-strong">Port</span><span class="pl-field  " ><input aria-label="Outgoing port" type="text" value="465" placeholder="" readonly></span></label></div>
+<span class="pl-status is-danger"><svg class="pl-icon " width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><line x1="12" x2="12" y1="8" y2="12"></line><line x1="12" x2="12.01" y1="16" y2="16"></line></svg>Couldn’t find smtp.northline. Check the server name.</span><label class="pl-stack" style="gap: 6px"><span class="pl-strong">Username</span><span class="pl-field  " ><input aria-label="Username" type="text" value="alex@northline.studio" placeholder="" readonly></span></label></div>
+<div class="pl-bar" style="border-top: 1px solid var(--divider); border-bottom: 0; height: 72px; justify-content: flex-end; gap: 8px"><a class="pl-btn " href="Start-Settings.html" ><span>Back</span></a>
+<button type="button" class="pl-btn " ><span>Test connection</span></button>
+<button type="button" class="pl-btn pl-btn-primary" disabled><span>Sign in</span></button>
+</div>
+</div>
+</div>
+</body>
+</html>

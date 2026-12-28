@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Menu bar and notifications</title>
+<link rel="stylesheet" href="../tokens.css">
+<link rel="stylesheet" href="../components.css">
+<script src="../view.js" defer></script>
+</head>
+<body>
+<div class="pl-app" data-theme="light" style="width: 900px; height: 680px"><div style="display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 32px; padding: 24px"><section class="pl-stack" style="gap: 12px"><h1 class="text-heading">Menu bar or tray</h1><div class="pl-pop"><button type="button" class="pl-item " ><svg class="pl-icon " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"></rect><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path></svg><span class="pl-grow">8 unread<span class="pl-help">Work 5 · Personal 3</span></span></button>
+<button type="button" class="pl-item " ><svg class="pl-icon " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></svg><span class="pl-grow">Up to date</span><span class="pl-item-end">10:45 AM</span></button>
+<div class="pl-hr"></div>
+<a class="pl-item " href="Main.html" ><svg class="pl-icon " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"></polyline><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"></path></svg><span class="pl-grow">Open Plunder</span></a>
+<a class="pl-item " href="Quick-Compose.html" ><svg class="pl-icon " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.375 2.625a1 1 0 0 1 3 3l-9.013 9.014a2 2 0 0 1-.853.505l-2.873.84a.5.5 0 0 1-.62-.62l.84-2.873a2 2 0 0 1 .506-.852z"></path></svg><span class="pl-grow">New message</span></a>
+<a class="pl-item " href="Search-Mail.html" ><svg class="pl-icon " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg><span class="pl-grow">Search</span></a>
+<div class="pl-hr"></div>
+<button type="button" class="pl-item " ><svg class="pl-icon " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="14" y="4" width="4" height="16" rx="1"></rect><rect x="6" y="4" width="4" height="16" rx="1"></rect></svg><span class="pl-grow">Pause syncing</span></button>
+<a class="pl-item " href="Lock.html" ><svg class="pl-icon " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2" ry="2"></rect><path d="M7 11V7a5 5 0 0 1 10 0v4"></path></svg><span class="pl-grow">Lock Plunder</span></a>
+<a class="pl-item " href="Prefs-General.html" ><svg class="pl-icon " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"></path><circle cx="12" cy="12" r="3"></circle></svg><span class="pl-grow">Preferences…</span></a>
+<div class="pl-hr"></div>
+<button type="button" class="pl-item " ><svg class="pl-icon " width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"></path><path d="m6 6 12 12"></path></svg><span class="pl-grow">Quit Plunder<span class="pl-help">Mail stops syncing until you open it again</span></span></button>
+</div>
+</section>
+<section class="pl-stack" style="gap: 12px"><h2 class="text-heading">Notifications</h2><span class="pl-help">Unlocked</span><div class="pl-pop" style="padding: 12px 14px"><div class="pl-line" style="align-items: flex-start; gap: 12px"><svg class="pl-icon " width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"></rect><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path></svg><div class="pl-grow"><div class="pl-strong">Maya Chen</div>
+<span class="pl-help">Winter field notes · Work</span></div>
+</div>
+<div style="margin-top: 8px"><div class="pl-line" style="justify-content: flex-end"><button type="button" class="pl-btn pl-btn-plain" ><span>Archive</span></button>
+<button type="button" class="pl-btn pl-btn-plain" ><span>Reply</span></button>
+</div>
+</div>
+</div>
+<span class="pl-help">Locked</span><div class="pl-pop" style="padding: 12px 14px"><div class="pl-line" style="align-items: flex-start; gap: 12px"><svg class="pl-icon " width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="16" x="2" y="4" rx="2"></rect><path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path></svg><div class="pl-grow"><div class="pl-strong">New mail</div>
+<span class="pl-help">Unlock Plunder to read it</span></div>
+</div>
+</div>
+<span class="pl-help">Reminder from Follow-ups</span><div class="pl-pop" style="padding: 12px 14px"><div class="pl-line" style="align-items: flex-start; gap: 12px"><svg class="pl-icon " width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"></circle><polyline points="12 6 12 12 16 14"></polyline></svg><div class="pl-grow"><div class="pl-strong">Follow-up due</div>
+<span class="pl-help">Daniel Park · January schedule</span></div>
+</div>
+<div style="margin-top: 8px"><div class="pl-line" style="justify-content: flex-end"><button type="button" class="pl-btn pl-btn-plain" ><span>Snooze</span></button>
+<a class="pl-btn pl-btn-plain" href="Plugin-Workspace.html" ><span>Open</span></a>
+</div>
+</div>
+</div>
+<span class="pl-help">Needs attention</span><div class="pl-pop" style="padding: 12px 14px"><div class="pl-line" style="align-items: flex-start; gap: 12px"><svg class="pl-icon " width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"></path><path d="M12 9v4"></path><path d="M12 17h.01"></path></svg><div class="pl-grow"><div class="pl-strong">A message was not sent</div>
+<span class="pl-help">Open Pending to see why</span></div>
+</div>
+<div style="margin-top: 8px"><div class="pl-line" style="justify-content: flex-end"><a class="pl-btn pl-btn-plain" href="Pending.html" ><span>Open Pending</span></a>
+</div>
+</div>
+</div>
+</section>
+</div>
+</div>
+</body>
+</html>
