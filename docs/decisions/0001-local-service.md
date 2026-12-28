@@ -36,7 +36,7 @@ When a tray is available, a profile-specific lock and user-local activation sock
 
 On macOS 27.2.1 arm64 with Qt 6.12.1, the [statusTray test](../../tests/ui.cpp) registered the Cocoa status item. Closing the window, delivering the reply twice and marking it read produced totals of 8, 9 and 8. The test checked activation, inbox navigation, compose, disabled Quit while editing, search, preferences, disconnect, reconnect and explicit Quit. A separate two-process launch of the app bundle left one live subscription and the original service PID. The offscreen run checked the missing-tray path. Native Wayland remains unverified.
 
-For the visual review, the light [Tray-Notifications reference](../../design/wireframes/Tray-Notifications.html) at 900 × 680 was compared with the Qt menu grab. The operating system controls menu dimensions, spacing and focus. The Qt menu places totals and account counts on one line. The fixture has four unread in each account. The reference illustrates five and three. The preview omits Pause syncing, Lock Plunder and notifications. The grab covers the Qt menu content only, excluding system bar placement.
+For the visual review, the light [Tray-Notifications reference](../../design/wireframes/Tray-Notifications.html) at 900 × 680 was compared with the Qt menu grab. The operating system controls menu dimensions, spacing and focus. The Qt menu places totals and account counts on one line. The fixture has four unread in each account. The reference illustrates five and three. The menu omits Pause syncing and Lock Plunder. The grab covers the Qt menu content only, excluding system bar placement.
 
 ## Background delivery check
 
@@ -55,4 +55,10 @@ The [Qt lifecycle test](../../tests/ui.cpp) ran offscreen and with AppKit on mac
 | Mark the reply read and retry delivery | 1 | 7 | Only the read action changes the revision. |
 | Quit Plunder | — | — | The service stops answering. |
 
-The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any desktop process. The [storage tests](../../crates/store/src/database.rs) verify deduplication after reopening encrypted SQLite. This demonstration uses synthetic delivery. Provider synchronization, real login-session checks, locked notifications and plugin workers remain open.
+The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any desktop process. The [storage tests](../../crates/store/src/database.rs) verify deduplication after reopening encrypted SQLite. This demonstration uses synthetic delivery. Provider synchronization, real login-session checks, native presentation under app lock and plugin workers remain open.
+
+## New mail alerts
+
+The service calls a [notification adapter](../../apps/server/src/notifications.rs) after a successful insert, outside the mailbox lock. Its only input is the arrival signal. The preview uses the generic “New mail” wording from the locked state of Tray-Notifications in all sessions. It omits the unlock instruction until the app supports locking. The OS owns banner presentation.
+
+Submission is best effort. The helper has three seconds to exit. A blocked helper, a denied permission or shutdown after the commit can lose the alert. The stored message remains available and replay never retries a notification. Run `cargo test --locked -p plunderd` to check delivery, replay, rejected inserts, both command payloads and helper failure without displaying an alert.

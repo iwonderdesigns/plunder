@@ -111,6 +111,8 @@ build/plunder --json status
 
 On a fresh profile, the first delivery adds Maya’s fictional **Re: Winter field notes** to Work. The retry reports `received: false`. The service process ID stays the same and the revision advances once. The unread count goes up by one if Work is in the unified inbox. Reopen the desktop to see the reply. Repeating the command preserves any read or archive changes. The reply is stored once per profile.
 
+The default service requests one **New mail** notification after saving the reply. It includes no sender, subject, count or action, even when the window is open. macOS uses `osascript` and Linux needs `/usr/bin/notify-send` and a desktop notification service. OS permissions and Focus settings can suppress alerts. Profiles with `PLUNDER_RUNTIME_DIR` set stay silent.
+
 With a tray, expect one live subscription while the window is closed. Without a tray, expect zero after the last client exits. For an isolated repeatable check, run `bin/test -R '^desktop$'`. On macOS, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests statusTray deliveryWhileClosed` after building to exercise the native Close Window and Quit commands. See the [background delivery check](docs/decisions/0001-local-service.md#background-delivery-check).
 
 ### Service compatibility
@@ -137,7 +139,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Pause syncing, application lock and system notifications (Tray-Notifications)
+- Pause syncing, application lock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)

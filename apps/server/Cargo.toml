@@ -9,4 +9,4 @@ plunder-store.workspace = true
 plunder-fake.workspace = true
 plunder-ipc.workspace = true
 serde_json.workspace = true
-tokio = { workspace = true, features = ["signal"] }
+tokio = { workspace = true, features = ["signal", "process"] }

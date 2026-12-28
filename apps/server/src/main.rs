@@ -1,4 +1,6 @@
 //! Local sample mailbox. The process owns state independently of any window.
+mod notifications;
+
 use plunder_ipc::{self as ipc, Command, DEADLINE, Operation, Reply, Request, VERSION};
 use plunder_store::Store;
 use serde_json::json;
@@ -27,6 +29,7 @@ struct Service {
     mailbox: Mutex<Store>,
     changes: watch::Sender<()>,
     stop: Notify,
+    new_mail: notifications::Notifier,
 }
 
 // A crashed editor can leave the daemon running. Promote its last recovery
@@ -64,6 +67,19 @@ impl Service {
         )
     }
 
+    fn receive_sample(&self) -> Reply {
+        let (received, revision) = {
+            let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
+            let received = state.receive(plunder_fake::reply())?;
+            (received, state.latest()["revision"].clone())
+        };
+        if received {
+            self.changes.send_replace(());
+            (self.new_mail)();
+        }
+        Ok(json!({"received":received, "revision":revision}))
+    }
+
     async fn serve(&self, mut stream: UnixStream) -> io::Result<()> {
         ipc::check_peer(&stream)?;
         let request: Request = timeout(DEADLINE, ipc::read(&mut stream)).await??;
@@ -79,18 +95,7 @@ impl Service {
                     "revision": state.latest()["revision"], "unread": state.unified_unread()}),
                 )
             }
-            Operation::ReceiveSample => {
-                let mut state = self.mailbox()?;
-                state
-                    .receive(plunder_fake::reply())
-                    .map(|received| {
-                        if received {
-                            self.changes.send_replace(());
-                        }
-                        json!({"received":received, "revision":state.latest()["revision"]})
-                    })
-                    .map_err(String::from)
-            }
+            Operation::ReceiveSample => self.receive_sample(),
             Operation::Page { offset, query } => Ok(self.mailbox()?.page(offset, query.as_deref())),
             Operation::Detail { target } => {
                 let mut result = self.mailbox()?.detail(target).map_err(String::from);
@@ -187,6 +192,7 @@ async fn main() -> io::Result<()> {
         mailbox: Mutex::new(mailbox),
         changes: watch::channel(()).0,
         stop: Notify::new(),
+        new_mail: notifications::for_profile(std::env::var_os("PLUNDER_RUNTIME_DIR").is_some()),
     });
     let slots = Arc::new(Semaphore::new(32));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -218,4 +224,50 @@ async fn main() -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn failed_delivery_stays_silent() {
+        let service = Service {
+            mailbox: Mutex::new(Store::disposable(vec![], plunder_fake::NOW, 1).unwrap()),
+            changes: watch::channel(()).0,
+            stop: Notify::new(),
+            new_mail: Box::new(|| panic!("unexpected alert")),
+        };
+        let changes = service.changes.subscribe();
+        assert!(service.receive_sample().is_err());
+        assert!(!changes.has_changed().unwrap());
+    }
+
+    #[test]
+    fn alert_once_without_clients_and_never_on_replay() {
+        let alerts = Arc::new(AtomicUsize::new(0));
+        let captured = alerts.clone();
+        let mailbox = Store::disposable(
+            plunder_fake::messages(),
+            plunder_fake::NOW,
+            ipc::MAX_PAYLOAD,
+        )
+        .unwrap();
+        let service = Service {
+            mailbox: Mutex::new(mailbox),
+            changes: watch::channel(()).0,
+            stop: Notify::new(),
+            new_mail: Box::new(move || {
+                captured.fetch_add(1, Ordering::Relaxed);
+            }),
+        };
+        assert_eq!(service.changes.receiver_count(), 0);
+        assert_eq!(service.receive_sample().unwrap()["received"], true);
+        assert_eq!(alerts.load(Ordering::Relaxed), 1);
+        let _first = service.changes.subscribe();
+        let _second = service.changes.subscribe();
+        assert_eq!(service.receive_sample().unwrap()["received"], false);
+        assert_eq!(alerts.load(Ordering::Relaxed), 1);
+    }
 }
