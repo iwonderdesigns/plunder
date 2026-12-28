@@ -75,6 +75,14 @@ FocusScope {
                 Keys.onEscapePressed: pane.clearFilter()
                 onAccepted: pane.reveal()
             }
+            Tool {
+                objectName: "agendaPreferences"
+                visible: !!pane.app.pluginPrefs
+                iconOnly: true
+                glyph: "settings"
+                text: qsTr("Follow-ups preferences")
+                onClicked: pane.app.followUpPreferences()
+            }
         }
         Divider {}
         Flickable {
@@ -248,6 +256,7 @@ FocusScope {
                                 objectName: "agendaPicker"
                                 contact: ""
                                 rescheduling: true
+                                options: pane.app.pluginPrefs?.options ?? ({})
                                 onSchedule: time => {
                                     pane.app.reviseReminder(pane.version, time)
                                     close()

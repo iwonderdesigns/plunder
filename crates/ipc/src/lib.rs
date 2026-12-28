@@ -34,6 +34,11 @@ pub enum FollowUps {
     EnableWork,
     DisableWork,
     Remind(MessageKey),
+    Configure {
+        version: u64,
+        key: String,
+        value: Value,
+    },
     Edit {
         version: String,
         time: Option<i64>,

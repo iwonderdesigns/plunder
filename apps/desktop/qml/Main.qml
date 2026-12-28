@@ -90,7 +90,15 @@ ApplicationWindow {
     property string selectedKey: ""
     function messageKey(m) { return m ? m.accountId + ":" + m.id : "" }
     readonly property bool followUpsEnabled: visible && !locked && !backend.disconnected && backend.follow_ups_enabled
-    readonly property var agenda: followUpsEnabled && backend.agenda ? JSON.parse(backend.agenda) : null
+    readonly property var pluginPrefs: !locked && !backend.disconnected && backend.preferences ? JSON.parse(backend.preferences) : null
+    property bool pluginFailed: false
+    property bool configuring: false
+    onPluginPrefsChanged: configuring = false
+    function configurePlugin(version, key, value) {
+        pluginFailed = !pluginPrefs || !backend.configure(JSON.stringify([version, key, value]))
+        configuring = !pluginFailed
+    }
+    readonly property var agenda: visible && !locked && !backend.disconnected && backend.agenda ? JSON.parse(backend.agenda) : null
     readonly property var reminder: agenda?.row ?? null
     readonly property string reminderView: !reminder ? "" : reminder.done ? "completed"
         : reminder.time < Date.UTC(2026, 11, 29) ? "today" : "upcoming"
@@ -293,6 +301,11 @@ ApplicationWindow {
             }
         }
         onRejected: action => {
+            if (action === "configure") {
+                win.configuring = false
+                win.pluginFailed = true
+                return
+            }
             if (action === "revise") {
                 if (!win.locked) toast.show(qsTr("Reminder changed or unavailable. Try again."), false)
                 return
@@ -402,6 +415,7 @@ ApplicationWindow {
     function openDrawer() { drawer.open() }
     function openSearch() { drawer.close(); if (inAgenda) workspace.search(); else find.begin() }
     function shortcuts() { help.open() }
+    function followUpPreferences() { prefs.open(); prefs.page = prefs.panes.indexOf("clock") }
     function preferences() { drawer.close(); prefs.open() }
     function compose(fromSelection) {
         if (fromSelection && !current) return

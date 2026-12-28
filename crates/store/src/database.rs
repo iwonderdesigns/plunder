@@ -332,6 +332,75 @@ mod tests {
     }
 
     #[test]
+    fn follow_up_settings_survive_restart_and_reject_stale_edits() {
+        use serde_json::json;
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = open(dir.path(), 7).unwrap();
+        assert!(
+            !store
+                .configure_follow_ups(0, "sidebar", json!(false))
+                .unwrap()
+        );
+        assert!(
+            store
+                .configure_follow_ups(0, "enabled", json!(true))
+                .unwrap()
+        );
+        assert!(
+            store
+                .configure_follow_ups(1, "time", json!("14:30"))
+                .unwrap()
+        );
+        assert!(
+            store
+                .configure_follow_ups(2, "automatic", json!(true))
+                .unwrap()
+        );
+        assert!(
+            store
+                .configure_follow_ups(3, "cancel", json!(false))
+                .unwrap()
+        );
+        let mail = plunder_mail::Message {
+            provider_id: Some("sample".into()),
+            ..Default::default()
+        };
+        assert!(store.receive(mail).unwrap());
+        assert!(
+            store
+                .configure_follow_ups(4, "sidebar", json!(false))
+                .unwrap()
+        );
+        drop(store);
+        let mut store = open(dir.path(), 7).unwrap();
+        let prefs = store.follow_up_preferences().unwrap();
+        assert_eq!(
+            prefs["options"],
+            json!({"time":"14:30","automatic":true,"action":true,"sidebar":false,"cancel":false})
+        );
+        let old = store.follow_up_job().unwrap().unwrap();
+        assert_eq!(old.header["settings"]["sidebar"], true);
+        assert!(
+            !store
+                .configure_follow_ups(4, "enabled", json!(false))
+                .unwrap()
+        );
+        for bad in ["24:00", "12:31", "1:30", "00:90", "+1:00"] {
+            assert!(!store.configure_follow_ups(5, "time", json!(bad)).unwrap());
+        }
+        assert!(store.configure_follow_ups(5, "clear", json!(true)).unwrap());
+        store
+            .finish_follow_up(old.id, &json!([{"account":"work","done":false}]))
+            .unwrap();
+        assert_eq!(store.follow_up_status().unwrap()["active"], 0);
+        assert!(store.follow_up_job().unwrap().is_none());
+        assert_eq!(
+            store.follow_up_preferences().unwrap()["options"],
+            prefs["options"]
+        );
+    }
+
+    #[test]
     fn event_and_effect_failures_roll_back_atomically() {
         let dir = tempfile::tempdir().unwrap();
         let mut store = open(dir.path(), 7).unwrap();

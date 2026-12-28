@@ -30,12 +30,16 @@ impl Service {
     pub fn watch_update(&self) -> io::Result<Value> {
         let store = self.mailbox()?;
         let mut update = store.latest().clone();
-        if !self.worker.paused.load(Ordering::Relaxed)
-            && let Some(agenda) = store.agenda()?
-        {
-            update["followUpsEnabled"] = json!(true);
-            update["agenda"] = agenda;
+        let mut prefs = store.follow_up_preferences()?;
+        let paused = self.worker.paused.load(Ordering::Relaxed);
+        prefs["paused"] = json!(paused);
+        if !paused && prefs["enabled"] == true {
+            update["followUpsEnabled"] = prefs["options"]["action"].clone();
+            if prefs["options"]["sidebar"] == true {
+                update["agenda"] = json!(store.agenda()?);
+            }
         }
+        update["followUpPreferences"] = prefs;
         Ok(update)
     }
 
@@ -43,6 +47,20 @@ impl Service {
         let mut store = self.mailbox()?;
         match action {
             FollowUps::Status => (),
+            FollowUps::Configure {
+                version,
+                key,
+                value,
+            } => {
+                if !store.configure_follow_ups(version, &key, value)? {
+                    return Ok(Err("Follow-ups settings changed or unavailable".into()));
+                }
+                if key == "enabled" || key == "clear" {
+                    self.worker.paused.store(false, Ordering::Relaxed);
+                    self.worker.wake.notify_one();
+                }
+                self.changes.send_replace(());
+            }
             FollowUps::Edit { version, time } => {
                 if self.worker.paused.load(Ordering::Relaxed)
                     || time.is_some_and(|t| !valid_time(t))
@@ -75,6 +93,10 @@ impl Service {
                 }
                 if key.account_id.as_str() != "work" || key.id != 1 {
                     return Ok(Err("the sample reminder requires work:1".into()));
+                }
+                if reminder.is_some() && store.follow_up_preferences()?["options"]["action"] != true
+                {
+                    return Ok(Err("Follow-ups message action hidden".into()));
                 }
                 if !store.remind(key, reminder)? {
                     return Ok(Err("enable Follow-ups for Work first".into()));
@@ -140,10 +162,10 @@ fn execute(job: FollowUpJob) -> Option<Value> {
         return None;
     }
     let input = if let Some(edit) = job.header.get("edit") {
-        json!({"items":job.items,"edit":edit})
+        json!({"items":job.items,"edit":edit,"settings":job.header["settings"]})
     } else {
         let mail = plunder_fake::follow_up_headers(&job.header)?;
-        json!({"mail":mail,"items":job.items,"received":job.received,"reminder":job.header["reminder"]})
+        json!({"mail":mail,"items":job.items,"received":job.received,"reminder":job.header["reminder"],"settings":job.header["settings"]})
     }.to_string();
     let runtime = Runtime::new().ok()?;
     runtime.set_memory_limit(64 * 1024 * 1024);
@@ -242,6 +264,16 @@ mod tests {
         reply.header["from"] = scheduled[0]["contact"].clone();
         reply.items = scheduled.clone();
         assert_eq!(execute(reply).unwrap(), scheduled);
+    }
+
+    #[test]
+    fn worker_uses_the_defaults_captured_when_queued() {
+        let mut job = event(false);
+        job.header["settings"] =
+            json!({"time":"14:30","cancel":false,"action":true,"sidebar":false,"automatic":false});
+        let items = execute(job).unwrap();
+        assert_eq!(items[0]["time"], 1_798_554_600_000_i64);
+        assert_eq!(items[0]["cancel"], false);
     }
 
     #[tokio::test]

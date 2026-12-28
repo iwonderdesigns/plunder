@@ -9,6 +9,10 @@ Popup {
     required property string contact
     signal schedule(double time, bool cancel)
     property bool rescheduling: false
+    property var options: ({})
+    readonly property string defaultTime: options.time ?? "09:00"
+    readonly property int hour: Number(defaultTime.slice(0, 2))
+    readonly property int minute: Number(defaultTime.slice(3))
     property bool custom: false
     // All times are on the fictional Work mailbox clock, independent of host TZ.
     readonly property double now: Date.UTC(2026, 11, 28, 10, 45)
@@ -25,10 +29,10 @@ Popup {
     background: Raised {}
     onAboutToShow: {
         custom = false
-        cancel.checked = true
+        cancel.checked = options.cancel ?? true
         month.currentIndex = 0
         day.currentIndex = 28
-        clock.text = "09:00"
+        clock.text = defaultTime
     }
     onOpened: tomorrow.forceActiveFocus()
     onAboutToHide: {
@@ -70,9 +74,9 @@ Popup {
             objectName: pop.rescheduling ? "" : "remindTomorrow"
             visible: !pop.custom
             text: qsTr("Tomorrow")
-            at: qsTr("9:00 AM")
+            at: Qt.formatTime(new Date(2026, 11, 29, pop.hour, pop.minute), "h:mm AP")
             KeyNavigation.down: monday
-            onClicked: pop.schedule(Date.UTC(2026, 11, 29, 9), cancel.checked)
+            onClicked: pop.schedule(Date.UTC(2026, 11, 29, pop.hour, pop.minute), cancel.checked)
         }
         Preset {
             id: monday
@@ -80,7 +84,7 @@ Popup {
             text: qsTr("Next Monday")
             at: qsTr("Jan 4")
             KeyNavigation.down: choose
-            onClicked: pop.schedule(Date.UTC(2027, 0, 4, 9), cancel.checked)
+            onClicked: pop.schedule(Date.UTC(2027, 0, 4, pop.hour, pop.minute), cancel.checked)
         }
         Divider { visible: !pop.custom; Layout.topMargin: 8; Layout.bottomMargin: 8 }
         Preset {

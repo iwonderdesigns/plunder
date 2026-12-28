@@ -18,10 +18,40 @@ pub(super) fn initialize(db: &Connection) -> io::Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS follow_up_work (
            id INTEGER PRIMARY KEY CHECK(id=1), items BLOB NOT NULL, delivered INTEGER NOT NULL);
+         CREATE TABLE IF NOT EXISTS follow_up_preferences (
+           id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, options BLOB NOT NULL);
          CREATE TABLE IF NOT EXISTS follow_up_events (
            id INTEGER PRIMARY KEY AUTOINCREMENT, received INTEGER NOT NULL, header BLOB NOT NULL);",
     )
-    .map_err(unavailable)
+    .map_err(unavailable)?;
+    let defaults =
+        json!({"time":"09:00","cancel":true,"automatic":false,"action":true,"sidebar":true});
+    db.execute(
+        "INSERT OR IGNORE INTO follow_up_preferences VALUES(1,0,?1)",
+        [serde_json::to_vec(&defaults)?],
+    )
+    .map_err(unavailable)?;
+    Ok(())
+}
+
+// The desktop offers half-hour slots. Keep persisted values in that domain.
+fn valid_default_time(time: &str) -> bool {
+    let Some((hour, minute)) = time.split_once(':') else {
+        return false;
+    };
+    hour.len() == 2
+        && hour.bytes().all(|b| b.is_ascii_digit())
+        && hour <= "23"
+        && matches!(minute, "00" | "30")
+}
+
+fn preferences(db: &Connection) -> io::Result<Value> {
+    let (version,bytes,enabled) = db.query_row(
+        "SELECT version,options,EXISTS(SELECT 1 FROM follow_up_work) FROM follow_up_preferences WHERE id=1",
+        [], |r| Ok((r.get::<_,u64>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,bool>(2)?))
+    ).map_err(unavailable)?;
+    let options: Value = serde_json::from_slice(&bytes)?;
+    Ok(json!({"version":version,"options":options,"enabled":enabled}))
 }
 
 pub(super) fn enqueue(
@@ -35,6 +65,13 @@ pub(super) fn enqueue(
     }
     let mut header = json!({"id":row.key.id.to_string(), "account":"work",
         "subject":row.subject, "from":row.address, "providerId":row.provider_id});
+    // Freeze the granted settings with the event so a later UI toggle cannot
+    // invalidate an already accepted action during replay.
+    header["settings"] = preferences(db)?["options"].take();
+    if !received && reminder.is_none() {
+        // CLI requests do not depend on the reader button being visible.
+        header["settings"]["action"] = json!(true);
+    }
     if let Some((time, cancel)) = reminder {
         header["reminder"] = json!({"time":time,"checked":cancel});
     }
@@ -64,7 +101,61 @@ impl Store {
             tx.execute_batch("DELETE FROM follow_up_events; DELETE FROM follow_up_work;")
                 .map_err(unavailable)?;
         }
+        tx.execute("UPDATE follow_up_preferences SET version=version+1", [])
+            .map_err(unavailable)?;
         tx.commit().map_err(unavailable)
+    }
+
+    pub fn follow_up_preferences(&self) -> io::Result<Value> {
+        preferences(&self.database.connection)
+    }
+
+    pub fn configure_follow_ups(
+        &mut self,
+        version: u64,
+        key: &str,
+        value: Value,
+    ) -> io::Result<bool> {
+        let mut current = self.follow_up_preferences()?;
+        if current["version"] != version {
+            return Ok(false);
+        }
+        if key == "enabled"
+            && let Some(enable) = value.as_bool()
+        {
+            self.enable_follow_ups(enable)?;
+            return Ok(true);
+        }
+        if current["enabled"] != true {
+            return Ok(false);
+        }
+        let tx = self
+            .database
+            .connection
+            .transaction()
+            .map_err(unavailable)?;
+        match key {
+            "clear" if value == true => {
+                tx.execute_batch(
+                    "DELETE FROM follow_up_events; UPDATE follow_up_work SET items=CAST('[]' AS BLOB);",
+                )
+                .map_err(unavailable)?;
+            }
+            "time" if value.as_str().is_some_and(valid_default_time) => {
+                current["options"][key] = value
+            }
+            "cancel" | "automatic" | "action" | "sidebar" if value.is_boolean() => {
+                current["options"][key] = value
+            }
+            _ => return Ok(false),
+        }
+        tx.execute(
+            "UPDATE follow_up_preferences SET options=?1,version=version+1",
+            [serde_json::to_vec(&current["options"])?],
+        )
+        .map_err(unavailable)?;
+        tx.commit().map_err(unavailable)?;
+        Ok(true)
     }
 
     // Only work:1 is schedulable in this pilot. Expose timing and state,
@@ -113,7 +204,11 @@ impl Store {
         {
             return Ok(false);
         }
-        let action = json!({"account":"work","edit":{"time":time}});
+        let settings = self.follow_up_preferences()?;
+        if settings["options"]["sidebar"] != true {
+            return Ok(false);
+        }
+        let action = json!({"account":"work","edit":{"time":time},"settings":settings["options"]});
         self.database
             .connection
             .execute(

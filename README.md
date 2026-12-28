@@ -132,9 +132,11 @@ With a tray, expect one live subscription while the window is closed. Without a 
 
 ### Follow-ups while locked
 
-The bundled Follow-ups worker is off by default. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The CLI and desktop currently support one fixture conversation.
+The bundled Follow-ups worker is off by default. Open **Preferences → Follow-ups**, turn on **Enabled** and review the Work grant. The gear in the agenda opens the same pane. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The CLI and desktop currently support one fixture conversation.
 
-Use a running sample profile that has **not** received the reply yet. Schedule a reminder for Maya’s **Winter field notes**.
+Choose a default time in half-hour steps for Tomorrow, Next Monday and the CLI. The cancellation switch applies to new reminders. Changing these defaults keeps existing reminders unchanged. **Remind me after sending** is saved, but the preview can’t send mail. Hide the sidebar or message action independently while the worker continues running. **Remove stored reminders** clears queued and saved reminders while retaining the grant. Disabling Follow-ups revokes access and deletes those reminders. Both actions require confirmation in the desktop.
+
+Use a running sample profile that has **not** received the reply yet. For this check, leave reply cancellation on. Schedule a reminder for Maya’s **Winter field notes**.
 
 ```sh
 build/plunder follow-ups enable work
@@ -142,7 +144,7 @@ build/plunder follow-ups remind work:1
 build/plunder follow-ups
 ```
 
-To schedule from the desktop, run only the enable command, then open **Winter field notes** and choose **Follow up** beside the sender time. In a narrow reader, use the clock icon. Choose a preset or pick a date and enter a 24-hour time. The picker covers December 2026 through November 2028 on the sample clock. Scheduling again replaces the reminder for this conversation. Leave **Cancel if Maya replies** checked for the following test.
+To schedule from the desktop, enable Follow-ups in Preferences, then open **Winter field notes** and choose **Follow up** beside the sender time. In a narrow reader, use the clock icon. Choose a preset or pick a date and enter a 24-hour time. The picker covers December 2026 through November 2028 on the sample clock. Scheduling again replaces the reminder for this conversation. Leave **Cancel if Maya replies** checked for the following test.
 
 The **Follow-ups** sidebar shows **Due today**, **Upcoming** and **Completed**. The CLI reminder appears in Upcoming. Search within a view by sender, subject or account, open the conversation, or mark the reminder complete. Rescheduling keeps its reply setting and can reopen a completed reminder. Plunder draws the preview from the mailbox. The plugin receives no message body. This pilot uses the fixed sample date and has no reminder alarms.
 
@@ -182,7 +184,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Follow-ups preferences, additional conversations and timed alerts (section 10)
+- Follow-ups for additional conversations, automatic scheduling after sending and timed alerts (section 10)
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)

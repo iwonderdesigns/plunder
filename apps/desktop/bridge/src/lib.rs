@@ -20,12 +20,15 @@ mod ffi {
         #[qproperty(bool, disconnected)]
         #[qproperty(bool, follow_ups_enabled)]
         #[qproperty(QString, agenda)]
+        #[qproperty(QString, preferences)]
         type Mailbox = super::Backend;
 
         #[qinvokable]
         fn start(self: Pin<&mut Self>);
         #[qinvokable]
         fn checkpoint(&self, payload: &QString) -> bool;
+        #[qinvokable]
+        fn configure(&self, payload: &QString) -> bool;
         #[qinvokable]
         fn revise(&self, payload: &QString) -> bool;
         #[qinvokable]
@@ -60,6 +63,7 @@ pub struct Backend {
     disconnected: bool,
     follow_ups_enabled: bool,
     agenda: QString,
+    preferences: QString,
     session: i64,
     commands: Option<mpsc::Sender<Operation>>,
 }
@@ -125,8 +129,10 @@ impl ffi::Mailbox {
                         // Grants can change without a mailbox revision.
                         let enabled = event["followUpsEnabled"] == true;
                         let agenda = event["agenda"].to_string();
+                        let prefs = event["followUpPreferences"].to_string();
                         if gui
                             .queue(move |mut obj| {
+                                obj.as_mut().set_preferences(QString::from(&prefs));
                                 obj.as_mut().set_agenda(QString::from(&agenda));
                                 obj.set_follow_ups_enabled(enabled);
                             })
@@ -212,6 +218,7 @@ impl ffi::Mailbox {
                                 Command::Undo { .. } => "undo",
                                 _ => "",
                             },
+                            Operation::FollowUps(ipc::FollowUps::Configure { .. }) => "configure",
                             Operation::FollowUps(ipc::FollowUps::Edit { .. }) => "revise",
                             Operation::FollowUps(_) => "remind",
                             Operation::Shutdown => {
@@ -284,6 +291,20 @@ impl ffi::Mailbox {
             })
             .is_ok()
         })
+    }
+
+    fn configure(&self, payload: &QString) -> bool {
+        let Ok((version, key, value)) = serde_json::from_str(&payload.to_string()) else {
+            return false;
+        };
+        let op = Operation::FollowUps(ipc::FollowUps::Configure {
+            version,
+            key,
+            value,
+        });
+        self.commands
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(op).is_ok())
     }
 
     fn revise(&self, payload: &QString) -> bool {

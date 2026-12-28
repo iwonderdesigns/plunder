@@ -175,6 +175,7 @@ FocusScope {
                         ReminderPopover {
                             id: reminder
                             contact: reader.replyName
+                            options: reader.app.pluginPrefs?.options ?? ({})
                             onSchedule: (time, cancel) => {
                                 if (followUp.visible && reader.app.scheduleReminder(time, cancel)) close()
                             }

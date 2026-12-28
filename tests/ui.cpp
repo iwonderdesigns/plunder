@@ -511,6 +511,115 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void followUpPreferences() {
+    Desktop app;
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa"));
+    app.theme.setChoice("tokyo-night");
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    for (int i = 0; i < 5; ++i)
+      QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    auto *master = app.item("pluginEnabled");
+    QTRY_VERIFY(master && master->isVisible() && master->isEnabled());
+    QTRY_COMPARE(master->width(), 44);
+    QVERIFY(!master->property("checked").toBool());
+    master->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.popupVisible("pluginReview"));
+    QTRY_VERIFY(app.item("pluginCancel")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("pluginReview"));
+    QVERIFY(!reminders()["enabled"].toBool());
+    QVERIFY(app.popupVisible("preferencesSheet"));
+    QTRY_VERIFY(master->mapToScene({0, 0}).x() > 1000);
+    app.click("pluginEnabled");
+    QTRY_VERIFY(app.popupVisible("pluginReview"));
+    app.click("pluginConfirm");
+    QTRY_VERIFY(master->property("checked").toBool());
+    QTRY_VERIFY(app.item("followUp")->isVisible());
+    auto *time = app.item("pluginTime");
+    QTRY_COMPARE(time->width(), 380);
+    if (const auto path = qEnvironmentVariable("PLUNDER_PLUGIN_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(250);
+      QCOMPARE(app.win->size(), QSize(1100, 800));
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    QCOMPARE(time->property("currentIndex").toInt(), 18);
+    time->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Down);
+    auto options = [&] {
+      return app.win->property("pluginPrefs").value<QJSValue>().property("options");
+    };
+    QTRY_COMPARE(options().property("time").toString(), QString("09:30"));
+    app.click("plugin-cancel");
+    QTRY_VERIFY(!options().property("cancel").toBool());
+    QVERIFY(plunder({"follow-ups", "remind", "work:1"}));
+    QTRY_COMPARE(reminders()["active"].toInt(), 1);
+    app.click("plugin-action");
+    QTRY_VERIFY(!app.item("followUp")->isVisible());
+    QCOMPARE(app.win->property("reminderView").toString(), QString("upcoming"));
+    app.click("plugin-sidebar");
+    QTRY_COMPARE(app.win->property("reminderView").toString(), QString());
+    QCOMPARE(reminders()["active"].toInt(), 1);
+    app.click("plugin-sidebar");
+    QTRY_COMPARE(app.win->property("reminderView").toString(), QString("upcoming"));
+    app.click("plugin-action");
+    QTRY_VERIFY(app.item("followUp")->isVisible());
+    app.click("pluginRemove");
+    QTRY_VERIFY(app.popupVisible("pluginReview"));
+    app.click("pluginConfirm");
+    QTRY_COMPARE(reminders()["active"].toInt(-1), 0);
+    QVERIFY(reminders()["enabled"].toBool());
+    QTRY_VERIFY(master->isEnabled());
+    app.click("pluginAccess");
+    QTRY_VERIFY(app.popupVisible("pluginReview"));
+    app.click("pluginConfirm");
+    QTRY_VERIFY(!master->property("checked").toBool());
+    QVERIFY(!reminders()["enabled"].toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void followUpSettingsAcrossWindows() {
+    QVERIFY(plunder({"follow-ups", "enable", "work"}));
+    Desktop other, app;
+    QVERIFY(other.open());
+    QVERIFY(app.open());
+    app.win->resize(640, 480);
+    app.call("navigate", "today");
+    QTRY_VERIFY(app.item("agendaPreferences")->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(app.item("agendaPreferences"), "click"));
+    QTRY_VERIFY(app.item("pluginEnabled")->isVisible());
+    auto toggle = [&](const char *name) {
+      auto *option = app.item(name);
+      QTRY_VERIFY(option->isEnabled());
+      option->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(app.win, Qt::Key_Space);
+    };
+    toggle("plugin-sidebar");
+    QTRY_VERIFY(!app.win->property("inAgenda").toBool());
+    QTRY_VERIFY(!other.win->property("pluginPrefs").value<QJSValue>()
+                     .property("options").property("sidebar").toBool());
+    QVERIFY(other.item("followUp")->isVisible());
+    toggle("plugin-action");
+    QTRY_VERIFY(!other.item("followUp")->isVisible());
+    toggle("plugin-action");
+    QTRY_VERIFY(other.item("followUp")->isVisible());
+    toggle("plugin-cancel");
+    QTRY_VERIFY(!other.win->property("pluginPrefs").value<QJSValue>()
+                     .property("options").property("cancel").toBool());
+    QVERIFY(QMetaObject::invokeMethod(other.item("followUp"), "click"));
+    QTRY_VERIFY(other.popupVisible("reminderPopover"));
+    QVERIFY(!other.item("cancelOnReply")->property("checked").toBool());
+    toggle("pluginEnabled");
+    QTRY_VERIFY(app.popupVisible("pluginReview"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("pluginReview"));
+    QVERIFY(reminders()["enabled"].toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+    QVERIFY2(other.errors.isEmpty(), qPrintable(other.errors.join('\n')));
+  }
+
   void agendaWindows() {
     QVERIFY(plunder({"follow-ups", "enable", "work"}));
     QVERIFY(plunder({"follow-ups", "remind", "work:1"}));

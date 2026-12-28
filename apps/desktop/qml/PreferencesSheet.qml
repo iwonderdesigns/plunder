@@ -7,15 +7,15 @@ Sheet {
     id: sheet
     required property var app
     property bool failed: false
-    readonly property var panes: ["inbox", "paintbrush", "keyboard", "settings", "shield"]
-    readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts"), qsTr("General"), qsTr("Privacy and security")]
+    readonly property var panes: ["inbox", "paintbrush", "keyboard", "settings", "shield", "clock"]
+    readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts"), qsTr("General"), qsTr("Privacy and security"), qsTr("Follow-ups")]
     property int page: 0
     readonly property bool compact: width < 940
     width: Math.min(1100, parent.width)
     height: Math.min(800, parent.height)
     padding: 0
     background: Rectangle { color: theme.colors["surface-window"] }
-    onOpened: accounts.focusSelected()
+    onOpened: if (page === 0) accounts.focusSelected()
     onClosed: app.restoreMailFocus()
     onAboutToShow: {
         page = 0
@@ -74,7 +74,7 @@ Sheet {
                                 [qsTr("Composing"), "square-pen"], [qsTr("Signatures"), "signature"],
                                 [qsTr("Notifications"), "bell"], [qsTr("Shortcuts"), "keyboard"],
                                 [qsTr("Privacy and security"), "shield"], [qsTr("AI"), "sparkles"],
-                                [qsTr("Plugins"), "puzzle"], [qsTr("Advanced"), "sliders-horizontal"]
+                                [qsTr("Plugins"), "puzzle"], [qsTr("Follow-ups"), "clock"], [qsTr("Advanced"), "sliders-horizontal"]
                             ]
                             Tool {
                                 required property var modelData
@@ -133,6 +133,12 @@ Sheet {
                 }
             }
             Divider {}
+            FollowUpPane {
+                app: sheet.app
+                visible: sheet.page === 5
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
             PrivacyPane {
                 app: sheet.app
                 visible: sheet.page === 4
