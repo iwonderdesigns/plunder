@@ -106,6 +106,7 @@ FocusScope {
                 readonly property bool searching: !!pane.app.query
                 glyph: pane.app.disconnected ? "cloud-off" : !pane.app.ready ? "" : searching ? "search" : pane.app.onlyUnread ? "mail-open" : "check"
                 title: pane.app.disconnected ? qsTr("Mail service disconnected.") : !pane.app.ready ? qsTr("Loading sample mail…")
+                     : searching && !pane.app.results[pane.app.query] ? qsTr("Searching…")
                      : searching ? qsTr("No conversations match this search.")
                      : pane.app.onlyUnread ? qsTr("No unread conversations here.")
                      : pane.app.view === "inbox" ? qsTr("Nothing in your inbox") : qsTr("No conversations here.")

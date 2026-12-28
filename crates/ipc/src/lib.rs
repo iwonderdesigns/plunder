@@ -1,6 +1,6 @@
 //! Versioned local preview protocol. A connection carries one request and a
-//! reply, or a stream of snapshots for a subscription.
-pub use plunder_domain::Command;
+//! reply, or a stream of revisioned updates for a subscription.
+pub use plunder_domain::{Command, MessageKey};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -15,11 +15,11 @@ use tokio::{
     time::timeout,
 };
 
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const DEADLINE: Duration = Duration::from_secs(5);
 const MAX_FRAME: usize = 8 * 1024 * 1024;
-/// Leave space for the serialized reply envelope.
-pub const MAX_SNAPSHOT: usize = MAX_FRAME - 64;
+/// Reserve space for page metadata and the serialized reply envelope.
+pub const MAX_PAYLOAD: usize = MAX_FRAME - 1024;
 
 #[derive(Serialize, Deserialize)]
 pub struct Request {
@@ -31,9 +31,17 @@ pub struct Request {
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
     Status,
-    Snapshot,
+    Page {
+        offset: usize,
+        query: Option<String>,
+    },
+    Detail {
+        target: MessageKey,
+    },
     Watch,
-    Apply { command: Command },
+    Apply {
+        command: Command,
+    },
     Shutdown,
 }
 
@@ -124,7 +132,7 @@ pub async fn call(operation: Operation) -> io::Result<Value> {
 }
 
 /// Separate service rejections from a lost connection. A client can keep
-/// receiving snapshots after a rejected command.
+/// receiving updates after a rejected command.
 pub async fn request(operation: Operation) -> io::Result<Reply> {
     timeout(DEADLINE, async {
         let mut stream = open(operation).await?;
@@ -133,9 +141,80 @@ pub async fn request(operation: Operation) -> io::Result<Reply> {
     .await?
 }
 
+/// Read a coherent set of small fixture headers (or search hits). Never
+/// combine offsets from different revisions when a draft moves to the top.
+pub async fn headers(query: Option<String>) -> io::Result<Value> {
+    timeout(
+        DEADLINE,
+        collect_pages(|offset| {
+            call(Operation::Page {
+                offset,
+                query: query.clone(),
+            })
+        }),
+    )
+    .await?
+}
+
+async fn collect_pages(
+    mut fetch: impl AsyncFnMut(usize) -> io::Result<Value>,
+) -> io::Result<Value> {
+    let invalid = || io::Error::other("invalid header page");
+    'restart: loop {
+        let mut first = fetch(0).await?;
+        let revision = first["revision"].as_u64().ok_or_else(invalid)?;
+        let mut cursor = first["next"].take();
+        let rows = first["messages"].as_array_mut().ok_or_else(invalid)?;
+        let mut offset = 0;
+        while !cursor.is_null() {
+            let next = cursor
+                .as_u64()
+                .and_then(|n| usize::try_from(n).ok())
+                .filter(|n| *n > offset)
+                .ok_or_else(invalid)?;
+            let mut page = fetch(next).await?;
+            if page["revision"].as_u64() != Some(revision) {
+                continue 'restart;
+            }
+            offset = next;
+            cursor = page["next"].take();
+            rows.append(page["messages"].as_array_mut().ok_or_else(invalid)?);
+        }
+        return Ok(first);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn restarts_after_a_draft_moves_between_pages() {
+        let mut pages = [
+            (0, json!({"revision": 4, "messages": ["mail"], "next": 1})),
+            (
+                1,
+                json!({"revision": 5, "messages": ["mail"], "next": null}),
+            ),
+            (0, json!({"revision": 5, "messages": ["draft"], "next": 1})),
+            (
+                1,
+                json!({"revision": 5, "messages": ["mail"], "next": null}),
+            ),
+        ]
+        .into_iter();
+        let result = collect_pages(async |offset| {
+            let (expected, page) = pages.next().unwrap();
+            assert_eq!(offset, expected);
+            Ok(page)
+        })
+        .await
+        .unwrap();
+        assert_eq!(result["messages"], json!(["draft", "mail"]));
+        assert_eq!(result["revision"], 5);
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn rejects_oversized_prefix_before_reading_body() {
         let (mut a, mut b) = UnixStream::pair().unwrap();

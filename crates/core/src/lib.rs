@@ -1,28 +1,39 @@
 //! Mailbox state transitions, independent of the desktop and transport.
 use plunder_domain::{Command, Folder, MessageKey};
-use plunder_mail::Message;
-use serde::Serialize;
+use plunder_mail::{Message, SampleTime};
 
-#[derive(Clone, Serialize)]
+#[derive(Clone)]
 pub struct Mailbox {
     messages: Vec<Message>,
     undo: Option<(MessageKey, Folder)>,
+    now: SampleTime,
     // A toast may be clicked after another client moved a different message.
-    #[serde(rename = "moveRevision")]
     move_revision: u32,
 }
 
 impl Mailbox {
-    pub fn new(messages: Vec<Message>) -> Self {
+    pub fn new(messages: Vec<Message>, now: SampleTime) -> Self {
         Self {
             messages,
+            now,
             undo: None,
             move_revision: 0,
         }
     }
 
-    pub fn apply(&mut self, command: Command) -> Result<(), &'static str> {
-        match command {
+    pub fn messages(&self) -> &[Message] {
+        &self.messages
+    }
+    pub fn move_revision(&self) -> u32 {
+        self.move_revision
+    }
+    pub fn can_undo(&self) -> bool {
+        self.undo.is_some()
+    }
+
+    /// Every preview command affects at most one row.
+    pub fn apply(&mut self, command: Command) -> Result<MessageKey, &'static str> {
+        let changed = match command {
             Command::Undo { revision } => {
                 if revision.is_some_and(|expected| expected != self.move_revision) {
                     return Err("the last move changed");
@@ -32,27 +43,38 @@ impl Mailbox {
                 {
                     row.folder = previous;
                     self.move_revision += 1;
+                    target
                 } else {
                     return Err("nothing to undo");
                 }
             }
             Command::Save {
                 target,
+                original,
                 recipient,
                 subject,
                 account,
                 body,
             } => {
                 // Put the saved draft at the top, preserving its identity and flags.
-                let mut draft = if let Some(key) = target {
-                    if key.account_id != account {
-                        return Err("draft belongs to another account");
-                    }
-                    let index = self
-                        .messages
-                        .iter()
-                        .position(|m| m.key == key && m.folder == Folder::Drafts)
-                        .ok_or("unknown draft ID")?;
+                if target.is_some_and(|key| key.account_id != account) {
+                    return Err("draft belongs to another account");
+                }
+                // Compare under the service lock. Another window or a restarted
+                // service may have replaced this draft while the editor was open.
+                let existing = if let Some(key) = target {
+                    let old = original.ok_or("missing original draft")?;
+                    self.messages.iter().position(|m| {
+                        m.key == key
+                            && m.folder == Folder::Drafts
+                            && m.address == old.address
+                            && m.subject == old.subject
+                            && m.body == old.body
+                    })
+                } else {
+                    None
+                };
+                let mut draft = if let Some(index) = existing {
                     self.messages.remove(index)
                 } else {
                     let id = self
@@ -80,19 +102,27 @@ impl Mailbox {
                 }
                 draft.subject = subject;
                 draft.body = body;
-                draft.time = "10:45 AM".into();
-                draft.date = "Mon, Dec 28, 2026".into();
+                draft.time = self.now.time.into();
+                draft.date = self.now.date.into();
+                draft.content_revision += 1;
+                draft.preview = draft.body.chars().take(160).collect();
                 self.messages.insert(0, draft);
+                self.messages[0].key
             }
             Command::Star { target } => {
                 let row = self.message(target)?;
                 row.starred = !row.starred;
+                target
             }
             Command::Read { target } => {
                 let row = self.message(target)?;
                 row.unread = !row.unread;
+                target
             }
-            Command::Label { target, label } => self.message(target)?.label = label,
+            Command::Label { target, label } => {
+                self.message(target)?.label = label;
+                target
+            }
             Command::Archive { target }
             | Command::Trash { target }
             | Command::Restore { target } => {
@@ -106,7 +136,7 @@ impl Mailbox {
                 };
                 // A repeated move must not replace the undo of the real one.
                 if destination == row.folder {
-                    return Ok(());
+                    return Ok(target);
                 }
                 if !stored {
                     row.origin = Some(row.folder);
@@ -115,9 +145,10 @@ impl Mailbox {
                 row.folder = destination;
                 self.move_revision += 1;
                 self.undo = Some((target, previous));
+                target
             }
-        }
-        Ok(())
+        };
+        Ok(changed)
     }
 
     fn message(&mut self, target: MessageKey) -> Result<&mut Message, &'static str> {
@@ -133,6 +164,14 @@ mod tests {
     use super::*;
     use plunder_domain::AccountId::{Personal, Work};
 
+    fn baseline(m: &Message) -> plunder_domain::DraftOriginal {
+        plunder_domain::DraftOriginal {
+            address: m.address.clone(),
+            subject: m.subject.clone(),
+            body: m.body.clone(),
+        }
+    }
+
     fn work(id: u32) -> MessageKey {
         MessageKey {
             account_id: Work,
@@ -142,7 +181,7 @@ mod tests {
 
     #[test]
     fn undo_targets_the_original_message_without_losing_flags() {
-        let mut mailbox = Mailbox::new(plunder_fake::messages());
+        let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
         assert_eq!(mailbox.messages.iter().filter(|m| m.unread).count(), 8);
         mailbox.apply(Command::Archive { target: work(1) }).unwrap();
         mailbox.apply(Command::Trash { target: work(1) }).unwrap();
@@ -154,7 +193,7 @@ mod tests {
 
     #[test]
     fn stale_undo_does_not_reverse_another_clients_move() {
-        let mut mailbox = Mailbox::new(plunder_fake::messages());
+        let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
         mailbox.apply(Command::Archive { target: work(1) }).unwrap();
         let first = mailbox.move_revision;
         mailbox.apply(Command::Trash { target: work(2) }).unwrap();
@@ -176,7 +215,7 @@ mod tests {
 
     #[test]
     fn repeating_a_move_keeps_the_undo_of_the_real_one() {
-        let mut mailbox = Mailbox::new(plunder_fake::messages());
+        let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
         mailbox.apply(Command::Archive { target: work(1) }).unwrap();
         let revision = mailbox.move_revision;
         mailbox.apply(Command::Archive { target: work(1) }).unwrap();
@@ -192,7 +231,7 @@ mod tests {
 
     #[test]
     fn restore_returns_a_message_to_its_original_folder() {
-        let mut mailbox = Mailbox::new(plunder_fake::messages());
+        let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
         for (id, home) in [(1, Folder::Inbox), (12, Folder::Drafts), (14, Folder::Sent)] {
             // Archive then Trash must still remember the first folder.
             mailbox
@@ -225,7 +264,7 @@ mod tests {
 
     #[test]
     fn undo_and_flags_are_scoped_to_the_account() {
-        let mut mailbox = Mailbox::new(plunder_fake::messages());
+        let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
         let target = MessageKey {
             account_id: Personal,
             id: 3,
@@ -243,7 +282,7 @@ mod tests {
 
     #[test]
     fn updating_an_older_draft_preserves_flags_and_selects_it_first() {
-        let mut mailbox = Mailbox::new(plunder_fake::messages());
+        let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
         let count = mailbox.messages.len();
         let target = MessageKey {
             account_id: Personal,
@@ -254,6 +293,7 @@ mod tests {
         assert!(
             mailbox
                 .apply(Command::Save {
+                    original: None,
                     target: Some(work(12)),
                     account: Personal,
                     recipient: String::new(),
@@ -262,8 +302,10 @@ mod tests {
                 })
                 .is_err()
         );
+        let saved = baseline(mailbox.message(target).unwrap());
         mailbox
             .apply(Command::Save {
+                original: Some(saved),
                 target: Some(target),
                 recipient: "nora.ellis@example.com".into(),
                 subject: "Lunch".into(),
@@ -281,18 +323,25 @@ mod tests {
 
     #[test]
     fn saving_a_draft_keeps_existing_message_ids() {
-        let mut mailbox = Mailbox::new(plunder_fake::messages());
-        let save = |target| Command::Save {
+        let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
+        let save = |target, original| Command::Save {
+            original,
             target,
             recipient: "Maya".into(),
             subject: "Proof".into(),
             account: Work,
             body: "Ready".into(),
         };
-        mailbox.apply(save(None)).unwrap();
+        mailbox.apply(save(None, None)).unwrap();
         let key = mailbox.messages[0].key;
-        mailbox.apply(save(Some(key))).unwrap();
-        assert_eq!(mailbox.apply(save(Some(work(1)))), Err("unknown draft ID"));
+        let saved = baseline(&mailbox.messages[0]);
+        assert_eq!(
+            mailbox.apply(save(Some(key), None)),
+            Err("missing original draft")
+        );
+        mailbox.apply(save(Some(key), Some(saved))).unwrap();
+        assert_eq!(mailbox.messages[0].content_revision, 2);
+        assert_eq!(mailbox.messages[0].time, plunder_fake::NOW.time);
         assert_eq!(mailbox.messages[1].key, work(1));
         assert_eq!(mailbox.messages[1].folder, Folder::Inbox);
         assert_eq!(mailbox.messages[0].folder, Folder::Drafts);

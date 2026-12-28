@@ -73,7 +73,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.preferredHeight: 36
             styleName: "small"
-            text: (row.message.preview || row.message.body || "").replace(/\s+/g, " ")
+            text: (row.message.preview || "").replace(/\s+/g, " ")
             color: row.quiet
             wrapMode: Text.Wrap
             maximumLineCount: 2

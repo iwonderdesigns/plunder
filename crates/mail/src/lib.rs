@@ -1,6 +1,14 @@
 //! Mail display data for the offline preview.
-use plunder_domain::{Folder, MessageKey};
+use plunder_domain::Folder;
+pub use plunder_domain::MessageKey;
 use serde::{Deserialize, Serialize};
+
+/// Display timestamp supplied by the fixture provider.
+#[derive(Clone, Copy)]
+pub struct SampleTime {
+    pub date: &'static str,
+    pub time: &'static str,
+}
 
 /// The previous message in a conversation, collapsed in the reader.
 #[derive(Clone, Deserialize, Serialize)]
@@ -20,6 +28,9 @@ pub struct Message {
     pub time: String,
     pub date: String,
     pub account: String,
+    #[serde(default, rename = "contentRevision")]
+    pub content_revision: u32,
+    #[serde(default)]
     pub body: String,
     #[serde(default)]
     pub preview: String,

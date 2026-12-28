@@ -37,7 +37,10 @@ FocusScope {
             Layout.leftMargin: 16
             Layout.rightMargin: 16
         }
-        Divider {}
+        Divider {
+            color: reader.mail.id && !reader.app.loaded && !reader.app.detailFailed
+                ? theme.colors["accent-fill"] : theme.colors.divider
+        }
         Item {
             visible: !reader.mail.id
             Layout.fillWidth: true
@@ -169,7 +172,13 @@ FocusScope {
                         onClicked: reader.showAddress = !reader.showAddress
                     }
                 }
+                Tool {
+                    visible: reader.app.detailFailed
+                    text: qsTr("Couldn’t load message. Retry")
+                    onClicked: reader.app.fetchDetail()
+                }
                 ColumnLayout {
+                    visible: reader.app.loaded
                     Layout.maximumWidth: 640
                     spacing: 14
                     Repeater {
@@ -185,7 +194,7 @@ FocusScope {
                     }
                 }
                 Image {
-                    visible: !!reader.mail.attachment
+                    visible: reader.app.loaded && !!reader.mail.attachment
                     Layout.fillWidth: true
                     Layout.preferredHeight: Math.min(240, article.width * .35)
                     source: visible ? reader.cover : ""
@@ -195,7 +204,7 @@ FocusScope {
                     Accessible.name: qsTr("Cover illustration of mountains at sunrise")
                 }
                 Rectangle {
-                    visible: !!reader.mail.attachment
+                    visible: reader.app.loaded && !!reader.mail.attachment
                     Layout.fillWidth: true
                     implicitHeight: 46
                     radius: theme.assets.sizes["radius-md"]

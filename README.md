@@ -66,7 +66,11 @@ build/plunder-dev plugin test plugins/follow-ups
 
 Use the IDs printed by `list` to target a specific account. For example, `build/plunder archive personal:3` leaves `work:3` in the inbox. A bare number works only when unique across all folders and accounts. JSON output includes both `accountId` and `id`. Changing **From** while editing a saved draft creates a copy in the other account and keeps the original.
 
-The desktop, CLI and service use protocol v2. Before upgrading from v1, copy any sample drafts you want to keep and quit the old service using its matching client.
+The service returns up to eight headers per page. `build/plunder --json list` includes previews and omits full bodies and earlier messages. Use `build/plunder --json show work:1` for detail. The desktop collects the fixture headers for local navigation and fetches the selected message when the reader or draft editor needs it. Search checks the service’s in-memory sample text.
+
+To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
+
+The desktop, CLI and service use protocol v3. Before upgrading from an older version, copy any sample drafts you want to keep and quit the old service using its matching client.
 
 For a headless session, run `bin/build` and start `build/plunderd` in the foreground. Use `build/plunder shutdown` from another terminal to reset the sample mailbox. The mail CLI expects a running service. Use `--help` on each command-line program for its options.
 

@@ -162,6 +162,9 @@ private slots:
         win, Qt::LeftButton, {},
         save->mapToScene(save->boundingRect().center()).toPoint());
     QTRY_COMPARE(win->property("view").toString(), QString("drafts"));
+    QTRY_COMPARE(current().property("preview").toString(), QString("je"));
+    QVERIFY(current().property("body").isUndefined());
+    QTest::keyClick(win, Qt::Key_Return);
     QTRY_COMPARE(current().property("body").toString(), QString("je"));
     QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
   }
@@ -359,6 +362,49 @@ private slots:
     QGuiApplication::setQuitOnLastWindowClosed(quits);
   }
 
+  void lateDetailCannotReplaceNewSelection() {
+    service.reset();
+    qputenv("PLUNDER_FAKE_DELAY_MS", "600");
+    const bool started = service.emplace().start();
+    qunsetenv("PLUNDER_FAKE_DELAY_MS");
+    QVERIFY(started);
+    Desktop app;
+    QVERIFY(app.open());
+    QTRY_VERIFY(app.win->property("loaded").toBool());
+    auto *backend = app.win->findChild<QObject *>("mailbox");
+    QVERIFY(backend);
+    QSignalSpy replies(backend, SIGNAL(detail(uint,QString)));
+    QVERIFY(replies.isValid());
+    app.call("openRow", 2);
+    QCOMPARE(app.current("accountId").toString(), QString("work"));
+    QCOMPARE(app.current("id").toInt(), 3);
+    const int token = app.win->property("detailToken").toInt();
+    QTRY_VERIFY(app.win->property("detailToken").toInt() > token);
+    QVERIFY(!app.current("body").isValid());
+    QTest::keyClick(app.win, Qt::Key_J);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QCOMPARE(app.current("id").toInt(), 3);
+    QTRY_VERIFY(app.current("body").toString().startsWith("Are you free"));
+    QCOMPARE(replies.count(), 1);
+    QTRY_COMPARE(replies.count(), 2);
+    QVERIFY(replies.last().at(1).toString().contains("weekly digest"));
+    QVERIFY(app.current("body").toString().startsWith("Are you free"));
+    QVERIFY(!app.win->property("detailFailed").toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void bodySearchDoesNotPopulateHeaders() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.call("setQuery", "send it to print");
+    QTRY_COMPARE(app.ids(), QStringList({"1"}));
+    const auto row = app.win->property("rows").value<QJSValue>().property(0);
+    QVERIFY(row.property("body").isUndefined());
+    QVERIFY(row.property("earlier").isUndefined());
+    QTRY_VERIFY(app.current("body").toString().contains("send it to print"));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void selectionFollowsAccountAcrossCliMoves() {
     Desktop app;
     QVERIFY(app.open());
@@ -385,6 +431,7 @@ private slots:
     QVERIFY(app.open());
     app.call("navigate", "drafts");
     QTRY_COMPARE(app.current("id").toInt(), 12);
+    QTRY_VERIFY(app.current("body").isValid());
     const auto original = app.current("body");
     QTest::keyClick(app.win, Qt::Key_J);
     QCOMPARE(app.current("id").toInt(), 12);
@@ -400,7 +447,7 @@ private slots:
     QTRY_VERIFY(app.win->property("navigating").toBool());
     QTest::keyClick(app.win, Qt::Key_J);
     QCOMPARE(app.current("accountId").toString(), QString("work"));
-    QCOMPARE(app.current("body"), original);
+    QTRY_COMPARE(app.current("body"), original);
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
@@ -409,6 +456,7 @@ private slots:
     QVERIFY(app.open());
     app.call("navigate", "drafts");
     QTRY_COMPARE(app.current("accountId").toString(), QString("work"));
+    QTRY_VERIFY(app.current("body").isValid());
     const auto original = app.current("body");
     app.call("compose", true);
     auto *body = app.item("draftBody");
@@ -426,7 +474,7 @@ private slots:
     QTRY_VERIFY(app.win->property("navigating").toBool());
     QTest::keyClick(app.win, Qt::Key_J);
     QCOMPARE(app.current("accountId").toString(), QString("work"));
-    QCOMPARE(app.current("body"), original);
+    QTRY_COMPARE(app.current("body"), original);
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
@@ -468,7 +516,7 @@ private slots:
                       .value<QJSValue>()
                       .property("messages")
                       .property(0)
-                      .property("body")
+                      .property("preview")
                       .toString() == "other");
     }
     app.click("saveDraft");
@@ -501,7 +549,7 @@ private slots:
     app.item("searchText")->setProperty("text", "Zoe");
     QCOMPARE(sheet->property("found").toInt(), 0);
     app.item("searchText")->setProperty("text", "Paris");
-    QCOMPARE(sheet->property("found").toInt(), 1);
+    QTRY_COMPARE(sheet->property("found").toInt(), 1);
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_COMPARE(app.ids(), QStringList({"5"}));
     QTRY_VERIFY(app.win->property("navigating").toBool());
@@ -614,7 +662,7 @@ private slots:
       QVERIFY(before > 0);
       QVERIFY(
           QMetaObject::invokeMethod(window, "archive", Qt::DirectConnection));
-      // The GUI cannot apply the asynchronous snapshot without an event loop.
+      // The GUI cannot apply the asynchronous update without an event loop.
       QCOMPARE(selected(), before);
     }
     QCoreApplication::processEvents();

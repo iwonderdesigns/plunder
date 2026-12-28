@@ -396,7 +396,6 @@ dependencies = [
  "plunder-domain",
  "plunder-fake",
  "plunder-mail",
- "serde",
 ]
 
 [[package]]

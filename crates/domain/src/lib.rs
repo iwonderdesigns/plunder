@@ -45,6 +45,13 @@ pub struct MessageKey {
 }
 
 #[derive(Deserialize, Serialize)]
+pub struct DraftOriginal {
+    pub address: String,
+    pub subject: String,
+    pub body: String,
+}
+
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "action", rename_all = "camelCase")]
 pub enum Command {
     Star {
@@ -73,6 +80,7 @@ pub enum Command {
         recipient: String,
         subject: String,
         target: Option<MessageKey>,
+        original: Option<DraftOriginal>,
         account: AccountId,
         body: String,
     },

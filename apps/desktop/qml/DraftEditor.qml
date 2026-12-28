@@ -9,9 +9,8 @@ Sheet {
     property bool saving: false
     property bool saveFailed: false
     property int draftId: 0
-    // The saved draft as it was opened, and whether the service was lost since.
+    // Keep the original for atomic comparison by the service, even after reconnect.
     property var saved: null
-    property bool reconnected: false
     readonly property bool dirty: visible && original !== contents()
     // Close the window, too, once the changes are discarded.
     property bool leaving: false
@@ -39,21 +38,11 @@ Sheet {
         if (dirty) confirmDiscard.open()
         else close()
     }
-    // A restarted service forgets saved drafts and may give their IDs to others.
-    function savedTarget(accountId) {
-        // Changing From creates a separate draft in the destination account.
-        if (!draftId || saved.accountId !== accountId) return null
-        const draft = app.state.messages.find(m => m.accountId === accountId && m.id === draftId && m.folder === "drafts")
-        if (!draft) return null
-        const same = ["address", "subject", "account", "body"].every(key => draft[key] === saved[key])
-        return reconnected && !same ? null : app.target(saved)
-    }
     onClosed: confirmDiscard.close()
     // Edits a saved draft, replies to any other message, or starts empty.
     function edit(m, account) {
         draftId = m?.folder === "drafts" ? m.id : 0
         saved = m
-        reconnected = false
         heading = draftId ? qsTr("Edit draft") : m ? qsTr("Reply") : qsTr("New message")
         identity.currentIndex = app.accounts.findIndex(item => m ? item.accountId === m.accountId : item.name === account)
         recipient.text = m?.address ?? ""
@@ -72,7 +61,11 @@ Sheet {
         }
         saveFailed = false
         const account = app.accounts[identity.currentIndex].accountId
-        if (!saving && app.ready && app.sendCommand({action: "save", account, target: savedTarget(account),
+        // A different From account always gets a new draft.
+        const editExisting = draftId && saved.accountId === account
+        if (!saving && app.ready && app.sendCommand({action: "save", account,
+            target: editExisting ? app.target(saved) : null,
+            original: editExisting ? {address: saved.address, subject: saved.subject, body: saved.body} : null,
             recipient: recipient.text, subject: subject.text, body: body.text})) {
             saving = true
         }

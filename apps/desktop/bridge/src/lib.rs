@@ -1,9 +1,9 @@
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use plunder_domain::Command;
+use plunder_domain::{Command, MessageKey};
 use plunder_ipc::{self as ipc, Operation};
 use std::{io, os::unix::process::CommandExt, pin::Pin, process::Stdio, time::Duration};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 
 #[cxx_qt::bridge]
 mod ffi {
@@ -17,7 +17,6 @@ mod ffi {
     extern "RustQt" {
         #[qobject]
         #[qml_element]
-        #[qproperty(QString, snapshot)]
         #[qproperty(bool, disconnected)]
         type Mailbox = super::Backend;
 
@@ -27,6 +26,16 @@ mod ffi {
         fn dispatch(&self, payload: &QString) -> bool;
         #[qinvokable]
         fn shutdown(&self) -> bool;
+        #[qinvokable]
+        fn fetch(&self, token: u32, key: &QString);
+        #[qinvokable]
+        fn search(&self, token: u32, query: &QString);
+        #[qsignal]
+        fn headers(self: Pin<&mut Self>, payload: QString);
+        #[qsignal]
+        fn detail(self: Pin<&mut Self>, token: u32, payload: QString);
+        #[qsignal]
+        fn hits(self: Pin<&mut Self>, token: u32, payload: QString);
         #[qsignal]
         fn applied(self: Pin<&mut Self>, action: QString, revision: u32);
         #[qsignal]
@@ -38,7 +47,8 @@ mod ffi {
 
 #[derive(Default)]
 pub struct Backend {
-    snapshot: QString,
+    details: Option<watch::Sender<Option<(u32, MessageKey)>>>,
+    searches: Option<watch::Sender<(u32, String)>>,
     disconnected: bool,
     commands: Option<mpsc::Sender<Operation>>,
 }
@@ -80,22 +90,82 @@ impl ffi::Mailbox {
         self.as_mut().set_disconnected(false);
         let gui = self.qt_thread();
         let (send, mut receive) = mpsc::channel(32);
+        let (details, mut selection) = watch::channel(None);
+        let (searches, mut queries) = watch::channel((0, String::new()));
+        self.as_mut().rust_mut().details = Some(details);
+        self.as_mut().rust_mut().searches = Some(searches);
         self.rust_mut().commands = Some(send);
         std::thread::spawn(move || {
             let run = async {
                 let mut stream = connect().await?;
-                // Keep reading snapshots independently from request replies.
-                // Dropping the QObject closes receive and cancels the subscription.
-                let snapshots = async {
+                // Subscribe before paging. If updates coalesce, recover at a
+                // coherent revision instead of applying a delta across a gap.
+                let headers = async {
+                    let mut revision = None;
                     loop {
-                        let json = ipc::receive(&mut stream).await?.to_string();
+                        let event = ipc::receive(&mut stream).await?;
+                        let next = event["revision"]
+                            .as_u64()
+                            .ok_or_else(|| io::Error::other("invalid revision"))?;
+                        if revision.is_some_and(|last| next <= last) {
+                            continue;
+                        }
+                        let update = if revision.is_some_and(|last| next == last + 1) {
+                            event
+                        } else {
+                            ipc::headers(None).await?
+                        };
+                        revision = update["revision"].as_u64();
+                        let json = update.to_string();
                         if gui
-                            .queue(move |obj| obj.set_snapshot(QString::from(&json)))
+                            .queue(move |obj| obj.headers(QString::from(&json)))
                             .is_err()
                         {
                             return Ok(());
                         }
                     }
+                };
+                // Bound concurrent reads separately from writes. A slow detail
+                // must never hold up a new selection, a command or shutdown.
+                let reads = async {
+                    let mut pending = tokio::task::JoinSet::new();
+                    loop {
+                        tokio::select! {
+                            changed = selection.changed() => {
+                                if changed.is_err() { return Ok(()); }
+                                let request = *selection.borrow_and_update();
+                                if let Some((token, target)) = request {
+                                    if pending.len() >= 2 {
+                                        pending.abort_all();
+                                    }
+                                    pending.spawn(async move {
+                                        (token, ipc::call(Operation::Detail { target }).await)
+                                    });
+                                }
+                            }
+                            Some(result) = pending.join_next(), if !pending.is_empty() => {
+                                let Ok((token, result)) = result else { continue };
+                                let json = result.map(|v| v.to_string()).unwrap_or_default();
+                                if gui.queue(move |obj| obj.detail(token, QString::from(&json))).is_err() {
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                };
+                let searches = async {
+                    while queries.changed().await.is_ok() {
+                        let (token, query) = queries.borrow_and_update().clone();
+                        let result = ipc::headers(Some(query)).await?;
+                        let json = result.to_string();
+                        if gui
+                            .queue(move |obj| obj.hits(token, QString::from(&json)))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Ok(())
                 };
                 let requests = async {
                     while let Some(op) = receive.recv().await {
@@ -122,8 +192,6 @@ impl ffi::Mailbox {
                         };
                         if let Some(reply) = result {
                             if !action.is_empty() {
-                                // A preview service started before an upgrade may
-                                // still be running without revision-aware undo.
                                 let revision = reply["moveRevision"]
                                     .as_u64()
                                     .and_then(|n| u32::try_from(n).ok())
@@ -140,7 +208,9 @@ impl ffi::Mailbox {
                 tokio::select! {
                     biased;
                     result = requests => result,
-                    result = snapshots => result,
+                    result = headers => result,
+                    result = reads => result,
+                    result = searches => result,
                 }
             };
             let result: io::Result<()> = tokio::runtime::Builder::new_current_thread()
@@ -150,12 +220,21 @@ impl ffi::Mailbox {
             if let Err(error) = result {
                 eprintln!("Plunder service connection failed: {error}");
                 drop(receive);
-                let _ = gui.queue(|mut obj| {
-                    obj.as_mut().set_disconnected(true);
-                    obj.set_snapshot(QString::default());
-                });
+                let _ = gui.queue(|obj| obj.set_disconnected(true));
             }
         });
+    }
+
+    fn fetch(&self, token: u32, key: &QString) {
+        if let (Some(tx), Ok(target)) = (&self.details, serde_json::from_str(&key.to_string())) {
+            tx.send_replace(Some((token, target)));
+        }
+    }
+
+    fn search(&self, token: u32, query: &QString) {
+        if let Some(tx) = &self.searches {
+            tx.send_replace((token, query.to_string()));
+        }
     }
 
     fn dispatch(&self, payload: &QString) -> bool {

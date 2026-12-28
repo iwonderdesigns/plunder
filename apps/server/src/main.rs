@@ -1,7 +1,7 @@
 //! Local sample mailbox. The process owns state independently of any window.
 use plunder_ipc::{self as ipc, Command, DEADLINE, Operation, Reply, Request, VERSION};
 use plunder_store::MemoryStore;
-use serde_json::{Value, json};
+use serde_json::json;
 use std::{
     fs, io,
     os::unix::fs::{FileTypeExt, PermissionsExt},
@@ -30,19 +30,19 @@ struct Service {
 }
 
 impl Service {
-    fn snapshot(&self) -> io::Result<Value> {
-        let state = self
-            .mailbox
+    fn mailbox(&self) -> io::Result<std::sync::MutexGuard<'_, MemoryStore>> {
+        self.mailbox
             .lock()
-            .map_err(|_| io::Error::other("mailbox unavailable"))?;
-        Ok(state.snapshot().clone())
+            .map_err(|_| io::Error::other("mailbox unavailable"))
     }
 
     fn apply(&self, command: Command) -> Reply {
         let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
         state.apply(command)?;
         self.changes.send_replace(());
-        Ok(json!({"updated":true, "moveRevision": state.snapshot()["moveRevision"]}))
+        Ok(
+            json!({"updated":true, "moveRevision": state.latest()["moveRevision"], "revision":state.latest()["revision"]}),
+        )
     }
 
     async fn serve(&self, mut stream: UnixStream) -> io::Result<()> {
@@ -53,7 +53,20 @@ impl Service {
         }
         let response = match request.operation {
             Operation::Status => Ok(json!({"version": VERSION, "mode": "sample", "running": true})),
-            Operation::Snapshot => Ok(self.snapshot()?),
+            Operation::Page { offset, query } => Ok(self.mailbox()?.page(offset, query.as_deref())),
+            Operation::Detail { target } => {
+                let result = self.mailbox()?.detail(target).map_err(String::from);
+                let delay = plunder_fake::detail_delay(target);
+                if !delay.is_zero() {
+                    // Abandoned reads must not occupy a server slot for the delay.
+                    let mut disconnect = [0_u8; 1];
+                    tokio::select! {
+                        _ = stream.read(&mut disconnect) => return Ok(()),
+                        _ = sleep(delay) => {}
+                    }
+                }
+                result
+            }
             Operation::Apply { command } => self.apply(command),
             Operation::Shutdown => {
                 send(&mut stream, Ok(json!({"stopped":true}))).await?;
@@ -64,7 +77,8 @@ impl Service {
                 let mut changes = self.changes.subscribe();
                 let mut disconnect = [0_u8; 1];
                 loop {
-                    send(&mut stream, Ok(self.snapshot()?)).await?;
+                    let update = self.mailbox()?.latest().clone();
+                    send(&mut stream, Ok(update)).await?;
                     tokio::select! {
                         _ = stream.read(&mut disconnect) => return Ok(()),
                         _ = changes.changed() => {}
@@ -113,8 +127,12 @@ async fn main() -> io::Result<()> {
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
     let service = Arc::new(Service {
         mailbox: Mutex::new(
-            MemoryStore::new(plunder_fake::messages(), ipc::MAX_SNAPSHOT)
-                .map_err(io::Error::other)?,
+            MemoryStore::new(
+                plunder_fake::messages(),
+                plunder_fake::NOW,
+                ipc::MAX_PAYLOAD,
+            )
+            .map_err(io::Error::other)?,
         ),
         changes: watch::channel(()).0,
         stop: Notify::new(),

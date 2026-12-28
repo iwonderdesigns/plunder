@@ -5,6 +5,7 @@ import "controls"
 Sheet {
     id: sheet
     required property var app
+    readonly property string text: input.text
     readonly property int found: visible ? app.search(input.text).length : 0
     function begin() {
         input.text = app.query
@@ -32,7 +33,8 @@ Sheet {
                 styleName: "small"
                 muted: true
                 text: input.text.trim()
-                    ? qsTr("%1 in this sample: %2 found").arg(sheet.app.viewTitle).arg(sheet.found)
+                    ? !sheet.app.results[input.text.trim()] ? qsTr("Searching…")
+                    : qsTr("%1 in this sample: %2 found").arg(sheet.app.viewTitle).arg(sheet.found)
                     : qsTr("Searches %1 in this sample").arg(sheet.app.viewTitle)
             }
             Tool { plain: true; text: qsTr("Show results"); onClicked: input.accepted() }

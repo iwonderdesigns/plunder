@@ -46,8 +46,17 @@ ApplicationWindow {
     function target(m) { return {accountId: m.accountId, id: m.id} }
     readonly property bool disconnected: backend.disconnected
     function reconnect() { backend.start() }
-    readonly property bool ready: !!backend.snapshot
-    readonly property var state: ready ? JSON.parse(backend.snapshot) : ({messages: []})
+    property var state: ({messages: []})
+    readonly property bool ready: state.revision !== undefined
+    function updateHeaders(update) {
+        if (update.header) {
+            const key = messageKey(update.header)
+            const messages = state.messages.filter(m => messageKey(m) !== key)
+            messages.splice(update.index, 0, update.header)
+            update.messages = messages
+        }
+        state = update
+    }
     readonly property var accounts: [
         {accountId: "work", name: "Work", icon: "briefcase", hue: "blue"},
         {accountId: "personal", name: "Personal", icon: "user", hue: "purple"}
@@ -84,13 +93,50 @@ ApplicationWindow {
         const count = state.messages.filter(m => matches(m, key) && (key === "drafts" || m.unread)).length
         return count ? String(count) : ""
     }
+    // Search the service's local bodies without downloading them to the list.
+    property int searchToken: 0
+    property var results: Object.create(null)
+    readonly property string searchText: (find.visible ? find.text : query).trim()
+    function refreshSearch() {
+        ++searchToken
+        if (ready && searchText) backend.search(searchToken, searchText)
+    }
+    onSearchTextChanged: refreshSearch()
+    onStateChanged: refreshSearch()
     function search(text) {
-        const wanted = text.trim().toLowerCase()
+        const wanted = text.trim()
+        const hits = results[wanted]
         return state.messages.filter(m => matches(m, view) && (!onlyUnread || m.unread) &&
-            [m.sender, m.address, m.subject, m.body, m.attachment, m.account, m.label].join(" ").toLowerCase().includes(wanted))
+            (!wanted || hits?.includes(messageKey(m))))
     }
     readonly property var rows: search(query)
-    readonly property var current: rows[position] ?? null
+    readonly property var selectedHeader: rows[position] ?? null
+    function contentKey(m) { return m ? messageKey(m) + "/" + m.contentRevision : "" }
+    readonly property string selectedContent: contentKey(selectedHeader)
+    property var detail: null
+    property int detailToken: 0
+    property bool detailFailed: false
+    property string pendingEdit: ""
+    readonly property var current: {
+        if (!detail || contentKey(detail) !== contentKey(selectedHeader)) return selectedHeader
+        return Object.assign({}, selectedHeader, {body: detail.body, earlier: detail.earlier})
+    }
+    readonly property bool loaded: current?.body !== undefined
+    readonly property string requestedContent: !narrow || reading || pendingEdit ? selectedContent : ""
+    onSelectedContentChanged: {
+        pendingEdit = ""
+        detail = null
+        detailFailed = false
+    }
+    onRequestedContentChanged: {
+        ++detailToken
+        Qt.callLater(fetchDetail)
+    }
+    function fetchDetail() {
+        if (!requestedContent || loaded) return
+        detailFailed = false
+        backend.fetch(++detailToken, JSON.stringify(target(selectedHeader)))
+    }
     onRowsChanged: {
         const moved = rows.findIndex(m => messageKey(m) === selectedKey)
         position = moved >= 0 ? moved : Math.max(0, Math.min(position, rows.length - 1))
@@ -103,13 +149,40 @@ ApplicationWindow {
     onNarrowChanged: if (narrow && reading && navigating) reader.read()
     Mailbox {
         id: backend
+        objectName: "mailbox"
         Component.onCompleted: start()
         onStopped: Qt.quit()
+        onHeaders: payload => win.updateHeaders(JSON.parse(payload))
+        onHits: (token, payload) => {
+            if (token !== win.searchToken) return
+            const page = JSON.parse(payload)
+            if (page.revision !== win.state.revision) return
+            const hits = Object.create(null)
+            if (win.query) hits[win.query] = win.results[win.query]
+            hits[win.searchText] = page.messages.map(m => win.messageKey(m))
+            win.results = hits
+        }
+        onDetail: (token, payload) => {
+            if (token !== win.detailToken || !win.requestedContent) return
+            const message = payload ? JSON.parse(payload) : null
+            if (win.contentKey(message) !== win.requestedContent) {
+                win.detailFailed = true
+                win.pendingEdit = ""
+                return
+            }
+            win.detail = message
+            if (win.pendingEdit === win.requestedContent) {
+                win.pendingEdit = ""
+                win.compose(true)
+            }
+        }
         onDisconnectedChanged: {
             if (disconnected) {
                 win.reading = false
                 editor.saving = false
-                editor.reconnected = true
+                win.state = {messages: []}
+                win.results = Object.create(null)
+                win.detail = null
                 toast.hide()
             }
         }
@@ -143,7 +216,7 @@ ApplicationWindow {
         drawer.close()
         list.reveal()
     }
-    // The saved draft arrives at the top of the next snapshot.
+    // Saved drafts move to the top of the header list.
     function showSavedDraft() {
         navigate("drafts")
         selectedKey = ""
@@ -183,6 +256,12 @@ ApplicationWindow {
     function preferences() { drawer.close(); prefs.open() }
     function compose(fromSelection) {
         if (fromSelection && !current) return
+        if (fromSelection && current.folder === "drafts" && !loaded) {
+            pendingEdit = selectedContent
+            if (detailFailed) fetchDetail()
+            return
+        }
+        pendingEdit = ""
         drawer.close()
         editor.edit(fromSelection ? current : null, accounts.find(item => item.name === view)?.name ?? accounts[0].name)
     }

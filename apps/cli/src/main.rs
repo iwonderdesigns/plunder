@@ -1,4 +1,4 @@
-use plunder_domain::{AccountId, Folder, MessageKey};
+use plunder_domain::{AccountId, MessageKey};
 use plunder_ipc::{self as ipc, Command, Operation};
 use plunder_mail::Message;
 use serde_json::Value;
@@ -32,17 +32,21 @@ fn parse_target(value: &str) -> io::Result<(Option<AccountId>, u32)> {
     }
 }
 
-fn select(messages: &[Message], (account, id): (Option<AccountId>, u32)) -> io::Result<&Message> {
-    let mut matches = messages
-        .iter()
-        .filter(|m| m.key.id == id && account.is_none_or(|a| a == m.key.account_id));
+async fn target(number: &str) -> io::Result<MessageKey> {
+    let (account, id) = parse_target(number)?;
+    if let Some(account_id) = account {
+        return Ok(MessageKey { account_id, id });
+    }
+    let mut page = ipc::headers(None).await?;
+    let messages: Vec<MessageKey> = serde_json::from_value(page["messages"].take())?;
+    let mut matches = messages.iter().filter(|m| m.id == id);
     let message = matches
         .next()
         .ok_or_else(|| io::Error::other("unknown message ID"))?;
     if matches.next().is_some() {
         return Err(io::Error::other("ambiguous message ID, use account:id"));
     }
-    Ok(message)
+    Ok(*message)
 }
 
 async fn call(operation: Operation) -> io::Result<Value> {
@@ -77,7 +81,10 @@ async fn run() -> io::Result<()> {
         }
         ["status"] => Operation::Status,
         ["shutdown"] => Operation::Shutdown,
-        ["list"] | ["show", _] => Operation::Snapshot,
+        ["list"] => return list(ipc::headers(None).await?, json),
+        ["show", number] => Operation::Detail {
+            target: target(number).await?,
+        },
         ["undo"] => Operation::Apply {
             command: Command::Undo { revision: None },
         },
@@ -85,16 +92,7 @@ async fn run() -> io::Result<()> {
             name @ ("archive" | "trash" | "restore" | "star" | "read"),
             number,
         ] => {
-            let target = match parse_target(number)? {
-                (Some(account_id), id) => MessageKey { account_id, id },
-                // Legacy numeric arguments must be unique across all folders.
-                bare => {
-                    let mut snapshot = call(Operation::Snapshot).await?;
-                    let messages: Vec<Message> =
-                        serde_json::from_value(snapshot["messages"].take())?;
-                    select(&messages, bare)?.key
-                }
-            };
+            let target = target(number).await?;
             Operation::Apply {
                 command: match *name {
                     "archive" => Command::Archive { target },
@@ -110,7 +108,10 @@ async fn run() -> io::Result<()> {
     };
     let reply = call(operation).await?;
     match args.as_slice() {
-        ["list"] | ["show", _] => display(reply, args.get(1).copied(), json)?,
+        ["show", _] if !json => {
+            let m: Message = serde_json::from_value(reply)?;
+            println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);
+        }
         _ if json => println!("{reply}"),
         ["status"] => println!(
             "Plunder sample service running (protocol {})",
@@ -122,30 +123,22 @@ async fn run() -> io::Result<()> {
     Ok(())
 }
 
-fn display(mut snapshot: Value, selected: Option<&str>, json: bool) -> io::Result<()> {
-    let mut messages: Vec<Message> = serde_json::from_value(snapshot["messages"].take())?;
-    if let Some(selected) = selected {
-        let m = select(&messages, parse_target(selected)?)?;
-        if json {
-            println!("{}", serde_json::to_string(m)?);
-        } else {
-            println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);
-        }
+fn list(mut page: Value, json: bool) -> io::Result<()> {
+    let mut messages: Vec<Value> = serde_json::from_value(page["messages"].take())?;
+    messages.retain(|m| m["folder"] == "inbox");
+    if json {
+        println!("{}", serde_json::to_string(&messages)?);
     } else {
-        messages.retain(|m| m.folder == Folder::Inbox);
-        if json {
-            println!("{}", serde_json::to_string(&messages)?);
-        } else {
-            for m in messages {
-                println!(
-                    "{}:{}\t{}\t{}\t{}",
-                    m.key.account_id.as_str(),
-                    m.key.id,
-                    m.account,
-                    m.sender,
-                    m.subject
-                );
-            }
+        for header in messages {
+            let m: Message = serde_json::from_value(header)?;
+            println!(
+                "{}:{}\t{}\t{}\t{}",
+                m.key.account_id.as_str(),
+                m.key.id,
+                m.account,
+                m.sender,
+                m.subject
+            );
         }
     }
     Ok(())
