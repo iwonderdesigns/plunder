@@ -1,6 +1,6 @@
 # Plunder implementation milestones
 
-**Next change · M1.6** — Add manual app locking and authenticated unlock while keeping the service running. Continue M0 packaging and provider registration in parallel.
+**Next change · M1.6** — Extend manual app locking to Linux and verify unlock on Omarchy. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
@@ -57,8 +57,9 @@ Use the existing shell and [local service](docs/decisions/0001-local-service.md)
 - [x] **M1.6 · Close, receive, reopen and quit on Mac.** Commit `a81c520` added the [background delivery check](docs/decisions/0001-local-service.md#background-delivery-check) that verified the same service PID, zero subscriptions after client exit, one reply after replay, one subscription on reopen and shutdown on Quit. Tested with native AppKit menus and offscreen Qt.
 - [x] **M1.6 · Menu bar counts and quick actions.** Commit `52dd504` and the [status item review](docs/decisions/0001-local-service.md#native-status-item) cover native Mac registration, hidden-window updates, duplicate launches, disconnected state and offscreen operation without a tray.
 - [x] **M1.6 · Login startup and opt-out.** Commit `d615199` added [General preferences](README.md#start-at-login) to control per-user startup. Tests cover both registration formats in temporary directories, a hidden desktop and service-only startup.
-- [x] **M1.6 · Generic new mail alerts.** [Service tests](apps/server/src/main.rs) on macOS verify one alert after a headless delivery and silence on failure and replay. Both platform commands use generic text.
-- [ ] **M1.6 · Finish background integration.** Cover authenticated app lock, native alert presentation under lock, real login sessions and native Wayland lifecycle checks. Verify worker continuity with M1.4.
+- [x] **M1.6 · Generic new mail alerts.** Commit `57b4a31` added [service tests](apps/server/src/main.rs) that verify one alert on macOS after a headless delivery and silence on failure and replay. Both platform commands use generic text.
+- [x] **M1.6 · Manual Mac desktop lock.** The [lock check](docs/decisions/0001-local-service.md#manual-desktop-lock) covers native menus and the Qt lock screen with simulated authentication results, hidden delivery, draft continuity and locked relaunch.
+- [ ] **M1.6 · Finish background integration.** Cover Linux authentication, live Mac unlock, native alert presentation under lock, real login sessions and native Wayland lifecycle checks. Verify worker continuity with M1.4.
 
 **Internal proof** — Launch an installed fixture build, open a message, switch to tiled mode, close the window and reconnect to the same mailbox. Verify that reading the fixture made no unexpected network requests. Complete the M1.4 Follow-ups demonstration with the M5 worker below. It can proceed alongside mail development.
 

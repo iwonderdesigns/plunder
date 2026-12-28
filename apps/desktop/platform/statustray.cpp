@@ -88,6 +88,7 @@ StatusTray::StatusTray(QQuickWindow *window, const Theme &theme)
   add("compose", tr("New message"), glyph("square-pen"));
   add("search", tr("Search"), glyph("search"));
   actions.addSeparator();
+  add("lock", tr("Lock Plunder"), glyph("lock"));
   add("preferences", tr("Preferences…"), glyph("settings"));
   actions.addSeparator();
   add("quit", tr("Quit Plunder"), glyph("x"));
@@ -101,7 +102,7 @@ StatusTray::StatusTray(QQuickWindow *window, const Theme &theme)
 }
 
 bool StatusTray::publish() {
-  if (!QSystemTrayIcon::isSystemTrayAvailable())
+  if (icon.icon().isNull() || !QSystemTrayIcon::isSystemTrayAvailable())
     return false;
   icon.show();
   return icon.isVisible();
@@ -115,13 +116,15 @@ void StatusTray::invoke(const QString &command) {
 
 void StatusTray::refresh() {
   const auto state = window->property("trayState").value<QJSValue>();
+  const bool locked = state.property("locked").toBool();
+  actions.findChild<QAction *>("lock")->setVisible(state.property("canLock").toBool());
   const int unread = state.property("unread").toInt();
   const auto total = tr("%1 unread").arg(unread);
   const auto status = state.property("status").toString();
   const auto details = state.property("details").toString();
   auto *summary = actions.findChild<QAction *>("unread");
   summary->setVisible(unread >= 0);
-  summary->setText(details.isEmpty() ? total
+  summary->setText(locked ? QString() : details.isEmpty() ? total
                                      : total + " · " + QString(details).replace("&", "&&"));
   actions.findChild<QAction *>("status")->setText(status);
   for (auto key : {"compose", "search", "preferences", "quit"})
@@ -129,7 +132,7 @@ void StatusTray::refresh() {
   icon.setToolTip(unread < 0 ? tr("Plunder · %1").arg(status)
                             : tr("Plunder · %1\n%2").arg(total, status));
   if (unread != previous) {
-    icon.setIcon(countIcon(unread, envelope));
+    icon.setIcon(locked ? envelope : countIcon(unread, envelope));
     previous = unread;
   }
 }

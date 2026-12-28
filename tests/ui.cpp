@@ -1,3 +1,4 @@
+#include "applock.h"
 #include "login.h"
 #include "offlinenetwork.h"
 #include "sampleservice.h"
@@ -34,7 +35,7 @@ struct Desktop {
   QQuickWindow *win = nullptr;
 
   bool open(bool cocoa = false, LoginStartup *login = nullptr,
-            bool background = false) {
+            bool background = false, AppLock *lock = nullptr) {
     engine.setNetworkAccessManagerFactory(&network);
     QObject::connect(&engine, &QQmlEngine::warnings, &engine,
                      [this](const QList<QQmlError> &warnings) {
@@ -42,13 +43,14 @@ struct Desktop {
                          errors.append(warning.toString());
                      });
     engine.rootContext()->setContextProperty("theme", &theme);
-    engine.setInitialProperties({{"cocoa", cocoa}, {"visible", !background},
+    engine.setInitialProperties({{"cocoa", cocoa}, {"startHidden", background},
+                                 {"appLock", QVariant::fromValue(lock)},
                                  {"login", QVariant::fromValue(login)}});
     engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
     if (engine.rootObjects().isEmpty())
       return false;
     win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
-    if (background)
+    if (background || (lock && lock->locked()))
       return win && waitReady();
     // A native test launched from a terminal may be exposed in the background.
     return win && (cocoa ? QTest::qWaitForWindowExposed(win)
@@ -336,6 +338,129 @@ private slots:
 
 #endif
 
+  void manualLock() {
+    AppLock::Reply reply;
+    int attempts = 0;
+    QTemporaryDir profile;
+    AppLock lock(profile.path(), [&](auto callback) {
+      ++attempts;
+      reply = std::move(callback);
+    });
+    Desktop app;
+    const bool cocoa = QGuiApplication::platformName() == "cocoa";
+    QVERIFY(app.open(cocoa, nullptr, false, &lock));
+    app.theme.setChoice("tokyo-night");
+    StatusTray tray(app.win, app.theme);
+    auto action = [&](const char *name) {
+      return tray.menu().findChild<QAction *>(name);
+    };
+    action("compose")->trigger();
+    auto *body = app.item("draftBody");
+    QVERIFY(body);
+    QTRY_VERIFY(body->isVisible());
+    body->setProperty("text", "Draft for later");
+    const auto before = app.ids().size();
+    QVERIFY(action("lock")->isVisible());
+    action("lock")->trigger();
+    QVERIFY(lock.locked());
+    auto *shield = app.win->findChild<QQuickWindow *>("lockWindow");
+    QVERIFY(shield);
+    QVERIFY(QTest::qWaitForWindowExposed(shield));
+    QVERIFY(!app.win->isVisible());
+    QVERIFY(!action("unread")->isVisible());
+    QVERIFY(action("unread")->text().isEmpty());
+    QVERIFY(!action("compose")->isEnabled());
+    QVERIFY(!action("quit")->isEnabled());
+    QVERIFY(!app.win->property("loaded").toBool());
+    auto *button = shield->findChild<QQuickItem *>("unlockButton");
+    QVERIFY(button);
+    QTRY_VERIFY(button->hasActiveFocus());
+    QCOMPARE(button->width(), 300);
+    QCOMPARE(button->height(), 36);
+    if (const auto capture = qEnvironmentVariable("PLUNDER_LOCK_CAPTURE"); !capture.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(shield->grabWindow().save(capture));
+    }
+    shield->resize(640, 480);
+    QTest::keyClick(shield, Qt::Key_Escape);
+    tray.open();
+    app.call("trayAction", "search");
+    QVERIFY(!app.win->isVisible());
+    QVERIFY(!shield->close());
+    QVERIFY(plunder({"receive-sample"}));
+    QTRY_COMPARE(app.ids().size(), before + 1);
+    QVERIFY(action("unread")->text().isEmpty());
+    QTest::keyClick(shield, Qt::Key_Return);
+    QVERIFY(lock.busy());
+    lock.unlock();
+    QCOMPARE(attempts, 1);
+    reply(false);
+    QVERIFY(lock.failed());
+    QVERIFY(!app.win->isVisible());
+    QTRY_VERIFY(button->hasActiveFocus());
+    QTest::keyClick(shield, Qt::Key_Space);
+    QCOMPARE(attempts, 2);
+    reply(true);
+    QTRY_VERIFY(app.win->isVisible() && !shield->isVisible());
+    QTRY_VERIFY(action("unread")->text().startsWith("9 unread"));
+    QVERIFY(body->isVisible());
+    QCOMPARE(body->property("text").toString(), "Draft for later");
+#ifdef Q_OS_MACOS
+    if (cocoa) {
+      QVERIFY(invokeMacMenuItem("Lock Plunder", "l"));
+      QTRY_VERIFY(lock.locked());
+      QVERIFY(!app.win->isVisible());
+      QVERIFY(!invokeMacMenuItem("New message", "n"));
+    }
+#endif
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void otherWindowLocks() {
+    QTemporaryDir profile;
+    AppLock other(profile.path(), [](auto callback) { callback(true); });
+    AppLock first(profile.path(), [](auto callback) { callback(true); });
+    QVERIFY(first.lock());
+    QTRY_VERIFY(other.locked());
+    first.unlock();
+    QVERIFY(!first.locked());
+    QVERIFY(other.locked());
+    other.unlock();
+    QVERIFY(!other.locked());
+  }
+
+  void lockedLaunch() {
+    QTemporaryDir profile;
+    AppLock::Reply reply;
+    auto auth = [&](auto callback) { reply = std::move(callback); };
+    {
+      AppLock first(profile.path(), auth);
+      Desktop app;
+      QVERIFY(app.open(false, nullptr, false, &first));
+      QTest::keyClick(app.win, Qt::Key_L, Qt::ControlModifier | Qt::ShiftModifier);
+      QTRY_VERIFY(first.locked());
+    }
+    AppLock lock(profile.path(), auth);
+    QVERIFY(lock.locked());
+    Desktop app;
+    QVERIFY(app.open(false, nullptr, true, &lock));
+    auto *shield = app.win->findChild<QQuickWindow *>("lockWindow");
+    QVERIFY(shield);
+    QVERIFY(!shield->isVisible());
+    StatusTray tray(app.win, app.theme);
+    if (QGuiApplication::platformName() == "cocoa")
+      QVERIFY(tray.publish());
+    tray.open();
+    QTRY_VERIFY(shield->isVisible());
+    QVERIFY(!app.win->isVisible());
+    QVERIFY(app.win->property("requestedContent").toString().isEmpty());
+    lock.unlock();
+    reply(true);
+    AppLock reopened(profile.path(), auth);
+    QVERIFY(!reopened.locked());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void loginBackground() {
     Desktop app;
     QVERIFY(app.open(QGuiApplication::platformName() == "cocoa", nullptr, true));
@@ -433,7 +558,8 @@ private slots:
     QGuiApplication::setQuitOnLastWindowClosed(false);
     Desktop app;
     const bool cocoa = QGuiApplication::platformName() == "cocoa";
-    QVERIFY(app.open(cocoa));
+    AppLock lock(app.dir.path(), [](auto callback) { callback(false); });
+    QVERIFY(app.open(cocoa, nullptr, false, cocoa ? &lock : nullptr));
     StatusTray tray(app.win, app.theme);
     const auto address = app.dir.filePath("tray");
     TrayLaunch owner(address);

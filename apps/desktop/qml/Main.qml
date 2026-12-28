@@ -10,7 +10,39 @@ ApplicationWindow {
     height: 1024
     minimumWidth: 640
     minimumHeight: 480
-    visible: true
+    property var appLock: null
+    property bool startHidden: false
+    readonly property bool locked: appLock?.locked ?? false
+    property bool initialized: false
+    Component.onCompleted: {
+        initialized = true
+        if (!startHidden) {
+            if (locked) shield.present()
+            else show()
+        }
+    }
+    LockWindow {
+        id: shield
+        guard: win.appLock
+        onClosing: close => {
+            if (editor.dirty || editor.hasRecovery || win.appLock?.busy) close.accepted = false
+        }
+    }
+    function lockMail() {
+        if (appLock && !appLock.lock()) toast.show(qsTr("Couldn’t lock Plunder. Try again."), false)
+    }
+    onLockedChanged: {
+        if (!initialized) return
+        if (locked) {
+            hide()
+            shield.present()
+        } else {
+            show()
+            shield.hide()
+            requestActivate()
+            if (navigating) restoreMailFocus()
+        }
+    }
     title: qsTr("Plunder · Sample inbox")
     color: theme.colors["surface-window"]
     // Popups and the toast inherit this along with the panes.
@@ -61,6 +93,7 @@ ApplicationWindow {
     function reconnect() { backend.start() }
     property var state: ({messages: []})
     readonly property bool ready: state.revision !== undefined
+    onReadyChanged: if (ready && appLock) appLock.watchProfile()
     function updateHeaders(update) {
         if (update.header) {
             const key = messageKey(update.header)
@@ -142,8 +175,13 @@ ApplicationWindow {
             sheet: detail.sheet, previewCover: detail.previewCover, coverSizeMB: detail.coverSizeMB})
     }
     readonly property bool loaded: current?.body !== undefined
-    readonly property string requestedContent: visible && (!narrow || reading || pendingEdit) ? selectedContent : ""
+    readonly property string requestedContent: visible && !locked && (!narrow || reading || pendingEdit) ? selectedContent : ""
     onVisibleChanged: {
+        if (visible && locked) {
+            hide()
+            shield.present()
+            return
+        }
         if (!visible) {
             pendingEdit = ""
             detail = null
@@ -328,7 +366,11 @@ ApplicationWindow {
 
     // One live subscription feeds both the window and the native status item.
     // Older v5 services omit the aggregate. Use the existing sidebar count then.
-    readonly property var trayState: ({
+    readonly property var trayState: locked ? ({
+        locked: true, unread: -2, details: "", status: qsTr("Locked"),
+        quit: !editor.visible
+    }) : ({
+        canLock: !!appLock,
         unread: ready ? state.unread ?? Number(countFor("inbox")) : -1,
         details: ready ? accounts.filter(a => a.unified)
             .map(a => a.name + " " + (countFor("account:" + a.accountId) || "0")).join(" · ") : "",
@@ -340,6 +382,15 @@ ApplicationWindow {
         quit: registry.quit.available
     })
     function trayAction(key) {
+        if (locked) {
+            if (key === "quit" && !editor.visible) quitService()
+            else shield.present()
+            return
+        }
+        if (key === "lock") {
+            lockMail()
+            return
+        }
         if (key !== "quit") {
             if (visibility === Window.Minimized) showNormal()
             else if (!visible) show()
@@ -375,11 +426,12 @@ ApplicationWindow {
     }
     function showApplicationMenu() { applicationMenu.open() }
     readonly property bool navigating: !applicationMenu.visible && mailActive
-    readonly property bool mailActive: !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen
+    readonly property bool mailActive: !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
     RowLayout {
+        visible: !win.locked
         anchors.fill: parent
         spacing: 0
         Sidebar {

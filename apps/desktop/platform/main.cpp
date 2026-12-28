@@ -11,6 +11,7 @@
 #include <QTimer>
 #include <QUrl>
 
+#include "applock.h"
 #include "login.h"
 #include "offlinenetwork.h"
 #include "sampleservice.h"
@@ -43,12 +44,12 @@ int main(int argc, char *argv[]) {
     return 1;
   }
   const bool background = !sample && app.arguments().contains("--background");
+  const auto profile = qEnvironmentVariable("PLUNDER_RUNTIME_DIR",
+                                             QDir::homePath() + "/.plunder/preview");
   std::optional<TrayLaunch> launch;
   if (!sample && QSystemTrayIcon::isSystemTrayAvailable()) {
     const auto cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
     if (!cache.isEmpty() && QDir().mkpath(cache)) {
-      const auto profile = qEnvironmentVariable("PLUNDER_RUNTIME_DIR",
-                                                 QDir::homePath() + "/.plunder/preview");
       const auto tag = QCryptographicHash::hash(QDir::cleanPath(profile).toUtf8(),
                                                 QCryptographicHash::Sha256).toHex().left(16);
       const auto result = launch.emplace(cache + "/tray-" + tag).start(!background);
@@ -58,6 +59,11 @@ int main(int argc, char *argv[]) {
         launch.reset();
     }
   }
+  std::optional<AppLock> lock;
+#ifdef Q_OS_MACOS
+  if (!sample)
+    lock.emplace(profile, authenticateMac);
+#endif
   auto login = LoginStartup::current();
   Theme theme;
 
@@ -70,7 +76,8 @@ int main(int argc, char *argv[]) {
   engine.rootContext()->setContextProperty("theme", &theme);
   engine.setInitialProperties({{"cocoa", app.platformName() == "cocoa"},
                                {"login", QVariant::fromValue(&login)},
-                               {"visible", !background}});
+                               {"appLock", QVariant::fromValue(lock ? &*lock : nullptr)},
+                               {"startHidden", background}});
   engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
   if (engine.rootObjects().isEmpty())
     return 1;

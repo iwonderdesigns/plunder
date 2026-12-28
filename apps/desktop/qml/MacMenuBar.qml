@@ -22,6 +22,7 @@ Platform.MenuBar {
         Entry { command: bar.commands.compose }
         Entry { command: bar.commands.save }
         Platform.MenuSeparator {}
+        Entry { command: bar.commands.lock; visible: !!bar.commands.app.appLock }
         Entry { command: bar.commands.closeWindow }
         Entry { command: bar.commands.preferences; role: Platform.MenuItem.PreferencesRole }
         Entry { command: bar.commands.quit; role: Platform.MenuItem.QuitRole }
@@ -50,7 +51,7 @@ Platform.MenuBar {
             title: bar.commands.label.text
             enabled: bar.commands.label.available
             Instantiator {
-                model: bar.commands.app.labels
+                model: bar.commands.app.locked ? [] : bar.commands.app.labels
                 delegate: Platform.MenuItem {
                     id: label
                     required property var modelData

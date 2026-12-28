@@ -98,6 +98,12 @@ When a tray is available, closing the window keeps a menu bar item on macOS or a
 
 **Quit Plunder** stops the desktop and its service. If the service stops separately, the menu drops the count and **Open Plunder** reconnects. Without a tray, closing the last window releases the desktop subscription. The mail service still runs and the CLI remains available.
 
+### Lock Plunder on macOS
+
+Choose **File → Lock Plunder**, use **Command+Shift+L** or select **Lock Plunder** in the menu bar item. The desktop hides mail, drafts and unread counts. Reopening or restarting the app returns to the lock screen. Choose **Unlock** to authenticate with macOS. A cancelled or failed attempt keeps the desktop locked.
+
+The lock protects the desktop interface. The service continues to receive sample mail and the CLI remains available to your OS user. Lock your Mac before leaving it unattended. The preview has no inactivity or sleep trigger.
+
 ### Try a delivery with no windows open
 
 Close the last window with **Command+W** on Mac or **Ctrl+W** on Linux. Leave the service running. From the checkout, run the following commands.
@@ -139,7 +145,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Pause syncing, application lock, notification controls and interactive alerts (Tray-Notifications)
+- Pause syncing, Linux app lock, automatic lock triggers, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)

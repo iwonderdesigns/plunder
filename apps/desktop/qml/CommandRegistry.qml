@@ -64,7 +64,7 @@ Item {
         // A native menu registers its own key equivalent. Keep unmodified
         // and multi-stroke sequences here for focus and repeat handling.
         readonly property bool nativeKey: registry.app.nativeMenus && sequence.startsWith("Ctrl+")
-        readonly property bool available: !registry.recording && enabled && (scope === "editor" || scope === "application"
+        readonly property bool available: !registry.app.locked && !registry.recording && enabled && (scope === "editor" || scope === "application"
             || (registry.app.navigating && !registry.app.activeFocusItem?.inputMethodComposing))
         readonly property Shortcut binding: Shortcut {
             sequence: command.sequence
@@ -206,6 +206,14 @@ Item {
         defaultSequence: enabled ? "F10" : ""
         onTriggered: registry.app.showApplicationMenu()
     }
+    readonly property Command lock: Command {
+        commandId: "application.lock"
+        scope: "application"
+        text: qsTr("Lock Plunder")
+        defaultSequence: enabled ? "Ctrl+Shift+L" : ""
+        enabled: !!registry.app.appLock && !registry.app.locked
+        onTriggered: registry.app.lockMail()
+    }
     readonly property Command closeWindow: Command {
         commandId: "window.close"
         text: qsTr("Close window")
@@ -224,7 +232,7 @@ Item {
     }
 
     readonly property var entries: [next, previous, open, star, archive, trash, read, label,
-        removeLabel, undo, search, compose, reply, save, preferences, back, help, menu, closeWindow, quit]
+        removeLabel, undo, search, compose, reply, save, preferences, back, help, menu, lock, closeWindow, quit]
     readonly property var editable: [search, next, previous, compose, reply, archive, star]
     readonly property var shortcuts: entries.filter(command => command.sequence)
 }

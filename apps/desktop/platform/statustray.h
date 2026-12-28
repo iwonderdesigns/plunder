@@ -4,6 +4,7 @@
 #include <QMenu>
 #include <QQuickWindow>
 #include <QSystemTrayIcon>
+#include <optional>
 
 class Theme;
 
@@ -42,5 +43,5 @@ private:
   QMenu actions;
   QSystemTrayIcon icon;
   QIcon envelope;
-  int previous = -2;
+  std::optional<int> previous;
 };

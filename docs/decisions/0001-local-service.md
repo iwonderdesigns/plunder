@@ -36,7 +36,7 @@ When a tray is available, a profile-specific lock and user-local activation sock
 
 On macOS 27.2.1 arm64 with Qt 6.12.1, the [statusTray test](../../tests/ui.cpp) registered the Cocoa status item. Closing the window, delivering the reply twice and marking it read produced totals of 8, 9 and 8. The test checked activation, inbox navigation, compose, disabled Quit while editing, search, preferences, disconnect, reconnect and explicit Quit. A separate two-process launch of the app bundle left one live subscription and the original service PID. The offscreen run checked the missing-tray path. Native Wayland remains unverified.
 
-For the visual review, the light [Tray-Notifications reference](../../design/wireframes/Tray-Notifications.html) at 900 × 680 was compared with the Qt menu grab. The operating system controls menu dimensions, spacing and focus. The Qt menu places totals and account counts on one line. The fixture has four unread in each account. The reference illustrates five and three. The menu omits Pause syncing and Lock Plunder. The grab covers the Qt menu content only, excluding system bar placement.
+For the visual review, the light [Tray-Notifications reference](../../design/wireframes/Tray-Notifications.html) at 900 × 680 was compared with the Qt menu grab. The operating system controls menu dimensions, spacing and focus. The Qt menu places totals and account counts on one line. The fixture has four unread in each account. The reference illustrates five and three. The updated Mac capture places Lock Plunder directly above Preferences. Pause syncing remains unimplemented. The grab covers the Qt menu content only, excluding system bar placement.
 
 ## Background delivery check
 
@@ -59,6 +59,16 @@ The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any
 
 ## New mail alerts
 
-The service calls a [notification adapter](../../apps/server/src/notifications.rs) after a successful insert, outside the mailbox lock. Its only input is the arrival signal. The preview uses the generic “New mail” wording from the locked state of Tray-Notifications in all sessions. It omits the unlock instruction until the app supports locking. The OS owns banner presentation.
+The service calls a [notification adapter](../../apps/server/src/notifications.rs) after a successful insert, outside the mailbox lock. Its only input is the arrival signal. The preview uses the generic “New mail” wording from the locked state of Tray-Notifications in all sessions. The service does not know whether a desktop is locked, so the alert omits the unlock instruction. The OS owns banner presentation.
 
 Submission is best effort. The helper has three seconds to exit. A blocked helper, a denied permission or shutdown after the commit can lose the alert. The stored message remains available and replay never retries a notification. Run `cargo test --locked -p plunderd` to check delivery, replay, rejected inserts, both command payloads and helper failure without displaying an alert.
+
+## Manual desktop lock
+
+The Mac client records an empty `desktop.locked` marker in the runtime directory before hiding its window. The marker survives process exit. Another desktop watching the same profile locks when it detects the marker. Each locked window requires its own authentication. Removing the marker alone cannot reveal a running window. The marker is a UI preference under the OS user's control. It does not restrict that user's access to the service, CLI or files.
+
+A separate Qt window keeps the editor, draft checkpoints and subscription alive in the hidden window. The locked tray replaces the unread badge with the envelope and removes account details. A new [LocalAuthentication context](https://developer.apple.com/documentation/localauthentication/lapolicy/deviceownerauthentication) handles each unlock attempt. Plunder only receives the result.
+
+Run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests manualLock lockedLaunch otherWindowLocks` on Mac after building. The tests inject authentication outcomes in temporary profiles. They exercise a failed attempt, duplicate suppression, a successful return to a draft after delivery and reopening a locked background instance. A real password or Touch ID interaction remains a separate manual check.
+
+The native Mac Qt capture was compared with [Lock](../../design/wireframes/Lock.html) at 900 × 680 in Tokyo Night. It uses the 32 px lock glyph, title, 16 px spacing and a 300 × 36 focused Unlock button. macOS presents the authentication choices, so the Qt screen omits the password and fingerprint fields. It also omits the provider sync claim while delivery is synthetic.
