@@ -6,7 +6,7 @@ The desktop and mail CLI must see the same changes while either client opens or 
 
 The desktop subscribes to an existing service. If the socket is absent or refuses a connection, the desktop starts the adjacent `plunderd` and retries for up to five seconds. The CLI connects on demand and reports an unavailable service. Run `build/plunderd` directly to use the CLI without the GUI.
 
-Closing the last window releases the subscription. Quit, `plunder shutdown`, SIGINT or SIGTERM ends the service. Only a new profile loads [fictional mail](../../fixtures/inbox.json) as its starting state. SQLCipher stores the small synthetic mailbox as one versioned snapshot. A successful transaction precedes any mutation acknowledgement or subscriber update. An independent profile lock excludes other writers across protocol versions. The service refuses to reset an unreadable database or replace its missing key.
+Without a tray, closing the last window releases the subscription. With a tray, the desktop remains subscribed for unread counts and releases the selected reader detail. Quit, `plunder shutdown`, SIGINT or SIGTERM ends the service. Only a new profile loads [fictional mail](../../fixtures/inbox.json) as its starting state. SQLCipher stores the small synthetic mailbox as one versioned snapshot. A successful transaction precedes any mutation acknowledgement or subscriber update. An independent profile lock excludes other writers across protocol versions. The service refuses to reset an unreadable database or replace its missing key.
 
 Each desktop subscription has a random editor session ID. A checkpoint holds only the fields needed to create a fresh draft. Save and recovery remove the checkpoint in the same transaction as the mailbox update. Discard deletes only that session’s checkpoint. Subscription loss promotes a pending copy into Drafts. Startup does the same for copies left by interrupted processes. A reconnect can therefore leave a separate recovered draft alongside the open editor.
 
@@ -28,13 +28,23 @@ Detail requests carry both `accountId` and `id`. The reader accepts a response o
 
 The service serializes mutations through the [encrypted store](../../crates/store/). A null save target creates a new draft. An edit includes the original recipient, subject and body. The service checks these against the account-scoped draft under the same lock as the write. If the draft disappeared or changed, the service preserves both versions by creating a fresh draft. Oversized edits leave the previous state intact. The [plugin simulator](../../sdk/) remains a separate trusted development tool.
 
+## Native status item
+
+The [status item](../../apps/desktop/platform/statustray.cpp) uses the window’s existing subscription. SQLCipher commits precede the unread totals in both paged snapshots and change events. For older protocol v5 snapshots the desktop can derive the total from its headers. Only accounts participating in the unified inbox contribute. A hidden window clears the selected reader detail, invalidates pending detail callbacks and requests no new bodies until visible. The preview reports sample service connectivity because it does not sync with a provider.
+
+When a tray is available, a profile-specific lock and user-local activation socket in the desktop cache let another launch raise the window. No commands or mail cross that socket. If the tray or activation endpoint is unavailable, the desktop retains its normal window-only lifecycle. A separate CLI shutdown removes the displayed count. Open Plunder can start the service again.
+
+On macOS 27.2.1 arm64 with Qt 6.12.1, the [statusTray test](../../tests/ui.cpp) registered the Cocoa status item. Closing the window, delivering the reply twice and marking it read produced totals of 8, 9 and 8. The test checked activation, inbox navigation, compose, disabled Quit while editing, search, preferences, disconnect, reconnect and explicit Quit. A separate two-process launch of the app bundle left one live subscription and the original service PID. The offscreen run checked the missing-tray path. Native Wayland remains unverified.
+
+For the visual review, the light [Tray-Notifications reference](../../design/wireframes/Tray-Notifications.html) at 900 × 680 was compared with the Qt menu grab. The operating system controls menu dimensions, spacing and focus. The Qt menu places totals and account counts on one line. The fixture has four unread in each account. The reference illustrates five and three. The preview omits Pause syncing, Lock Plunder and notifications. The grab covers the Qt menu content only, excluding system bar placement.
+
 ## Background delivery check
 
 The `receive-sample` CLI operation asks the server to load one [compiled reply](../../fixtures/reply.json). Clients cannot supply arbitrary mail through this operation. The account and provider ID identify a delivery. The server assigns its own local ID using the same allocator as drafts and uses the current account name. It commits the row and provider identity together before publishing a header update. Receiving the same item again skips the write and notification, even after an archive or a database reopen.
 
 `plunder --json status` reports the service PID, live watch subscription count, committed revision and unread count for the unified inbox. A CLI read does not subscribe. The count excludes unread mail outside Inbox and accounts excluded from the unified view.
 
-The [Qt lifecycle test](../../tests/ui.cpp) ran offscreen and with AppKit on macOS 27.2.1 arm64, Qt 6.12.1. It checked the following sequence with an isolated service.
+The [Qt lifecycle test](../../tests/ui.cpp) ran offscreen and with AppKit on macOS 27.2.1 arm64, Qt 6.12.1. It checked the following sequence with an isolated service and a desktop client that exits on close.
 
 | Action | Subscribers | Unified unread | Result |
 | --- | ---: | ---: | --- |
@@ -45,4 +55,4 @@ The [Qt lifecycle test](../../tests/ui.cpp) ran offscreen and with AppKit on mac
 | Mark the reply read and retry delivery | 1 | 7 | Only the read action changes the revision. |
 | Quit Plunder | — | — | The service stops answering. |
 
-The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any desktop process. The [storage tests](../../crates/store/src/database.rs) verify deduplication after reopening encrypted SQLite. This demonstration uses synthetic delivery. Provider synchronization, login registration, a tray or menu bar status item, locked notifications and plugin workers remain open.
+The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any desktop process. The [storage tests](../../crates/store/src/database.rs) verify deduplication after reopening encrypted SQLite. This demonstration uses synthetic delivery. Provider synchronization, login registration, locked notifications and plugin workers remain open.

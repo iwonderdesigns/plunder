@@ -1,5 +1,8 @@
-#include <QGuiApplication>
+#include <QApplication>
+#include <QCryptographicHash>
+#include <QDir>
 #include <QIcon>
+#include <QStandardPaths>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -10,6 +13,7 @@
 
 #include "offlinenetwork.h"
 #include "sampleservice.h"
+#include "statustray.h"
 #include "theme.h"
 #include "translator.h"
 #include <optional>
@@ -18,7 +22,7 @@ int main(int argc, char *argv[]) {
   // Qt can contact the Wayland desktop portal during construction. Register
   // the desktop ID before that first use of the session bus.
   QGuiApplication::setDesktopFileName("plunder");
-  QGuiApplication app(argc, argv);
+  QApplication app(argc, argv);
   app.setApplicationName("Plunder");
   app.setApplicationVersion("0.1.0");
 
@@ -37,6 +41,21 @@ int main(int argc, char *argv[]) {
     qCritical("Could not start the isolated capture service");
     return 1;
   }
+  std::optional<TrayLaunch> launch;
+  if (!sample && QSystemTrayIcon::isSystemTrayAvailable()) {
+    const auto cache = QStandardPaths::writableLocation(QStandardPaths::CacheLocation);
+    if (!cache.isEmpty() && QDir().mkpath(cache)) {
+      const auto profile = qEnvironmentVariable("PLUNDER_RUNTIME_DIR",
+                                                 QDir::homePath() + "/.plunder/preview");
+      const auto tag = QCryptographicHash::hash(QDir::cleanPath(profile).toUtf8(),
+                                                QCryptographicHash::Sha256).toHex().left(16);
+      const auto result = launch.emplace(cache + "/tray-" + tag).start();
+      if (result == TrayLaunch::Forwarded)
+        return 0;
+      if (result == TrayLaunch::Unavailable)
+        launch.reset();
+    }
+  }
   Theme theme;
 
   OfflineNetwork network;
@@ -50,6 +69,17 @@ int main(int argc, char *argv[]) {
   engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
   if (engine.rootObjects().isEmpty())
     return 1;
+
+  std::optional<StatusTray> tray;
+  if (launch) {
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    if (window && tray.emplace(window, theme).publish()) {
+      QObject::connect(&*launch, &TrayLaunch::requested, &*tray, &StatusTray::open);
+      app.setQuitOnLastWindowClosed(false);
+    } else {
+      launch.reset();
+    }
+  }
 
   // `omarchy agent look app` runs the app offscreen with these set, to see
   // the window without a display: size it to OMARCHY_LOOK_SIZE when given,

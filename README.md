@@ -41,7 +41,7 @@ The service stores the fictional mailbox in `~/.plunder/preview/mail.sqlite` usi
 
 While connected, the editor requests a local recovery copy every 500 ms while edits are pending. **Recovery copy saved** confirms that the current text reached the store. An unexpected disconnect or restart restores that copy as a separate draft. **Save draft** commits the draft and clears the recovery copy together. **Discard changes** clears the connected editor’s copy. Edits since the last confirmation can still be lost if the app crashes. Keep the editor open on save failure or while disconnected.
 
-Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
+Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, Widgets, Network, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
 
 On Omarchy or Arch Linux with Rust installed via rustup, install the build and check packages with `sudo pacman -S --needed base-devel git cmake nodejs npm dbus openssl qt6-base qt6-declarative qt6-svg noto-fonts`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
 
@@ -84,6 +84,12 @@ Open **The winter issue** in Personal to see the local newsletter with remote im
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
 
+### Menu bar and system tray
+
+When a tray is available, closing the window keeps a menu bar item on macOS or a tray icon on Linux. The number counts unread inbox messages in accounts included in Unified inbox. The menu shows the breakdown and sample service connection state. Select the count to open the inbox, or choose **Open Plunder** to return to the current view. **New message**, **Search** and **Preferences** use the same actions as the window. Reopening the desktop for the same profile activates the existing window.
+
+**Quit Plunder** stops the desktop and its service. If the service stops separately, the menu drops the count and **Open Plunder** reconnects. Without a tray, closing the last window releases the desktop subscription. The mail service still runs and the CLI remains available.
+
 ### Try a delivery with no windows open
 
 Close the last window with **Command+W** on Mac or **Ctrl+W** on Linux. Leave the service running. From the checkout, run the following commands.
@@ -97,7 +103,7 @@ build/plunder --json status
 
 On a fresh profile, the first delivery adds Maya’s fictional **Re: Winter field notes** to Work. The retry reports `received: false`. The service process ID stays the same and the revision advances once. The unread count goes up by one if Work is in the unified inbox. Reopen the desktop to see the reply. Repeating the command preserves any read or archive changes. The reply is stored once per profile.
 
-For an isolated repeatable check, run `bin/test -R '^desktop$'`. On macOS, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests deliveryWhileClosed` after building to exercise the native Close Window and Quit commands. See the [background delivery check](docs/decisions/0001-local-service.md#background-delivery-check).
+With a tray, expect one live subscription while the window is closed. Without a tray, expect zero after the last client exits. For an isolated repeatable check, run `bin/test -R '^desktop$'`. On macOS, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests statusTray deliveryWhileClosed` after building to exercise the native Close Window and Quit commands. See the [background delivery check](docs/decisions/0001-local-service.md#background-delivery-check).
 
 ### Service compatibility
 
@@ -123,6 +129,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
+- Automatic login startup and opt-out, pause syncing, application lock and system notifications (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)

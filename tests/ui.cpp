@@ -1,5 +1,6 @@
 #include "offlinenetwork.h"
 #include "sampleservice.h"
+#include "statustray.h"
 #include <QTcpServer>
 #include "theme.h"
 #include <QDir>
@@ -329,6 +330,85 @@ private slots:
   }
 
 #endif
+
+  void statusTray() {
+    const auto quits = QGuiApplication::quitOnLastWindowClosed();
+    const auto restore = qScopeGuard([quits] {
+      QGuiApplication::setQuitOnLastWindowClosed(quits);
+    });
+    QGuiApplication::setQuitOnLastWindowClosed(false);
+    Desktop app;
+    const bool cocoa = QGuiApplication::platformName() == "cocoa";
+    QVERIFY(app.open(cocoa));
+    StatusTray tray(app.win, app.theme);
+    const auto address = app.dir.filePath("tray");
+    TrayLaunch owner(address);
+    QCOMPARE(owner.start(), TrayLaunch::Owner);
+    connect(&owner, &TrayLaunch::requested, &tray, &StatusTray::open);
+    auto item = [&](const char *name) {
+      return tray.menu().findChild<QAction *>(name);
+    };
+    for (auto name : {"unread", "status", "open", "compose", "search",
+                      "preferences", "quit"})
+      QVERIFY(item(name));
+    if (cocoa)
+      QVERIFY(tray.publish());
+    else if (!QSystemTrayIcon::isSystemTrayAvailable())
+      QVERIFY(!tray.publish());
+    QTRY_COMPARE(item("unread")->text(), QString("8 unread · Work 4 · Personal 4"));
+    QCOMPARE(item("status")->text(), QString("Sample mailbox connected"));
+    const auto output = qEnvironmentVariable("PLUNDER_TRAY_CAPTURE");
+    if (!output.isEmpty()) {
+      tray.menu().adjustSize();
+      QVERIFY(tray.menu().grab().save(QDir(output).filePath("menu.png")));
+    }
+    QTRY_VERIFY(app.win->property("loaded").toBool());
+    QVERIFY(app.win->close());
+    QTRY_VERIFY(!app.win->isVisible());
+    QVERIFY(!app.win->property("loaded").toBool());
+    QVERIFY(plunder({"receive-sample"}));
+    QTRY_COMPARE(item("unread")->text(), QString("9 unread · Work 5 · Personal 4"));
+    QVERIFY(plunder({"receive-sample"}));
+    QVERIFY(plunder({"read", "work:16"}));
+    QTRY_COMPARE(item("unread")->text(), QString("8 unread · Work 4 · Personal 4"));
+    QVERIFY(app.win->property("requestedContent").toString().isEmpty());
+    QVERIFY(!app.win->property("loaded").toBool());
+    TrayLaunch second(address);
+    QCOMPARE(second.start(), TrayLaunch::Forwarded);
+    QTRY_VERIFY(app.win->isVisible());
+    QTRY_VERIFY(app.win->property("loaded").toBool());
+    app.call("navigate", "archive");
+    item("unread")->trigger();
+    QTRY_COMPARE(app.win->property("view").toString(), QString("inbox"));
+    QVERIFY(app.win->close());
+    item("compose")->trigger();
+    QTRY_VERIFY(app.win->isVisible() && app.item("draftBody")->isVisible());
+    QVERIFY(!item("quit")->isEnabled());
+    QVERIFY(!item("compose")->isEnabled());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(item("search")->isEnabled());
+    item("search")->trigger();
+    QTRY_VERIFY(app.item("searchText")->isVisible());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(item("preferences")->isEnabled());
+    item("preferences")->trigger();
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("preferencesSheet"));
+    QVERIFY(app.win->close());
+    QVERIFY(plunder({"shutdown"}));
+    QTRY_COMPARE(item("status")->text(), QString("Service disconnected"));
+    QVERIFY(!item("unread")->isVisible());
+    QVERIFY(!item("compose")->isEnabled());
+    item("open")->trigger();
+    QTRY_VERIFY(app.win->isVisible() && app.win->property("ready").toBool());
+    QTRY_VERIFY(item("unread")->isVisible());
+    QSignalSpy quit(&app.engine, &QQmlEngine::quit);
+    item("quit")->trigger();
+    QTRY_COMPARE(quit.count(), 1);
+    QTRY_VERIFY(!plunder({"status"}));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
 
   void deliveryWhileClosed() {
     const bool cocoa = QGuiApplication::platformName() == "cocoa";

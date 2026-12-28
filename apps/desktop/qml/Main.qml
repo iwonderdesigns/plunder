@@ -142,7 +142,13 @@ ApplicationWindow {
             sheet: detail.sheet, previewCover: detail.previewCover, coverSizeMB: detail.coverSizeMB})
     }
     readonly property bool loaded: current?.body !== undefined
-    readonly property string requestedContent: !narrow || reading || pendingEdit ? selectedContent : ""
+    readonly property string requestedContent: visible && (!narrow || reading || pendingEdit) ? selectedContent : ""
+    onVisibleChanged: {
+        if (!visible) {
+            pendingEdit = ""
+            detail = null
+        }
+    }
     onSelectedContentChanged: {
         pendingEdit = ""
         detail = null
@@ -318,6 +324,35 @@ ApplicationWindow {
     function quitService() {
         if (disconnected) Qt.quit()
         else if (!backend.shutdown()) toast.show(qsTr("Mailbox busy. Try again."), false)
+    }
+
+    // One live subscription feeds both the window and the native status item.
+    // Older v5 services omit the aggregate. Use the existing sidebar count then.
+    readonly property var trayState: ({
+        unread: ready ? state.unread ?? Number(countFor("inbox")) : -1,
+        details: ready ? accounts.filter(a => a.unified)
+            .map(a => a.name + " " + (countFor("account:" + a.accountId) || "0")).join(" · ") : "",
+        status: disconnected ? qsTr("Service disconnected")
+            : ready ? qsTr("Sample mailbox connected") : qsTr("Connecting…"),
+        compose: registry.compose.available,
+        search: registry.search.available,
+        preferences: registry.preferences.available,
+        quit: registry.quit.available
+    })
+    function trayAction(key) {
+        if (key !== "quit") {
+            if (visibility === Window.Minimized) showNormal()
+            else if (!visible) show()
+            requestActivate()
+        }
+        if (key === "open" || key === "unread") {
+            if (disconnected) reconnect()
+            else if (navigating && key === "unread") navigate("inbox")
+            else if (navigating) restoreMailFocus()
+            return
+        }
+        const command = registry[key]
+        if (command?.available) command.trigger()
     }
 
     property bool cocoa: false
