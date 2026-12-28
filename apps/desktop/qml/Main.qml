@@ -1,0 +1,299 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import Plunder
+import "controls"
+
+ApplicationWindow {
+    id: win
+    width: 1440
+    height: 1024
+    minimumWidth: 640
+    minimumHeight: 480
+    visible: true
+    title: qsTr("Plunder · Sample inbox")
+    color: theme.colors["surface-window"]
+    // Popups and the toast inherit this along with the panes.
+    LayoutMirroring.enabled: Qt.locale().textDirection === Qt.RightToLeft
+    LayoutMirroring.childrenInherit: true
+    onClosing: close => {
+        if (!editor.dirty) return
+        close.accepted = false
+        editor.cancel(true)
+    }
+    palette.window: color
+    palette.windowText: theme.colors["text-primary"]
+    palette.placeholderText: theme.colors["text-muted"]
+    palette.text: theme.colors["text-primary"]
+    palette.buttonText: theme.colors["text-primary"]
+    palette.button: theme.colors["surface-raised"]
+    palette.base: theme.colors["surface-raised"]
+    palette.highlight: theme.colors["accent-fill"]
+    palette.highlightedText: theme.colors["accent-on-fill"]
+    palette.toolTipBase: theme.colors["surface-raised"]
+    palette.toolTipText: theme.colors["text-primary"]
+    font.pixelSize: theme.assets.type.ui.size
+    readonly property bool wide: width >= 1120
+    readonly property bool narrow: width < 900
+    property bool reading: true
+    property string view: "inbox"
+    property string query: ""
+    property bool onlyUnread: false
+    property int position: 0
+    // The selected message, so the selection follows it when rows move.
+    property int selectedId: 0
+    readonly property bool disconnected: backend.disconnected
+    function reconnect() { backend.start() }
+    readonly property bool ready: !!backend.snapshot
+    readonly property var state: ready ? JSON.parse(backend.snapshot) : ({messages: []})
+    readonly property var accounts: [
+        {name: "Work", icon: "briefcase", hue: "blue"},
+        {name: "Personal", icon: "user", hue: "purple"}
+    ]
+    readonly property var labels: [
+        {name: "Studio", icon: "tag", hue: "teal"},
+        {name: "Travel", icon: "tag", hue: "orange"},
+        {name: "Receipts", icon: "tag", hue: "purple"}
+    ]
+    readonly property var views: [
+        {key: "inbox", name: qsTr("Unified inbox"), icon: "inbox"},
+        {key: "stars", name: qsTr("Starred"), icon: "star"},
+        {key: "drafts", name: qsTr("Drafts"), icon: "file"},
+        {key: "sent", name: qsTr("Sent"), icon: "send"},
+        {key: "archive", name: qsTr("Archive"), icon: "archive"},
+        {key: "trash", name: qsTr("Trash"), icon: "trash-2"},
+        ...section(accounts, qsTr("Accounts")),
+        ...section(labels, qsTr("Labels"))
+    ]
+    readonly property string viewTitle: views.find(item => item.key === view).name
+    function section(items, title) {
+        return items.map((item, i) => Object.assign({key: item.name, section: i ? "" : title}, item))
+    }
+    function hueOf(name) {
+        return [...accounts, ...labels].find(item => item.name === name)?.hue ?? "gray"
+    }
+    function matches(m, key) {
+        if (key === "stars") return m.starred && m.folder !== "trash"
+        if (accounts.some(item => item.name === key)) return m.folder === "inbox" && m.account === key
+        return m.folder === key || (m.folder !== "trash" && m.label === key)
+    }
+    function countFor(key) {
+        const count = state.messages.filter(m => matches(m, key) && (key === "drafts" || m.unread)).length
+        return count ? String(count) : ""
+    }
+    function search(text) {
+        const wanted = text.trim().toLowerCase()
+        return state.messages.filter(m => matches(m, view) && (!onlyUnread || m.unread) &&
+            [m.sender, m.address, m.subject, m.body, m.attachment, m.account, m.label].join(" ").toLowerCase().includes(wanted))
+    }
+    readonly property var rows: search(query)
+    readonly property var current: rows[position] ?? null
+    onRowsChanged: {
+        const moved = rows.findIndex(m => m.id === selectedId)
+        position = moved >= 0 ? moved : Math.max(0, Math.min(position, rows.length - 1))
+        selectedId = rows[position]?.id ?? 0
+        if (!rows.length && ready) reading = false
+    }
+    onPositionChanged: selectedId = rows[position]?.id ?? 0
+    onWideChanged: if (wide) drawer.close()
+    // The list and its focus go away when the window shrinks to the reader.
+    onNarrowChanged: if (narrow && reading && navigating) reader.read()
+    Mailbox {
+        id: backend
+        Component.onCompleted: start()
+        onStopped: Qt.quit()
+        onDisconnectedChanged: {
+            if (disconnected) {
+                win.reading = false
+                editor.saving = false
+                editor.reconnected = true
+                toast.hide()
+            }
+        }
+        onRejected: action => {
+            if (action === "save") {
+                editor.saving = false
+                editor.saveFailed = true
+            } else toast.show(qsTr("Couldn’t update this mailbox."), false)
+        }
+        onApplied: (action, revision) => {
+            if (action === "save") {
+                editor.saving = false
+                editor.close()
+                win.showSavedDraft()
+                return
+            }
+            const moved = {trash: qsTr("Moved to trash"), archive: qsTr("Archived"), restore: qsTr("Restored")}[action]
+            if (moved && (win.state.moveRevision ?? 0) <= revision) {
+                toast.revision = revision
+                toast.show(moved, revision > 0)
+            } else if (action === "undo") toast.hide()
+        }
+    }
+
+    function navigate(key) {
+        view = key
+        query = ""
+        onlyUnread = false
+        position = 0
+        reading = false
+        drawer.close()
+        list.reveal()
+    }
+    // The saved draft arrives at the top of the next snapshot.
+    function showSavedDraft() {
+        navigate("drafts")
+        selectedId = 0
+    }
+    function filterUnread() {
+        onlyUnread = !onlyUnread
+        list.reveal()
+    }
+    function setQuery(value) {
+        query = value.trim()
+        // New results start at the top. Clearing them keeps the selection.
+        if (query) position = 0
+        reading = false
+        list.reveal()
+    }
+    function openRow(index) {
+        if (index < 0 || index >= rows.length) return
+        position = index
+        reading = true
+        if (!narrow) list.reveal()
+        else reader.read()
+    }
+    function step(delta) {
+        if (!rows.length) return
+        position = Math.max(0,Math.min(rows.length-1,position+delta))
+        if (!narrow || !reading) list.reveal()
+    }
+    function back() {
+        if (narrow && reading) reading = false
+        else if (query) setQuery("")
+        else if (onlyUnread) filterUnread()
+        list.reveal()
+    }
+    function openDrawer() { drawer.open() }
+    function openSearch() { drawer.close(); find.begin() }
+    function shortcuts() { help.open() }
+    function preferences() { drawer.close(); prefs.open() }
+    function compose(fromSelection) {
+        if (fromSelection && !current) return
+        drawer.close()
+        editor.edit(fromSelection ? current : null, accounts.find(item => item.name === view)?.name ?? accounts[0].name)
+    }
+    function sendCommand(id, args) {
+        if (backend.dispatch(id,JSON.stringify(args))) return true
+        toast.show(qsTr("Mailbox busy. Try again."), false)
+        return false
+    }
+    function perform(action, args = {}) {
+        if (!current && action !== "undo") return
+        if (action === "undo" && args.revision === undefined) args.revision = state.moveRevision
+        args.action = action
+        sendCommand(current?.id ?? 0,args)
+    }
+    function archive() {
+        if (!current || current.folder === "drafts") return
+        perform(["archive", "trash"].includes(current.folder) ? "restore" : "archive")
+    }
+
+    readonly property bool navigating: !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen
+    Shortcut { sequence: "Ctrl+N"; enabled: win.navigating; onActivated: win.compose(false) }
+    Shortcut { sequence: "Ctrl+R"; enabled: win.navigating; onActivated: win.compose(true) }
+    Shortcut { sequence: "Ctrl+K"; enabled: win.navigating; onActivated: win.openSearch() }
+    Shortcut { sequence: "Ctrl+Z"; enabled: win.navigating && !!win.state.undo; onActivated: win.perform("undo") }
+    Shortcut { sequence: "J"; enabled: win.navigating; onActivated: win.step(1) }
+    Shortcut { sequence: "K"; enabled: win.navigating; onActivated: win.step(-1) }
+    Shortcut { sequence: "E"; autoRepeat: false; enabled: win.navigating; onActivated: win.archive() }
+    Shortcut { sequence: "S"; enabled: win.navigating; onActivated: win.perform("star") }
+    Shortcut { sequence: "Escape"; enabled: win.navigating; onActivated: win.back() }
+    Shortcut { sequence: "Ctrl+,"; enabled: win.navigating; onActivated: win.preferences() }
+    Shortcut { sequence: "?"; enabled: win.navigating; onActivated: win.shortcuts() }
+    Shortcut {
+        sequence: "Ctrl+Q"
+        enabled: !editor.visible
+        onActivated: {
+            if (win.disconnected) Qt.quit()
+            else if (!backend.shutdown()) toast.show(qsTr("Mailbox busy. Try again."), false)
+        }
+    }
+
+    RowLayout {
+        anchors.fill: parent
+        spacing: 0
+        Sidebar {
+            app: win
+            visible: win.wide
+            Layout.preferredWidth: 231
+            Layout.fillHeight: true
+        }
+        Rectangle {
+            visible: win.wide
+            color: theme.colors["divider-sidebar"]
+            Layout.fillHeight: true
+            implicitWidth: 1
+        }
+        Conversations {
+            id: list
+            app: win
+            visible: !win.narrow || !win.reading
+            Layout.preferredWidth: 359
+            Layout.fillWidth: win.narrow
+            Layout.fillHeight: true
+            focus: true
+        }
+        Rectangle {
+            visible: !win.narrow
+            color: theme.colors.divider
+            Layout.fillHeight: true
+            implicitWidth: 1
+        }
+        Reader {
+            id: reader
+            app: win
+            visible: !win.narrow || win.reading
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+        }
+    }
+    Drawer {
+        id: drawer
+        width: 232
+        height: win.height
+        edge: Qt.locale().textDirection === Qt.RightToLeft ? Qt.RightEdge : Qt.LeftEdge
+        interactive: !win.wide
+        focus: true
+        padding: 0
+        background: null
+        Overlay.modal: Rectangle { color: theme.colors.scrim }
+        contentItem: Sidebar {
+            id: drawerSidebar
+            app: win
+            Rectangle {
+                anchors.right: parent.right
+                width: 1
+                height: parent.height
+                color: theme.colors["divider-sidebar"]
+            }
+        }
+        onOpened: drawerSidebar.reveal()
+    }
+    SearchSheet { id: find; objectName: "searchSheet"; app: win }
+    PreferencesSheet { id: prefs }
+    ShortcutsSheet { id: help }
+    DraftEditor { id: editor; app: win }
+    Toast {
+        id: toast
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 24
+        anchors.bottomMargin: 88
+        objectName: "moveToast"
+        property double revision: 0
+        readonly property double latest: win.state.moveRevision ?? 0
+        onLatestChanged: if (undoable && latest > revision) hide()
+        onUndo: win.perform("undo", {revision: revision})
+    }
+}

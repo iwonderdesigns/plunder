@@ -1,0 +1,103 @@
+// CTest passes the built executables. Exercise real processes and isolated fixtures.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { once } from 'node:events'
+import { connect } from 'node:net'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
+
+const [cli, server, dev, desktop] = process.argv.slice(2)
+function profile(t) {
+  const cwd = mkdtempSync(join(tmpdir(), 'plunder-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const env = { ...process.env, HOME: cwd, PLUNDER_RUNTIME_DIR: join(cwd, 'runtime'),
+    QT_QPA_PLATFORM: 'offscreen', QT_QUICK_BACKEND: 'software' }
+  delete env.OMARCHY_LOOK_SCREENSHOT
+  delete env.QT_QPA_PLATFORMTHEME
+  return { cwd, env, encoding: 'utf8', timeout: 8000, stdio: 'pipe' }
+}
+
+test('the service owns one mailbox and rejects a second instance', async t => {
+  const options = profile(t)
+  const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
+  assert.throws(() => call('status'), /service unavailable/)
+  const child = spawn(server, [], options)
+  const done = once(child, 'exit')
+  t.after(() => { child.kill() })
+  await once(child.stdout, 'data')
+  assert.equal(statSync(options.env.PLUNDER_RUNTIME_DIR).mode & 0o777, 0o700)
+  assert.throws(() => execFileSync(server, [], options), /already running/)
+  assert.equal(call('status').mode, 'sample')
+  assert.equal(call('list')[0].id, 1)
+  assert.throws(() => call('undo'), /nothing to undo/)
+  assert.throws(() => call('archive', '99999'), /unknown message ID/)
+  call('archive', '1')
+  assert.equal(call('show', '1').folder, 'archive')
+  assert.equal(call('list')[0].id, 2)
+  call('undo')
+  assert.equal(call('list')[0].id, 1)
+  call('shutdown')
+  assert.equal((await done)[0], 0)
+  assert.throws(() => call('status'), /service unavailable/)
+})
+
+test('running out of file descriptors does not stop the service', async t => {
+  const options = profile(t)
+  const child = spawn('bash', ['-c', 'ulimit -n 24; exec "$0"', server], options)
+  const clients = []
+  t.after(() => { clients.forEach(c => c.destroy()); child.kill() })
+  let log = ''
+  child.stderr.on('data', data => { log += data })
+  await once(child.stdout, 'data')
+  execFileSync(cli, ['archive', '1'], options)
+  const socket = join(options.env.PLUNDER_RUNTIME_DIR, 'mail.sock')
+  for (let i = 0; i < 30; i++) {
+    const client = connect(socket)
+    client.on('error', () => {})
+    clients.push(client)
+  }
+  for (let i = 0; i < 60 && !/could not accept/.test(log) && child.exitCode === null; i++) await sleep(50)
+  assert.match(log, /could not accept/)
+  clients.forEach(c => c.destroy())
+  // Still the same process, with the earlier change.
+  const message = JSON.parse(execFileSync(cli, ['--json', 'show', '1'], options))
+  assert.equal(message.folder, 'archive')
+  assert.equal(child.exitCode, null)
+})
+
+test('desktop starts the adjacent service and exiting the GUI leaves it available', async t => {
+  const options = profile(t)
+  const child = spawn(desktop, [], options)
+  const done = once(child, 'exit')
+  const call = arg => execFileSync(cli, [arg], options)
+  try {
+    let output
+    for (let i = 0; i < 100 && child.exitCode === null; i++) {
+      await sleep(50)
+      try { output = call('list'); break } catch { /* waiting for startup */ }
+    }
+    assert.match(output ?? '', /Winter field notes/)
+    child.kill('SIGTERM')
+    await done
+    assert.match(call('status'), /running/)
+  } finally {
+    child.kill()
+    try { call('shutdown') } catch { /* already stopped */ }
+  }
+})
+
+test('developer CLI scaffolds, refuses overwrites and runs the plugin smoke test', t => {
+  const options = profile(t)
+  mkdirSync(join(options.cwd, 'sdk'))
+  mkdirSync(join(options.cwd, 'plugins'))
+  for (const file of ['index.mts', 'simulator.mts']) {
+    copyFileSync(new URL('../sdk/' + file, import.meta.url), join(options.cwd, 'sdk', file))
+  }
+  const run = (...args) => execFileSync(dev, ['plugin', ...args], options)
+  run('create', 'example.subject-check')
+  assert.throws(() => run('create', 'example.subject-check'), /EEXIST/)
+  assert.match(run('test', 'plugins/subject-check'), /starts and stops cleanly/)
+})

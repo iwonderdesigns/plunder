@@ -7,7 +7,7 @@ This guide turns the [plan](PLAN.md), the [product decisions](DECISIONS.md) and 
 The [design folder](design/README.md) shows these rules in use, as plain files any person or tool can open:
 
 - [Tokens](design/tokens.json) in five themes.
-- [Components](design/components): 22, each with usage notes and an HTML preview.
+- [Components](design/components): 23, each with usage notes and an HTML preview.
 - [Wireframes](design/wireframes): 66 screens across mail, setup, composing, search, status, preferences, plugins, contacts and AI.
 
 Open `design/index.html` in a browser to browse them all. The same material is on claude.ai as a [design system](https://claude.ai/artifact/U9t7PVUiVAQ3uMJrsQjbqR) and a [canvas](https://claude.ai/artifact/5nTAzP31GyLUi8bBRptj6P), for people the owner has shared them with.
@@ -46,6 +46,9 @@ All sizes are logical pixels.
 - Panes resize by dragging, reset on double-click and are remembered per window.
 - Back restores the selected conversation, keyboard focus and scroll position.
 - When toolbar actions run out of room, move secondary ones into the overflow menu.
+- The drawer opens with focus on the current view, dims the window with `scrim`, and closes on Escape or after a choice.
+- When there is one pane, the list header holds: open sidebar, view title, filter, search, Compose. The reader toolbar starts with: open sidebar, then Back, a chevron with the view's name.
+- When the toolbar is too narrow for a 240-wide search field, show a search icon button instead.
 
 ### Main window
 
@@ -57,6 +60,8 @@ All sizes are logical pixels.
 | Toolbar, 56 high | Archive, Trash, Mark read or unread, Label, Reply, More. Search sits at the trailing edge. |
 | Reader | Subject and labels, collapsed earlier messages, open message, attachments, reply field. |
 
+- Sidebar counts are unread conversations, on every mail view, account and label (Plan). Drafts shows its total.
+- The reader shows the message date beside the subject and its time in the message header.
 - A plugin workspace replaces the list and reader. The sidebar stays.
 - Limit message text to about 72 characters per line, aligned to the leading edge of the reader. Images and wide mail may use the full width. *(Proposed)*
 - Preferences is a 1100 × 800 window with a 248 sidebar. Each pane has labels on the left and one control column on the right.
@@ -78,12 +83,12 @@ The Light column follows the Mac mockups. The Mac dark column is proposed, as no
 | `selection-strong` | Selected row in the focused list | `#0164f1` | `#0a5fe0` | `#292e42` with a `focus` outline |
 | `selection-on-strong` | Everything on `selection-strong` | `#ffffff` | `#ffffff` | `#c0caf5` |
 | `text-primary` | Main text | `#16181d` | `#f2f3f5` | `#c0caf5` |
-| `text-muted` | Previews, times, descriptions | `#4a515c` | `#a9afba` | `#8b94bf` |
+| `text-muted` | Previews, times, descriptions | `#4a515c` | `#a9afba` | `#8b95bf` |
 | `divider` | Decorative lines | `#dde1e7` | `#34373e` | `#292e42` |
 | `divider-sidebar` | Lines on the sidebar | `#b3c7e0` | `#34373e` | `#292e42` |
-| `control-border` | Fields, buttons, switches that are off | `#6b7280` | `#858c98` | `#707aa4` |
+| `control-border` | Fields, buttons, switches that are off | `#6b7280` | `#858c98` | `#717aa4` |
 | `accent-fill` | Primary button, switch that is on | `#0164f1` | `#0a5fe0` | `#7aa2f7` |
-| `accent-on-fill` | Text and icons on `accent-fill` | `#ffffff` | `#ffffff` | `#0e0e14` |
+| `accent-on-fill` | Text and icons on `accent-fill` | `#ffffff` | `#ffffff` | `#000000` |
 | `accent-text` | Links, active icons, unread dot | `#0a50c2` | `#78b0ff` | `#7aa2f7` |
 | `focus` | Focus ring | `#0a50c2` | `#78b0ff` | `#7aa2f7` |
 | `status-success` | Connected, completed | `#146329` | `#5fd07a` | `#9ece6a` |
@@ -108,6 +113,8 @@ Omarchy themes update live (U06). Read the current theme's `colors.toml` and map
 | `focus` | `accent` | 3:1 |
 | `control-border` | `dark_foreground` | 3:1 |
 | `status-success`, `status-warning`, `status-danger` | `green`, `yellow`, `red` | 4.5:1 |
+| `hue-*` account and label icons | Icon colors below, for a light or dark background | 3:1 |
+| `scrim`, `shadow-popover`, `chip-*` | Not themed. Use the light or dark values. | |
 
 **Contrast repair.** Check each foreground against all four theme surfaces. If it misses its minimum, blend it toward `text-primary` in 5% steps until it passes. Never adjust the surfaces.
 
@@ -200,11 +207,21 @@ Focus, selection, unread and hover are separate and can all apply to one row (Pl
 
 The default **SingleStream** row is 96 high: sender and time, subject, then a two-line preview.
 
-- A leading 24-wide gutter holds the unread dot. The star sits at the trailing edge beside the attachment icon, so a row can show both.
+- A leading 24-wide gutter holds the unread dot. The star sits at the trailing edge beside the attachment icon, so a row can show both. Trailing order: attachment, star, time.
 - In unified views, add the account's dot and name on the subject line.
 - Truncate the sender before the time. Truncate the subject and preview at the end.
 - If the preview is not stored locally, leave it out. Don't download mail to fill it (P03).
 - Other layouts (U09): Compact 56 with two lines, Dense 32 with one, Traditional with columns, and Custom. *(Heights proposed)*
+
+### Message header
+
+- Avatar, sender, then "To me" with the account name. The time and message actions sit at the trailing edge.
+- The sender's address is hidden behind a "Show address" button and shown on the recipient line. It is always visible when there is a warning. *(Proposed)*
+- An earlier message collapses to one line: chevron, sender, start of the text, time. Activating it shows the full text in place.
+
+### Toasts
+
+A toast confirms a finished action, such as "Archived", with Undo when that action can be undone. It never takes focus. Conditions that last use a notice. *(Proposed)*
 
 ### Buttons and menus
 
@@ -230,6 +247,8 @@ One palette has three modes: Mail, Commands and Go to (W06). Ctrl+K or Command+K
 
 - Replies open inline. New messages open in a window. Either can be detached or reattached without losing the cursor or undo history (C03).
 - The From identity is always visible, with the account's color and name.
+- A reply adds "Re: " only if the subject does not already start with it.
+- Closing with unsaved changes asks first, with "Keep editing" focused.
 - Show the draft state in words: Saving, Saved, Couldn't save.
 - After Send, show "Sending in 10 seconds" with **Undo** and **Send now** (D07).
 
@@ -268,6 +287,7 @@ Uncertain mail never shows a plain Retry. "Send again anyway" warns that the rec
 - Single-letter keys pause during text entry, input-method composition and shortcut capture (Plan).
 - Escape closes the topmost temporary surface before it navigates back.
 - Tab moves between regions and controls. Arrow keys move within lists, menus and toolbars. *(Proposed)*
+- Selection follows the message, not its position. When undo, sync or a filter moves rows, the same message stays selected and in view.
 - After archiving, select the nearest neighbor. Mark it read only once it has actually been displayed (Plan).
 - Omarchy shows keycaps on Compose, Search and Reply. Mac shows shortcuts in menus and tooltips.
 - Drag and drop always has a keyboard alternative.
@@ -355,6 +375,8 @@ Still open:
 - [ ] Uses semantic tokens only, in Light, Mac dark, Tokyo Night, one light Omarchy theme and one monochrome theme.
 - [ ] Works at 640 × 480, 800 × 1000, 1024 × 768, 1100 × 800 and 1440 × 1024 as applicable.
 - [ ] Every action works from the keyboard, focus is visible, and Escape returns to the right place.
+- [ ] Matches its wireframe side by side at the listed size, and each component matches the sizes in its note.
+- [ ] Anything specified but not built is listed in the README.
 - [ ] Unread, selected, focused and hover states are distinct, including in combination.
 - [ ] Loading, empty, offline, failed and not-downloaded states are designed.
 - [ ] Passes with large text, a long translation, right-to-left layout, reduced motion and a screen reader.

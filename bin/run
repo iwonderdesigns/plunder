@@ -1,0 +1,9 @@
+#!/bin/bash
+set -euo pipefail
+
+root="$(cd "$(dirname "$0")/.." && pwd)"
+"$root/bin/build"
+if [[ $(uname -s) == Darwin ]]; then
+    exec "$root/build/plunder-desktop.app/Contents/MacOS/plunder-desktop" "$@"
+fi
+exec "$root/build/plunder-desktop" "$@"

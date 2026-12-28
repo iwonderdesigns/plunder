@@ -7,7 +7,7 @@
  "Choice": 64,
  "ConversationRow": 560,
  "EmptyState": 240,
- "Icon": 200,
+ "Icon": 280,
  "IconButton": 72,
  "Keycap": 60,
  "LabelChip": 60,
@@ -20,5 +20,6 @@
  "SendStatus": 110,
  "SettingRow": 190,
  "Switch": 64,
- "TextField": 240
+ "TextField": 240,
+ "Toast": 104
 }

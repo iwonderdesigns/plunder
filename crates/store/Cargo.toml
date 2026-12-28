@@ -1,0 +1,11 @@
+[package]
+name = "plunder-store"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+plunder-domain.workspace = true
+plunder-core.workspace = true
+plunder-mail.workspace = true
+serde_json.workspace = true

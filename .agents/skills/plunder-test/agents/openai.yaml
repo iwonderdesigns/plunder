@@ -1,0 +1,3 @@
+interface:
+  display_name: "Plunder Testing"
+  short_description: "Exercise the offline inbox and capture native layouts"

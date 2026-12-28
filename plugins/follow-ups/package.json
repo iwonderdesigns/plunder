@@ -1,0 +1,11 @@
+{
+  "name": "@plunder/follow-ups",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": {
+    "@plunder/sdk": "file:../../sdk"
+  },
+  "scripts": {
+    "test": "node --test test.mjs"
+  }
+}

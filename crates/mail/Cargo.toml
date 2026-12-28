@@ -1,0 +1,9 @@
+[package]
+name = "plunder-mail"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+plunder-domain.workspace = true
+serde.workspace = true

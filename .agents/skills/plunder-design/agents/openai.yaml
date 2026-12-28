@@ -1,0 +1,3 @@
+interface:
+  display_name: "Plunder Design"
+  short_description: "Apply Plunder tokens and wireframes to native QML"

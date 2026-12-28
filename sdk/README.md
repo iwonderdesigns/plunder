@@ -2,6 +2,17 @@
 
 This is an experimental TypeScript contract and a single-plugin simulator. Use Node 24+ with trusted code and fictional headers only. The simulator imports modules with normal Node privileges. Permission checks here catch author mistakes. They cannot contain untrusted code.
 
+## Scaffold and test a plugin
+
+After `bin/build`, run these commands from the repository root. The final segment of the plugin ID supplies the directory name. Creation refuses to overwrite an existing directory.
+
+```sh
+build/plunder-dev plugin create example.subject-check
+build/plunder-dev plugin test plugins/subject-check
+```
+
+The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The desktop and background service do not load plugins yet.
+
 ## Create a plugin with an AI assistant
 
 Give your coding assistant this prompt, replacing the example behavior.
@@ -34,6 +45,12 @@ export default definePlugin({
 
 Run the included examples with `node --test sdk/plugin.test.mjs`. For feedback while editing use `node --test --watch sdk/plugin.test.mjs`. No build or package installation is required.
 
+## Workspace checks
+
+The simulator tests live in [simulator.test.mjs](simulator.test.mjs). The [Follow-ups tests](../plugins/follow-ups/test.mjs) live beside the plugin. The existing `sdk/plugin.test.mjs` entry point runs both suites for CTest and standalone users. Relative imports keep that path usable without npm.
+
+From the repository root, run `npm ci --ignore-scripts` and `npm run typecheck` to check the SDK and plugin TypeScript sources. Run a trusted local experiment directly with `node --test plugins/<name>/test.mjs`. To include a reviewed bundled plugin in the shared test run, add a private package manifest with a test script following [Follow-ups](../plugins/follow-ups/package.json), list it in the root workspaces, then run `npm install --package-lock-only --ignore-scripts` and `npm test`. Include the updated root lockfile.
+
 ## Lifecycle
 
 | Events | Boundary |
@@ -58,4 +75,4 @@ Follow the [design guide](../DESIGN.md#10-plugins) for plugin interface rules. T
 1. Discover versioned manifests without executing code. Review access per account before activation. Require renewed consent for expanded grants. Use isolated workers with OS restrictions and a broker for scoped mail, storage and network access. Never pass provider credentials to plugins.
 2. Dispatch multiple plugins in stable order with deadlines. Surface failed send checks for review, keep receiving on observer failure and bound shutdown cleanup. Allow disabling a faulty plugin without starting it.
 3. Render contributions with native themed controls on macOS and Omarchy. Support keyboard navigation, localization, shortcut conflicts and compact layouts. Remove UI and subscriptions on disable. Extend the view model with detail panes, forms, compose tools and commands.
-4. Add a development CLI for scaffolding, manifest validation, fixture replay, UI previews and reload on save. Publish schema versions, examples and compatibility tests alongside the SDK.
+4. Extend the development CLI with manifest validation, fixture replay, UI previews and reload on save. Publish schema versions, examples and compatibility tests alongside the SDK.

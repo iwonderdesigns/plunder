@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Plunder
+GenericName=Email Client Preview
+Comment=Explore a sample inbox with fictional messages
+Exec=plunder-desktop
+Icon=internet-mail
+Terminal=false
+Categories=Network;Email;

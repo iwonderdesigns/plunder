@@ -1,0 +1,3 @@
+interface:
+  display_name: "Plunder Development"
+  short_description: "Build desktop features across Rust and Qt Quick"

@@ -32,10 +32,10 @@ Build a quiet, fast desktop mail client for people who move between Mac and Linu
 | --- | --- |
 | Nine static PNGs linked below | Design references. Rebuild with real controls, selectable text and accessible actions. |
 | [SDK types](sdk/index.mts) and [guide](sdk/README.md) | Experimental API version 1. Preserve the simple authoring model while developing the production protocol. |
-| [Simulator](sdk/simulator.mts) and [five tests](sdk/plugin.test.mjs) | Run `node sdk/plugin.test.mjs` with Node 24+. Trusted local modules, one plugin, sequential callbacks, in-memory state. |
+| [Simulator](sdk/simulator.mts) and [tests](sdk/plugin.test.mjs) | Run `node sdk/plugin.test.mjs` with Node 24+. Trusted local modules, one plugin, sequential callbacks, in-memory state. |
 | [Follow-ups](plugins/follow-ups/index.mts) | Working fixture logic. Reuse as the end-to-end acceptance plugin. |
 
-The desktop client, Rust crates, provider, persistent database, plugin isolation, packages and CI still need to be created. No live account is required for the first milestone. Keep test profiles separate from real mail throughout development.
+The [four applications](README.md#monorepo-layout) use a fictional mailbox and a standalone plugin simulator. [Local IPC](docs/decisions/0001-local-service.md) and preview CI are in place. Live providers, encrypted persistence, plugin isolation and release packages remain planned. No live account is required for the first milestone. Keep test profiles separate from real mail throughout development.
 
 ### Scope and proposed defaults
 
@@ -151,9 +151,11 @@ Apply ordinary preferences immediately and persist atomically. Confirm destructi
 
 ## 3. Architecture and build
 
-### Proposed repository layout
+### Repository layout
 
-| Path to add | Responsibility |
+The table describes target responsibilities. See the [current workspace](Cargo.toml) for compiled Rust crates. Only the fake provider and in-memory store run today. The live provider and plugin process directories document planned work.
+
+| Path | Responsibility |
 | --- | --- |
 | `crates/domain` | Identifiers, immutable snapshots, state transitions, provider capabilities and validation. No Qt dependency. |
 | `crates/store` | SQLite access, migrations, FTS, files, transactions and change journal. |
@@ -161,7 +163,11 @@ Apply ordinary preferences immediately and persist atomically. Confirm destructi
 | `crates/providers/{fake,gmail,imap,jmap}` | Provider adapters and deterministic fixtures. |
 | `crates/core` | Account tasks, sync, mailbox queries, commands, outbox and lifecycle. |
 | `crates/plugin-host` and `crates/plugin-worker` | Permission broker, lifecycle dispatch, IPC and isolated script execution. |
-| `desktop/bridge` and `desktop/qml` | CXX-Qt objects, models, shell, controls, pages, platform shims and UI tests. |
+| `crates/ipc` | Versioned local requests, responses and mailbox subscriptions. |
+| `apps/server` | Per-user service lifecycle and shared mailbox state. |
+| `apps/cli` | Mail commands and JSON output for scripts. |
+| `apps/dev-cli` | Plugin scaffolding and trusted local tests. |
+| `apps/desktop/bridge` and `apps/desktop/qml` | CXX-Qt objects, models, shell, controls, pages, platform shims and UI tests. |
 | `sdk`, `plugins` | Extend the existing TypeScript contract, tooling, examples and conformance suite in place. |
 | `fixtures`, `packaging`, `docs/decisions` | Synthetic accounts and MIME samples, release recipes and recorded decisions. |
 

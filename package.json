@@ -1,0 +1,19 @@
+{
+  "name": "plunder",
+  "private": true,
+  "engines": {
+    "node": ">=24"
+  },
+  "workspaces": [
+    "sdk",
+    "plugins/follow-ups",
+    "design"
+  ],
+  "scripts": {
+    "test": "npm run test --workspaces",
+    "typecheck": "tsc --project tsconfig.json"
+  },
+  "devDependencies": {
+    "typescript": "5.9.3"
+  }
+}

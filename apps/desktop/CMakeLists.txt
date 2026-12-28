@@ -1,0 +1,47 @@
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+set(assets "${CMAKE_CURRENT_BINARY_DIR}/assets.json")
+add_custom_command(
+    OUTPUT "${assets}"
+    COMMAND "${NODE}" "${CMAKE_CURRENT_SOURCE_DIR}/assets.mjs" "${assets}"
+    DEPENDS assets.mjs
+        "${PROJECT_SOURCE_DIR}/design/tokens.json"
+        "${PROJECT_SOURCE_DIR}/design/components/Icon.html"
+        "${PROJECT_SOURCE_DIR}/design/wireframes/Omarchy-Inbox.html"
+    VERBATIM
+)
+add_custom_target(design_assets DEPENDS "${assets}")
+
+qt_add_library(platform STATIC platform/translator.cpp platform/theme.cpp)
+target_link_libraries(platform PUBLIC Qt6::Quick Qt6::QuickControls2)
+target_include_directories(platform PUBLIC platform)
+add_subdirectory(qml)
+
+function(setup_client target)
+    add_dependencies(${target} design_assets plunderd)
+    target_link_libraries(${target} PRIVATE platform mailbox plunder_ui)
+    qt_add_resources(${target} ${target}_design
+        PREFIX "/"
+        BASE "${CMAKE_CURRENT_BINARY_DIR}"
+        FILES "${assets}"
+    )
+endfunction()
+
+qt_add_executable(plunder-desktop MACOSX_BUNDLE platform/main.cpp)
+setup_client(plunder-desktop)
+if(APPLE)
+    add_custom_target(bundle_service ALL
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "$<TARGET_FILE:plunderd>" "$<TARGET_FILE_DIR:plunder-desktop>/plunderd"
+        DEPENDS plunder-desktop plunderd
+    )
+endif()
+install(TARGETS plunder-desktop BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
+qt_add_executable(plunder_tests "${PROJECT_SOURCE_DIR}/tests/ui.cpp")
+set_target_properties(plunder_tests PROPERTIES MACOSX_BUNDLE FALSE)
+setup_client(plunder_tests)
+add_dependencies(plunder_tests plunder)
+target_link_libraries(plunder_tests PRIVATE Qt6::Test)
+add_test(NAME desktop COMMAND plunder_tests)
+set_tests_properties(desktop PROPERTIES ENVIRONMENT
+    "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;PLUNDER_THEME=light")

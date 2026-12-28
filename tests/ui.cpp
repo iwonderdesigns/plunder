@@ -1,0 +1,579 @@
+#include "sampleservice.h"
+#include "theme.h"
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTemporaryDir>
+#include <QtTest>
+#include <optional>
+
+// The real window with its own theme, collecting any QML warnings.
+struct Desktop {
+  QTemporaryDir dir;
+  Theme theme{dir.path()};
+  QStringList errors;
+  QQmlApplicationEngine engine;
+  QQuickWindow *win = nullptr;
+
+  bool open() {
+    QObject::connect(&engine, &QQmlEngine::warnings, &engine,
+                     [this](const QList<QQmlError> &warnings) {
+                       for (const auto &warning : warnings)
+                         errors.append(warning.toString());
+                     });
+    engine.rootContext()->setContextProperty("theme", &theme);
+    engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
+    if (engine.rootObjects().isEmpty())
+      return false;
+    win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    return win && QTest::qWaitForWindowActive(win) && waitReady();
+  }
+  bool waitReady() {
+    return QTest::qWaitFor([this] { return win->property("ready").toBool(); });
+  }
+  QVariant current(const char *key) {
+    return win->property("current")
+        .value<QJSValue>()
+        .property(key)
+        .toVariant();
+  }
+  QStringList ids() {
+    QStringList result;
+    const auto rows = win->property("rows").value<QJSValue>();
+    for (int i = 0; i < rows.property("length").toInt(); ++i)
+      result.append(rows.property(i).property("id").toString());
+    return result;
+  }
+  void call(const char *method) { QMetaObject::invokeMethod(win, method); }
+  void call(const char *method, const QVariant &arg) {
+    QMetaObject::invokeMethod(win, method, Q_ARG(QVariant, arg));
+  }
+  QQuickItem *item(const char *name) {
+    return win->findChild<QQuickItem *>(name);
+  }
+  void click(const char *name) {
+    auto *target = item(name);
+    QVERIFY2(target, name);
+    QTest::mouseClick(
+        win, Qt::LeftButton, {},
+        target->mapToScene(target->boundingRect().center()).toPoint());
+  }
+  bool popupVisible(const char *name) {
+    auto *popup = win->findChild<QObject *>(name);
+    return popup && popup->property("visible").toBool();
+  }
+};
+
+static bool plunder(const QStringList &args) {
+  QProcess cli;
+  cli.start(QCoreApplication::applicationDirPath() + "/plunder", args);
+  return cli.waitForFinished(5000) && cli.exitCode() == 0;
+}
+
+class DesktopTest : public QObject {
+  Q_OBJECT
+  std::optional<SampleService> service;
+
+private slots:
+  void init() { QVERIFY(service.emplace().start()); }
+  void cleanup() { service.reset(); }
+
+  void inbox() {
+    QQuickStyle::setStyle("Basic");
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    Theme theme(dir.path());
+    QStringList errors;
+    QQmlApplicationEngine engine;
+    connect(&engine, &QQmlEngine::warnings, this,
+            [&](const QList<QQmlError> &warnings) {
+              for (const auto &warning : warnings)
+                errors.append(warning.toString());
+            });
+    engine.rootContext()->setContextProperty("theme", &theme);
+    engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
+    QCOMPARE(engine.rootObjects().size(), 1);
+    auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    QVERIFY(win);
+    QVERIFY(QTest::qWaitForWindowActive(win));
+    QTRY_VERIFY(win->property("ready").toBool());
+    auto *list = win->findChild<QQuickItem *>("conversations");
+    QVERIFY(list);
+    auto count = [&] { return list->property("count").toInt(); };
+    const auto initial = count();
+    QVERIFY(initial > 1);
+    auto current = [&] { return win->property("current").value<QJSValue>(); };
+    QTest::keyClick(win, Qt::Key_J);
+    QCOMPARE(win->property("position").toInt(), 1);
+    QTest::keyClick(win, Qt::Key_K);
+    QCOMPARE(win->property("position").toInt(), 0);
+    QTest::keyClick(win, Qt::Key_S);
+    QTRY_VERIFY(current().property("starred").toBool());
+    QTest::keyClick(win, Qt::Key_E);
+    QTRY_COMPARE(count(), initial - 1);
+    QTest::keyClick(win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(count(), initial);
+
+    QTest::keyClick(win, Qt::Key_K, Qt::ControlModifier);
+    QTRY_VERIFY(!win->property("navigating").toBool());
+    QTest::keyClick(win, Qt::Key_E);
+    QTest::keyClick(win, Qt::Key_Return);
+    QTRY_COMPARE(win->property("query").toString(), QString("e"));
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_COMPARE(count(), initial);
+
+    QTest::keyClick(win, Qt::Key_Comma, Qt::ControlModifier);
+    auto *chooser = win->findChild<QQuickItem *>("themeChooser");
+    QVERIFY(chooser);
+    QTRY_VERIFY(chooser->isVisible());
+    chooser->forceActiveFocus();
+    QTest::keyClick(win, Qt::Key_Down);
+    QTRY_COMPARE(theme.choice(), QString("mac-dark"));
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(win->property("navigating").toBool());
+
+    win->resize(640, 480);
+    QTRY_VERIFY(win->property("narrow").toBool());
+    QTRY_VERIFY(list->isVisible());
+    QTest::keyClick(win, Qt::Key_Return);
+    QTRY_VERIFY(!list->isVisible());
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(list->isVisible());
+    QTest::keyClick(win, Qt::Key_R, Qt::ControlModifier);
+    auto *body = win->findChild<QQuickItem *>("draftBody");
+    QVERIFY(body);
+    QTRY_VERIFY(body->hasActiveFocus());
+    QTest::keyClick(win, Qt::Key_J);
+    QTest::keyClick(win, Qt::Key_E);
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(!body->hasActiveFocus());
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(body->hasActiveFocus());
+    QCOMPARE(body->property("text").toString(), QString("je"));
+    auto *save = win->findChild<QQuickItem *>("saveDraft");
+    QVERIFY(save);
+    QTest::mouseClick(
+        win, Qt::LeftButton, {},
+        save->mapToScene(save->boundingRect().center()).toPoint());
+    QTRY_COMPARE(win->property("view").toString(), QString("drafts"));
+    QTRY_COMPARE(current().property("body").toString(), QString("je"));
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
+  }
+
+  void sharedMailbox() {
+    QTemporaryDir dir;
+    Theme theme(dir.path());
+    QQmlApplicationEngine engine;
+    engine.rootContext()->setContextProperty("theme", &theme);
+    engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
+    QCOMPARE(engine.rootObjects().size(), 1);
+    auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    QVERIFY(win);
+    QVERIFY(QTest::qWaitForWindowActive(win));
+    QTRY_VERIFY(win->property("ready").toBool());
+    auto current = [win] { return win->property("current").value<QJSValue>(); };
+    QCOMPARE(current().property("id").toInt(), 1);
+
+    QProcess cli;
+    const auto path = QCoreApplication::applicationDirPath() + "/plunder";
+    cli.start(path, {"archive", "1"});
+    QVERIFY(cli.waitForFinished(5000));
+    QCOMPARE(cli.exitCode(), 0);
+    QTRY_COMPARE(current().property("id").toInt(), 2);
+
+    QTest::keyClick(win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(win->property("position").toInt(), 1);
+    cli.start(path, {"--json", "list"});
+    QVERIFY(cli.waitForFinished(5000));
+    QCOMPARE(cli.exitCode(), 0);
+    auto rows = QJsonDocument::fromJson(cli.readAllStandardOutput()).array();
+    QVERIFY(!rows.isEmpty());
+    QCOMPARE(rows.first().toObject()["id"].toInt(), 1);
+    // A move made elsewhere must retire the previous desktop Undo button.
+    auto *toast = win->findChild<QQuickItem *>("moveToast");
+    QVERIFY(toast);
+    QTest::keyClick(win, Qt::Key_E);
+    QTRY_VERIFY(toast->isVisible());
+    cli.start(path, {"trash", "1"});
+    QVERIFY(cli.waitForFinished(5000));
+    QCOMPARE(cli.exitCode(), 0);
+    QTRY_VERIFY(!toast->isVisible());
+
+    cli.start(path, {"shutdown"});
+    QVERIFY(cli.waitForFinished(5000));
+    QCOMPARE(cli.exitCode(), 0);
+    QTRY_VERIFY(win->property("disconnected").toBool());
+  }
+
+  void selectionAndFocus() {
+    QTemporaryDir dir;
+    Theme theme(dir.path());
+    QStringList errors;
+    QQmlApplicationEngine engine;
+    connect(&engine, &QQmlEngine::warnings, this,
+            [&](const QList<QQmlError> &warnings) {
+              for (const auto &warning : warnings)
+                errors.append(warning.toString());
+            });
+    engine.rootContext()->setContextProperty("theme", &theme);
+    engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
+    QCOMPARE(engine.rootObjects().size(), 1);
+    auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+    QVERIFY(win);
+    QVERIFY(QTest::qWaitForWindowActive(win));
+    QTRY_VERIFY(win->property("ready").toBool());
+    auto *list = win->findChild<QQuickItem *>("conversations");
+    QVERIFY(list);
+    auto id = [&] {
+      return win->property("current").value<QJSValue>().property("id").toInt();
+    };
+    auto click = [&](QQuickItem *item) {
+      QTest::mouseClick(
+          win, Qt::LeftButton, {},
+          item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+
+    // Archiving selects the neighbor. Undo puts the row back above it without
+    // changing which message is selected.
+    QCOMPARE(id(), 1);
+    QTest::keyClick(win, Qt::Key_E);
+    QTRY_COMPARE(id(), 2);
+    QTest::keyClick(win, Qt::Key_J);
+    QCOMPARE(id(), 3);
+    QTest::keyClick(win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(win->property("position").toInt(), 2);
+    QCOMPARE(id(), 3);
+
+    // The selection stays visible when a scrolled list changes length.
+    win->resize(1000, 480);
+    for (int i = 0; i < 6; ++i)
+      QTest::keyClick(win, Qt::Key_J);
+    QCOMPARE(id(), 9);
+    const auto count = list->property("count").toInt();
+    QTest::keyClick(win, Qt::Key_E);
+    QTRY_COMPARE(list->property("count").toInt(), count - 1);
+    QCOMPARE(id(), 10);
+    auto visible = [&] {
+      const auto top = win->property("position").toInt() * 96.0;
+      const auto y = list->property("contentY").toDouble() -
+                     list->property("originY").toDouble();
+      return top >= y && top + 96 <= y + list->height();
+    };
+    QTRY_VERIFY(visible());
+
+    // The drawer opens on the current mailbox and arrows move within it.
+    QVERIFY(QMetaObject::invokeMethod(win, "openDrawer"));
+    auto focused = [&] {
+      return win->activeFocusItem() ? win->activeFocusItem()->objectName()
+                                    : QString();
+    };
+    QTRY_COMPARE(focused(), QString("nav-inbox"));
+    QTest::keyClick(win, Qt::Key_Down);
+    QCOMPARE(focused(), QString("nav-stars"));
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(win->property("navigating").toBool());
+    QTRY_VERIFY(list->hasActiveFocus());
+
+    // A menu takes focus, runs its command and gives focus back.
+    auto *label = win->findChild<QQuickItem *>("label");
+    QVERIFY(label);
+    click(label);
+    QTRY_VERIFY(!win->property("navigating").toBool());
+    QTest::keyClick(win, Qt::Key_Down);
+    QTest::keyClick(win, Qt::Key_Return);
+    QTRY_COMPARE(
+        win->property("current").value<QJSValue>().property("label").toString(),
+        QString("Travel"));
+    QTRY_VERIFY(win->property("navigating").toBool());
+
+    // An empty result says so and offers a way out.
+    QVERIFY(QMetaObject::invokeMethod(win, "setQuery",
+                                      Q_ARG(QVariant, QVariant("zzzz"))));
+    QTRY_COMPARE(list->property("count").toInt(), 0);
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_COMPARE(list->property("count").toInt(), count - 1);
+    QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
+  }
+
+  void archiveAndRestoreKeepTheMailRole() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.call("navigate", "sent");
+    QTRY_COMPARE(app.current("id").toInt(), 14);
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_COMPARE(app.ids(), QStringList());
+    app.call("navigate", "archive");
+    QTRY_COMPARE(app.ids(), QStringList({"14", "15"}));
+    QCOMPARE(app.current("id").toInt(), 14);
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_COMPARE(app.ids(), QStringList({"15"}));
+    app.call("navigate", "sent");
+    QTRY_COMPARE(app.ids(), QStringList({"14"}));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void closingAsksAboutUnsavedDraft() {
+    const auto quits = QGuiApplication::quitOnLastWindowClosed();
+    QGuiApplication::setQuitOnLastWindowClosed(false);
+    Desktop app;
+    QVERIFY(app.open());
+    app.call("compose", true);
+    QTRY_VERIFY(app.item("draftBody")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_J);
+    app.win->close();
+    QVERIFY(app.win->isVisible());
+    QTRY_VERIFY(app.popupVisible("confirmDiscard"));
+    // Keep editing has focus and leaves the text alone.
+    QTRY_VERIFY(!app.item("draftBody")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!app.popupVisible("confirmDiscard"));
+    QCOMPARE(app.item("draftBody")->property("text").toString(), QString("j"));
+    app.win->close();
+    QTRY_VERIFY(app.popupVisible("confirmDiscard"));
+    QTRY_VERIFY(!app.item("draftBody")->hasActiveFocus());
+    app.click("discardDraft");
+    QTRY_VERIFY(!app.win->isVisible());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+    QGuiApplication::setQuitOnLastWindowClosed(quits);
+  }
+
+  void draftSurvivesServiceRestart_data() {
+    QTest::addColumn<bool>("reused");
+    QTest::newRow("ID is gone") << false;
+    QTest::newRow("ID belongs to another draft") << true;
+  }
+  void draftSurvivesServiceRestart() {
+    QFETCH(bool, reused);
+    Desktop app;
+    QVERIFY(app.open());
+    auto *body = app.item("draftBody");
+    app.call("compose", false);
+    QTRY_VERIFY(!app.win->property("navigating").toBool());
+    body->setProperty("text", "first");
+    app.click("saveDraft");
+    QTRY_COMPARE(app.current("body").toString(), QString("first"));
+    QCOMPARE(app.current("id").toInt(), 16);
+    app.call("compose", true);
+    QTRY_VERIFY(body->hasActiveFocus());
+    body->setProperty("text", "second");
+
+    QVERIFY(plunder({"shutdown"}));
+    QTRY_VERIFY(app.win->property("disconnected").toBool());
+    app.click("saveDraft"); // Reconnect starts a fresh service.
+    QVERIFY(app.waitReady());
+    if (reused) {
+      // Another window saves a new draft, which takes the old ID.
+      Desktop other;
+      QVERIFY(other.open());
+      other.call("compose", false);
+      QTRY_VERIFY(!other.win->property("navigating").toBool());
+      other.item("draftBody")->setProperty("text", "other");
+      other.click("saveDraft");
+      QTRY_COMPARE(other.current("body").toString(), QString("other"));
+      QCOMPARE(other.current("id").toInt(), 16);
+      QTRY_VERIFY(app.win->property("state")
+                      .value<QJSValue>()
+                      .property("messages")
+                      .property(0)
+                      .property("body")
+                      .toString() == "other");
+    }
+    app.click("saveDraft");
+    QTRY_COMPARE(app.win->property("view").toString(), QString("drafts"));
+    QTRY_COMPARE(app.current("body").toString(), QString("second"));
+    const auto expected = reused ? QStringList({"17", "16", "12", "13"})
+                                 : QStringList({"16", "12", "13"});
+    QCOMPARE(app.ids(), expected);
+    // This service was started by the window, not the fixture.
+    QVERIFY(plunder({"shutdown"}));
+    QTRY_VERIFY(app.win->property("disconnected").toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void filtersKeepTheSelection() {
+    Desktop app;
+    QVERIFY(app.open());
+    for (int i = 0; i < 4; ++i)
+      QTest::keyClick(app.win, Qt::Key_J);
+    QCOMPARE(app.current("id").toInt(), 5);
+    app.click("unreadFilter");
+    QTRY_VERIFY(!app.ids().contains("6"));
+    QCOMPARE(app.current("id").toInt(), 5);
+
+    // The sheet counts what the filtered list will show.
+    QTest::keyClick(app.win, Qt::Key_K, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("searchText")->hasActiveFocus());
+    auto *sheet = app.win->findChild<QObject *>("searchSheet");
+    QVERIFY(sheet);
+    app.item("searchText")->setProperty("text", "Zoe");
+    QCOMPARE(sheet->property("found").toInt(), 0);
+    app.item("searchText")->setProperty("text", "Paris");
+    QCOMPARE(sheet->property("found").toInt(), 1);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(app.ids(), QStringList({"5"}));
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.ids().size() > 1);
+    QCOMPARE(app.current("id").toInt(), 5);
+    app.click("unreadFilter");
+    QTRY_VERIFY(app.ids().contains("6"));
+    QCOMPARE(app.current("id").toInt(), 5);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void readerScrollsFromTheKeyboard() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.win->resize(640, 480);
+    QTRY_VERIFY(app.win->property("narrow").toBool());
+    auto *scroll = app.item("messageScroll");
+    QVERIFY(scroll);
+    QTRY_VERIFY(scroll->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.item("conversations")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(scroll->hasActiveFocus());
+    auto y = [&] { return scroll->property("contentY").toDouble(); };
+    auto end = [&] {
+      return scroll->property("contentHeight").toDouble() - scroll->height();
+    };
+    QTRY_VERIFY(end() > 40);
+    QCOMPARE(y(), 0.0);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QCOMPARE(y(), 40.0);
+    QTest::keyClick(app.win, Qt::Key_Up);
+    QCOMPARE(y(), 0.0);
+    for (auto [down, up] : {std::pair{Qt::Key_PageDown, Qt::Key_PageUp},
+                            std::pair{Qt::Key_End, Qt::Key_Home}}) {
+      QTest::keyClick(app.win, down);
+      QVERIFY(y() > 40);
+      QTest::keyClick(app.win, up);
+      QCOMPARE(y(), 0.0);
+    }
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QVERIFY(y() > 40);
+    QTest::keyClick(app.win, Qt::Key_End);
+    QCOMPARE(y(), end());
+    // The next message starts at its top.
+    QTest::keyClick(app.win, Qt::Key_J);
+    QCOMPARE(y(), 0.0);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void rightToLeftMirrorsPopups() {
+    const QLocale previous;
+    QLocale::setDefault(QLocale("ar"));
+    const auto restore = qScopeGuard([&] { QLocale::setDefault(previous); });
+    Desktop app;
+    QVERIFY(app.open());
+    app.win->resize(1000, 700);
+    QTRY_VERIFY(!app.win->property("wide").toBool());
+    auto left = [&](QQuickItem *item) { return item->mapToScene({0, 0}).x(); };
+    // The list leads from the right, and the toast trails on the left.
+    QTRY_VERIFY(left(app.item("conversations")) > 500);
+    QTest::keyClick(app.win, Qt::Key_E);
+    auto *toast = app.item("moveToast");
+    QTRY_VERIFY(toast->isVisible());
+    QTRY_COMPARE(left(toast), 24.0);
+
+    auto mirrored = [](QQuickItem *item) {
+      return item->property("mirrored").toBool();
+    };
+    app.call("openDrawer");
+    QTRY_VERIFY(app.win->activeFocusItem() &&
+                app.win->activeFocusItem()->objectName() == "nav-inbox");
+    QVERIFY(mirrored(app.win->activeFocusItem()));
+    QTRY_VERIFY(left(app.win->activeFocusItem()) > 700);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+
+    app.call("compose", false);
+    QTRY_VERIFY(!app.win->property("navigating").toBool());
+    QVERIFY(mirrored(app.item("saveDraft")));
+    QTRY_VERIFY(left(app.item("saveDraft")) < 300);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    app.call("preferences");
+    QTRY_VERIFY(app.item("themeChooser")->isVisible());
+    QVERIFY(mirrored(app.item("themeChooser")));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void teardownWithUpdatesPending() {
+    QTemporaryDir dir;
+    Theme theme(dir.path());
+    for (int i = 0; i < 3; ++i) {
+      QQmlApplicationEngine engine;
+      engine.rootContext()->setContextProperty("theme", &theme);
+      engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
+      QCOMPARE(engine.rootObjects().size(), 1);
+      auto *window = engine.rootObjects().first();
+      QTRY_VERIFY(window->property("ready").toBool());
+      // The service outlives each window. An earlier archive can already
+      // be visible when the next window subscribes.
+      auto selected = [window] {
+        return window->property("current")
+            .value<QJSValue>()
+            .property("id")
+            .toInt();
+      };
+      const int before = selected();
+      QVERIFY(before > 0);
+      QVERIFY(
+          QMetaObject::invokeMethod(window, "archive", Qt::DirectConnection));
+      // The GUI cannot apply the asynchronous snapshot without an event loop.
+      QCOMPARE(selected(), before);
+    }
+    QCoreApplication::processEvents();
+  }
+
+  void watchTheme() {
+    QTemporaryDir dir;
+    QVERIFY(QDir(dir.path()).mkdir("theme"));
+    Theme theme(dir.path());
+    theme.setChoice("system");
+    QFile file(dir.filePath("theme/colors.toml"));
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write("background=\"#010203\"\n"
+               "dark_background=\"#000000\"\n"
+               "lighter_background=\"#111111\"\n"
+               "selection=\"#222222\"\n"
+               "bright_foreground=\"#ffffff\"\n"
+               "dark_foreground=\"#333333\"\n"
+               "accent=\"#112233\"\n"
+               "green=\"#00ff00\"\n"
+               "red=\"#ff0000\"\n"
+               "yellow=\"#ffff00\"\n");
+    file.close();
+    QTRY_COMPARE(theme.colors()["surface-window"].toString(),
+                 QString("#010203"));
+    QVERIFY(theme.colors()["text-muted"] != "#333333");
+    // Named hues are repaired against every live surface, too.
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    file.write("background=\"#7aa2f7\"\n"
+               "dark_background=\"#7aa2f7\"\n"
+               "lighter_background=\"#7aa2f7\"\n"
+               "selection=\"#7aa2f7\"\n"
+               "bright_foreground=\"#000000\"\n"
+               "dark_foreground=\"#000000\"\n"
+               "accent=\"#000000\"\n"
+               "green=\"#000000\"\n"
+               "red=\"#000000\"\n"
+               "yellow=\"#000000\"\n");
+    file.close();
+    QTRY_COMPARE(theme.colors()["surface-window"].toString(),
+                 QString("#7aa2f7"));
+    QVERIFY(theme.colors()["hue-blue"] != "#7aa2f7");
+    QVERIFY(theme.colors()["hue-blue"] != "#0a5fe0");
+    theme.setChoice("light");
+    QCOMPARE(theme.colors()["scrim"].toString(), QString("#5916181d"));
+    QVERIFY(theme.colors()["surface-window"] != "#010203");
+  }
+};
+QTEST_MAIN(DesktopTest)
+#include "ui.moc"

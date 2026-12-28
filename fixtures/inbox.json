@@ -1,0 +1,181 @@
+[
+  {
+    "id": 1,
+    "sender": "Maya Chen",
+    "time": "10:42 AM",
+    "date": "Mon, Dec 28, 2026",
+    "subject": "Winter field notes",
+    "account": "Work",
+    "body": "Hi Alex,\n\nThe first proofs are in. I tried a quieter cover this time, with a little more room for the landscape.\n\nWhat do you think of the crop? If it feels right, I’ll send it to print this afternoon.\n\nMaya",
+    "unread": true,
+    "label": "Studio",
+    "preview": "The first proofs are in. I tried a quieter cover this time, with a little more room for the landscape.",
+    "earlier": {
+      "sender": "Alex Morgan",
+      "time": "9:12 AM",
+      "body": "How did the new cover turn out?"
+    },
+    "attachment": "Cover.jpg",
+    "address": "maya.chen@example.com"
+  },
+  {
+    "id": 2,
+    "sender": "Daniel Park",
+    "time": "10:18 AM",
+    "date": "Mon, Dec 28, 2026",
+    "subject": "January schedule",
+    "account": "Work",
+    "body": "Here’s the latest draft of the January schedule. A few small updates from our call last week.",
+    "unread": true,
+    "address": "daniel.park@example.com"
+  },
+  {
+    "id": 3,
+    "sender": "Linear",
+    "time": "9:50 AM",
+    "date": "Mon, Dec 28, 2026",
+    "subject": "Weekly digest",
+    "account": "Work",
+    "body": "Your team’s weekly digest: 6 issues closed, 4 in progress, and 3 new this week.",
+    "unread": true,
+    "address": "linear@example.com"
+  },
+  {
+    "id": 4,
+    "sender": "Nora Ellis",
+    "time": "9:23 AM",
+    "date": "Mon, Dec 28, 2026",
+    "subject": "Lunch tomorrow?",
+    "account": "Personal",
+    "body": "Are you free for lunch tomorrow around 12:30? There’s a new spot near the studio I want to try.",
+    "unread": true,
+    "starred": true,
+    "address": "nora.ellis@example.com"
+  },
+  {
+    "id": 5,
+    "sender": "The Paris Review",
+    "time": "8:30 AM",
+    "date": "Mon, Dec 28, 2026",
+    "subject": "The winter issue",
+    "account": "Personal",
+    "body": "The winter issue is here, with new fiction, poetry and interviews.",
+    "unread": true,
+    "address": "the.paris.review@example.com"
+  },
+  {
+    "id": 6,
+    "sender": "Airbnb",
+    "time": "Yesterday",
+    "date": "Sun, Dec 27, 2026",
+    "subject": "Your trip to Oslo",
+    "account": "Personal",
+    "body": "Your reservation is confirmed for Oslo (Jan 14 – Jan 20). View your itinerary and house rules.",
+    "unread": false,
+    "label": "Travel",
+    "address": "airbnb@example.com"
+  },
+  {
+    "id": 7,
+    "sender": "Sam Rivera",
+    "time": "Yesterday",
+    "date": "Sun, Dec 27, 2026",
+    "subject": "Contact sheets",
+    "account": "Work",
+    "body": "The contact sheets from last week are attached. Let me know which frames you’d like to print.",
+    "unread": false,
+    "label": "Studio",
+    "address": "sam.rivera@example.com"
+  },
+  {
+    "id": 8,
+    "sender": "Figma",
+    "time": "Dec 26",
+    "date": "Sat, Dec 26, 2026",
+    "subject": "New comment",
+    "account": "Work",
+    "body": "Jordan left a comment on Cover v3: “This feels great. Could we try one more crop?”",
+    "unread": true,
+    "address": "figma@example.com"
+  },
+  {
+    "id": 9,
+    "sender": "Zoe Lin",
+    "time": "Dec 24",
+    "date": "Thu, Dec 24, 2026",
+    "subject": "Happy holidays",
+    "account": "Personal",
+    "body": "Wishing you a restful holiday season and a wonderful new year. See you in January!",
+    "unread": false,
+    "starred": true,
+    "address": "zoe.lin@example.com"
+  },
+  {
+    "id": 10,
+    "sender": "Northline Lab",
+    "time": "Dec 23",
+    "date": "Wed, Dec 23, 2026",
+    "subject": "Print receipt",
+    "account": "Personal",
+    "body": "Your two proofs are ready for collection.",
+    "label": "Receipts",
+    "unread": true,
+    "address": "northline.lab@example.com"
+  },
+  {
+    "id": 11,
+    "sender": "Ava Brooks",
+    "time": "Dec 23",
+    "date": "Wed, Dec 23, 2026",
+    "subject": "Weekend in Oslo",
+    "account": "Personal",
+    "body": "I saved a few places for the trip.",
+    "label": "Travel",
+    "unread": true,
+    "address": "ava.brooks@example.com"
+  },
+  {
+    "id": 12,
+    "sender": "Daniel Park",
+    "time": "Dec 22",
+    "date": "Tue, Dec 22, 2026",
+    "subject": "Re: January schedule",
+    "account": "Work",
+    "body": "Can we move the review to",
+    "folder": "drafts",
+    "address": "daniel.park@example.com"
+  },
+  {
+    "id": 13,
+    "sender": "Nora Ellis",
+    "time": "Dec 22",
+    "date": "Tue, Dec 22, 2026",
+    "subject": "Re: Lunch tomorrow?",
+    "account": "Personal",
+    "body": "How about the cafe by",
+    "folder": "drafts",
+    "address": "nora.ellis@example.com"
+  },
+  {
+    "id": 14,
+    "sender": "Maya Chen",
+    "time": "9:12 AM",
+    "date": "Mon, Dec 28, 2026",
+    "subject": "Winter field notes",
+    "account": "Work",
+    "body": "How did the new cover turn out?",
+    "folder": "sent",
+    "address": "maya.chen@example.com"
+  },
+  {
+    "id": 15,
+    "sender": "Sam Rivera",
+    "time": "Dec 20",
+    "date": "Sun, Dec 20, 2026",
+    "subject": "Studio keys",
+    "account": "Work",
+    "body": "The spare set is back in the blue drawer.",
+    "folder": "archive",
+    "address": "sam.rivera@example.com"
+  }
+]

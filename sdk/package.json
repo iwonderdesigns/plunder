@@ -1,0 +1,12 @@
+{
+  "name": "@plunder/sdk",
+  "version": "0.1.0",
+  "private": true,
+  "exports": {
+    ".": "./index.mts",
+    "./simulator": "./simulator.mts"
+  },
+  "scripts": {
+    "test": "node --test simulator.test.mjs"
+  }
+}

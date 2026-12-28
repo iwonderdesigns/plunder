@@ -38,6 +38,22 @@ for (const s of screens) {
   for (const [, href] of read(`wireframes/${s.id}.html`).matchAll(/<a [^>]*href="([\w-]+\.html)"/g)) if (!listed.has(href)) problems.push(`wireframes/${s.id}.html links to missing ${href}`)
 }
 
+// Every icon drawn anywhere must be named in the library.
+const icons = file => (read(file).match(/<svg class="pl-icon[^>]*>.*?<\/svg>/gs) ?? []).map(svg => svg.replace(/^<svg[^>]*>/, '').replace(/\s+/g, ' '))
+const library = new Set(icons('components/Icon.html'))
+for (const file of [...components.map(c => `components/${c}.html`), ...screens.map(s => `wireframes/${s.id}.html`)])
+  if (fs.existsSync(at(file)) && icons(file).some(icon => !library.has(icon))) problems.push(`${file} uses an icon that components/Icon.html does not list`)
+
+// The color table in the guide repeats three themes from tokens.json.
+const guide = new Map([...read('../DESIGN.md').matchAll(/^\| `([\w-]+)` \|[^|]*\|([^|]*)\|([^|]*)\|([^|]*)\|$/gm)].map(([, name, ...cells]) => [name, cells]))
+for (const token of t.color.tokens) {
+  const cells = guide.get(token.name)
+  if (cells) ['light', 'mac-dark', 'tokyo-night'].forEach((id, i) => {
+    if (!cells[i].includes(value(token, id))) problems.push(`DESIGN.md and tokens.json disagree on ${token.name} in ${id}`)
+  })
+}
+if (!guide.has('surface-window')) problems.push('The color table in DESIGN.md was not found')
+
 // The component notes use paragraphs, lists, bold and code only.
 const inline = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
 const notes = name => read(`components/${name}.md`).split('\n\n').slice(1, -1).map(block =>

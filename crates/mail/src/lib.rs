@@ -1,0 +1,40 @@
+//! Mail display data for the offline preview.
+use plunder_domain::Folder;
+use serde::{Deserialize, Serialize};
+
+/// The previous message in a conversation, collapsed in the reader.
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Earlier {
+    pub sender: String,
+    pub time: String,
+    pub body: String,
+}
+
+#[derive(Clone, Default, Deserialize, Serialize)]
+pub struct Message {
+    pub id: u32,
+    pub sender: String,
+    pub address: String,
+    pub subject: String,
+    pub time: String,
+    pub date: String,
+    pub account: String,
+    pub body: String,
+    #[serde(default)]
+    pub preview: String,
+    #[serde(default)]
+    pub earlier: Option<Earlier>,
+    #[serde(default)]
+    pub label: String,
+    #[serde(default)]
+    pub attachment: String,
+    #[serde(default)]
+    pub folder: Folder,
+    /// Where Archive or Trash took the message from, so Restore can return it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<Folder>,
+    #[serde(default)]
+    pub unread: bool,
+    #[serde(default)]
+    pub starred: bool,
+}

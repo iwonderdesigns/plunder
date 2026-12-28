@@ -2,14 +2,91 @@
 
 Plunder is an open-source desktop email client in development for macOS and Linux, with a focus on Omarchy. The design pairs a keyboard-driven inbox with a TypeScript plugin SDK.
 
-This repository contains design mockups, an engineering plan and a runnable plugin simulator. The desktop client is still in planning.
+This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. The preview uses fictional mail.
 
 - [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release roadmap](REVIEW.md) · [Design guide](DESIGN.md)
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
 - [Mac inbox](mockups/macos.png) · [Omarchy inbox](mockups/omarchy.png) · [Tiled reader](mockups/omarchy-tiled.png)
 - [Plugin authoring guide](sdk/README.md) · [Follow-ups example](plugins/follow-ups/index.mts)
+- [Coding agent guide](AGENTS.md) · [Plunder skills](.agents/skills/) · [Optional external skills](.agents/external-skills.md)
 
 The original mockups show the earlier working name, KMail.
+
+## Monorepo layout
+
+Run commands from the repository root. Cargo manages the Rust crates, CMake assembles the native application, and npm manages the TypeScript and design tools. The desktop preview and simulator can still run without installing npm packages.
+
+| Path | Responsibility | Focused check |
+| --- | --- | --- |
+| [apps/desktop](apps/desktop/) | `plunder-desktop` and its CXX-Qt bridge | `bin/test -R '^(desktop\|qml)$'` |
+| [apps/cli](apps/cli/) | `plunder` for interactive and JSON access to mail | `bin/test -R apps` |
+| [apps/server](apps/server/) | `plunderd` owns the shared sample mailbox | `bin/test -R apps` |
+| [apps/dev-cli](apps/dev-cli/) | `plunder-dev` creates and tests trusted plugins | `bin/test -R apps` |
+| [crates](crates/) | Domain types, mail, core, memory store, fake provider and local IPC | `cargo test --locked` |
+| [tests](tests/) | Cross-process and native Qt tests | `bin/test` |
+| [sdk](sdk/) | TypeScript plugin contract and simulator | `npm test --workspace @plunder/sdk` |
+| [plugins/follow-ups](plugins/follow-ups/) | Bundled example and its behavior tests | `npm test --workspace @plunder/follow-ups` |
+| [design](design/) | Tokens, components, wireframes and generator | `npm test --workspace @plunder/design` |
+| [fixtures](fixtures/) | Fictional data compiled into the preview | `cargo test --locked` |
+
+The root [Cargo workspace](Cargo.toml) builds the three command-line programs and shared Rust crates with `cargo build --locked` in `target/debug/` without Qt. Use the `desktop` [CMake preset](CMakePresets.json) through the scripts below to build the bridge and GUI together. The [npm workspace list](package.json) explicitly names trusted packages. Adding a directory under `plugins/` does not enroll it in the test runner.
+
+## Run the desktop preview
+
+The desktop starts [the local service](docs/decisions/0001-local-service.md) automatically. Closing the window leaves the service running. **Quit** or `plunder shutdown` stops it and discards all sample changes, including drafts. The preview never connects to an account or sends messages. The plugin simulator runs separately.
+
+Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
+
+On Omarchy or Arch Linux with Rust installed via rustup, install the remaining build packages with `sudo pacman -S --needed base-devel git cmake nodejs qt6-base qt6-declarative qt6-svg`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
+
+```sh
+bin/run           # build all four programs and launch the desktop
+bin/test          # build and run all CTest suites
+cargo test --locked  # Rust tests without Qt
+```
+
+Press **?** for keyboard help. Use **J/K** to select a conversation, **Enter** to open it, **Esc** to return, **S** to star and **E** to archive. Use **Ctrl+Z** to undo the last move, **Ctrl+K** to search this view, **Ctrl+N** for a new draft and **Ctrl+R** to reply. Use Command in place of Ctrl on macOS.
+
+Resize below 1120 pixels to move mailboxes into a drawer. Below 900 pixels, the list and reader share one pane. Use Preferences to switch palettes for this session. System follows Omarchy's active theme when available and otherwise follows the OS. Set `PLUNDER_THEME` to `light`, `mac-dark`, `tokyo-night`, `catppuccin-latte` or `vantablack` to preview a specific palette at launch.
+
+### Try the other programs
+
+With the desktop open, run these in a second terminal from the repository root. Watch the first conversation disappear and return in the desktop.
+
+```sh
+build/plunder status
+build/plunder list
+build/plunder --json show 1
+build/plunder archive 1
+build/plunder undo
+build/plunder-dev plugin test plugins/follow-ups
+```
+
+For a headless session, run `bin/build` and start `build/plunderd` in the foreground. Use `build/plunder shutdown` from another terminal to reset the sample mailbox. The mail CLI expects a running service. Use `--help` on each command-line program for its options.
+
+### Designed but not built yet
+
+These are specified in the [design guide](DESIGN.md) and missing from the preview:
+
+- Inline replies, separate compose windows, sending and draft autosave (section 6, Composer)
+- Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)
+- The other four list layouts, and selecting several conversations (sections 5 and 6)
+- Resizable, remembered panes (section 2)
+- Interface text that follows the system text scale (section 4)
+- The full Preferences window (section 2)
+
+Update this list when you build one of them.
+
+## Check the whole repository
+
+With the desktop prerequisites, npm, rustfmt and Clippy installed, run the same checks as Linux CI.
+
+```sh
+npm ci --ignore-scripts
+bin/check
+```
+
+This checks Rust formatting, lints the default Rust workspace members, type-checks the SDK and plugin sources, tests each npm workspace and runs the remaining native and core checks. For Node-only work use `npm run typecheck` and `npm test`. Keep the root `Cargo.lock` and `package-lock.json` in version control. Build output and local npm dependencies are ignored.
 
 ## Run the plugin tests
 

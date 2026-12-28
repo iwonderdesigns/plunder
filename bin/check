@@ -1,0 +1,15 @@
+#!/bin/bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+if [[ ! -x node_modules/.bin/tsc ]]; then
+    echo "Run npm ci --ignore-scripts in the repository root to install the locked TypeScript compiler." >&2
+    exit 1
+fi
+
+cargo fmt --all --check
+cargo clippy --locked --all-targets -- -D warnings
+npm run typecheck
+npm test
+# npm test already ran the SDK, bundled plugin and design suites.
+bin/test -E '^(sdk|design)$'

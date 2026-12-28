@@ -1,0 +1,3 @@
+interface:
+  display_name: "Plunder CXX-Qt"
+  short_description: "Connect Rust workers to Qt models and queued updates"

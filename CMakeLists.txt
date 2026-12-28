@@ -1,0 +1,48 @@
+cmake_minimum_required(VERSION 3.24)
+project(plunder VERSION 0.1.0 LANGUAGES CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+find_package(Qt6 6.8 REQUIRED COMPONENTS Core Gui Quick Qml QuickControls2 Test)
+qt_standard_project_setup(REQUIRES 6.8)
+
+include(FetchContent)
+FetchContent_Declare(CxxQt
+    GIT_REPOSITORY https://github.com/KDAB/cxx-qt-cmake.git
+    GIT_TAG 64e63f560737b3b7f85ef8267c5918e4b8176d5a)
+FetchContent_MakeAvailable(CxxQt)
+cxx_qt_import_crate(
+    MANIFEST_PATH apps/desktop/bridge/Cargo.toml
+    CRATES plunder_bridge
+    LOCKED
+    QT_MODULES Qt::Core Qt::Gui Qt::Qml Qt::QuickControls2
+)
+cxx_qt_import_qml_module(mailbox URI "Plunder" SOURCE_CRATE plunder_bridge)
+corrosion_import_crate(
+    MANIFEST_PATH Cargo.toml
+    CRATES plunder plunderd plunder-dev
+    LOCKED
+)
+
+find_program(NODE node REQUIRED)
+enable_testing()
+add_subdirectory(apps/desktop)
+
+install(IMPORTED_RUNTIME_ARTIFACTS plunder plunderd plunder-dev
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    install(FILES packaging/linux/plunder.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+endif()
+install(FILES design/LUCIDE-LICENSE apps/desktop/OMARCHY-LICENSE
+    DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/plunder)
+add_test(NAME core COMMAND cargo test --locked WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME sdk COMMAND "${NODE}" sdk/plugin.test.mjs WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME design COMMAND "${NODE}" design/build.mjs --check WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME apps
+    COMMAND "${NODE}" "${CMAKE_SOURCE_DIR}/tests/apps.test.mjs"
+        $<TARGET_FILE:plunder>
+        $<TARGET_FILE:plunderd>
+        $<TARGET_FILE:plunder-dev>
+        $<TARGET_FILE:plunder-desktop>
+)
+set_tests_properties(apps PROPERTIES TIMEOUT 45)

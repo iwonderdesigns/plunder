@@ -1,0 +1,7 @@
+#!/bin/bash
+set -euo pipefail
+
+# Arguments go to ctest, so bin/test -V shows every Qt test function.
+cd "$(dirname "$0")/.."
+bin/build
+ctest --preset desktop "$@"

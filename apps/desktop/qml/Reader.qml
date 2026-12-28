@@ -1,0 +1,249 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "controls"
+
+FocusScope {
+    id: reader
+    required property var app
+    readonly property var mail: app.current ?? ({})
+    readonly property bool draft: mail.folder === "drafts"
+    // Archived and trashed mail keeps its original role.
+    readonly property string role: mail.origin ?? mail.folder ?? ""
+    readonly property bool outgoing: role === "drafts" || role === "sent"
+    readonly property bool popupOpen: toolbar.popupOpen || preview.visible
+    readonly property string cover: "data:image/svg+xml," + encodeURIComponent(theme.assets.cover)
+    property bool showAddress: false
+    property int displayedId: mail.id ?? 0
+    // Focus the message itself, without a ring because the user just opened it.
+    function read() {
+        scroll.quietFocus = true
+        scroll.forceActiveFocus()
+    }
+    onDisplayedIdChanged: {
+        showAddress = false
+        earlier.expanded = false
+        scroll.contentY = 0
+    }
+    ColumnLayout {
+        anchors.fill: parent
+        spacing: 0
+        ReaderToolbar {
+            id: toolbar
+            app: reader.app
+            mail: reader.mail
+            Layout.preferredHeight: 55
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+        }
+        Divider {}
+        Item {
+            visible: !reader.mail.id
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            EmptyState {
+                anchors.centerIn: parent
+                width: parent.width - 32
+                glyph: "mail"
+                title: qsTr("No conversation selected")
+            }
+        }
+        Flickable {
+            id: scroll
+            objectName: "messageScroll"
+            property bool quietFocus: false
+            focus: true
+            activeFocusOnTab: true
+            onActiveFocusChanged: if (!activeFocus) quietFocus = false
+            Accessible.name: qsTr("Message")
+            function scrollTo(y) { contentY = Math.max(0, Math.min(y, contentHeight - height)) }
+            Keys.onPressed: event => {
+                const page = Math.max(40, height - 40)
+                switch (event.key) {
+                case Qt.Key_Up: scrollTo(contentY - 40); break
+                case Qt.Key_Down: scrollTo(contentY + 40); break
+                case Qt.Key_PageUp: scrollTo(contentY - page); break
+                case Qt.Key_PageDown: scrollTo(contentY + page); break
+                case Qt.Key_Space: scrollTo(contentY + (event.modifiers & Qt.ShiftModifier ? -page : page)); break
+                case Qt.Key_Home: scrollTo(0); break
+                case Qt.Key_End: scrollTo(contentHeight); break
+                default: return
+                }
+                event.accepted = true
+            }
+            visible: !!reader.mail.id
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            clip: true
+            contentWidth: width
+            contentHeight: article.implicitHeight + 48
+            boundsBehavior: Flickable.StopAtBounds
+            ScrollBar.vertical: ScrollBar {}
+            Rectangle {
+                parent: scroll
+                anchors.fill: parent
+                z: 1
+                visible: scroll.activeFocus && !scroll.quietFocus
+                color: "transparent"
+                border.width: 2
+                border.color: theme.colors.focus
+            }
+            ColumnLayout {
+                id: article
+                x: 24; y: 24
+                width: scroll.width - 48
+                spacing: 16
+                RowLayout {
+                    spacing: 12
+                    Ink {
+                        // Takes its natural width, so the label follows the subject.
+                        Layout.fillWidth: true
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
+                        styleName: "title"
+                        maximumLineCount: 2
+                        wrapMode: Text.Wrap
+                        text: reader.mail.subject || qsTr("No subject")
+                        Accessible.role: Accessible.Heading
+                    }
+                    LabelChip {
+                        visible: !!reader.mail.label
+                        name: reader.mail.label ?? ""
+                        hue: reader.app.hueOf(reader.mail.label)
+                    }
+                    Item { Layout.fillWidth: true }
+                    Ink {
+                        visible: reader.width >= 560
+                        text: reader.mail.date ?? ""
+                        muted: true
+                    }
+                }
+                EarlierMessage {
+                    id: earlier
+                    visible: !!reader.mail.earlier
+                    Layout.fillWidth: true
+                    message: reader.mail.earlier ?? null
+                }
+                RowLayout {
+                    spacing: 4
+                    Avatar { name: reader.mail.sender ?? ""; Layout.rightMargin: 8 }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        spacing: 0
+                        Ink {
+                            Layout.fillWidth: true
+                            styleName: "ui-strong"
+                            text: reader.outgoing ? qsTr("To %1").arg(reader.mail.sender || qsTr("No recipient")) : reader.mail.sender ?? ""
+                        }
+                        Ink {
+                            Layout.fillWidth: true
+                            styleName: "small"
+                            muted: true
+                            text: [reader.role === "drafts" ? qsTr("Draft") : reader.role === "sent" ? qsTr("Sent") : qsTr("To me"), reader.mail.account,
+                                   reader.showAddress ? reader.mail.address : ""].filter(Boolean).join(" · ")
+                        }
+                    }
+                    Ink {
+                        Layout.rightMargin: 4
+                        text: reader.mail.time ?? ""
+                        styleName: "key"
+                        font.weight: Font.Normal
+                        muted: true
+                    }
+                    Tool {
+                        objectName: "star"
+                        iconOnly: true
+                        text: reader.mail.starred ? qsTr("Remove star") : qsTr("Star")
+                        hint: "S"
+                        glyph: "star"
+                        filled: !!reader.mail.starred
+                        iconInk: theme.colors[filled ? "status-warning" : "text-primary"]
+                        onClicked: reader.app.perform("star")
+                    }
+                    Tool {
+                        visible: !!reader.mail.address
+                        iconOnly: true
+                        text: reader.showAddress ? qsTr("Hide address") : qsTr("Show address")
+                        glyph: "chevron-down"
+                        current: reader.showAddress
+                        onClicked: reader.showAddress = !reader.showAddress
+                    }
+                }
+                ColumnLayout {
+                    Layout.maximumWidth: 640
+                    spacing: 14
+                    Repeater {
+                        model: (reader.mail.body ?? "").split(/\n{2,}/)
+                        Ink {
+                            required property string modelData
+                            Layout.fillWidth: true
+                            styleName: "reading"
+                            text: modelData
+                            wrapMode: Text.Wrap
+                            elide: Text.ElideNone
+                        }
+                    }
+                }
+                Image {
+                    visible: !!reader.mail.attachment
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: Math.min(240, article.width * .35)
+                    source: visible ? reader.cover : ""
+                    fillMode: Image.PreserveAspectCrop
+                    clip: true
+                    Accessible.role: Accessible.Graphic
+                    Accessible.name: qsTr("Cover illustration of mountains at sunrise")
+                }
+                Rectangle {
+                    visible: !!reader.mail.attachment
+                    Layout.fillWidth: true
+                    implicitHeight: 46
+                    radius: theme.assets.sizes["radius-md"]
+                    color: "transparent"
+                    border.color: theme.colors.divider
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 12
+                        anchors.rightMargin: 4
+                        spacing: 10
+                        Glyph { name: "image" }
+                        Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: reader.mail.attachment ?? "" }
+                        Tool {
+                            plain: true
+                            text: qsTr("Preview")
+                            Accessible.name: qsTr("Preview %1").arg(reader.mail.attachment ?? "")
+                            onClicked: preview.open()
+                        }
+                    }
+                }
+            }
+        }
+        Tool {
+            visible: !!reader.mail.id
+            Layout.fillWidth: true
+            Layout.margins: 24
+            Layout.topMargin: 8
+            Layout.preferredHeight: 48
+            framed: true
+            muted: true
+            text: reader.draft ? qsTr("Edit draft") : qsTr("Reply to %1").arg((reader.mail.sender || "").split(" ")[0])
+            glyph: reader.draft ? "square-pen" : "reply"
+            glyphSize: 18
+            hint: "Ctrl R"
+            onClicked: reader.app.compose(true)
+        }
+    }
+    Sheet {
+        id: preview
+        width: Math.min(900, parent.width - 64)
+        height: (width - 24) * .35 + 24
+        padding: 12
+        contentItem: Image {
+            source: preview.visible ? reader.cover : ""
+            fillMode: Image.PreserveAspectFit
+            Accessible.role: Accessible.Graphic
+            Accessible.name: reader.mail.attachment ?? ""
+            TapHandler { onTapped: preview.close() }
+        }
+    }
+}
