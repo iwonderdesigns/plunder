@@ -12,6 +12,7 @@
 #include <QUrl>
 
 #include "applock.h"
+#include "autolock.h"
 #include "login.h"
 #include "offlinenetwork.h"
 #include "sampleservice.h"
@@ -67,6 +68,11 @@ int main(int argc, char *argv[]) {
   if (!sample)
     lock.emplace(profile, nullptr, authenticateLinux);
 #endif
+  std::optional<AutoLock> automatic;
+  if (lock) {
+    automatic.emplace(profile, *lock);
+    watchDesktop(*automatic);
+  }
   auto login = LoginStartup::current();
   Theme theme;
 
@@ -80,6 +86,7 @@ int main(int argc, char *argv[]) {
   engine.setInitialProperties({{"cocoa", app.platformName() == "cocoa"},
                                {"login", QVariant::fromValue(&login)},
                                {"appLock", QVariant::fromValue(lock ? &*lock : nullptr)},
+                               {"autoLock", QVariant::fromValue(automatic ? &*automatic : nullptr)},
                                {"startHidden", background}});
   engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
   if (engine.rootObjects().isEmpty())

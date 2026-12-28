@@ -23,3 +23,11 @@ bool invokeMacMenuItem(const QString &title, const QString &key) {
   }
   return false;
 }
+
+// Post only to the process-local workspace notification center. Never change
+// the host's actual power or session state.
+void simulateWorkspaceChange(bool sleep) {
+  auto name = sleep ? NSWorkspaceWillSleepNotification
+                    : NSWorkspaceSessionDidResignActiveNotification;
+  [NSWorkspace.sharedWorkspace.notificationCenter postNotificationName:name object:nil];
+}

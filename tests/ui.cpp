@@ -1,3 +1,4 @@
+#include "autolock.h"
 #include "applock.h"
 #include "login.h"
 #include "offlinenetwork.h"
@@ -22,6 +23,7 @@
 #include <optional>
 
 #ifdef Q_OS_MACOS
+void simulateWorkspaceChange(bool sleep);
 bool invokeMacMenuItem(const QString &title, const QString &key);
 #endif
 
@@ -35,7 +37,7 @@ struct Desktop {
   QQuickWindow *win = nullptr;
 
   bool open(bool cocoa = false, LoginStartup *login = nullptr,
-            bool background = false, AppLock *lock = nullptr) {
+            bool background = false, AppLock *lock = nullptr, AutoLock *policy = nullptr) {
     engine.setNetworkAccessManagerFactory(&network);
     QObject::connect(&engine, &QQmlEngine::warnings, &engine,
                      [this](const QList<QQmlError> &warnings) {
@@ -45,6 +47,7 @@ struct Desktop {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.setInitialProperties({{"cocoa", cocoa}, {"startHidden", background},
                                  {"appLock", QVariant::fromValue(lock)},
+                                 {"autoLock", QVariant::fromValue(policy)},
                                  {"login", QVariant::fromValue(login)}});
     engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
     if (engine.rootObjects().isEmpty())
@@ -337,6 +340,121 @@ private slots:
   }
 
 #endif
+
+#ifdef Q_OS_MACOS
+  void workspaceTriggers() {
+    QTemporaryDir profile;
+    AppLock lock(profile.path(), [](auto finish) { finish(true); });
+    AutoLock policy(profile.path(), lock);
+    watchDesktop(policy);
+    policy.configure(true, 0, false, true);
+    simulateWorkspaceChange(false);
+    QVERIFY(!lock.locked());
+    simulateWorkspaceChange(true);
+    QTRY_VERIFY(lock.locked());
+    lock.unlock();
+    policy.configure(true, 0, true, false);
+    simulateWorkspaceChange(true);
+    QVERIFY(!lock.locked());
+    simulateWorkspaceChange(false);
+    QTRY_VERIFY(lock.locked());
+  }
+#endif
+
+  void automaticTriggers() {
+    QTemporaryDir profile;
+    AppLock::Reply reply;
+    AppLock lock(profile.path(), [&](auto finish) { reply = std::move(finish); });
+    {
+      AutoLock policy(profile.path(), lock);
+      auto *timer = policy.findChild<QTimer *>();
+      QVERIFY(timer && !timer->isActive());
+      policy.desktopLocked();
+      policy.sleeping(true);
+      QVERIFY(!lock.locked());
+      policy.configure(true, 0, true, false);
+      QVERIFY(!timer->isActive());
+      policy.sleeping(true);
+      QVERIFY(!lock.locked());
+      policy.desktopLocked();
+      QVERIFY(lock.locked());
+      lock.unlock();
+      policy.desktopLocked();
+      reply(true);
+      QVERIFY(lock.locked());
+      lock.unlock();
+      reply(true);
+      QVERIFY(!lock.locked());
+      policy.configure(true, 0, false, true);
+      policy.desktopLocked();
+      policy.sleeping(false);
+      QVERIFY(!lock.locked());
+      policy.sleeping(true);
+      QVERIFY(lock.locked());
+      lock.unlock();
+      reply(true);
+      policy.configure(true, 0, false, false);
+      QVERIFY(!policy.error().isEmpty());
+      QVERIFY(policy.settings()["sleep"].toBool());
+    }
+    AutoLock restored(profile.path(), lock);
+    QVERIFY(restored.settings()["enabled"].toBool());
+    QVERIFY(!restored.settings()["desktop"].toBool());
+    QCOMPARE(restored.settings()["minutes"].toInt(), 0);
+    restored.sleeping(true);
+    QVERIFY(lock.locked());
+  }
+
+  void autoLockPreferences() {
+    QTemporaryDir profile;
+    AppLock lock(profile.path(), [](auto finish) { finish(true); });
+    AutoLock policy(profile.path(), lock);
+    Desktop app;
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa", nullptr, false, &lock, &policy));
+    app.theme.setChoice("tokyo-night");
+    app.win->resize(1100, 800);
+    QTest::keyClick(app.win, Qt::Key_Comma, Qt::ControlModifier);
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    for (int i = 0; i < 4; ++i)
+      QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    auto *master = app.item("automaticLock");
+    QVERIFY(master);
+    QTRY_VERIFY(master->hasActiveFocus());
+    QVERIFY(!app.item("lockTimeout")->isEnabled());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    auto *timer = policy.findChild<QTimer *>();
+    QVERIFY(timer && timer->isActive());
+    QCOMPARE(timer->interval(), 600000);
+    if (const auto capture = qEnvironmentVariable("PLUNDER_AUTO_CAPTURE"); !capture.isEmpty()) {
+      QTest::qWait(200);
+      QVERIFY(app.win->grabWindow().save(capture));
+    }
+    auto previous = timer->timerId();
+    QTest::keyClick(app.win, Qt::Key_Tab);
+    QVERIFY(timer->timerId() != previous);
+    QTRY_VERIFY(app.item("lockTimeout")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(timer->interval(), 900000);
+    app.win->resize(640, 480);
+    QTest::keyClick(app.win, Qt::Key_Tab);
+    QTRY_VERIFY(app.item("lockDesktop")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    policy.desktopLocked();
+    QVERIFY(!lock.locked());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("preferencesSheet"));
+    app.win->hide();
+    timer->start(30);
+    QTRY_VERIFY(lock.locked());
+    QVERIFY(!app.win->findChild<QQuickWindow *>("lockWindow")->isVisible());
+    QVERIFY(!timer->isActive());
+    lock.unlock();
+    QVERIFY(timer->isActive());
+    QCOMPARE(timer->interval(), 900000);
+    policy.configure(false, 15, false, true);
+    QVERIFY(!timer->isActive());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
 
   void passwordLock() {
     QTemporaryDir profile;

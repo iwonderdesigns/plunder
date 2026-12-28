@@ -1,4 +1,7 @@
 #include "applock.h"
+#include "autolock.h"
+#include <QPointer>
+#import <AppKit/AppKit.h>
 #import <LocalAuthentication/LocalAuthentication.h>
 
 void authenticateMac(AppLock::Reply reply) {
@@ -12,4 +15,26 @@ void authenticateMac(AppLock::Reply reply) {
                         reply(success);
                       });
                     }];
+}
+
+void watchDesktop(AutoLock &policy) {
+  auto observe = [&policy](NSNotificationCenter *center, NSString *name, bool sleep) {
+    QPointer<AutoLock> target(&policy);
+    id token = [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue
+                              usingBlock:^(NSNotification *) {
+      if (!target)
+        return;
+      if (sleep)
+        target->sleeping(true);
+      else
+        target->desktopLocked();
+    }];
+    QObject::connect(&policy, &QObject::destroyed, [center, token] {
+      [center removeObserver:token];
+    });
+  };
+  auto *workspace = NSWorkspace.sharedWorkspace.notificationCenter;
+  observe(workspace, NSWorkspaceWillSleepNotification, true);
+  observe(workspace, NSWorkspaceSessionDidResignActiveNotification, false);
+  observe(NSDistributedNotificationCenter.defaultCenter, @"com.apple.screenIsLocked", false);
 }

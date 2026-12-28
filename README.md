@@ -107,7 +107,11 @@ Choose **Lock Plunder** from the tray or menu bar to hide mail, drafts and unrea
 
 A cancelled or failed attempt keeps the desktop locked.
 
-The lock protects the desktop interface. The service continues to receive sample mail and the CLI remains available to your OS user. Lock your Mac before leaving it unattended. The preview has no inactivity or sleep trigger.
+In **Preferences → Privacy and security**, turn on **Lock Plunder automatically**. This is off by default. Enabling it starts with 10 minutes of inactivity in Plunder, desktop lock and sleep. Choose **Never** to use only system events, or choose a timeout from one minute to one hour. The two system triggers can be switched independently. At least one trigger must remain selected while automatic locking is on.
+
+Settings persist per profile. Only a running desktop can observe these events, including when hidden in the tray. Desktop and sleep detection depends on OS signals. A Linux screen saver can also trigger the desktop lock setting. Wake and desktop unlock leave Plunder locked until you authenticate.
+
+The lock protects the desktop interface. The service continues to receive sample mail and the CLI remains available to your OS user. Lock your computer before leaving it unattended.
 
 ### Try a delivery with no windows open
 
@@ -150,7 +154,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Pause syncing, Linux fingerprint unlock, automatic lock triggers, notification controls and interactive alerts (Tray-Notifications)
+- Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)

@@ -11,6 +11,7 @@ ApplicationWindow {
     minimumWidth: 640
     minimumHeight: 480
     property var appLock: null
+    property var autoLock: null
     property bool startHidden: false
     readonly property bool locked: appLock?.locked ?? false
     property bool initialized: false
@@ -34,8 +35,9 @@ ApplicationWindow {
     onLockedChanged: {
         if (!initialized) return
         if (locked) {
+            const present = visible && visibility !== Window.Minimized
             hide()
-            shield.present()
+            if (present) shield.present()
         } else {
             show()
             shield.hide()
@@ -389,6 +391,7 @@ ApplicationWindow {
         }
         if (key === "lock") {
             lockMail()
+            if (locked && !shield.visible) shield.present()
             return
         }
         if (key !== "quit") {

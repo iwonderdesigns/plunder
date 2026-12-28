@@ -80,3 +80,13 @@ The [Linux adapter](../../apps/desktop/platform/applock_linux.cpp) uses the OS a
 Run `bin/test -R '^desktop$'` for the simulated password flow. The test opens the F10 menu at 640 × 480, checks that Quit fits, locks the window, exercises rejection and retry, and checks masking, clearing and focus. It never submits credentials to the host OS.
 
 The Linux check used a temporary Fedora 45 aarch64 container with Qt 6.12.1, PAM 1.7.2 and Weston 15.0.2. A small harness loaded the actual Qt lock window and adapter. A disposable unprivileged account rejected an incorrect password and unlocked with its generated password both offscreen and under headless Wayland. The 900 × 680 Tokyo Night render was compared with [Lock](../../design/wireframes/Lock.html). The password field and button measure 300 × 36. A persistent label replaces the placeholder. Fingerprint and provider sync controls remain absent. The full desktop on Omarchy with its own PAM policy and compositor still needs verification.
+
+## Automatic locking
+
+The desktop saves the opt-in flag, timeout and two system triggers in `auto-lock.json` beside the lock marker. Changes use atomic replacement. An unreadable settings file selects the enabled defaults and displays an error. Keyboard, pointer, touch and wheel input in Plunder restart the idle timer. Incoming mail does not. A lock during authentication invalidates that attempt. Locking a hidden desktop keeps it hidden. A failed marker write still hides this session but cannot guarantee a locked restart.
+
+On macOS the observer uses the distributed screen-lock notification, workspace session deactivation and impending sleep. Linux listens for [logind](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html) lock and locked-state changes for the current session, system sleep preparation and the desktop screen saver. Delivery varies by desktop and locker. No signal unlocks the app.
+
+The `automaticTriggers` and `autoLockPreferences` Qt tests exercise settings, input, hidden windows, rejection of an empty trigger set and authentication interrupted by another lock. On macOS, `workspaceTriggers` posts process-local notifications. The native Mac Qt screen was compared with [Prefs-Privacy](../../design/wireframes/Prefs-Privacy.html) in Tokyo Night at 1100 × 800. Independent desktop and sleep switches add two rows. Unimplemented privacy settings are disabled. Keyboard navigation was also checked at 640 × 480.
+
+A Fedora container with a private D-Bus exercised session filtering, Lock, LockedHint, screen saver activation and both values of PrepareForSleep. Testing did not suspend or lock a physical machine. Live Omarchy and macOS lock and sleep checks remain open.

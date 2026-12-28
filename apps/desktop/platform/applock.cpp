@@ -33,12 +33,21 @@ void AppLock::checkMarker() {
 }
 
 bool AppLock::lock() {
-  if (sealed)
+  if (sealed) {
+    if (pending)
+      relocked = true;
     return true;
+  }
   QFile file(marker);
   if (!file.open(QIODevice::NewOnly | QIODevice::WriteOnly)) {
+    // Protect this session even when the disk cannot persist the marker.
     checkMarker();
-    return sealed;
+    if (!sealed) {
+      sealed = true;
+      emit changed();
+      return false;
+    }
+    return true;
   }
   file.close();
   sealed = true;
@@ -50,13 +59,14 @@ void AppLock::unlock(const QString &password) {
   if (!sealed || pending || (verify && password.isEmpty()))
     return;
   pending = true;
+  relocked = false;
   rejected = false;
   emit changed();
   auto finish = [self = QPointer<AppLock>(this)](bool success) {
     if (!self || !self->pending)
       return;
     self->pending = false;
-    if (success && (::unlink(QFile::encodeName(self->marker).constData()) == 0 ||
+    if (success && !self->relocked && (::unlink(QFile::encodeName(self->marker).constData()) == 0 ||
                     errno == ENOENT))
       self->sealed = false;
     self->rejected = self->sealed;

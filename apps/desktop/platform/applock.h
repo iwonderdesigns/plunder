@@ -34,6 +34,7 @@ private:
   bool sealed = false;
   bool pending = false;
   bool rejected = false;
+  bool relocked = false;
 };
 
 #ifdef Q_OS_MACOS
