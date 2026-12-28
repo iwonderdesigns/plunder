@@ -58,3 +58,13 @@ pub struct Message {
     #[serde(default)]
     pub starred: bool,
 }
+
+/// Provider part numbers are scoped to a single message content revision.
+/// The display filename is never a storage key.
+#[derive(Clone, Copy)]
+pub struct Attachment {
+    pub message: MessageKey,
+    pub revision: u32,
+    pub part: u32,
+    pub size: usize,
+}

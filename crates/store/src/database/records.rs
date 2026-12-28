@@ -198,6 +198,22 @@ pub(super) fn write(
     Ok(())
 }
 
+pub(super) fn add_attachment_cache(tx: &Transaction<'_>) -> io::Result<()> {
+    for account in ACCOUNTS {
+        let name = account.as_str();
+        tx.execute_batch(&format!(
+            "CREATE TABLE {name}.attachment_cache (
+                message INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+                part INTEGER NOT NULL,
+                revision INTEGER NOT NULL,
+                data BLOB NOT NULL CHECK(length(data) BETWEEN 1 AND 1048576),
+                PRIMARY KEY(message, part));"
+        ))
+        .map_err(storage_error)?;
+    }
+    Ok(())
+}
+
 pub(super) fn read(db: &Connection, count: usize, revision: u32) -> io::Result<Vec<Message>> {
     let mut rows = Vec::new();
     for account in ACCOUNTS {
@@ -205,6 +221,10 @@ pub(super) fn read(db: &Connection, count: usize, revision: u32) -> io::Result<V
         let version: u32 = db
             .query_row(&format!("PRAGMA {name}.user_version"), [], |r| r.get(0))
             .map_err(storage_error)?;
+        db.prepare(&format!(
+            "SELECT message,part,revision,data FROM {name}.attachment_cache LIMIT 0"
+        ))
+        .map_err(storage_error)?;
         let check: String = db
             .query_row(&format!("PRAGMA {name}.quick_check(1)"), [], |r| r.get(0))
             .map_err(storage_error)?;

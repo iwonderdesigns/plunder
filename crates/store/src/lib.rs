@@ -1,4 +1,5 @@
 //! The preview publishes a mailbox revision only after its encrypted commit.
+mod attachments;
 mod database;
 mod follow_ups;
 use database::Database;

@@ -52,7 +52,19 @@ pub enum FollowUps {
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
+pub enum AttachmentAction {
+    Status,
+    Fetch,
+    Evict,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Operation {
+    Attachment {
+        target: MessageKey,
+        action: AttachmentAction,
+    },
     FollowUps(FollowUps),
     Status,
     ReceiveSample,

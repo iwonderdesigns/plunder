@@ -15,10 +15,20 @@ pub(super) struct MessageChange {
     pub arrival: bool,
 }
 
+// A concurrent process launch can briefly duplicate the file descriptor.
+// Explicitly release the lock after SQLite closes, even if another handle lives.
+struct ProfileLock(File);
+
+impl Drop for ProfileLock {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 pub(super) struct Database {
     pub(super) connection: Connection,
     fresh: bool,
-    _lock: Option<File>,
+    _lock: Option<ProfileLock>,
 }
 
 pub(super) fn unavailable(_: impl std::fmt::Debug) -> io::Error {
@@ -81,6 +91,7 @@ impl Database {
             .open(dir.join("mailbox.lock"))?;
         lock.try_lock()
             .map_err(|_| io::Error::other("mailbox already open"))?;
+        let lock = ProfileLock(lock);
         let path = dir.join("mail.sqlite");
         let fresh = !path.try_exists()?;
         if fresh {
@@ -262,6 +273,7 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
+    mod attachments;
     mod upgrades;
     use super::*;
     use crate::Store;
@@ -487,6 +499,23 @@ mod tests {
         let restored = open(dir.path(), 7).unwrap();
         assert_eq!(restored.follow_up_job().unwrap().unwrap().id, id);
         assert_eq!(restored.follow_up_status().unwrap()["delivered"], 0);
+    }
+
+    #[test]
+    fn shutdown_releases_lock_even_with_a_duplicated_descriptor() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open(dir.path(), 7).unwrap();
+        let _duplicate = store
+            .database
+            ._lock
+            .as_ref()
+            .unwrap()
+            .0
+            .try_clone()
+            .unwrap();
+        assert!(open(dir.path(), 7).is_err());
+        drop(store);
+        open(dir.path(), 7).unwrap();
     }
 
     #[test]

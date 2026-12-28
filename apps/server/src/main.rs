@@ -69,6 +69,29 @@ impl Service {
         )
     }
 
+    fn attachment(&self, target: ipc::MessageKey, action: ipc::AttachmentAction) -> Reply {
+        use ipc::AttachmentAction::*;
+        let part = plunder_fake::attachment(target).ok_or("attachment unavailable")?;
+        let state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
+        let source = match action {
+            Evict => {
+                state.evict_attachment(part)?;
+                None
+            }
+            Status => state.attachment_cached(part)?.then_some("cache"),
+            Fetch => match state.cached_attachment(part)? {
+                Some(_) => Some("cache"),
+                None => {
+                    let data =
+                        plunder_fake::fetch_attachment(target).ok_or("attachment unavailable")?;
+                    state.cache_attachment(part, data)?;
+                    Some("provider")
+                }
+            },
+        };
+        Ok(json!({"cached":source.is_some(), "source":source, "bytes":part.size}))
+    }
+
     fn receive_sample(&self) -> Reply {
         let (received, revision) = {
             let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
@@ -93,11 +116,12 @@ impl Service {
             Operation::Status => {
                 let state = self.mailbox()?;
                 Ok(
-                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,
+                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,"supportsAttachments":true,
                     "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
                     "revision": state.latest()["revision"], "unread": state.unified_unread()}),
                 )
             }
+            Operation::Attachment { target, action } => self.attachment(target, action),
             Operation::FollowUps(action) => self.follow_ups(action)?,
             Operation::ReceiveSample => self.receive_sample(),
             Operation::Page { offset, query } => Ok(self.mailbox()?.page(offset, query.as_deref())),

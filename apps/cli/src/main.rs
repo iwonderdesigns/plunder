@@ -12,6 +12,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   follow-ups remind work:1  Schedule a reminder for the sample conversation
   follow-ups disable work   Revoke access and erase Work reminders
   receive-sample         Deliver the fictional reply once per profile
+  attachment status|fetch|evict work:1  Manage the sample attachment cache
   show ID                Read one sample message
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
@@ -85,6 +86,23 @@ async fn run() -> io::Result<()> {
             return Ok(());
         }
         ["status"] => Operation::Status,
+        ["attachment", verb, number] => {
+            let action = match *verb {
+                "status" => ipc::AttachmentAction::Status,
+                "fetch" => ipc::AttachmentAction::Fetch,
+                "evict" => ipc::AttachmentAction::Evict,
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            if call(Operation::Status).await?["supportsAttachments"] != true {
+                return Err(io::Error::other(
+                    "restart the service with an attachment-capable build",
+                ));
+            }
+            Operation::Attachment {
+                target: target(number).await?,
+                action,
+            }
+        }
         ["follow-ups", rest @ ..] => {
             let action = match rest {
                 [] => FollowUps::Status,
@@ -140,6 +158,10 @@ async fn run() -> io::Result<()> {
             println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);
         }
         _ if json => println!("{reply}"),
+        ["attachment", ..] if reply["cached"] == true => {
+            println!("Cached ({} bytes)", reply["bytes"])
+        }
+        ["attachment", ..] => println!("Not cached"),
         ["follow-ups", ..] if reply["enabled"] == false => println!("Follow-ups disabled"),
         ["follow-ups", ..] => println!(
             "Work · {} active · {} completed · {} queued · {} deliveries{}",

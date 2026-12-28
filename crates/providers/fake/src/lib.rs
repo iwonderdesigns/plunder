@@ -87,3 +87,20 @@ pub fn enrich_detail(key: MessageKey, detail: &mut serde_json::Value) {
         _ => {}
     }
 }
+
+// JPEG export of the same 800 × 280 illustration as the desktop preview.
+// Its actual byte count is independent of the fictional display size.
+const COVER: &[u8] = include_bytes!("../../../../fixtures/cover.jpg");
+
+pub fn attachment(key: MessageKey) -> Option<plunder_mail::Attachment> {
+    (key.account_id.as_str() == "work" && key.id == 1).then_some(plunder_mail::Attachment {
+        message: key,
+        revision: 0,
+        part: 1,
+        size: COVER.len(),
+    })
+}
+
+pub fn fetch_attachment(key: MessageKey) -> Option<&'static [u8]> {
+    attachment(key).map(|_| COVER)
+}
