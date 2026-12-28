@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 4;
+pub(super) const CURRENT: u32 = 5;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -30,6 +30,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
             1 => add_follow_ups(tx)?,
             2 => super::records::split(tx)?,
             3 => super::records::add_attachment_cache(tx)?,
+            4 => super::headers::create(tx)?,
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;

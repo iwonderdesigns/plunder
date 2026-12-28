@@ -1,18 +1,20 @@
 # Plunder implementation milestones
 
-**Next change · M2.2** — Seed 100,000 synthetic messages and measure account-scoped database paging before adding full-text search. Continue M0 packaging and provider registration in parallel.
+**Next change · M2.2** — Add encrypted full-text search and paged results across both accounts. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
 ## Early M2 work · encrypted preview storage
 
-Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commits the fictional mailbox and draft recovery copies to SQLCipher. Tests on macOS arm64 cover a temporary Keychain credential, abrupt exit, missing or incorrect keys, failed writes, editor loss and a second window. The initial preview used a single snapshot. Linux Secret Service verification, scalable paging, live attachment downloads, outbox and scheduled backup remain open.
+Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commits the fictional mailbox and draft recovery copies to SQLCipher. Tests on macOS arm64 cover a temporary Keychain credential, abrupt exit, missing or incorrect keys, failed writes, editor loss and a second window. The initial preview used a single snapshot. Linux Secret Service verification, windowed desktop paging, live attachment downloads, outbox and scheduled backup remain open.
 
 - [x] **M2.1 · Versioned preview migrations and recovery.** Commit `b2c3c00` introduced [schema 2](crates/store/src/database/migrations.rs) to upgrade the three version 1 layouts and recover startup drafts in one transaction. [Encrypted profile tests](crates/store/src/database/tests/upgrades.rs) on macOS arm64 cover interruption, disk exhaustion, rejected profiles, retained Follow-ups state and retry. The isolated Keychain test also passed.
 - [x] **M2.1 · Account-scoped message storage.** Commit `4eebba4` introduced [schema 3](crates/store/src/database/records.rs) to split Work and Personal into separate SQLCipher files. Verified overlapping local and provider IDs, unified order, recovery of drafts from both accounts, isolated edits, stale files and interrupted migration on macOS arm64.
 - [x] **M2.1 · Attachment lifecycle.** Commit `2c7a853` introduced schema 4 to cache the sample JPEG on explicit CLI fetch. [Encrypted store tests](crates/store/src/database/tests/attachments.rs) on macOS arm64 cover restart, account isolation, failed writes, upgrade rollback and eviction with a pending draft.
-- [x] **M2.1 · Backup recovery.** [Offline backup and restore](README.md#back-up-and-restore-the-sample-mailbox) covers the registry and both encrypted accounts. [Recovery tests](crates/store/src/database/tests/backups.rs) on macOS arm64 cover drafts, attachments, paused grants, incomplete archives, incorrect keys and an isolated Keychain round trip.
-- [ ] **M2.2 · Large mailbox paging.** Seed 100,000 synthetic messages, page headers from encrypted account stores and measure startup and page latency. Keep selection stable across updates and duplicate local IDs.
+- [x] **M2.1 · Backup recovery.** Commit `ad0b090` added [offline backup and restore](README.md#back-up-and-restore-the-sample-mailbox) for the registry and both encrypted accounts. [Recovery tests](crates/store/src/database/tests/backups.rs) on macOS arm64 cover drafts, attachments, paused grants, incomplete archives, incorrect keys and an isolated Keychain round trip.
+- [x] **M2.2 · Large mailbox paging.** Schema 5 adds account-scoped header pages. [Release measurements](docs/paging-review.md) cover 100,000 Work and 32 Personal messages on macOS arm64. Store and Qt tests cover overlapping IDs and selection across updates.
+- [ ] **M2.2 · Full-text search.** Index downloaded sample content with FTS5, page matching keys across accounts and check edits, duplicate IDs, revision changes and search latency.
+- [ ] **M2.2 · Windowed navigation.** Load only the desktop pages needed for navigation and preserve the selected account and message as rows move.
 
 ## Starting point
 

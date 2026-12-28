@@ -107,7 +107,7 @@ fn v3_upgrade_creates_both_caches_atomically() {
     store
         .database
         .connection
-        .execute_batch("DROP TABLE work.attachment_cache; PRAGMA user_version=3;")
+        .execute_batch("DROP TABLE work.headers; DROP TABLE personal.headers; DROP TABLE work.attachment_cache; PRAGMA user_version=3;")
         .unwrap();
     drop(store);
     assert!(open(dir.path(), 7).is_err());

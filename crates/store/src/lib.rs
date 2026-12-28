@@ -107,11 +107,17 @@ impl Store {
             "defaultSender": self.mailbox.default_sender()})
     }
 
-    pub fn page(&self, offset: usize, query: Option<&str>) -> Value {
+    pub fn page(&self, offset: usize, query: Option<&str>) -> Result<Value, &'static str> {
         let rows = self.mailbox.messages();
         let offset = offset.min(rows.len());
         let end = (offset + PAGE_SIZE).min(rows.len());
-        let mut page = self.metadata();
+        // Unread totals are computed once per committed revision. Exclude
+        // the last mutation's delta from the page envelope.
+        let mut page = self.latest.clone();
+        if let Some(fields) = page.as_object_mut() {
+            fields.remove("header");
+            fields.remove("index");
+        }
         page["next"] = json!((end < rows.len()).then_some(end));
         // Search only the local sample. Return keys, never matching body text.
         page["messages"] = if let Some(query) = query {
@@ -134,9 +140,11 @@ impl Store {
                 .map(|m| json!(m.key))
                 .collect()
         } else {
-            rows[offset..end].iter().map(header).collect()
+            self.database
+                .headers(&rows[offset..end])
+                .map_err(|_| "cannot read mailbox headers")?
         };
-        page
+        Ok(page)
     }
 
     pub fn detail(&self, target: MessageKey) -> Result<Value, &'static str> {
@@ -288,10 +296,13 @@ mod tests {
         assert_eq!(store.latest()["revision"], 1);
         assert!(store.latest().get("header").is_none());
         assert_eq!(store.latest()["accounts"][0]["name"], "Office");
-        assert_eq!(store.page(0, None)["messages"][0]["account"], "Office");
+        assert_eq!(
+            store.page(0, None).unwrap()["messages"][0]["account"],
+            "Office"
+        );
         assert_eq!(store.mailbox.messages()[0].key, key);
         assert_eq!(
-            store.page(0, Some("office"))["messages"]
+            store.page(0, Some("office")).unwrap()["messages"]
                 .as_array()
                 .unwrap()
                 .len(),
@@ -312,19 +323,22 @@ mod tests {
             })
             .collect();
         let mut store = Store::disposable(messages, NOW, 8192).unwrap();
-        let page = store.page(0, None);
+        let page = store.page(0, None).unwrap();
         assert_eq!(page["messages"].as_array().unwrap().len(), 8);
         assert_eq!(page["next"], 8);
         assert_eq!(page["revision"], 0);
-        let last = store.page(8, None);
+        let last = store.page(8, None).unwrap();
         assert_eq!(last["messages"].as_array().unwrap().len(), 2);
         assert!(last["next"].is_null());
-        assert_eq!(store.page(usize::MAX, None)["messages"], json!([]));
+        assert_eq!(store.page(usize::MAX, None).unwrap()["messages"], json!([]));
         let target = MessageKey {
             id: 10,
             ..Default::default()
         };
-        assert_eq!(store.page(8, Some("body 10"))["messages"], json!([target]));
+        assert_eq!(
+            store.page(8, Some("body 10")).unwrap()["messages"],
+            json!([target])
+        );
         assert_eq!(store.detail(target).unwrap()["body"], "Body 10");
         store.apply(Command::Star { target }).unwrap();
         let update = store.latest();
@@ -341,13 +355,13 @@ mod tests {
             label: "x".repeat(8192),
         };
         assert!(store.apply(label).is_err());
-        assert_eq!(store.page(0, None)["revision"], 1);
+        assert_eq!(store.page(0, None).unwrap()["revision"], 1);
     }
 
     #[test]
     fn oversize_draft_leaves_readable_state() {
         let mut store = Store::disposable(vec![], NOW, 8192).unwrap();
-        let before = store.page(0, None);
+        let before = store.page(0, None).unwrap();
         let draft = Command::Save {
             recipient: "test@example.com".into(),
             subject: "A large draft".into(),
@@ -357,6 +371,6 @@ mod tests {
             original: None,
         };
         assert!(store.apply(draft).is_err());
-        assert_eq!(store.page(0, None), before);
+        assert_eq!(store.page(0, None).unwrap(), before);
     }
 }

@@ -8,7 +8,7 @@ use plunder_mail::Message;
 use rusqlite::{Connection, Transaction};
 use std::{fs::File, io, os::unix::fs::OpenOptionsExt, path::Path};
 
-const ACCOUNTS: [AccountId; 2] = [AccountId::Work, AccountId::Personal];
+pub(super) const ACCOUNTS: [AccountId; 2] = [AccountId::Work, AccountId::Personal];
 
 pub(super) fn attach(db: &Connection, profile: Option<(&Path, &str)>) -> io::Result<()> {
     let version: u32 = db
@@ -137,15 +137,16 @@ pub(super) fn split(tx: &Transaction<'_>) -> io::Result<()> {
 
 fn insert(tx: &Transaction<'_>, row: &Message, rank: i64) -> io::Result<()> {
     let name = row.key.account_id.as_str();
-    tx.execute(
-        &format!("INSERT INTO {name}.messages(id,provider_id,rank,data) VALUES(?1,?2,?3,?4)"),
-        (
-            row.key.id,
-            &row.provider_id,
-            rank,
-            serde_json::to_vec(row).map_err(unavailable)?,
-        ),
-    )
+    tx.prepare_cached(&format!(
+        "INSERT INTO {name}.messages(id,provider_id,rank,data) VALUES(?1,?2,?3,?4)"
+    ))
+    .map_err(storage_error)?
+    .execute((
+        row.key.id,
+        &row.provider_id,
+        rank,
+        serde_json::to_vec(row).map_err(unavailable)?,
+    ))
     .map_err(storage_error)?;
     Ok(())
 }
@@ -174,7 +175,8 @@ pub(super) fn write(
         }
     }
     if new {
-        return insert(tx, row, i64::from(revision));
+        insert(tx, row, i64::from(revision))?;
+        return super::headers::write(tx, row);
     }
     let sql = format!(
         "UPDATE {name}.messages SET data=?1,rank=coalesce(?2,rank)
@@ -195,7 +197,7 @@ pub(super) fn write(
     if count != 1 {
         return Err(io::Error::other("missing message record"));
     }
-    Ok(())
+    super::headers::write(tx, row)
 }
 
 pub(super) fn add_attachment_cache(tx: &Transaction<'_>) -> io::Result<()> {
@@ -237,7 +239,7 @@ pub(super) fn read(db: &Connection, count: usize, revision: u32) -> io::Result<V
         }
         let mut statement = db
             .prepare(&format!(
-                "SELECT id,provider_id,rank,data FROM {name}.messages"
+                "SELECT m.id,m.provider_id,m.rank,m.data FROM {name}.messages m JOIN {name}.headers h ON h.id=m.id"
             ))
             .map_err(storage_error)?;
         let mut records = statement.query([]).map_err(storage_error)?;

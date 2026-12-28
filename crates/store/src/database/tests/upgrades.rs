@@ -50,7 +50,7 @@ fn assert_original(db: &Database) {
 fn assert_recovered(dir: &Path) {
     for _ in 0..2 {
         let store = open(dir, 7).unwrap();
-        assert_eq!(version(&store.database), 4);
+        assert_eq!(version(&store.database), 5);
         assert_eq!(store.latest()["revision"], 2);
         assert_eq!(store.detail(TARGET).unwrap()["body"], BODY);
         assert_eq!(
@@ -100,7 +100,7 @@ fn upgrade_preserves_worker_queue_and_optional_settings() {
         drop(db);
         for _ in 0..2 {
             let store = open(dir.path(), 7).unwrap();
-            assert_eq!(version(&store.database), 4);
+            assert_eq!(version(&store.database), 5);
             let job = store.follow_up_job().unwrap().unwrap();
             assert_eq!(job.id, 13);
             assert_eq!(job.items, items);
@@ -188,7 +188,7 @@ fn bad_second_checkpoint_leaves_both_copies_and_schema_intact() {
 fn unknown_or_incomplete_profiles_are_never_reseeded() {
     for sql in [
         "PRAGMA user_version=0",
-        "PRAGMA user_version=5",
+        "PRAGMA user_version=6",
         "CREATE TABLE follow_up_work(id INTEGER PRIMARY KEY)",
         "PRAGMA user_version=2",
         "UPDATE mailbox SET data=x'00'",
@@ -283,7 +283,7 @@ fn split_v2_preserves_scoped_ids_order_and_draft_recovery() {
     );
     assert_eq!(store.detail(work).unwrap()["body"], "work synthetic body");
     assert_eq!(
-        store.page(0, Some("synthetic body"))["messages"],
+        store.page(0, Some("synthetic body")).unwrap()["messages"],
         json!([TARGET, work])
     );
     let data: Vec<u8> = store

@@ -1,6 +1,7 @@
 //! The registry coordinates two encrypted account databases.
 //! The profile lock spans protocol versions, including key creation and recovery.
 mod backup;
+mod headers;
 mod migrations;
 mod records;
 use plunder_core::Mailbox;
@@ -292,6 +293,7 @@ impl Database {
 mod tests {
     mod attachments;
     mod backups;
+    mod paging;
     mod upgrades;
     use super::*;
     use crate::Store;

@@ -124,7 +124,10 @@ impl Service {
             Operation::Attachment { target, action } => self.attachment(target, action),
             Operation::FollowUps(action) => self.follow_ups(action)?,
             Operation::ReceiveSample => self.receive_sample(),
-            Operation::Page { offset, query } => Ok(self.mailbox()?.page(offset, query.as_deref())),
+            Operation::Page { offset, query } => self
+                .mailbox()?
+                .page(offset, query.as_deref())
+                .map_err(String::from),
             Operation::Detail { target } => {
                 let mut result = self.mailbox()?.detail(target).map_err(String::from);
                 if let Ok(detail) = &mut result {
