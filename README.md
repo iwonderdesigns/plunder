@@ -144,6 +144,8 @@ build/plunder follow-ups
 
 To schedule from the desktop, run only the enable command, then open **Winter field notes** and choose **Follow up** beside the sender time. In a narrow reader, use the clock icon. Choose a preset or pick a date and enter a 24-hour time. The picker covers December 2026 through November 2028 on the sample clock. Scheduling again replaces the reminder for this conversation. Leave **Cancel if Maya replies** checked for the following test.
 
+The **Follow-ups** sidebar shows **Due today**, **Upcoming** and **Completed**. The CLI reminder appears in Upcoming. Search within a view by sender, subject or account, open the conversation, or mark the reminder complete. Rescheduling keeps its reply setting and can reopen a completed reminder. Plunder draws the preview from the mailbox. The plugin receives no message body. This pilot uses the fixed sample date and has no reminder alarms.
+
 Once the queue drains, expect one active reminder. Lock Plunder or close its window, then deliver the reply twice.
 
 ```sh
@@ -154,7 +156,7 @@ build/plunder --json follow-ups
 
 When `pending` reaches zero, expect one delivery, one completed reminder and zero active reminders. Replaying an old reply never runs the hook again. For a fresh isolated check without changing your profile, use `bin/test -R '^apps$'`.
 
-`build/plunder follow-ups disable work` revokes access and **deletes the queued events and saved reminders**. If the worker pauses after three failures, repeat the enable command to retry without clearing its data. An older v5 service needs a restart to advertise Follow-ups support.
+`build/plunder follow-ups disable work` revokes access and **deletes the queued events and saved reminders**. If the worker pauses after three failures, repeat the enable command to retry without clearing its data. If the sidebar is missing after enabling Work on an older build, use **Quit Plunder** and relaunch the rebuilt app to restart the service.
 
 ### Service compatibility
 
@@ -180,7 +182,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Follow-ups sidebar, agenda and preferences (section 10)
+- Follow-ups preferences, additional conversations and timed alerts (section 10)
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)

@@ -90,6 +90,35 @@ ApplicationWindow {
     property string selectedKey: ""
     function messageKey(m) { return m ? m.accountId + ":" + m.id : "" }
     readonly property bool followUpsEnabled: visible && !locked && !backend.disconnected && backend.follow_ups_enabled
+    readonly property var agenda: followUpsEnabled && backend.agenda ? JSON.parse(backend.agenda) : null
+    readonly property var reminder: agenda?.row ?? null
+    readonly property string reminderView: !reminder ? "" : reminder.done ? "completed"
+        : reminder.time < Date.UTC(2026, 11, 29) ? "today" : "upcoming"
+    readonly property var agendaViews: [
+        {key: "today", name: qsTr("Due today"), icon: "clock", section: qsTr("Follow-ups")},
+        {key: "upcoming", name: qsTr("Upcoming"), icon: "calendar"},
+        {key: "completed", name: qsTr("Completed"), icon: "circle-check"}
+    ]
+    property string agendaView: ""
+    readonly property bool inAgenda: !!agendaView
+    readonly property string activeView: agendaView || view
+    readonly property var reminderMail: reminder ? state.messages.find(m => messageKey(m) === "work:1") ?? null : null
+    onAgendaChanged: {
+        if (!agenda && inAgenda) {
+            agendaView = ""
+            if (navigating && visible) restoreMailFocus()
+        }
+    }
+    function reviseReminder(version, time) {
+        if (!agenda || !backend.revise(JSON.stringify([version, time])))
+            toast.show(qsTr("Couldn’t update reminder. Try again."), false)
+    }
+    function openReminderMail() {
+        const mail = reminderMail
+        if (!mail) return
+        navigate(mail.folder === "inbox" ? "account:work" : mail.folder)
+        openRow(rows.findIndex(m => messageKey(m) === messageKey(mail)))
+    }
     function scheduleReminder(time, cancel) {
         if (!followUpsEnabled || !backend.remind(JSON.stringify([target(current), time, cancel]))) {
             toast.show(qsTr("Couldn’t queue reminder. Try again."), false)
@@ -134,7 +163,8 @@ ApplicationWindow {
         {key: "archive", name: qsTr("Archive"), icon: "archive"},
         {key: "trash", name: qsTr("Trash"), icon: "trash-2"},
         ...section(accounts, qsTr("Accounts")),
-        ...section(labels, qsTr("Labels"))
+        ...section(labels, qsTr("Labels")),
+        ...(agenda ? agendaViews : [])
     ]
     readonly property string viewTitle: views.find(item => item.key === view)?.name ?? ""
     function section(items, title) {
@@ -152,6 +182,7 @@ ApplicationWindow {
         return m.folder === key || (m.folder !== "trash" && m.label === key)
     }
     function countFor(key) {
+        if (agendaViews.some(v => v.key === key)) return reminderView === key ? "1" : ""
         const count = state.messages.filter(m => matches(m, key) && (key === "drafts" || m.unread)).length
         return count ? String(count) : ""
     }
@@ -220,7 +251,7 @@ ApplicationWindow {
     onPositionChanged: selectedKey = messageKey(rows[position])
     onWideChanged: if (wide) drawer.close()
     // The list and its focus go away when the window shrinks to the reader.
-    onNarrowChanged: if (narrow && reading && navigating) reader.read()
+    onNarrowChanged: if (!inAgenda && narrow && reading && navigating) reader.read()
     Mailbox {
         id: backend
         objectName: "mailbox"
@@ -262,6 +293,10 @@ ApplicationWindow {
             }
         }
         onRejected: action => {
+            if (action === "revise") {
+                if (!win.locked) toast.show(qsTr("Reminder changed or unavailable. Try again."), false)
+                return
+            }
             if (action === "remind") {
                 if (!win.locked) toast.show(qsTr("Couldn’t queue reminder. Try again."), false)
                 return
@@ -280,6 +315,7 @@ ApplicationWindow {
             } else toast.show(qsTr("Couldn’t update this mailbox."), false)
         }
         onApplied: (action, revision) => {
+            if (action === "revise") return
             if (action === "remind") {
                 if (!win.locked) toast.show(qsTr("Reminder queued"), false)
                 return
@@ -304,6 +340,13 @@ ApplicationWindow {
     }
 
     function navigate(key) {
+        if (agenda && agendaViews.some(v => v.key === key)) {
+            agendaView = key
+            drawer.close()
+            workspace.reveal()
+            return
+        }
+        agendaView = ""
         view = key
         query = ""
         onlyUnread = false
@@ -341,17 +384,23 @@ ApplicationWindow {
         if (!narrow || !reading) list.reveal()
     }
     function back() {
+        if (inAgenda) {
+            if (workspace.filter) workspace.clearFilter()
+            else { agendaView = ""; restoreMailFocus() }
+            return
+        }
         if (narrow && reading) reading = false
         else if (query) setQuery("")
         else if (onlyUnread) filterUnread()
         list.reveal()
     }
     function restoreMailFocus() {
+        if (inAgenda) { workspace.reveal(); return }
         if (narrow && reading) reader.read()
         else list.reveal()
     }
     function openDrawer() { drawer.open() }
-    function openSearch() { drawer.close(); find.begin() }
+    function openSearch() { drawer.close(); if (inAgenda) workspace.search(); else find.begin() }
     function shortcuts() { help.open() }
     function preferences() { drawer.close(); prefs.open() }
     function compose(fromSelection) {
@@ -445,7 +494,7 @@ ApplicationWindow {
     }
     function showApplicationMenu() { applicationMenu.open() }
     readonly property bool navigating: !applicationMenu.visible && mailActive
-    readonly property bool mailActive: !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen
+    readonly property bool mailActive: !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
@@ -465,7 +514,15 @@ ApplicationWindow {
             Layout.fillHeight: true
             implicitWidth: 1
         }
+        FollowUpAgenda {
+            id: workspace
+            app: win
+            visible: win.inAgenda
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+        }
         GridLayout {
+            visible: !win.inAgenda
             Layout.fillWidth: true
             Layout.fillHeight: true
             columns: win.bottom ? 1 : 3

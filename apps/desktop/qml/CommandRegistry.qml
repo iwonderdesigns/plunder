@@ -8,7 +8,7 @@ Item {
     required property var app
     required property var editor
     readonly property var mail: app.current
-    readonly property bool selected: app.ready && !!mail
+    readonly property bool selected: app.ready && !app.inAgenda && !!mail
     readonly property bool draft: mail?.folder === "drafts"
     readonly property bool restorable: mail?.folder === "archive" || mail?.folder === "trash"
 
@@ -80,7 +80,7 @@ Item {
         text: qsTr("Next conversation")
         defaultSequence: "J"
         repeat: true
-        enabled: registry.app.position + 1 < registry.app.rows.length
+        enabled: !registry.app.inAgenda && registry.app.position + 1 < registry.app.rows.length
         onTriggered: registry.app.step(1)
     }
     readonly property Command previous: Command {
@@ -88,7 +88,7 @@ Item {
         text: qsTr("Previous conversation")
         defaultSequence: "K"
         repeat: true
-        enabled: registry.app.position > 0
+        enabled: !registry.app.inAgenda && registry.app.position > 0
         onTriggered: registry.app.step(-1)
     }
     readonly property Command open: Command {

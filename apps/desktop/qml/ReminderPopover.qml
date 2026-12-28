@@ -5,9 +5,10 @@ import "controls"
 
 Popup {
     id: pop
-    objectName: "reminderPopover"
+    objectName: pop.rescheduling ? "" : "reminderPopover"
     required property string contact
     signal schedule(double time, bool cancel)
+    property bool rescheduling: false
     property bool custom: false
     // All times are on the fictional Work mailbox clock, independent of host TZ.
     readonly property double now: Date.UTC(2026, 11, 28, 10, 45)
@@ -66,7 +67,7 @@ Popup {
         }
         Preset {
             id: tomorrow
-            objectName: "remindTomorrow"
+            objectName: pop.rescheduling ? "" : "remindTomorrow"
             visible: !pop.custom
             text: qsTr("Tomorrow")
             at: qsTr("9:00 AM")
@@ -84,7 +85,7 @@ Popup {
         Divider { visible: !pop.custom; Layout.topMargin: 8; Layout.bottomMargin: 8 }
         Preset {
             id: choose
-            objectName: "chooseReminder"
+            objectName: pop.rescheduling ? "" : "chooseReminder"
             visible: !pop.custom
             text: qsTr("Choose date and time…")
             glyph: "calendar"
@@ -109,7 +110,7 @@ Popup {
                 }
                 Select {
                     id: day
-                    objectName: "reminderDay"
+                    objectName: pop.rescheduling ? "" : "reminderDay"
                     Layout.preferredWidth: 76
                     Accessible.name: qsTr("Day")
                     model: Array.from({length: new Date(2026, 12 + month.currentIndex, 0).getDate()}, (_, i) => String(i + 1))
@@ -117,7 +118,7 @@ Popup {
                 }
                 Field {
                     id: clock
-                    objectName: "reminderTime"
+                    objectName: pop.rescheduling ? "" : "reminderTime"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 70
                     Accessible.name: qsTr("Time in 24-hour format")
@@ -132,10 +133,11 @@ Popup {
                 styleName: "small"
             }
         }
-        Divider { Layout.topMargin: 8; Layout.bottomMargin: 8 }
+        Divider { visible: !pop.rescheduling; Layout.topMargin: 8; Layout.bottomMargin: 8 }
         Tool {
             id: cancel
-            objectName: "cancelOnReply"
+            visible: !pop.rescheduling
+            objectName: pop.rescheduling ? "" : "cancelOnReply"
             Layout.fillWidth: true
             checkable: true
             Accessible.role: Accessible.CheckBox
@@ -169,7 +171,7 @@ Popup {
             Item { Layout.fillWidth: true }
             Tool {
                 id: save
-                objectName: "saveReminder"
+                objectName: pop.rescheduling ? "" : "saveReminder"
                 text: qsTr("Set reminder")
                 primary: true
                 enabled: clock.acceptableInput && day.currentIndex >= 0 && pop.selected > pop.now

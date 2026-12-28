@@ -67,13 +67,61 @@ impl Store {
         tx.commit().map_err(unavailable)
     }
 
-    pub fn follow_ups_enabled(&self) -> io::Result<bool> {
+    // Only work:1 is schedulable in this pilot. Expose timing and state,
+    // never the plugin's private storage or the contact in its internal ID.
+    pub fn agenda(&self) -> io::Result<Option<Value>> {
+        let row = self
+            .database
+            .connection
+            .query_row(
+                "SELECT items, (SELECT seq FROM sqlite_sequence WHERE name='follow_up_events'),
+             EXISTS(SELECT 1 FROM follow_up_events) FROM follow_up_work",
+                [],
+                |r| {
+                    Ok((
+                        r.get::<_, Vec<u8>>(0)?,
+                        r.get::<_, Option<i64>>(1)?,
+                        r.get::<_, bool>(2)?,
+                    ))
+                },
+            )
+            .optional()
+            .map_err(unavailable)?;
+        let Some((bytes, version, pending)) = row else {
+            return Ok(None);
+        };
+        let items: Vec<Value> = serde_json::from_slice(&bytes)?;
+        let item = items
+            .first()
+            .filter(|r| r["account"] == "work" && r["thread"] == "1");
+        Ok(Some(json!({
+            "pending":pending,
+            "row": item.map(|r| json!({"time":r["time"],"done":r["done"],
+                "version":version.map(|id|id.to_string())}))
+        })))
+    }
+
+    // The service holds the store lock across this check and insert. Each
+    // queued event advances the sequence, including across disable/re-enable.
+    pub fn edit_reminder(&self, version: &str, time: Option<i64>) -> io::Result<bool> {
+        let Some(agenda) = self.agenda()? else {
+            return Ok(false);
+        };
+        if agenda["pending"] == true
+            || agenda["row"]["version"] != version
+            || (time.is_none() && agenda["row"]["done"] == true)
+        {
+            return Ok(false);
+        }
+        let action = json!({"account":"work","edit":{"time":time}});
         self.database
             .connection
-            .query_row("SELECT EXISTS(SELECT 1 FROM follow_up_work)", [], |row| {
-                row.get(0)
-            })
-            .map_err(unavailable)
+            .execute(
+                "INSERT INTO follow_up_events(received,header) VALUES(0,?1)",
+                [serde_json::to_vec(&action)?],
+            )
+            .map_err(unavailable)?;
+        Ok(true)
     }
 
     pub fn remind(&self, key: MessageKey, reminder: Option<(i64, bool)>) -> io::Result<bool> {

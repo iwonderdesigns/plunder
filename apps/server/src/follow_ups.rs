@@ -21,12 +21,21 @@ pub struct Worker {
     paused: AtomicBool,
 }
 
+fn valid_time(time: i64) -> bool {
+    // After the sample clock and within the four-digit calendar.
+    (1_798_454_700_001..253_402_300_800_000).contains(&time)
+}
+
 impl Service {
     pub fn watch_update(&self) -> io::Result<Value> {
         let store = self.mailbox()?;
         let mut update = store.latest().clone();
-        update["followUpsEnabled"] =
-            json!(!self.worker.paused.load(Ordering::Relaxed) && store.follow_ups_enabled()?);
+        if !self.worker.paused.load(Ordering::Relaxed)
+            && let Some(agenda) = store.agenda()?
+        {
+            update["followUpsEnabled"] = json!(true);
+            update["agenda"] = agenda;
+        }
         Ok(update)
     }
 
@@ -34,6 +43,15 @@ impl Service {
         let mut store = self.mailbox()?;
         match action {
             FollowUps::Status => (),
+            FollowUps::Edit { version, time } => {
+                if self.worker.paused.load(Ordering::Relaxed)
+                    || time.is_some_and(|t| !valid_time(t))
+                    || !store.edit_reminder(&version, time)?
+                {
+                    return Ok(Err("Reminder unavailable or changed".into()));
+                }
+                self.worker.wake.notify_one();
+            }
             FollowUps::EnableWork | FollowUps::DisableWork => {
                 store.enable_follow_ups(matches!(action, FollowUps::EnableWork))?;
                 self.worker.paused.store(false, Ordering::Relaxed);
@@ -43,8 +61,7 @@ impl Service {
             FollowUps::Remind(key) | FollowUps::Schedule { key, .. } => {
                 let reminder = match action {
                     FollowUps::Schedule { time, cancel, .. } => {
-                        // After the sample clock and within the four-digit calendar.
-                        if !(1_798_454_700_001..253_402_300_800_000).contains(&time) {
+                        if !valid_time(time) {
                             return Ok(Err("choose a future reminder time".into()));
                         }
                         Some((time, cancel))
@@ -107,6 +124,7 @@ impl Service {
             .map_err(|_| io::Error::other("worker unavailable"))?
             .ok_or_else(|| io::Error::other("invalid worker result"))?;
         self.mailbox()?.finish_follow_up(id, &items)?;
+        self.changes.send_replace(());
         Ok(true)
     }
 }
@@ -121,8 +139,12 @@ fn execute(job: FollowUpJob) -> Option<Value> {
     if job.header["account"] != "work" {
         return None;
     }
-    let mail = plunder_fake::follow_up_headers(&job.header)?;
-    let input = json!({"mail":mail,"items":job.items,"received":job.received,"reminder":job.header["reminder"]}).to_string();
+    let input = if let Some(edit) = job.header.get("edit") {
+        json!({"items":job.items,"edit":edit})
+    } else {
+        let mail = plunder_fake::follow_up_headers(&job.header)?;
+        json!({"mail":mail,"items":job.items,"received":job.received,"reminder":job.header["reminder"]})
+    }.to_string();
     let runtime = Runtime::new().ok()?;
     runtime.set_memory_limit(64 * 1024 * 1024);
     runtime.set_max_stack_size(512 * 1024);
@@ -220,6 +242,56 @@ mod tests {
         reply.header["from"] = scheduled[0]["contact"].clone();
         reply.items = scheduled.clone();
         assert_eq!(execute(reply).unwrap(), scheduled);
+    }
+
+    #[tokio::test]
+    async fn agenda_rejects_stale_and_revoked_actions() {
+        let messages = plunder_fake::messages();
+        let key = messages
+            .iter()
+            .find(|m| m.key.account_id.as_str() == "work" && m.key.id == 1)
+            .unwrap()
+            .key;
+        let store =
+            plunder_store::Store::disposable(messages, plunder_fake::NOW, plunder_ipc::MAX_PAYLOAD)
+                .unwrap();
+        let service = Service {
+            mailbox: std::sync::Mutex::new(store),
+            changes: tokio::sync::watch::channel(()).0,
+            stop: Notify::new(),
+            new_mail: Box::new(|| {}),
+            worker: Worker::default(),
+        };
+        let run = |op| service.follow_ups(op).unwrap();
+        run(FollowUps::EnableWork).unwrap();
+        run(FollowUps::Remind(key)).unwrap();
+        assert!(service.next_follow_up().await.unwrap());
+        let row = service.watch_update().unwrap()["agenda"]["row"].clone();
+        assert_eq!(row.as_object().unwrap().len(), 3);
+        let version = row["version"].as_str().unwrap();
+        let complete = || {
+            run(FollowUps::Edit {
+                version: version.into(),
+                time: None,
+            })
+        };
+        run(FollowUps::Edit {
+            version: version.into(),
+            time: Some(1_798_470_000_000),
+        })
+        .unwrap();
+        assert!(complete().is_err());
+        assert!(service.next_follow_up().await.unwrap());
+        assert!(complete().is_err());
+        let updated = service.watch_update().unwrap()["agenda"]["row"].clone();
+        assert_eq!(updated["done"], false);
+        assert_eq!(updated["time"], 1_798_470_000_000_i64);
+        run(FollowUps::DisableWork).unwrap();
+        assert!(service.watch_update().unwrap().get("agenda").is_none());
+        run(FollowUps::EnableWork).unwrap();
+        run(FollowUps::Remind(key)).unwrap();
+        assert!(service.next_follow_up().await.unwrap());
+        assert!(complete().is_err());
     }
 
     #[tokio::test]

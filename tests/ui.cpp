@@ -511,6 +511,95 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void agendaWindows() {
+    QVERIFY(plunder({"follow-ups", "enable", "work"}));
+    QVERIFY(plunder({"follow-ups", "remind", "work:1"}));
+    Desktop first, second;
+    QVERIFY(first.open());
+    QVERIFY(second.open());
+    for (auto *window : {&first, &second}) {
+      QTRY_COMPARE(window->win->property("reminderView").toString(), QString("upcoming"));
+      window->call("navigate", "upcoming");
+      QTRY_VERIFY(window->item("agendaCheck")->isVisible());
+    }
+    second.item("agendaReschedule")->forceActiveFocus();
+    QTest::keyClick(second.win, Qt::Key_Space);
+    QTRY_VERIFY(second.popupVisible("agendaPicker"));
+    QVERIFY(QMetaObject::invokeMethod(first.item("agendaCheck"), "click"));
+    QTRY_VERIFY(!second.popupVisible("agendaPicker"));
+    for (auto *window : {&first, &second}) {
+      QTRY_COMPARE(window->win->property("reminderView").toString(), QString("completed"));
+      QVERIFY(!window->item("agendaCheck")->isVisible());
+      QVERIFY2(window->errors.isEmpty(), qPrintable(window->errors.join('\n')));
+    }
+  }
+
+  void followUpAgenda() {
+    QVERIFY(plunder({"follow-ups", "enable", "work"}));
+    Desktop app;
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa"));
+    app.theme.setChoice("tokyo-night");
+    app.win->resize(1440, 1024);
+    QTRY_VERIFY(app.item("followUp")->isVisible());
+    app.item("followUp")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.popupVisible("reminderPopover"));
+    QTest::keyClick(app.win, Qt::Key_Up);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    auto bucket = [&] { return app.win->property("reminderView").toString(); };
+    QTRY_COMPARE(bucket(), QString("today"));
+    app.call("navigate", "today");
+    auto *open = app.item("agendaOpen");
+    QTRY_VERIFY(open && open->isVisible());
+    QTRY_COMPARE(app.item("agendaTime")->property("text").toString(), QString("3:00 PM"));
+    QTRY_VERIFY(open->mapToScene({0, 0}).x() > 1100);
+    QCOMPARE(open->height(), 36);
+    if (const auto path = qEnvironmentVariable("PLUNDER_AGENDA_CAPTURE"); !path.isEmpty()) {
+      QTRY_VERIFY(!app.item("moveToast")->isVisible());
+      QTest::qWait(250);
+      QCOMPARE(app.win->size(), QSize(1440, 1024));
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    app.click("agendaSearch");
+    QTRY_VERIFY(app.item("agendaSearch")->hasActiveFocus());
+    app.item("agendaSearch")->setProperty("text", "no match");
+    QTRY_VERIFY(!open->isVisible());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(open->isVisible());
+    app.click("agendaOpen");
+    QTRY_VERIFY(!app.win->property("inAgenda").toBool());
+    QCOMPARE(app.current("id").toInt(), 1);
+    app.call("navigate", "today");
+    app.click("agendaReschedule");
+    QTRY_VERIFY(app.popupVisible("agendaPicker"));
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(bucket(), QString("upcoming"));
+    QTRY_VERIFY(!open->isVisible());
+    app.win->resize(1024, 768);
+    QTRY_VERIFY(app.item("agendaDrawer")->isVisible());
+    app.click("agendaDrawer");
+    auto focused = [&] {
+      return app.win->activeFocusItem() ? app.win->activeFocusItem()->objectName() : QString();
+    };
+    QTRY_COMPARE(focused(), QString("nav-today"));
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QCOMPARE(focused(), QString("nav-upcoming"));
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QTRY_VERIFY(open->isVisible());
+    app.click("agendaComplete");
+    QTRY_COMPARE(bucket(), QString("completed"));
+    QTRY_COMPARE(reminders()["completed"].toInt(), 1);
+    app.call("navigate", "completed");
+    app.win->resize(640, 480);
+    QTRY_VERIFY(open->isVisible());
+    QVERIFY(!app.item("agendaComplete")->isVisible());
+    QVERIFY(plunder({"follow-ups", "disable", "work"}));
+    QTRY_VERIFY(!app.win->property("inAgenda").toBool());
+    QVERIFY(!open->isVisible());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void reminderPreset() {
     QVERIFY(plunder({"follow-ups", "enable", "work"}));
     Desktop app;

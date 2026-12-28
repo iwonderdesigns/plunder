@@ -7,7 +7,7 @@ Rectangle {
     required property var app
     color: theme.colors["surface-sidebar"]
     // Put keyboard focus on the current mailbox.
-    function reveal() { nav.focusRow(app.views.findIndex(item => item.key === app.view)) }
+    function reveal() { nav.focusRow(app.views.findIndex(item => item.key === app.activeView)) }
     ColumnLayout {
         anchors.fill: parent
         anchors.leftMargin: 12
@@ -70,7 +70,7 @@ Rectangle {
                     spacing: 12
                     text: entry.modelData.name
                     glyph: entry.modelData.icon
-                    current: side.app.view === entry.modelData.key
+                    current: side.app.activeView === entry.modelData.key
                     iconInk: theme.colors[entry.modelData.hue ? "hue-" + entry.modelData.hue : current ? "accent-text" : "text-muted"]
                     badge: side.app.countFor(entry.modelData.key)
                     Accessible.selected: current
