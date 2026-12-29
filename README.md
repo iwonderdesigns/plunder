@@ -10,6 +10,7 @@ This repository contains a Qt Quick desktop app, a mail CLI, a local Rust servic
 - [Plugin authoring guide](sdk/README.md) · [Follow-ups example](plugins/follow-ups/index.mts)
 - [Contributing and review](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Report a security issue privately](SECURITY.md)
 - [Provider and release prerequisites](docs/provider-and-release-readiness.md)
+- [Controlled read-only provider alpha](docs/read-only-alpha.md)
 - [Coding agent guide](AGENTS.md) · [Plunder skills](.agents/skills/) · [Optional external skills](.agents/external-skills.md)
 
 The original mockups show the earlier working name, KMail.

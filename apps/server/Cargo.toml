@@ -14,3 +14,4 @@ tokio = { workspace = true, features = ["signal", "process"] }
 rquickjs = "0.15.0"
 pdf-extract = "0.12.1"
 rustix = { version = "1", features = ["process"] }
+plunder-live = { path = "../../crates/providers/live" }

@@ -321,6 +321,7 @@ async fn main() -> io::Result<()> {
             return Ok(());
         }
         [] => {}
+        [cmd, _, ..] if cmd.as_os_str() == "provider" && !password_mode => {}
         [cmd, _] if cmd.as_os_str() == "backup" => {}
         [cmd, _, _] if matches!(cmd.to_str(), Some("restore" | "backup" | "settings")) => {}
         _ => return Err(io::Error::other(USAGE)),
@@ -342,6 +343,9 @@ async fn main() -> io::Result<()> {
         return Err(io::Error::other(
             "backup and restore require a persistent profile",
         ));
+    }
+    if args.first().is_some_and(|a| a.as_os_str() == "provider") {
+        return plunder_live::run(dir, &args[1..]);
     }
     let secret = if password_mode {
         use std::io::{BufRead, IsTerminal, Read};

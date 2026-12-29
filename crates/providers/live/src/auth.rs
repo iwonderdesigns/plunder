@@ -1,0 +1,291 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    io::{BufRead, BufReader, Write},
+    net::{TcpListener, TcpStream, ToSocketAddrs},
+    time::{Duration, Instant},
+};
+use url::Url;
+
+pub fn encode(b: &[u8]) -> String {
+    URL_SAFE_NO_PAD.encode(b)
+}
+fn random() -> Result<String> {
+    let mut b = [0; 32];
+    getrandom::fill(&mut b).map_err(storage)?;
+    Ok(encode(&b))
+}
+const TIME: Duration = Duration::from_secs(25);
+pub const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
+pub const MAIL: &str = "urn:ietf:params:jmap:mail";
+#[derive(Serialize, Deserialize, PartialEq)]
+pub enum Config {
+    Gmail,
+    Imap {
+        host: String,
+        port: u16,
+        user: String,
+    },
+    Jmap {
+        host: String,
+    },
+}
+impl Config {
+    pub fn parse(v: &Value) -> Result<Self> {
+        let host = || {
+            let h = field(v, "host")?;
+            if !h
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-')
+            {
+                return Err(Error::Invalid);
+            }
+            Ok(h.to_ascii_lowercase())
+        };
+        match field(v, "provider")? {
+            "gmail" => Ok(Self::Gmail),
+            "imap" => Ok(Self::Imap {
+                host: host()?,
+                user: field(v, "user")?.into(),
+                port: match v.get("port") {
+                    None => 993,
+                    Some(n) => n
+                        .as_u64()
+                        .filter(|n| (1..=65535).contains(n))
+                        .ok_or(Error::Invalid)? as u16,
+                },
+            }),
+            "jmap" => Ok(Self::Jmap { host: host()? }),
+            _ => Err(Error::Invalid),
+        }
+    }
+    pub fn credentials(&self, v: &Value) -> Result<Zeroizing<String>> {
+        Ok(Zeroizing::new(match self {
+            Self::Gmail => authorize(field(v, "client_id")?, field(v, "client_secret")?)?,
+            _ => field(v, "secret")?.to_owned(),
+        }))
+    }
+}
+fn agent() -> ureq::Agent {
+    ureq::Agent::config_builder()
+        .max_redirects(0)
+        .timeout_global(Some(TIME))
+        .build()
+        .into()
+}
+fn http(e: ureq::Error) -> Error {
+    match e {
+        ureq::Error::StatusCode(401 | 403) => Error::Authorization,
+        ureq::Error::StatusCode(404) => Error::Missing,
+        ureq::Error::StatusCode(429) => Error::Throttled(60),
+        _ => Error::Offline,
+    }
+}
+fn response(mut r: ureq::http::Response<ureq::Body>) -> Result<Value> {
+    if !r.status().is_success() {
+        return Err(Error::Invalid);
+    }
+    r.body_mut()
+        .with_config()
+        .limit(24 * 1024 * 1024)
+        .read_json()
+        .map_err(offline)
+}
+fn exchange(data: &[(&str, &str)]) -> Result<Value> {
+    response(
+        agent()
+            .post("https://oauth2.googleapis.com/token")
+            .send_form(data.iter().copied())
+            .map_err(|e| match e {
+                ureq::Error::StatusCode(400) => Error::Authorization,
+                _ => http(e),
+            })?,
+    )
+}
+fn callback(line: &str, state: &str) -> Result<String> {
+    let mut parts = line.split_whitespace();
+    if parts.next() != Some("GET") {
+        return Err(Error::Invalid);
+    }
+    let path = parts
+        .next()
+        .filter(|p| p.starts_with("/?"))
+        .ok_or(Error::Invalid)?;
+    let url = Url::parse(&format!("http://127.0.0.1{path}")).map_err(invalid)?;
+    let get = |key: &str| {
+        let mut pairs = url.query_pairs().filter(|(k, _)| k == key);
+        let v = pairs.next().ok_or(Error::Authorization)?.1.into_owned();
+        if v.is_empty() || pairs.next().is_some() {
+            return Err(Error::Authorization);
+        }
+        Ok(v)
+    };
+    if get("state")? != state {
+        return Err(Error::Authorization);
+    }
+    get("code")
+}
+fn authorize(id: &str, secret: &str) -> Result<String> {
+    let server = TcpListener::bind("127.0.0.1:0").map_err(offline)?;
+    server.set_nonblocking(true).map_err(offline)?;
+    let redirect = format!("http://{}/", server.local_addr().map_err(offline)?);
+    let state = random()?;
+    let verifier = random()?;
+    let mut url = Url::parse("https://accounts.google.com/o/oauth2/v2/auth").unwrap();
+    url.query_pairs_mut().extend_pairs([
+        ("client_id", id),
+        ("redirect_uri", &redirect),
+        ("scope", "https://www.googleapis.com/auth/gmail.readonly"),
+        ("response_type", "code"),
+        ("state", &state),
+        ("code_challenge_method", "S256"),
+        (
+            "code_challenge",
+            &encode(&Sha256::digest(verifier.as_bytes())),
+        ),
+        ("access_type", "offline"),
+        ("prompt", "consent"),
+    ]);
+    let opener = if cfg!(target_os = "macos") {
+        "open"
+    } else {
+        "xdg-open"
+    };
+    if !std::process::Command::new(opener)
+        .arg(url.as_str())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(offline)?
+        .wait()
+        .map_err(offline)?
+        .success()
+    {
+        return Err(Error::Offline);
+    }
+    let start = Instant::now();
+    let mut socket = loop {
+        match server.accept() {
+            Ok((s, _)) => break s,
+            Err(e)
+                if e.kind() == io::ErrorKind::WouldBlock
+                    && start.elapsed() < Duration::from_secs(180) =>
+            {
+                std::thread::sleep(Duration::from_millis(100))
+            }
+            _ => return Err(Error::Authorization),
+        }
+    };
+    socket
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .map_err(offline)?;
+    let mut line = String::new();
+    BufReader::new((&socket).take(8192))
+        .read_line(&mut line)
+        .map_err(invalid)?;
+    let code = callback(&line, &state)?;
+    let _=socket.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nCache-Control: no-store\r\n\r\nReturn to Plunder.");
+    let token = exchange(&[
+        ("client_id", id),
+        ("client_secret", secret),
+        ("code", &code),
+        ("code_verifier", &verifier),
+        ("redirect_uri", &redirect),
+        ("grant_type", "authorization_code"),
+    ])?;
+    Ok(json!({"id":id,"secret":secret,"refresh":field(&token,"refresh_token")?}).to_string())
+}
+pub struct Web {
+    token: Zeroizing<String>,
+}
+impl Web {
+    pub fn get(&self, url: &str) -> Result<Value> {
+        response(
+            agent()
+                .get(url)
+                .header("Authorization", format!("Bearer {}", self.token.as_str()))
+                .call()
+                .map_err(http)?,
+        )
+    }
+}
+pub type Inbox = imap::Session<native_tls::TlsStream<TcpStream>>;
+pub enum Session {
+    Gmail(Web),
+    Imap(Box<Inbox>, u32),
+    Jmap(Web, String, String),
+}
+impl Session {
+    pub fn login(c: &Config, s: &str) -> Result<(Self, String)> {
+        match c {
+            Config::Gmail => {
+                let v: Value = serde_json::from_str(s).map_err(storage)?;
+                let t = exchange(&[
+                    ("client_id", field(&v, "id")?),
+                    ("client_secret", field(&v, "secret")?),
+                    ("refresh_token", field(&v, "refresh")?),
+                    ("grant_type", "refresh_token"),
+                ])?;
+                let w = Web {
+                    token: Zeroizing::new(field(&t, "access_token")?.to_owned()),
+                };
+                let id = field(&w.get(&format!("{GMAIL}/profile"))?, "emailAddress")?.to_owned();
+                Ok((Self::Gmail(w), id))
+            }
+            Config::Jmap { host } => {
+                let w = Web {
+                    token: Zeroizing::new(s.to_owned()),
+                };
+                let url =
+                    Url::parse(&format!("https://{host}/.well-known/jmap")).map_err(invalid)?;
+                let v = w.get(url.as_str())?;
+                let id = field(&v["primaryAccounts"], MAIL)?;
+                let api = Url::parse(field(&v, "apiUrl")?).map_err(invalid)?;
+                if api.origin() != url.origin()
+                    || v["accounts"][id]["accountCapabilities"][MAIL].is_null()
+                {
+                    return Err(Error::Invalid);
+                }
+                Ok((Self::Jmap(w, api.to_string(), id.to_owned()), id.to_owned()))
+            }
+            Config::Imap { host, user, port } => {
+                let tcp = (host.as_str(), *port)
+                    .to_socket_addrs()
+                    .map_err(offline)?
+                    .find_map(|a| TcpStream::connect_timeout(&a, TIME).ok())
+                    .ok_or(Error::Offline)?;
+                tcp.set_read_timeout(Some(TIME)).map_err(offline)?;
+                tcp.set_write_timeout(Some(TIME)).map_err(offline)?;
+                let tls = native_tls::TlsConnector::new()
+                    .map_err(offline)?
+                    .connect(host, tcp)
+                    .map_err(offline)?;
+                let mut client = imap::Client::new(tls);
+                client.read_greeting().map_err(offline)?;
+                let mut imap = client.login(user, s).map_err(|_| Error::Authorization)?;
+                let uid = imap
+                    .examine("INBOX")
+                    .map_err(offline)?
+                    .uid_validity
+                    .ok_or(Error::Invalid)?;
+                Ok((Self::Imap(Box::new(imap), uid), user.clone()))
+            }
+        }
+    }
+}
+#[test]
+fn callback_requires_one_matching_state() {
+    assert_eq!(
+        callback("GET /?state=s&code=test HTTP/1.1", "s").unwrap(),
+        "test"
+    );
+    for request in [
+        "GET /?state=t&code=x",
+        "GET /?state=s&state=t&code=x",
+        "GET //example/?state=s&code=x",
+        "GET /?state=s&error=no",
+    ] {
+        assert!(callback(request, "s").is_err())
+    }
+}
