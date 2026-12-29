@@ -2843,7 +2843,9 @@ esac
     QTemporaryDir profile;
     AppLock lock(profile.path(), [](auto finish) { finish(true); });
     Desktop app;
-    if (!app.providers.imageSupport())
+    if (qEnvironmentVariableIsSet("PLUNDER_REQUIRE_WEBENGINE"))
+      QVERIFY2(app.providers.imageSupport(), "CI requires sandboxed Qt WebEngine Quick");
+    else if (!app.providers.imageSupport())
       QSKIP("Requires sandboxed Qt WebEngine Quick");
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
