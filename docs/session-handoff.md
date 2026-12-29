@@ -4,12 +4,12 @@ The [milestone tracker](../MILESTONES.md) separates implemented work from releas
 
 ## Resume here
 
-**Progressive sync (P09)** landed in `0505294`. The desktop requests the active page over stdin and receives filtered header snapshots after commits during manual and scheduled sync. The [M3.2 checks](../MILESTONES.md#m3--private-read-only-provider-alpha) use synthetic mail. The provider lock still prevents opening another message until the run finishes or stops.
+**Progressive sync (P09)** landed in `0505294`. The desktop requests the active page over stdin and receives filtered header snapshots after commits during manual and scheduled sync. The [M3.2 checks](../MILESTONES.md#m3--private-read-only-provider-alpha) use synthetic mail. In `8e99f7e`, one foreground reader can browse and download messages during sync. The starting view receives committed pages. Switching folders loads saved headers and the current view refreshes after sync. Canceling a download and stopping sync are independent. Edits and draft operations still need exclusive access.
 
 Two [M4.5 reader reports](../MILESTONES.md#latest-m4-checks--synthetic-mail-on-macos-arm64-unless-noted) remain open. **Show once** images sometimes disappear shortly after appearing, and HTML scrolling lacks trackpad momentum. Neither cause has been confirmed.
 
 1. **M4.5** now has [image isolation coverage](reader-review.md#image-isolation-on-linux) in `liveMailboxImageIsolation` at `78ccfb8`. Run it alongside `liveMailbox`. The latter waits for the header reload after saving a smart folder (`8caa46c`) and exercises image settings while account status is pending (`47743a0`). Verify that both run on the other platforms with sandboxed WebEngine.
-2. **M3.2** has [synthetic desktop timings](reader-review.md#synthetic-reader-latency-on-linux). HTML appeared before sync in all five runs. Next, measure encrypted cache access and provider startup separately using synthetic mail, then compare with a concurrent sync. The user's reported delay and apparent sync dependency remain unexplained.
+2. **M3.2** has [synthetic desktop timings](reader-review.md#synthetic-reader-latency-on-linux). HTML appeared before sync in all five runs. Next, measure encrypted cache access and provider startup separately using synthetic mail, then compare with a concurrent sync. Check whether the user's reported delay persists with concurrent browsing enabled.
 3. **M0 / M4.5** need clean-install checks for Qt WebEngine Quick, its helper and sandbox on Apple Silicon and both Arch Linux architectures. A successful fallback build can pass without exercising WebEngine. Confirm the rendered HTML, scroll and image tests actually run.
 
 Continue with **synthetic mail only**. Do not inspect the user's mailbox or use real accounts. Leave live acceptance, sending and provider draft uploads pending. Keep important state, including drafts, recoverable from encrypted storage. Commit each completed step separately.
@@ -22,7 +22,7 @@ Continue with **synthetic mail only**. Do not inspect the user's mailbox or use 
 
 ## Verification and local setup
 
-On Omarchy x86-64, `bin/check` passed at `0505294` with all 73 desktop tests. `progressiveSync` passed three focused release runs. Offscreen Tokyo Night comparisons used Omarchy-Inbox at 1440 × 1024 and Omarchy-List at 800 × 1000. The connected account keeps its own search row and sync controls. Header-only rows omit body previews and the reader stays empty until a message opens. Native Wayland, Mac and live provider checks remain open.
+On Omarchy x86-64, `bin/check` passed at `8e99f7e` with all 73 desktop tests. `progressiveSync` passed three focused release runs. Offscreen Tokyo Night comparisons during sync used Omarchy-Inbox at 1440 × 1024 with the first message open and Omarchy-List at 800 × 1000 after Escape returned focus to the list. The connected account keeps its own search row and sync controls. Header-only rows omit body previews and the reader stays empty until a message opens. Native Wayland, Mac and live provider checks remain open.
 
 On Omarchy 4.6.3 x86-64 with Qt 6.12.1, `bin/check` passed at `8caa46c`. The focused release tests ran three times with no skips. Reproduce with the following command after building.
 

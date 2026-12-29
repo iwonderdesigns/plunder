@@ -2,7 +2,7 @@
 
 ## Current checkpoint · 29 December 2026
 
-**Resume at M3.2 and M0 / M4.5.** See the [session handoff](docs/session-handoff.md) for the next checks. Synthetic Linux runs covered progressive sync, image isolation and [reader latency](docs/reader-review.md#synthetic-reader-latency-on-linux). The reported sync dependency and clean-install WebEngine checks remain open. Continue with synthetic mail only.
+**Resume at M3.2 and M0 / M4.5.** See the [session handoff](docs/session-handoff.md) for the next checks. Synthetic Linux runs covered progressive sync, image isolation and [reader latency](docs/reader-review.md#synthetic-reader-latency-on-linux). Live download latency and clean-install WebEngine checks remain open. Continue with synthetic mail only.
 
 | Milestone | Current evidence | Still needed |
 | --- | --- | --- |
@@ -28,7 +28,7 @@ The [read-only alpha](docs/read-only-alpha.md) offers individual accounts and a 
 
 On macOS arm64, the [Qt tests](tests/ui.cpp) cover account management (fa1aded), scheduled checks (382332e), duplicate IDs and notification coalescing (5b8e25f), scoped reads (4840f0e) and history selection (71d5e07, 3fbd498). The [search tests](crates/providers/live/src/search.rs) exercise delayed synthetic results (93a7027).
 
-- [x] **M3.2 · Show mail during sync (P09).** In `0505294`, the [Qt test](tests/ui.cpp) on Omarchy x86-64 holds the next page during first sync, verifies visible headers and selection after insertion, then stops a scheduled sync with an open message. The [provider test](crates/providers/live/src/sync.rs) checks filtered and unified pages across an interrupted import. Controlled provider verification remains open.
+- [x] **M3.2 · Show mail during sync (P09).** In `0505294`, the [Qt test](tests/ui.cpp) on Omarchy x86-64 holds the next page during first sync, verifies visible headers and selection after insertion, then stops a scheduled sync with an open message. The [provider test](crates/providers/live/src/sync.rs) checks filtered and unified pages across an interrupted import. In `8e99f7e`, the desktop test opens mail during first sync, switches to Starred and back, and cancels downloads and scheduled sync independently. The [encrypted profile test](crates/providers/live/src/lib.rs) verifies concurrent reads and excludes duplicate syncs and account removal. Controlled provider verification remains open.
 - [ ] **M3.2 follow-up · Slow content downloads.** A user reported that the read-only mailbox appears frozen during long downloads and gives no visible feedback. The delayed synthetic Qt test now covers feedback, cancellation and selection changes. Measure time to first feedback and display for cached and uncached messages on controlled accounts. Investigate download latency separately.
 
 ## M4 · Connected mail progress
