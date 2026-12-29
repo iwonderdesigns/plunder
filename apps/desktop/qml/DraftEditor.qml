@@ -784,7 +784,7 @@ Sheet {
             Tool { objectName: "draftList"; iconOnly: true; glyph: "list"; text: qsTr("Toggle list"); onClicked: editor.toggleList() }
             Tool {
                 objectName: "draftSpell"
-                visible: editor.app.formats.spellingAvailable
+                visible: !!editor.app.formats?.spellingAvailable
                 enabled: body.length > 0 && !editor.spelling
                 text: qsTr("Check spelling")
                 iconOnly: true
