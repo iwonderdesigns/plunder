@@ -6,7 +6,8 @@ Sheet {
     id: sheet
     required property var app
     readonly property string text: input.text
-    readonly property int found: visible ? app.search(input.text).length : 0
+    readonly property int found: visible ? (app.windowed ? app.state.found ?? 0 : app.search(input.text).length) : 0
+    onVisibleChanged: if (visible && app.windowed) app.requestWindow()
     function begin() {
         input.text = app.query
         open()
@@ -33,7 +34,7 @@ Sheet {
                 styleName: "small"
                 muted: true
                 text: input.text.trim()
-                    ? !sheet.app.results[input.text.trim()] ? qsTr("Searching…")
+                    ? (sheet.app.windowed ? sheet.app.pendingWindow : !sheet.app.results[input.text.trim()]) ? qsTr("Searching…")
                     : qsTr("%1 in this sample: %2 found").arg(sheet.app.viewTitle).arg(sheet.found)
                     : qsTr("Searches %1 in this sample").arg(sheet.app.viewTitle)
             }

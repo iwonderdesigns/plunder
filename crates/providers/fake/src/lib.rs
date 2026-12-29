@@ -104,3 +104,30 @@ pub fn attachment(key: MessageKey) -> Option<plunder_mail::Attachment> {
 pub fn fetch_attachment(key: MessageKey) -> Option<&'static [u8]> {
     attachment(key).map(|_| COVER)
 }
+
+/// Scroll and selection fixture, enabled only for disposable test services.
+pub fn extend_sample(messages: &mut Vec<Message>) {
+    let mut accounts = Vec::new();
+    for m in messages.iter() {
+        if !accounts.iter().any(|(id, _)| *id == m.key.account_id) {
+            accounts.push((m.key.account_id, m.account.clone()));
+        }
+    }
+    for id in 100..228 {
+        for (account_id, account) in &accounts {
+            messages.push(Message {
+                key: MessageKey {
+                    account_id: *account_id,
+                    id,
+                },
+                account: account.clone(),
+                sender: "Sample sender".into(),
+                subject: format!("Window sample {id}"),
+                preview: "Synthetic paging example".into(),
+                body: format!("Window body {id}"),
+                unread: id % 2 == 0,
+                ..Message::default()
+            });
+        }
+    }
+}

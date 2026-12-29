@@ -57,7 +57,29 @@ const PAGE: &str = "
     SELECT rank, (SELECT data FROM personal.headers WHERE id=p.id) FROM personal.messages p WHERE rank<=?1
     ORDER BY rank DESC LIMIT ?2";
 
+fn decode(bytes: &[u8], current: &Message) -> io::Result<Value> {
+    let mut item: Message = serde_json::from_slice(bytes).map_err(unavailable)?;
+    if item.key != current.key {
+        return Err(io::Error::other("unexpected header identity"));
+    }
+    // Account renames do not rewrite each message.
+    item.account.clone_from(&current.account);
+    Ok(header(&item))
+}
+
 impl Database {
+    // Filtered positions can be non-contiguous in both accounts.
+    pub(crate) fn header_at(&self, current: &Message) -> io::Result<Value> {
+        let name = current.key.account_id.as_str();
+        let bytes: Vec<u8> = self
+            .connection
+            .prepare_cached(&format!("SELECT data FROM {name}.headers WHERE id=?1"))
+            .map_err(storage_error)?
+            .query_row([current.key.id], |r| r.get(0))
+            .map_err(storage_error)?;
+        decode(&bytes, current)
+    }
+
     pub(crate) fn headers(&self, expected: &[Message]) -> io::Result<Value> {
         let mut page = Vec::with_capacity(expected.len());
         let Some(first) = expected.first() else {
@@ -81,13 +103,7 @@ impl Database {
                 .map_err(storage_error)?
                 .ok_or_else(|| io::Error::other("missing header"))?;
             let bytes: Vec<u8> = row.get(1).map_err(storage_error)?;
-            let mut item: Message = serde_json::from_slice(&bytes).map_err(unavailable)?;
-            if item.key != current.key {
-                return Err(io::Error::other("unexpected header identity"));
-            }
-            // Account renames do not rewrite each message.
-            item.account.clone_from(&current.account);
-            page.push(header(&item));
+            page.push(decode(&bytes, current)?);
         }
         Ok(Value::Array(page))
     }

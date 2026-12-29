@@ -172,3 +172,95 @@ fn upgrade_and_header_changes_commit_with_their_messages() {
     drop(store);
     assert!(open(dir.path(), 7).is_err());
 }
+
+#[test]
+fn window_bounds_scoped_selection_filters_and_counts() {
+    use plunder_domain::HeaderWindow;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seeded(dir.path(), fixture(180, 180));
+    let key = MessageKey { id: 3, ..TARGET };
+    let mut request = HeaderWindow {
+        view: "inbox".into(),
+        unread: false,
+        query: String::new(),
+        selected: Some(key),
+        position: 5,
+        center: Some(usize::MAX),
+        preview: Some("body 180".into()),
+    };
+    let page = store.window(request.clone()).unwrap();
+    assert_eq!(page["total"], 360);
+    assert_eq!(page["counts"]["inbox"], 120);
+    assert_eq!(page["counts"]["account:work"], 60);
+    assert_eq!(page["found"], 2);
+    assert_eq!(page["selected"]["id"], 3);
+    assert_eq!(page["selected"]["accountId"], "personal");
+    assert!(page["start"].as_u64().unwrap() > 200);
+    assert!(page["messages"].as_array().unwrap().len() <= 96);
+    assert!(!page.to_string().contains("Private fixture body"));
+    store
+        .apply(Command::Archive {
+            target: MessageKey {
+                account_id: AccountId::Work,
+                id: 3,
+            },
+        })
+        .unwrap();
+    request.center = None;
+    let page = store.window(request.clone()).unwrap();
+    assert_eq!(page["position"], 4);
+    assert_eq!(page["counts"]["archive"], 1);
+    assert_eq!(page["counts"]["inbox"], 119);
+    request.unread = true;
+    request.view = "account:personal".into();
+    request.query = "fixture body".into();
+    let page = store.window(request.clone()).unwrap();
+    assert_eq!(page["total"], 60);
+    assert_eq!(page["found"], 1);
+    assert_eq!(page["position"], 0);
+    assert_eq!(page["selected"]["accountId"], "personal");
+    request.query = "absent".into();
+    let empty = store.window(request).unwrap();
+    assert_eq!(empty["total"], 0);
+    assert!(empty["selected"].is_null());
+    assert_eq!(empty["messages"], serde_json::json!([]));
+}
+
+#[test]
+#[ignore = "release benchmark for desktop windows across 100,032 messages"]
+fn encrypted_window_baseline() {
+    use plunder_domain::HeaderWindow;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seeded(dir.path(), fixture(100_000, 32));
+    let mut request = HeaderWindow {
+        view: "inbox".into(),
+        unread: false,
+        query: String::new(),
+        position: 1,
+        selected: Some(TARGET),
+        center: None,
+        preview: None,
+    };
+    let mut initial = Vec::new();
+    let mut scroll = Vec::new();
+    for i in 0..30 {
+        store.navigation = None;
+        request.center = None;
+        let start = Instant::now();
+        let first = store.window(request.clone()).unwrap();
+        initial.push(start.elapsed());
+        assert_eq!(first["total"], 100_032);
+        assert_eq!(first["messages"].as_array().unwrap().len(), 96);
+        request.center = Some(100_031 - i * 2000);
+        let start = Instant::now();
+        let page = store.window(request.clone()).unwrap();
+        scroll.push(start.elapsed());
+        assert_eq!(first["selected"], page["selected"]);
+        assert_eq!(page["messages"].as_array().unwrap().len(), 96);
+        if i == 0 {
+            assert_eq!(page["messages"][95]["id"], 100_000);
+        }
+    }
+    report("initial filtered window", initial);
+    report("scroll with cached positions", scroll);
+}

@@ -80,7 +80,7 @@ Item {
         text: qsTr("Next conversation")
         defaultSequence: "J"
         repeat: true
-        enabled: !registry.app.inAgenda && registry.app.position + 1 < registry.app.rows.length
+        enabled: !registry.app.inAgenda && registry.app.position + 1 < registry.app.rowCount
         onTriggered: registry.app.step(1)
     }
     readonly property Command previous: Command {

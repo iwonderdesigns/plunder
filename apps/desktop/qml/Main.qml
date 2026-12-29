@@ -110,7 +110,7 @@ ApplicationWindow {
     property string agendaView: ""
     readonly property bool inAgenda: !!agendaView
     readonly property string activeView: agendaView || view
-    readonly property var reminderMail: reminder ? state.messages.find(m => messageKey(m) === "work:1") ?? null : null
+    readonly property var reminderMail: reminder ? state.reminderMail ?? state.messages.find(m => messageKey(m) === "work:1") ?? null : null
     onAgendaChanged: {
         if (!agenda && inAgenda) {
             agendaView = ""
@@ -125,6 +125,13 @@ ApplicationWindow {
         const mail = reminderMail
         if (!mail) return
         navigate(mail.folder === "inbox" ? "account:work" : mail.folder)
+        if (windowed) {
+            selectedKey = messageKey(mail)
+            requestWindow()
+            reading = true
+            if (narrow) reader.read()
+            return
+        }
         openRow(rows.findIndex(m => messageKey(m) === messageKey(mail)))
     }
     function scheduleReminder(time, cancel) {
@@ -141,7 +148,61 @@ ApplicationWindow {
     property var state: ({messages: []})
     readonly property bool ready: state.revision !== undefined
     onReadyChanged: if (ready && appLock) appLock.watchProfile()
+    // Small profiles fit in one window. Larger profiles keep the total
+    // separate from the loaded rows, with a pinned offscreen selection.
+    property bool windowed: false
+    property int windowToken: 0
+    property bool installing: false
+    property bool pendingWindow: false
+    property bool changingView: false
+    property int viewportCenter: -1
+    readonly property int rowCount: windowed ? state.total ?? 0 : rows.length
+    function rowAt(i) {
+        if (!windowed) return rows[i] ?? null
+        return rows[i - state.start] ?? (state.position === i ? state.selected : null)
+    }
+    function requestWindow(center = -1) {
+        if (!windowed) return
+        ++windowToken
+        pendingWindow = true
+        viewportCenter = center
+        Qt.callLater(sendWindow)
+    }
+    function sendWindow() {
+        if (!windowed || !pendingWindow) return
+        const key = selectedKey.split(":")
+        backend.viewport(windowToken, JSON.stringify({
+            view, unread: onlyUnread, query, position,
+            selected: selectedKey ? {accountId: key[0], id: Number(key[1])} : null,
+            center: viewportCenter < 0 ? null : viewportCenter,
+            preview: find.visible ? searchText : null
+        }))
+    }
+    function scrollWindow(center) {
+        if (!windowed || installing || changingView || !state.total || center < 0) return
+        const edge = Math.min(20, Math.floor(rows.length / 4))
+        if ((state.start > 0 && center < state.start + edge)
+            || (state.start + rows.length < state.total && center >= state.start + rows.length - edge))
+            requestWindow(center)
+    }
+    function installWindow(token, update) {
+        if (!windowed || token !== windowToken) return
+        installing = true
+        pendingWindow = false
+        if (JSON.stringify(accounts) !== JSON.stringify(update.accounts)) accounts = update.accounts
+        position = update.position
+        selectedKey = messageKey(update.selected)
+        state = update
+        changingView = false
+        if (!rowCount) reading = false
+        installing = false
+    }
     function updateHeaders(update) {
+        if (update.windowed) {
+            windowed = true
+            requestWindow()
+            return
+        }
         if (update.header) {
             const key = messageKey(update.header)
             const messages = state.messages.filter(m => messageKey(m) !== key)
@@ -191,6 +252,7 @@ ApplicationWindow {
     }
     function countFor(key) {
         if (agendaViews.some(v => v.key === key)) return reminderView === key ? "1" : ""
+        if (windowed) return state.counts?.[key] ? String(state.counts[key]) : ""
         const count = state.messages.filter(m => matches(m, key) && (key === "drafts" || m.unread)).length
         return count ? String(count) : ""
     }
@@ -202,16 +264,19 @@ ApplicationWindow {
         ++searchToken
         if (ready && searchText) backend.search(searchToken, searchText)
     }
-    onSearchTextChanged: refreshSearch()
-    onStateChanged: refreshSearch()
+    onSearchTextChanged: {
+        if (windowed) requestWindow()
+        else refreshSearch()
+    }
+    onStateChanged: if (!windowed) refreshSearch()
     function search(text) {
         const wanted = text.trim()
         const hits = results[wanted]
         return state.messages.filter(m => matches(m, view) && (!onlyUnread || m.unread) &&
             (!wanted || hits?.includes(messageKey(m))))
     }
-    readonly property var rows: search(query)
-    readonly property var selectedHeader: rows[position] ?? null
+    readonly property var rows: windowed ? state.messages : search(query)
+    readonly property var selectedHeader: changingView ? null : rowAt(position)
     function contentKey(m) { return m ? messageKey(m) + "/" + m.contentRevision : "" }
     readonly property string selectedContent: contentKey(selectedHeader)
     property var detail: null
@@ -251,12 +316,18 @@ ApplicationWindow {
         backend.fetch(++detailToken, JSON.stringify(target(selectedHeader)))
     }
     onRowsChanged: {
+        if (windowed) return
         const moved = rows.findIndex(m => messageKey(m) === selectedKey)
         position = moved >= 0 ? moved : Math.max(0, Math.min(position, rows.length - 1))
         selectedKey = messageKey(rows[position])
         if (!rows.length && ready) reading = false
     }
-    onPositionChanged: selectedKey = messageKey(rows[position])
+    onPositionChanged: {
+        if (installing) return
+        selectedKey = messageKey(rowAt(position))
+        if (windowed && (pendingWindow || !selectedKey)) requestWindow()
+        else scrollWindow(position)
+    }
     onWideChanged: if (wide) drawer.close()
     // The list and its focus go away when the window shrinks to the reader.
     onNarrowChanged: if (!inAgenda && narrow && reading && navigating) reader.read()
@@ -266,6 +337,7 @@ ApplicationWindow {
         Component.onCompleted: start()
         onStopped: Qt.quit()
         onHeaders: payload => win.updateHeaders(JSON.parse(payload))
+        onWindowReady: (token, payload) => win.installWindow(token, JSON.parse(payload))
         onHits: (token, payload) => {
             if (token !== win.searchToken) return
             const page = JSON.parse(payload)
@@ -294,7 +366,11 @@ ApplicationWindow {
                 win.reading = false
                 editor.resetRecovery()
                 editor.saving = false
+                ++win.windowToken
+                win.pendingWindow = false
+                win.changingView = false
                 win.state = {messages: []}
+                win.windowed = false
                 win.results = Object.create(null)
                 win.detail = null
                 toast.hide()
@@ -360,10 +436,15 @@ ApplicationWindow {
             return
         }
         agendaView = ""
+        changingView = windowed
         view = key
         query = ""
         onlyUnread = false
         position = 0
+        if (windowed) {
+            selectedKey = ""
+            requestWindow()
+        }
         reading = false
         drawer.close()
         list.reveal()
@@ -374,26 +455,33 @@ ApplicationWindow {
         selectedKey = ""
     }
     function filterUnread() {
+        changingView = windowed
         onlyUnread = !onlyUnread
+        requestWindow()
         list.reveal()
     }
     function setQuery(value) {
+        changingView = windowed
         query = value.trim()
         // New results start at the top. Clearing them keeps the selection.
-        if (query) position = 0
+        if (query) {
+            position = 0
+            if (windowed) selectedKey = ""
+        }
+        requestWindow()
         reading = false
         list.reveal()
     }
     function openRow(index) {
-        if (index < 0 || index >= rows.length) return
+        if (changingView || index < 0 || index >= rowCount) return
         position = index
         reading = true
         if (!narrow) list.reveal()
         else reader.read()
     }
     function step(delta) {
-        if (!rows.length) return
-        position = Math.max(0,Math.min(rows.length-1,position+delta))
+        if (!rowCount || changingView) return
+        position = Math.max(0,Math.min(rowCount-1,position+delta))
         if (!narrow || !reading) list.reveal()
     }
     function back() {

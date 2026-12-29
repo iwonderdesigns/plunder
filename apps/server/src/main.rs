@@ -124,6 +124,7 @@ impl Service {
             Operation::Attachment { target, action } => self.attachment(target, action),
             Operation::FollowUps(action) => self.follow_ups(action)?,
             Operation::ReceiveSample => self.receive_sample(),
+            Operation::Window(request) => self.mailbox()?.window(request).map_err(String::from),
             Operation::Page { offset, query } => self
                 .mailbox()?
                 .page(offset, query.as_deref())
@@ -232,6 +233,10 @@ async fn main() -> io::Result<()> {
         && std::env::var_os("PLUNDER_RUNTIME_DIR").is_some()
         && !dir.join("mail.sqlite").try_exists()?
     {
+        let mut messages = messages;
+        if std::env::var("PLUNDER_LARGE_SAMPLE").as_deref() == Ok("1") {
+            plunder_fake::extend_sample(&mut messages);
+        }
         Store::disposable(messages, plunder_fake::NOW, ipc::MAX_PAYLOAD)?
     } else {
         Store::open(dir, messages, plunder_fake::NOW, ipc::MAX_PAYLOAD)?

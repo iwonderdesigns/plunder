@@ -61,6 +61,7 @@ pub enum AttachmentAction {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
+    Window(plunder_domain::HeaderWindow),
     Attachment {
         target: MessageKey,
         action: AttachmentAction,

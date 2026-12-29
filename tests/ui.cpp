@@ -1799,6 +1799,59 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void windowedNavigation() {
+    service.reset();
+    qputenv("PLUNDER_LARGE_SAMPLE", "1");
+    const bool started = service.emplace().start();
+    qunsetenv("PLUNDER_LARGE_SAMPLE");
+    QVERIFY(started);
+    Desktop app;
+    QVERIFY(app.open());
+    auto count = [&] { return app.win->property("rowCount").toInt(); };
+    auto first = [&] {
+      return app.win->property("state").value<QJSValue>().property("start").toInt();
+    };
+    QCOMPARE(count(), 267);
+    QCOMPARE(app.ids().size(), 96);
+    QCOMPARE(app.current("id").toInt(), 1);
+    auto *list = app.item("conversations");
+    QVERIFY(list);
+    QTRY_VERIFY(app.win->property("loaded").toBool());
+    QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtEnd"));
+    QTRY_VERIFY_WITH_TIMEOUT(first() > 100, 1500);
+    QCOMPARE(app.current("id").toInt(), 1);
+    app.call("openRow", 266);
+    QTRY_COMPARE(app.current("id").toInt(), 227);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QVERIFY(plunder({"archive", "work:227"}));
+    QTRY_COMPARE(count(), 266);
+    QCOMPARE(app.win->property("position").toInt(), 265);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QCOMPARE(app.current("id").toInt(), 227);
+    QVERIFY(plunder({"undo"}));
+    QTRY_COMPARE(count(), 267);
+    QTest::keyClick(app.win, Qt::Key_K);
+    QCOMPARE(app.current("accountId").toString(), QString("work"));
+    for (int i = 0; i < 115; ++i)
+      QTest::keyClick(app.win, Qt::Key_K);
+    QTRY_COMPARE(app.win->property("position").toInt(), 150);
+    QTRY_COMPARE(app.current("id").toInt(), 169);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QVERIFY(list->hasActiveFocus());
+    app.call("setQuery", "Window body 169");
+    QTRY_COMPARE(count(), 2);
+    QCOMPARE(app.current("accountId").toString(), QString("work"));
+    QTest::keyClick(app.win, Qt::Key_J);
+    app.call("setQuery", "");
+    QTRY_COMPARE(count(), 267);
+    QCOMPARE(app.win->property("position").toInt(), 150);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    app.call("navigate", "drafts");
+    QTRY_COMPARE(count(), 2);
+    QTRY_COMPARE(app.current("id").toInt(), 12);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
   void selectionFollowsAccountAcrossCliMoves() {
     Desktop app;
     QVERIFY(app.open());

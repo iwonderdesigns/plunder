@@ -118,3 +118,15 @@ pub enum Command {
         body: String,
     },
 }
+
+/// A desktop viewport in a filtered list. The selection can be offscreen.
+#[derive(Clone, Serialize, Deserialize)]
+pub struct HeaderWindow {
+    pub view: String,
+    pub unread: bool,
+    pub query: String,
+    pub position: usize,
+    pub selected: Option<MessageKey>,
+    pub center: Option<usize>,
+    pub preview: Option<String>,
+}

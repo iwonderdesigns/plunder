@@ -2,6 +2,7 @@
 mod attachments;
 mod database;
 mod follow_ups;
+mod window;
 use database::Database;
 pub use follow_ups::FollowUpJob;
 use plunder_core::Mailbox;
@@ -16,6 +17,7 @@ pub struct Store {
     mailbox: Mailbox,
     revision: u32,
     latest: Value,
+    navigation: Option<window::Navigation>,
     max_bytes: usize,
 }
 
@@ -91,6 +93,7 @@ impl Store {
             revision,
             mailbox,
             latest: Value::Null,
+            navigation: None,
             max_bytes,
         };
         store.latest = store.metadata();
@@ -104,10 +107,11 @@ impl Store {
     fn metadata(&self) -> Value {
         json!({"revision": self.revision, "unread": self.unified_unread(), "moveRevision": self.mailbox.move_revision(),
             "undo": self.mailbox.can_undo(), "accounts": self.mailbox.accounts(),
+            "windowed": self.mailbox.messages().len() > window::LIMIT,
             "defaultSender": self.mailbox.default_sender()})
     }
 
-    pub fn page(&self, offset: usize, query: Option<&str>) -> Result<Value, &'static str> {
+    fn page_metadata(&self) -> Value {
         // Unread totals are computed once per committed revision. Exclude
         // the last mutation's delta from the page envelope.
         let mut page = self.latest.clone();
@@ -115,6 +119,11 @@ impl Store {
             fields.remove("header");
             fields.remove("index");
         }
+        page
+    }
+
+    pub fn page(&self, offset: usize, query: Option<&str>) -> Result<Value, &'static str> {
+        let mut page = self.page_metadata();
         if let Some(query) = query {
             let (hits, next) = self
                 .database
@@ -243,6 +252,7 @@ impl Store {
         self.database
             .commit(revision, &next, session, changed)
             .map_err(|_| "could not save mailbox")?;
+        self.navigation = None;
         self.mailbox = next;
         self.revision = revision;
         self.latest = self.metadata();

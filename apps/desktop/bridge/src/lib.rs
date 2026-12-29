@@ -1,6 +1,6 @@
 use cxx_qt::{CxxQtType, Threading};
 use cxx_qt_lib::QString;
-use plunder_domain::{Command, MessageKey};
+use plunder_domain::{Command, HeaderWindow, MessageKey};
 use plunder_ipc::{self as ipc, Operation};
 use std::{io, os::unix::process::CommandExt, pin::Pin, process::Stdio, time::Duration};
 use tokio::sync::{mpsc, watch};
@@ -41,6 +41,11 @@ mod ffi {
         fn fetch(&self, token: u32, key: &QString);
         #[qinvokable]
         fn search(&self, token: u32, query: &QString);
+        #[qinvokable]
+        fn viewport(&self, token: u32, payload: &QString);
+        #[qsignal]
+        #[cxx_name = "windowReady"]
+        fn window_ready(self: Pin<&mut Self>, token: u32, payload: QString);
         #[qsignal]
         fn headers(self: Pin<&mut Self>, payload: QString);
         #[qsignal]
@@ -59,6 +64,7 @@ mod ffi {
 #[derive(Default)]
 pub struct Backend {
     details: Option<watch::Sender<Option<(u32, MessageKey)>>>,
+    windows: Option<watch::Sender<Option<(u32, HeaderWindow)>>>,
     searches: Option<watch::Sender<(u32, String)>>,
     disconnected: bool,
     follow_ups_enabled: bool,
@@ -113,6 +119,8 @@ impl ffi::Mailbox {
         let gui = self.qt_thread();
         let (send, mut receive) = mpsc::channel(32);
         let (details, mut selection) = watch::channel(None);
+        let (windows, mut viewport) = watch::channel(None);
+        self.as_mut().rust_mut().windows = Some(windows);
         let (searches, mut queries) = watch::channel((0, String::new()));
         self.as_mut().rust_mut().details = Some(details);
         self.as_mut().rust_mut().searches = Some(searches);
@@ -146,7 +154,9 @@ impl ffi::Mailbox {
                         if revision.is_some_and(|last| next <= last) {
                             continue;
                         }
-                        let update = if revision.is_some_and(|last| next == last + 1) {
+                        let update = if event["windowed"] == true
+                            || revision.is_some_and(|last| next == last + 1)
+                        {
                             event
                         } else {
                             ipc::headers(None).await?
@@ -188,6 +198,25 @@ impl ffi::Mailbox {
                             }
                         }
                     }
+                };
+                // Coalesce rapid scroll events. QML rejects replies overtaken
+                // by a newer selection, filter, mailbox revision or reconnect.
+                let windows = async {
+                    while viewport.changed().await.is_ok() {
+                        let request = viewport.borrow_and_update().clone();
+                        let Some((token, request)) = request else {
+                            continue;
+                        };
+                        let page = ipc::call(Operation::Window(request)).await?;
+                        let json = page.to_string();
+                        if gui
+                            .queue(move |obj| obj.window_ready(token, QString::from(&json)))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    Ok(())
                 };
                 let searches = async {
                     while queries.changed().await.is_ok() {
@@ -253,6 +282,7 @@ impl ffi::Mailbox {
                     result = requests => result,
                     result = headers => result,
                     result = reads => result,
+                    result = windows => result,
                     result = searches => result,
                 }
             };
@@ -271,6 +301,13 @@ impl ffi::Mailbox {
     fn fetch(&self, token: u32, key: &QString) {
         if let (Some(tx), Ok(target)) = (&self.details, serde_json::from_str(&key.to_string())) {
             tx.send_replace(Some((token, target)));
+        }
+    }
+
+    fn viewport(&self, token: u32, payload: &QString) {
+        if let (Some(tx), Ok(request)) = (&self.windows, serde_json::from_str(&payload.to_string()))
+        {
+            tx.send_replace(Some((token, request)));
         }
     }
 

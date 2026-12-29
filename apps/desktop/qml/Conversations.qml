@@ -94,7 +94,17 @@ FocusScope {
             focus: true
             activeFocusOnTab: true
             clip: true
-            model: pane.app.rows.length
+            model: pane.app.rowCount
+            function trackViewport() {
+                if (!pane.app.windowed || !count || !visible) return
+                pane.app.scrollWindow(indexAt(width / 2, contentY + height / 2))
+            }
+            Connections {
+                target: pane.app
+                function onStateChanged() { if (pane.app.windowed) Qt.callLater(rows.trackViewport) }
+            }
+            onContentYChanged: Qt.callLater(trackViewport)
+            onHeightChanged: Qt.callLater(trackViewport)
             currentIndex: pane.app.position
             keyNavigationEnabled: false
             Accessible.role: Accessible.List
@@ -117,7 +127,7 @@ FocusScope {
                 readonly property bool searching: !!pane.app.query
                 glyph: pane.app.disconnected ? "cloud-off" : !pane.app.ready ? "" : searching ? "search" : pane.app.onlyUnread ? "mail-open" : "check"
                 title: pane.app.disconnected ? qsTr("Mail service disconnected.") : !pane.app.ready ? qsTr("Loading sample mail…")
-                     : searching && !pane.app.results[pane.app.query] ? qsTr("Searching…")
+                     : searching && (pane.app.windowed ? pane.app.changingView : !pane.app.results[pane.app.query]) ? qsTr("Searching…")
                      : searching ? qsTr("No conversations match this search.")
                      : pane.app.onlyUnread ? qsTr("No unread conversations here.")
                      : pane.app.view === "inbox" ? qsTr("Nothing in your inbox") : qsTr("No conversations here.")
@@ -131,7 +141,9 @@ FocusScope {
                 onHeightChanged: if (selected) Qt.callLater(rows.showCurrent)
                 required property int index
                 width: rows.width
-                message: pane.app.rows[index] ?? ({})
+                message: pane.app.rowAt(index) ?? ({preview: " "})
+                opacity: message.id !== undefined && !pane.app.changingView ? 1 : 0
+                enabled: opacity > 0
                 selected: index === pane.app.position
                 listFocused: rows.activeFocus
                 accountHue: pane.app.accounts.find(a => a.accountId === message.accountId)?.hue ?? "gray"
