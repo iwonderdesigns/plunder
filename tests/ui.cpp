@@ -1955,6 +1955,7 @@ const emit = v => console.log(JSON.stringify(v))
 if (command === 'status') {
   emit({account:'another',generation:'v2',status:'connected'})
   emit({account:'lab',generation:'v1',status:'connected',sender:'lab@example.invalid',
+    alerts:fs.existsSync('muted') ? 'starred' : 'all',
     writing:fs.existsSync('writing') ? JSON.parse(fs.readFileSync('writing','utf8')) : undefined})
 } else if (command === 'browse' && account === '*') {
   const filter = JSON.parse(fs.readFileSync(0,'utf8'))
@@ -1964,6 +1965,11 @@ if (command === 'status') {
 else if (account !== 'lab' && account !== '*') process.exit(1)
 else if (command === 'manage') {
   const v = JSON.parse(fs.readFileSync(0,'utf8'))
+  if (v.action === 'alerts' && v.mode === 'starred' && account === 'lab' && v.generation === 'v1') {
+    fs.writeFileSync('muted','')
+    emit({})
+    process.exit(0)
+  }
   if (v.action !== 'writing' || account !== 'lab' || v.generation !== 'v1') process.exit(1)
   fs.writeFileSync('writing', JSON.stringify({signature:v.signature,revision:1,format:'plain',undo:10,warn:true}))
   emit({})
@@ -2122,7 +2128,18 @@ else if (command === 'draft') {
     app.call("preferences");
     auto *prefs=app.win->findChild<QObject *>("preferencesSheet");
     QTRY_VERIFY(!app.providers.busy());
-    QVERIFY(prefs && prefs->setProperty("page",7));
+    QVERIFY(prefs && prefs->setProperty("page",6));
+    QTRY_VERIFY(app.item("mailAlerts")->isVisible());
+    auto *alert = visualChild(app.item("mailAlerts")->parentItem()->parentItem(),"alerts-lab");
+    QVERIFY(alert);
+    alert->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win,Qt::Key_Down);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("muted")) && !app.providers.busy());
+    if (const auto dir=qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      QVERIFY(app.win->grabWindow().save(dir+"/Prefs-Notifications.png"));
+    }
+    QVERIFY(prefs->setProperty("page",7));
     QTRY_VERIFY(app.item("writingFormat")->isVisible());
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
       QTest::qWait(120);

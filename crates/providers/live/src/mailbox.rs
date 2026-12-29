@@ -113,6 +113,8 @@ impl Profile {
         for mut row in self.counts()? {
             if desktop && let Some(a) = row["account"].as_str() {
                 let writing = self.writing(a)?;
+                let mode = self.alert_mode(a)?;
+                row["alerts"] = json!(mode);
                 row["writing"] = writing;
             }
             println!("{row}")

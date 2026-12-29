@@ -7,6 +7,14 @@ ScrollView {
     id: pane
     required property var provider
     readonly property var alerts: provider?.alerts ?? ({enabled: false, quiet: false})
+    property string failure: ""
+    Connections {
+        target: pane.provider
+        function onMailReady(action, account, arg, result, error) {
+            if (action !== "manage" || arg !== "alerts") return
+            pane.failure = error ? qsTr("Couldn’t save alerts for %1. Check the account and try again.").arg(account) : ""
+        }
+    }
     contentWidth: availableWidth
     clip: true
     onVisibleChanged: if (visible) master.forceActiveFocus(Qt.TabFocusReason)
@@ -21,13 +29,39 @@ ScrollView {
             SettingSwitch {
                 id: master
                 objectName: "mailAlerts"
-                KeyNavigation.tab: quiet.enabled ? quiet : null
+                KeyNavigation.tab: quiet.enabled && !accounts.count ? quiet : null
                 Accessible.name: parent.label
                 Accessible.description: parent.help
                 checked: pane.alerts.enabled
                 onToggled: pane.provider.setAlerts(checked, pane.alerts.quiet)
             }
         }
+        Repeater {
+            id: accounts
+            model: pane.provider?.accounts ?? []
+            SettingRow {
+                id: row
+                required property var modelData
+                label: modelData.account
+                Select {
+                    id: choice
+                    objectName: "alerts-" + row.modelData.account
+                    Accessible.name: qsTr("Notifications for %1").arg(row.modelData.account)
+                    readonly property var modes: ["all", "starred", "off"]
+                    model: [qsTr("All new mail"), qsTr("Starred only"), qsTr("Off")]
+                    currentIndex: modes.indexOf(row.modelData.alerts ?? "all")
+                    enabled: !!row.modelData.generation && pane.alerts.enabled && !pane.provider?.busy
+                    onActivated: index => {
+                        const account = row.modelData
+                        const mode = modes[index]
+                        currentIndex = modes.indexOf(account.alerts ?? "all")
+                        if (mode !== (account.alerts ?? "all"))
+                            pane.provider.manage(account.account, {generation: account.generation, action:"alerts", mode})
+                    }
+                }
+            }
+        }
+        Ink { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!text; text: pane.failure; color: theme.colors["status-danger"] }
         Divider { Layout.topMargin: 12 }
         Ink { Layout.topMargin: 16; styleName: "heading"; text: qsTr("Quiet hours") }
         SettingRow {
@@ -36,7 +70,7 @@ ScrollView {
             SettingSwitch {
                 id: quiet
                 objectName: "quietHours"
-                KeyNavigation.backtab: master
+                KeyNavigation.backtab: accounts.count ? null : master
                 Accessible.name: parent.label
                 Accessible.description: parent.help
                 checked: pane.alerts.quiet

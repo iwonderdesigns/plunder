@@ -109,6 +109,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS edit_grants(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS mailbox_roles(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,roles TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS destinations(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,roles TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS alert_rules(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,mode TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS policies(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,rules TEXT,due INTEGER);
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
@@ -247,6 +248,17 @@ impl Profile {
         self.check_generation(a, v)?;
         match field(v, "action")? {
             "configure" => self.schedule(a, v),
+            "alerts" => {
+                let mode = field(v, "mode")?;
+                if !matches!(mode, "all" | "starred" | "off") {
+                    return Err(Error::Invalid);
+                }
+                self.db.execute(
+                    "INSERT OR REPLACE INTO alert_rules VALUES(?,?)",
+                    params![a, mode],
+                )?;
+                Ok(())
+            }
             "writing" => self.set_writing(a, v),
             "sender" => self.configure_sender(a, v),
             "remove" => self.forget(a, true),

@@ -334,7 +334,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Release delivery, provider draft synchronization, server-side IMAP Sent sync, all-results selection and grouped provider Undo
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
-- Pause syncing, Linux fingerprint unlock, per-account notification rules and interactive alerts (Tray-Notifications)
+- Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and inline attachment previews (section 8, Mail content and trust)
 - In-place rich rendering, spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
 - Desktop smart folder controls, advanced query editing, document text results and search history

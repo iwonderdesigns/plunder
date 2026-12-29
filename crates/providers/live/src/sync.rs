@@ -121,6 +121,13 @@ impl Profile {
             self.reconcile_edits(a, s)
         })
     }
+    pub(super) fn alert_mode(&self, a: &str) -> Result<String> {
+        Ok(self
+            .db
+            .query_row("SELECT mode FROM alert_rules WHERE a=?", [a], |r| r.get(0))
+            .optional()?
+            .unwrap_or_else(|| "all".into()))
+    }
     pub fn pull(&self, a: &str, s: &mut impl Source) -> Result<()> {
         let raw: String = self
             .db
@@ -160,7 +167,9 @@ impl Profile {
             for id in page.deleted {
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             }
+            let mode = self.alert_mode(a)?;
             let mut arrivals = 0;
+            let mut alerts = 0;
             for h in &page.rows {
                 tx.execute("DELETE FROM reconcile WHERE a=? AND id=?", params![a, h.id])?;
                 if h.received < state.since || !rules.allows(&h.labels) {
@@ -181,10 +190,17 @@ impl Profile {
                 )?;
                 Self::set_star(&tx, a, &h.id, h.starred)?;
                 if notify {
-                    arrivals += tx.execute(
+                    let added = tx.execute(
                         "INSERT OR IGNORE INTO arrivals VALUES(?,?)",
                         params![a, h.id],
                     )?;
+                    arrivals += added;
+                    if mode == "all"
+                        || (mode == "starred"
+                            && (h.starred || h.labels.iter().any(|l| l == "STARRED")))
+                    {
+                        alerts += added;
+                    }
                 }
                 if !h.unread {
                     tx.execute("DELETE FROM arrivals WHERE a=? AND id=?", params![a, h.id])?;
@@ -223,7 +239,7 @@ impl Profile {
             }
             eprintln!(
                 "{}",
-                json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"complete":page.done})
+                json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"alerts":alerts,"complete":page.done})
             );
             if page.done {
                 return Ok(());
@@ -352,4 +368,21 @@ fn stale_history_requires_positive_deletion_evidence() {
     .unwrap();
     assert_eq!(p.hits("").unwrap().len(), 1);
     assert_eq!(p.hits("").unwrap()[0]["subject"], "retained");
+}
+
+#[test]
+fn alerts_are_scoped_and_preserve_the_sync_policy() {
+    let p = fixtures::profile();
+    let mut v = json!({"generation":p.generation("a").unwrap(),"action":"alerts","mode":"starred"});
+    p.manage("a", &v).unwrap();
+    assert_eq!(p.alert_mode("a").unwrap(), "starred");
+    assert_eq!(p.alert_mode("b").unwrap(), "all");
+    assert_eq!(p.manage("b", &v), Err(Error::Stale));
+    p.configure("a", "{}").unwrap();
+    assert_eq!(p.alert_mode("a").unwrap(), "starred");
+    v["mode"] = json!("invalid");
+    assert_eq!(p.manage("a", &v), Err(Error::Invalid));
+    p.db.execute("DELETE FROM accounts WHERE alias='a'", [])
+        .unwrap();
+    assert_eq!(p.alert_mode("a").unwrap(), "all");
 }

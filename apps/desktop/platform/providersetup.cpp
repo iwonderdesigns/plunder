@@ -47,7 +47,7 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
       if (!row.contains("headers"))
         break; // final error category for finish()
       diagnostics.remove(0, end + 1);
-      if (!notified && !canceled && row["arrivals"].toInt() > 0) {
+      if (!notified && !canceled && row["alerts"].toInt(row["arrivals"].toInt()) > 0) {
         notified = true;
         if (notifyAt(QTime::currentTime().hour()))
           emit newMail();

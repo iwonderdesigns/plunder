@@ -22,7 +22,7 @@ Select a message or press Return in the list to fetch plain text on demand.
 Escape cancels a download or returns to the list in narrow windows. A failed
 sync leaves downloaded messages available. A tray-enabled desktop requests
 one generic notification per sync with new unread arrivals. Initial imports
-are silent.
+are silent. Under **Preferences → Notifications**, choose all new mail, starred only or off for each account. Quiet hours and the master switch still apply.
 
 **Preferences → Accounts → View sample mail** switches to the sample
 workspace for this session. Choose **Return to connected mail** to switch back.
