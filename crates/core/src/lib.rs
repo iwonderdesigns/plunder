@@ -156,6 +156,7 @@ impl Mailbox {
             .iter()
             .filter(|m| {
                 m.unread
+                    && m.snooze_until.is_none()
                     && m.folder == Folder::Inbox
                     && self.accounts[self.account_index(m.key.account_id)].unified
             })
@@ -326,6 +327,7 @@ impl Mailbox {
                     row.origin = Some(row.folder);
                 }
                 let previous = row.folder;
+                row.snooze_until = None;
                 row.folder = destination;
                 self.move_revision += 1;
                 self.undo_group.clear();
@@ -425,6 +427,29 @@ impl Mailbox {
         Ok(key)
     }
 
+    pub fn organize(
+        &mut self,
+        key: MessageKey,
+        change: plunder_domain::Organize,
+    ) -> Result<(), &'static str> {
+        use plunder_domain::Organize::*;
+        let row = self.message(key)?;
+        match change {
+            Snooze(until) if row.folder == Folder::Inbox && until.is_none_or(|v| v > 0) => {
+                row.snooze_until = until
+            }
+            Thread(ref value) | Category(ref value)
+                if value.len() > 64 || value.chars().any(char::is_control) =>
+            {
+                return Err("invalid group name");
+            }
+            Thread(name) => row.thread = name.trim().into(),
+            Category(name) => row.category = name.trim().into(),
+            _ => return Err("snooze requires an inbox message"),
+        }
+        Ok(())
+    }
+
     pub fn grouped_undo_targets(&self) -> Vec<MessageKey> {
         if self.undo_group.is_empty() {
             return Vec::new();
@@ -484,6 +509,7 @@ impl Mailbox {
                     if !matches!(row.folder, Folder::Archive | Folder::Trash) {
                         row.origin = Some(row.folder);
                     }
+                    row.snooze_until = None;
                     row.folder = to;
                 }
                 _ => continue,

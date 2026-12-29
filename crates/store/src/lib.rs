@@ -34,6 +34,7 @@ fn header(m: &Message) -> Value {
         "accountId": m.key.account_id, "id": m.key.id, "account": m.account,
         "sender": m.sender, "address": m.address, "subject": m.subject,
         "time": m.time, "date": m.date, "preview": m.preview,
+        "snoozeUntil":m.snooze_until, "thread":m.thread, "category":m.category,
         "attachment": m.attachment, "label": m.label, "folder": m.folder,
         "origin": m.origin, "unread": m.unread, "starred": m.starred,
         "contentRevision": m.content_revision,
@@ -222,6 +223,35 @@ impl Store {
         }
         let target = next.apply(command)?;
         self.publish(next, target, session, false, None)
+    }
+
+    pub fn organize(
+        &mut self,
+        key: MessageKey,
+        change: plunder_domain::Organize,
+    ) -> Result<(), &'static str> {
+        let mut next = self.mailbox.clone();
+        next.organize(key, change)?;
+        self.publish(next, Some(key), None, false, None)
+    }
+
+    pub fn wake_due(&mut self, now: i64) -> Result<bool, &'static str> {
+        let keys: Vec<_> = self
+            .mailbox
+            .messages()
+            .iter()
+            .filter(|m| m.snooze_until.is_some_and(|at| at <= now))
+            .map(|m| m.key)
+            .collect();
+        if keys.is_empty() {
+            return Ok(false);
+        }
+        let mut next = self.mailbox.clone();
+        for key in &keys {
+            next.organize(*key, plunder_domain::Organize::Snooze(None))?;
+        }
+        self.publish_batch(next, keys)?;
+        Ok(true)
     }
 
     pub fn compose_as(

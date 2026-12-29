@@ -64,6 +64,9 @@ fn millis() -> i64 {
 impl Service {
     fn maintain(&self) -> io::Result<()> {
         let mut store = self.mailbox()?;
+        if store.wake_due(millis()).map_err(io::Error::other)? {
+            self.changes.send_replace(());
+        }
         for account in [ipc::AccountId::Work, ipc::AccountId::Personal] {
             if store.has_retention(account)? {
                 let revision = store.latest()["revision"].clone();
@@ -224,6 +227,14 @@ impl Service {
                 }
                 result
             }
+            Operation::Organize(key, change) => self
+                .mailbox()?
+                .organize(key, change)
+                .map(|()| {
+                    self.changes.send_replace(());
+                    json!({"updated":true})
+                })
+                .map_err(String::from),
             Operation::Compose(account, request) => self
                 .mailbox()?
                 .compose_as(account, *request)

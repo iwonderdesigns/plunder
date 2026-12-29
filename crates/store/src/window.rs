@@ -31,6 +31,9 @@ pub(super) struct Navigation {
 
 impl Store {
     fn matches_view(&self, m: &Message, view: &str) -> bool {
+        if m.snooze_until.is_some() && (view == "inbox" || view.starts_with("account:")) {
+            return false;
+        }
         match view {
             "inbox" => {
                 m.folder == Folder::Inbox

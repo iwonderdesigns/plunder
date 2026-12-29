@@ -119,6 +119,8 @@ build/plunder smart
 build/plunder history
 ```
 
+Use `favorites` for a private search of starred mail outside Trash. Set local groups with `thread work:3 proofs` or `category work:3 studio` and search with `thread:proofs` or `category:studio`. Pass an empty name to clear. Use `snooze work:3 60` to hide an inbox message for 60 minutes, `search is:snoozed` to find it and `wake work:3` to restore it early. The sample service checks for due messages every minute and on startup.
+
 Adjacent clauses mean AND. Uppercase `OR`, `AND`, `NOT` and parentheses control grouping. Use `from:`, `to:`, `subject:`, `body:`, `account:`, `in:`, `label:`, `filename:`, `has:attachment`, `is:read`, `is:unread`, `is:starred` and bounded `regex:` patterns. Dates accept YYYY-MM-DD, today or yesterday against the sample clock. The lower bound `after:` includes that date and `before:` excludes it. Smart folder prompts bind as values after parsing. Remove a folder with `smart remove NAME`.
 
 The encrypted profile keeps 50 distinct recent CLI searches by default. Use `history forget ID` or `history limit N` (0–1000). Zero clears and disables history. Private queries and smart folder runs skip Plunder history. Your shell may still record command lines.

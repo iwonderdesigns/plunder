@@ -276,3 +276,11 @@ pub struct Composition {
     pub forward: Option<MessageKey>,
     pub envelope: Envelope,
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Organize {
+    Snooze(Option<i64>),
+    Thread(String),
+    Category(String),
+}

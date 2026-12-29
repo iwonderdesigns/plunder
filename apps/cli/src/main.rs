@@ -27,6 +27,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   receive-sample         Deliver the fictional reply once per profile
   attachment status|fetch|evict work:1  Manage the sample attachment cache
   compose auto|work|personal [FILE ...]    Save a sample draft from JSON on stdin
+  favorites | snooze ID MINUTES | wake ID | thread ID NAME | category ID NAME
   show ID                Read one sample message
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
@@ -271,6 +272,29 @@ async fn run() -> io::Result<()> {
         }
         ["receive-sample"] => Operation::ReceiveSample,
         ["shutdown"] => Operation::Shutdown,
+        ["favorites"] => Operation::Search(plunder_domain::LocalSearch::Query {
+            expression: "is:starred NOT in:trash".into(),
+            private: true,
+        }),
+        ["wake", key] => {
+            Operation::Organize(target(key).await?, plunder_domain::Organize::Snooze(None))
+        }
+        [verb @ ("thread" | "category" | "snooze"), key, value] => {
+            use plunder_domain::Organize::*;
+            let action = match *verb {
+                "thread" => Thread((*value).into()),
+                "category" => Category((*value).into()),
+                _ => {
+                    let minutes = id(value)?;
+                    let now = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_err(io::Error::other)?
+                        .as_millis() as i64;
+                    Snooze(Some(now + i64::from(minutes) * 60_000))
+                }
+            };
+            Operation::Organize(target(key).await?, action)
+        }
         ["list"] => return list(ipc::headers(None).await?, json),
         ["compose", name, files @ ..] => {
             use std::io::Read;
@@ -383,7 +407,10 @@ async fn run() -> io::Result<()> {
             let m: Message = serde_json::from_value(reply)?;
             println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);
         }
-        ["search" | "index" | "history" | "smart" | "offline", ..] => println!("{reply}"),
+        [
+            "favorites" | "search" | "index" | "history" | "smart" | "offline",
+            ..,
+        ] => println!("{reply}"),
         _ if json => println!("{reply}"),
         ["outbox", ..] => {
             let entries = reply
@@ -452,6 +479,7 @@ fn list(mut page: Value, json: bool) -> io::Result<()> {
         .ok_or_else(|| io::Error::other("missing accounts"))?;
     messages.retain(|m| {
         m["folder"] == "inbox"
+            && m["snoozeUntil"].is_null()
             && accounts
                 .iter()
                 .any(|a| a["unified"] == true && a["accountId"] == m["accountId"])

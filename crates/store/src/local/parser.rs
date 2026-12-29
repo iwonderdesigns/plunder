@@ -72,11 +72,14 @@ impl Expr {
                     "account" => {
                         m.key.account_id.as_str() == term || m.account.to_lowercase() == *term
                     }
+                    "thread" => m.thread.to_lowercase() == *term,
+                    "category" => m.category.to_lowercase() == *term,
                     "label" => m.label.to_lowercase() == *term,
                     "in" => format!("{:?}", m.folder).eq_ignore_ascii_case(term),
                     "filename" => has(&m.attachment),
                     "has" => !m.attachment.is_empty(),
                     "is" => match term.as_str() {
+                        "snoozed" => m.snooze_until.is_some(),
                         "unread" => m.unread,
                         "read" => !m.unread,
                         _ => m.starred,
@@ -174,6 +177,8 @@ impl Parser<'_> {
                         | "account"
                         | "from"
                         | "to"
+                        | "thread"
+                        | "category"
                         | "label"
                         | "in"
                         | "has"
@@ -225,7 +230,9 @@ impl Parser<'_> {
                 .build()
                 .map(Expr::Pattern)
                 .map_err(|_| "invalid or oversized regular expression"),
-            "is" if !matches!(term.as_str(), "unread" | "read" | "starred") => Err(SYNTAX),
+            "is" if !matches!(term.as_str(), "unread" | "read" | "starred" | "snoozed") => {
+                Err(SYNTAX)
+            }
             "has" if term != "attachment" => Err(SYNTAX),
             _ => Ok(Expr::Text(field.to_string(), term)),
         }

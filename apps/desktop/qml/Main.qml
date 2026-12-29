@@ -263,6 +263,7 @@ ApplicationWindow {
         return labels.find(item => item.name === name)?.hue ?? "gray"
     }
     function matches(m, key) {
+        if (m.snoozeUntil && (key === "inbox" || key.startsWith("account:"))) return false
         if (key === "stars") return m.starred && m.folder !== "trash"
         if (key === "inbox") return m.folder === key && accounts.some(a => a.accountId === m.accountId && a.unified)
         const account = accounts.find(item => "account:" + item.accountId === key)

@@ -168,3 +168,40 @@ fn rich_draft_and_reply_all_preserve_recipients_and_files() {
         .unwrap();
     assert_eq!(store.detail(fwd).unwrap()["subject"], "Fwd: Re: Notes");
 }
+
+#[test]
+fn favorites_and_manual_groups_survive_move_replay_and_wake() {
+    use plunder_domain::{LocalSearch, Organize::*};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seeded(dir.path(), fixture(2, 2));
+    let query = |store: &mut Store, expr: &str| {
+        store
+            .local_search(LocalSearch::Query {
+                expression: expr.into(),
+                private: true,
+            })
+            .unwrap()["total"]
+            .as_u64()
+            .unwrap()
+    };
+    let favorites = "is:starred NOT in:trash";
+    store.organize(TARGET, Thread("Proofs".into())).unwrap();
+    store.organize(TARGET, Category("Studio".into())).unwrap();
+    store.organize(TARGET, Snooze(Some(100))).unwrap();
+    assert!(!store.receive(fixture(1, 1).pop().unwrap()).unwrap());
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    assert_eq!(
+        query(&mut store, "thread:proofs category:studio is:snoozed"),
+        1
+    );
+    assert!(!store.wake_due(99).unwrap());
+    assert!(store.wake_due(100).unwrap());
+    assert_eq!(query(&mut store, "is:snoozed"), 0);
+    store.apply(Command::Star { target: TARGET }).unwrap();
+    assert_eq!(query(&mut store, favorites), 1);
+    store.apply(Command::Archive { target: TARGET }).unwrap();
+    assert_eq!(query(&mut store, favorites), 1);
+    store.apply(Command::Star { target: TARGET }).unwrap();
+    assert_eq!(query(&mut store, favorites), 0);
+}

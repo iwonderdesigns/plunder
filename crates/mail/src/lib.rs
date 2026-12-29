@@ -59,6 +59,16 @@ pub struct Message {
     pub unread: bool,
     #[serde(default)]
     pub starred: bool,
+    #[serde(
+        default,
+        rename = "snoozeUntil",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub snooze_until: Option<i64>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub thread: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub category: String,
 }
 
 /// Provider part numbers are scoped to a single message content revision.
