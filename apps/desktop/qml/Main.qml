@@ -10,6 +10,7 @@ ApplicationWindow {
     height: 1024
     minimumWidth: 640
     minimumHeight: 480
+    property url layoutFile
     property var formats: null
     property var providers: null
     property var appLock: null
@@ -90,7 +91,11 @@ ApplicationWindow {
     readonly property int sidebarWidth: Math.min(232, Math.max(184, width - 769))
     readonly property bool narrow: width < 900 || readerPosition === "hidden"
     readonly property bool bottom: !narrow && readerPosition === "bottom"
-    onReaderPositionChanged: if (readerPosition === "hidden") reading = false
+    onReaderPositionChanged: {
+        if (readerPosition === "hidden") reading = false
+        if (initialized) tabs.remember()
+    }
+    onViewChanged: if (initialized) tabs.remember()
     property bool reading: true
     property string view: "inbox"
     property string query: ""
@@ -161,7 +166,10 @@ ApplicationWindow {
     readonly property int pendingCount: edits.pending.length
     readonly property bool pendingMove: !!edits.move
     readonly property bool ready: state.revision !== undefined
-    onReadyChanged: if (ready && appLock) appLock.watchProfile()
+    onReadyChanged: {
+        if (ready && appLock) appLock.watchProfile()
+        if (ready) Qt.callLater(tabs.restore)
+    }
     // Small profiles fit in one window. Larger profiles keep the total
     // separate from the loaded rows, with a pinned offscreen selection.
     property bool windowed: false
@@ -747,9 +755,17 @@ ApplicationWindow {
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
+    WindowTabs {
+        id: tabs
+        app: win
+        anchors.top: parent.top
+        width: parent.width
+    }
+
     RowLayout {
         visible: !win.locked
         anchors.fill: parent
+        anchors.topMargin: tabs.visible ? tabs.height : 0
         spacing: 0
         Sidebar {
             app: win

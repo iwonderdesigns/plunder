@@ -256,6 +256,10 @@ impl Service {
                     json!(key)
                 })
                 .map_err(String::from),
+            Operation::PreviewBulk { targets, action } => self
+                .mailbox()?
+                .preview_bulk(&targets, action)
+                .map_err(String::from),
             Operation::Bulk {
                 base,
                 targets,

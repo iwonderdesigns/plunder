@@ -71,6 +71,10 @@ pub enum Operation {
     },
     Organize(MessageKey, plunder_domain::Organize),
     Compose(Option<AccountId>, Box<plunder_domain::Composition>),
+    PreviewBulk {
+        targets: Vec<MessageKey>,
+        action: plunder_domain::BulkAction,
+    },
     Bulk {
         base: u32,
         targets: Vec<MessageKey>,

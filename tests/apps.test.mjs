@@ -100,6 +100,13 @@ test('the service owns one mailbox and rejects a second instance', async t => {
   bulk('label', 'Travel')
   bulk('star')
   bulk('unread')
+  const partial = call('bulk-preview', 'undo', 'work:3')
+  assert.equal(call('show', 'work:3').folder, 'archive')
+  assert.deepEqual(partial.affected, [{ accountId: 'work', id: 3 }])
+  call('bulk', '--revision', String(partial.revision), 'undo', 'work:3')
+  assert.equal(call('show', 'work:3').folder, 'inbox')
+  assert.equal(call('show', 'personal:3').folder, 'archive')
+  assert.throws(() => call('bulk', '--revision', String(partial.revision), 'undo', 'personal:3'), /mailbox changed/)
   call('undo')
   for (const key of keys) {
     const row = call('show', key)

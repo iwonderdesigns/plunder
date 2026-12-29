@@ -42,6 +42,7 @@ static QQuickItem *visualChild(QQuickItem *root, const QString &name) {
 struct Desktop {
   QTemporaryDir dir;
   Theme theme{dir.path()};
+  QString layoutPath = dir.filePath("mail-layout.ini");
   DraftFormats formats;
   ProviderSetup providers{dir.path(),dir.filePath("provider-test")};
   QStringList errors;
@@ -58,7 +59,8 @@ struct Desktop {
                          errors.append(warning.toString());
                      });
     engine.rootContext()->setContextProperty("theme", &theme);
-    engine.setInitialProperties({{"formats", QVariant::fromValue(&formats)},
+    engine.setInitialProperties({{"layoutFile", QUrl::fromLocalFile(layoutPath)},
+                               {"formats", QVariant::fromValue(&formats)},
                                {"providers", QVariant::fromValue(&providers)},
                                {"cocoa", cocoa}, {"startHidden", background},
                                  {"appLock", QVariant::fromValue(lock)},
@@ -2113,6 +2115,73 @@ private slots:
     QVERIFY(app.current("body").toString().startsWith("Are you free"));
     QVERIFY(!app.win->property("detailFailed").toBool());
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void restoreMailTabs() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.win->setProperty("readerPosition", "bottom");
+    QTest::keyClick(app.win, Qt::Key_T, Qt::ControlModifier);
+    app.call("navigate","archive");
+    app.win->setProperty("readerPosition", "right");
+    app.call("setQuery", "private query");
+    QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    QTRY_COMPARE(app.win->property("view").toString(), "inbox");
+    QCOMPARE(app.win->property("readerPosition").toString(), "bottom");
+    QFile file(app.layoutPath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QVERIFY(!file.readAll().contains("private query"));
+    Desktop other;
+    other.layoutPath = app.layoutPath;
+    QVERIFY(other.open());
+    QTRY_COMPARE(other.win->property("readerPosition").toString(), "bottom");
+    QTest::keyClick(other.win, Qt::Key_Tab, Qt::ControlModifier);
+    QTRY_COMPARE(other.win->property("view").toString(), "archive");
+    QCOMPARE(other.win->property("readerPosition").toString(), "right");
+    QCOMPARE(other.win->property("query").toString(), "");
+    if (const auto path = qEnvironmentVariable("PLUNDER_TAB_CAPTURE"); !path.isEmpty()) {
+      other.theme.setChoice("light");
+      QTest::qWait(150);
+      QVERIFY(other.win->grabWindow().save(path));
+    }
+    QTest::mouseClick(other.win, Qt::BackButton, {}, QPoint(420,20));
+    QTRY_COMPARE(other.win->property("view").toString(), "inbox");
+    QTest::mouseClick(other.win, Qt::ForwardButton, {}, QPoint(420,20));
+    QTRY_COMPARE(other.win->property("view").toString(), "archive");
+    QTest::keyClick(other.win, Qt::Key_W, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_COMPARE(other.win->property("view").toString(), "inbox");
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\\n")));
+    QVERIFY2(other.errors.isEmpty(), qPrintable(other.errors.join("\\n")));
+  }
+
+  void paletteModes() {
+    Desktop app;
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    app.call("openSearch");
+    auto *field = app.item("searchText");
+    QTRY_VERIFY(field->hasActiveFocus());
+    field->setProperty("text", "winter");
+    QTest::keyClick(app.win, Qt::Key_Tab);
+    QTRY_VERIFY(app.item("paletteChoices")->isVisible());
+    field->setProperty("text", "archive");
+    QTRY_COMPARE(app.item("paletteChoices")->property("count").toInt(), 1);
+    if (const auto path = qEnvironmentVariable("PLUNDER_PALETTE_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(app.ids().size(), 10);
+    app.call("openSearch");
+    QTRY_VERIFY(field->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Tab);
+    QTest::keyClick(app.win, Qt::Key_Tab);
+    field->setProperty("text", "archive");
+    QTRY_COMPARE(app.item("paletteChoices")->property("count").toInt(), 1);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(app.win->property("view").toString(), "archive");
+    QCOMPARE(app.win->property("query").toString(), "");
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
   void bodySearchDoesNotPopulateHeaders() {

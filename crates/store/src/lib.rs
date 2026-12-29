@@ -321,6 +321,16 @@ impl Store {
         Ok(key)
     }
 
+    pub fn preview_bulk(
+        &self,
+        targets: &[MessageKey],
+        action: plunder_domain::BulkAction,
+    ) -> Result<Value, &'static str> {
+        let mut copy = self.mailbox.clone();
+        let affected = copy.bulk(targets, action)?;
+        Ok(json!({"revision":self.revision,"affected":affected}))
+    }
+
     pub fn bulk(
         &mut self,
         base: u32,

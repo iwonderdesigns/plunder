@@ -87,7 +87,8 @@ int main(int argc, char *argv[]) {
                    &QQmlEngine::retranslate);
   engine.rootContext()->setContextProperty("translator", &translator);
   engine.rootContext()->setContextProperty("theme", &theme);
-  engine.setInitialProperties({{"formats", QVariant::fromValue(&formats)},
+  engine.setInitialProperties({{"layoutFile", QUrl::fromLocalFile(profile + "/mail-layout.ini")},
+                               {"formats", QVariant::fromValue(&formats)},
                                {"providers", QVariant::fromValue(&providers)},
                                {"cocoa", app.platformName() == "cocoa"},
                                {"login", QVariant::fromValue(&login)},

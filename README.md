@@ -56,6 +56,10 @@ cargo test --locked  # Rust tests without Qt
 
 Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
 
+Use **Ctrl+T** to add a sample mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
+
+In the search palette, press **Tab** to cycle through Mail, Commands and Go to. Type to filter actions or destinations. Use the arrow keys and Return to choose.
+
 With the default bindings, press **?** for keyboard help. Use **J/K** to select a conversation, **Enter** to open it, **Esc** to return, **S** to star and **E** to archive. Use **Ctrl+Z** to undo the last move, **Ctrl+K** to search this view, **Ctrl+N** for a new draft and **Ctrl+R** to reply. Use Command in place of Ctrl on macOS.
 
 The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. On macOS, the system menu bar uses those actions. On Linux, press **F10** or choose **More → Application menu**. F10 also works from the list when the reader is hidden. **Ctrl+W** (Command+W on Mac) closes the window and checks for unsaved edits. **Quit Plunder** stops the shared service. Mailbox shortcuts pause while a menu, drawer or sheet has focus.
@@ -82,6 +86,8 @@ build/plunder-dev plugin test plugins/follow-ups
 ```
 
 Use the IDs printed by `list` to target a specific account. For example, `build/plunder archive personal:3` leaves `work:3` in the inbox. A bare number works only when unique across all folders and accounts. JSON output includes both `accountId` and `id`. Changing **From** while editing a saved draft creates a copy in the other account and keeps the original.
+
+Preview with `build/plunder bulk-preview archive work:3 personal:3`. Stop there to cancel without changes. To reverse only part of the latest move, run `bulk-preview undo work:3`, then `bulk --revision N undo work:3` using the returned revision. Ordinary Undo restores the remaining group.
 
 For the sample mailbox, use **bulk** with 1–100 distinct account-qualified IDs. For example, `build/plunder bulk archive work:3 personal:3` moves both messages together. One `build/plunder undo` restores the group, even after restart. Other actions are `trash`, `star`, `unstar`, `read`, `unread`, `label Studio` (also Travel or Receipts) and `unlabel`. Flags and labels set an explicit value. Use `bulk --revision N` with the revision from `--json status` before reviewing a selection to reject intervening edits. If the mailbox changes during submission, review the selection and retry. Live provider commands remain read-only.
 
@@ -329,7 +335,8 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - General HTML rendering, trusted sender and per-message image controls, and desktop live attachment downloads (section 8, Mail content and trust)
 - Inline replies, in-place rich rendering, spell checking, separate compose windows, desktop outbox controls, live sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Desktop smart folder controls, advanced query editing, document text results and search history
-- Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)
+- Pinned and detachable tabs, independent split views, configurable gestures and full activity history
+- Inline mail result rows and provider matches in the palette (section 6, Search and command palette)
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)

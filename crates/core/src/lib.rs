@@ -540,6 +540,25 @@ impl Mailbox {
         if keys.len() != targets.len() {
             return Err("duplicate message ID");
         }
+        if matches!(action, Undo) {
+            let mut history: Vec<_> = self.undo.iter().chain(&self.undo_group).copied().collect();
+            if !keys
+                .iter()
+                .all(|key| history.iter().any(|(id, _)| id == key))
+            {
+                return Err("selection is not part of the last move");
+            }
+            for (key, folder) in &history {
+                if keys.contains(key) {
+                    self.message(*key)?.folder = *folder;
+                }
+            }
+            history.retain(|(key, _)| !keys.contains(key));
+            self.undo = history.pop();
+            self.undo_group = history;
+            self.move_revision += 1;
+            return Ok(targets.to_vec());
+        }
         let rows: Vec<_> = self
             .messages
             .iter_mut()

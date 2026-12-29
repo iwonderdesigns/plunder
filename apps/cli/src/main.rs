@@ -33,7 +33,8 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   show ID                Read one sample message
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
-  bulk [--revision N] archive|trash|star|unstar|read|unread|unlabel ACCOUNT:ID ...
+  bulk-preview ACTION ACCOUNT:ID ...    Preview affected messages without changes
+  bulk [--revision N] undo|archive|trash|star|unstar|read|unread|unlabel ACCOUNT:ID ...
   bulk label Studio|Travel|Receipts ACCOUNT:ID ...
   undo                   Undo the last move or group of moves
   shutdown               Stop the service and keep saved mail
@@ -403,7 +404,7 @@ async fn run() -> io::Result<()> {
         ["show", number] => Operation::Detail {
             target: target(number).await?,
         },
-        ["bulk", args @ ..] => {
+        [verb @ ("bulk" | "bulk-preview"), args @ ..] => {
             let (expected, name, rest) = match args {
                 ["--revision", n, name, rest @ ..] => (
                     Some(
@@ -418,6 +419,7 @@ async fn run() -> io::Result<()> {
             };
             use plunder_domain::BulkAction::*;
             let (action, ids) = match (*name, rest) {
+                ("undo", ids) => (Undo, ids),
                 ("archive", ids) => (Archive, ids),
                 ("trash", ids) => (Trash, ids),
                 ("star" | "unstar", ids) => (Starred(*name == "star"), ids),
@@ -437,10 +439,17 @@ async fn run() -> io::Result<()> {
             if status["supportsBulk"] != true || status["mode"] != "sample" {
                 return Err(io::Error::other("bulk requires an updated sample service"));
             }
-            Operation::Bulk {
-                base: expected.unwrap_or(serde_json::from_value(status["revision"].clone())?),
-                targets,
-                action,
+            if *verb == "bulk-preview" {
+                Operation::PreviewBulk { targets, action }
+            } else {
+                if matches!(action, Undo) && expected.is_none() {
+                    return Err(io::Error::other("preview undo first and supply --revision"));
+                }
+                Operation::Bulk {
+                    base: expected.unwrap_or(serde_json::from_value(status["revision"].clone())?),
+                    targets,
+                    action,
+                }
             }
         }
         ["undo"] => Operation::Apply {
@@ -466,7 +475,7 @@ async fn run() -> io::Result<()> {
     };
     let reply = call(operation).await?;
     match args.as_slice() {
-        ["compose" | "draft-import", ..] => println!("{reply}"),
+        ["compose" | "draft-import" | "bulk-preview", ..] => println!("{reply}"),
         ["show", _] if !json => {
             let m: Message = serde_json::from_value(reply)?;
             println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);

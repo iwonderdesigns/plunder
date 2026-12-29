@@ -52,7 +52,7 @@ ScrollView {
         const key = String.fromCharCode(event.key)
         if ((!letter && !digit && event.key !== Qt.Key_Slash) ||
                 event.modifiers & (Qt.AltModifier | Qt.MetaModifier | Qt.KeypadModifier) ||
-                (shift && !letter) || (ctrl && "QWHM".includes(key))) {
+                (shift && !letter) || (ctrl && ("QWHMT".includes(key) || (shift && key === "P")))) {
             candidate = ""
             error = qsTr("Reserved or unsupported. Try a letter or number.")
             return
