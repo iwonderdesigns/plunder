@@ -47,6 +47,7 @@ fn gmail_header(v: &Value) -> Result<Header> {
         received: field(v, "internalDate")?.parse::<i64>().map_err(invalid)? / 1000,
         sender: get("from"),
         subject: get("subject"),
+        starred: labels.iter().any(|s| s == "STARRED"),
         unread: labels.iter().any(|s| s == "UNREAD"),
         labels,
     })
@@ -188,6 +189,7 @@ fn jmap(mut call: impl FnMut(&str, Value) -> Result<Value>, s: &mut State) -> Re
                     .timestamp(),
                 sender: m["from"][0]["email"].as_str().unwrap_or_default().into(),
                 subject: m["subject"].as_str().unwrap_or_default().into(),
+                starred: m["keywords"]["$flagged"] == true,
                 unread: m["keywords"]["$seen"] != true,
                 labels: m["mailboxIds"]
                     .as_object()
@@ -204,7 +206,7 @@ fn imap_page<T: io::Read + io::Write>(
     client: &mut imap::Session<T>,
     epoch: u32,
     s: &mut State,
-    known: &mut HashMap<String, bool>,
+    known: &mut HashMap<String, (bool, bool)>,
 ) -> Result<Page> {
     let mut page = Page::default();
     let query = if s.since == i64::MIN {
@@ -223,11 +225,12 @@ fn imap_page<T: io::Read + io::Write>(
     };
     let membership = all.as_ref().unwrap_or(&ids);
     let unseen = client.uid_search("UNSEEN").map_err(offline)?;
+    let flagged = client.uid_search("FLAGGED").map_err(offline)?;
     let key = |uid: u32| format!("{epoch}-{uid}");
     let mut pending = ids
         .iter()
         .copied()
-        .filter(|uid| known.get(&key(*uid)) != Some(&unseen.contains(uid)))
+        .filter(|uid| known.get(&key(*uid)) != Some(&(unseen.contains(uid), flagged.contains(uid))))
         .collect::<Vec<_>>();
     pending.sort_unstable_by(|a, b| b.cmp(a));
     for k in known.keys() {
@@ -254,7 +257,9 @@ fn imap_page<T: io::Read + io::Write>(
             let (h, _) = mailparse::parse_headers(header).map_err(invalid)?;
             let id = key(uid);
             let unread = !f.flags().contains(&imap::types::Flag::Seen);
+            let starred = f.flags().contains(&imap::types::Flag::Flagged);
             page.rows.push(Header {
+                starred,
                 id: id.clone(),
                 received: f.internal_date().ok_or(Error::Invalid)?.timestamp(),
                 sender: h.get_first_value("From").unwrap_or_default(),
@@ -262,7 +267,7 @@ fn imap_page<T: io::Read + io::Write>(
                 unread,
                 labels: vec!["INBOX".into()],
             });
-            known.insert(id, unread);
+            known.insert(id, (unread, starred));
         }
         if page.rows.is_empty() {
             return Err(Error::Offline);
@@ -293,7 +298,11 @@ impl Source for Session {
         }
     }
 
-    fn page(&mut self, state: &mut State, known: &mut HashMap<String, bool>) -> Result<Page> {
+    fn page(
+        &mut self,
+        state: &mut State,
+        known: &mut HashMap<String, (bool, bool)>,
+    ) -> Result<Page> {
         match self {
             Session::Gmail(w) => gmail(|u| w.get(u), state),
             Session::Jmap(w, url, a) => jmap(|m, v| w.call(url, a, m, v), state),
@@ -368,7 +377,7 @@ mod tests {
         }
         let header = "Subject: synthetic\r\n\r\n";
         let script = format!(
-            "* OK ready\r\na1 OK login\r\n* SEARCH 7\r\na2 OK search\r\n* SEARCH 7\r\na3 OK search\r\n* 1 FETCH (UID 7 FLAGS () INTERNALDATE \"01-Jan-2025 00:00:00 +0000\" BODY[HEADER] {{{}}}\r\n{header})\r\na4 OK fetch\r\n",
+            "* OK ready\r\na1 OK login\r\n* SEARCH 7\r\na2 OK search\r\n* SEARCH 7\r\na3 OK search\r\n* SEARCH 7\r\na4 OK search\r\n* 1 FETCH (UID 7 FLAGS (\\Flagged) INTERNALDATE \"01-Jan-2025 00:00:00 +0000\" BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetch\r\n",
             header.len()
         );
         let mut client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes())));
@@ -382,11 +391,12 @@ mod tests {
             &mut inbox,
             2,
             &mut s,
-            &mut HashMap::from([("1-7".into(), true)]),
+            &mut HashMap::from([("1-7".into(), (true, false))]),
         )
         .unwrap();
         assert_eq!(p.deleted, ["1-7"]);
         assert_eq!(p.rows[0].id, "2-7");
+        assert!(p.rows[0].starred);
         assert_eq!(p.rows[0].subject, "synthetic");
     }
 }

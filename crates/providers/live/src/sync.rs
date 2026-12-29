@@ -18,6 +18,7 @@ pub struct Header {
     pub sender: String,
     pub subject: String,
     pub unread: bool,
+    pub starred: bool,
     pub labels: Vec<String>,
 }
 #[derive(Default)]
@@ -31,7 +32,7 @@ pub trait Source {
     fn page(
         &mut self,
         state: &mut State,
-        known: &mut std::collections::HashMap<String, bool>,
+        known: &mut std::collections::HashMap<String, (bool, bool)>,
     ) -> Result<Page>;
 }
 pub struct Ticket {
@@ -49,6 +50,17 @@ impl Ticket {
     }
 }
 impl Profile {
+    pub fn set_star(db: &Connection, a: &str, id: &str, starred: bool) -> Result<()> {
+        db.execute(
+            if starred {
+                "INSERT OR IGNORE INTO stars VALUES(?,?)"
+            } else {
+                "DELETE FROM stars WHERE a=? AND id=?"
+            },
+            params![a, id],
+        )?;
+        Ok(())
+    }
     pub fn online<T>(&self, a: &str, work: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
         let ticket = self.ticket(a)?;
         let result = ticket.login().and_then(|mut session| work(&mut session));
@@ -96,7 +108,10 @@ impl Profile {
         Ok(())
     }
     pub fn sync(&self, a: &str) -> Result<()> {
-        self.online(a, |s| self.pull(a, s))
+        self.online(a, |s| {
+            self.pull(a, s)?;
+            self.reconcile_edits(a, s)
+        })
     }
     pub fn pull(&self, a: &str, s: &mut impl Source) -> Result<()> {
         let raw: String = self
@@ -112,8 +127,8 @@ impl Profile {
         }
         let mut known = self
             .db
-            .prepare("SELECT id,unread FROM headers WHERE a=?")?
-            .query_map([a], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .prepare("SELECT id,unread,EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) FROM headers h WHERE a=?")?
+            .query_map([a], |r| Ok((r.get(0)?, (r.get(1)?,r.get(2)?))))?
             .collect::<rusqlite::Result<_>>()?;
         let mut reset = false;
         loop {
@@ -152,6 +167,7 @@ impl Profile {
                         |r| r.get::<_, bool>(0),
                     )?;
                 tx.execute("INSERT INTO headers VALUES(?,?,?,?,?,?,?) ON CONFLICT(a,id) DO UPDATE SET sender=excluded.sender,subject=excluded.subject,unread=excluded.unread,labels=excluded.labels",params![a,h.id,h.received,h.sender,h.subject,h.unread,json!(h.labels).to_string()])?;
+                Self::set_star(&tx, a, &h.id, h.starred)?;
                 if notify {
                     arrivals += tx.execute(
                         "INSERT OR IGNORE INTO arrivals VALUES(?,?)",
@@ -213,7 +229,7 @@ pub(crate) mod fixtures {
         fn missing(&mut self, ids: &[String]) -> Result<Vec<String>> {
             Ok(ids.iter().filter(|x| *x == "deleted").cloned().collect())
         }
-        fn page(&mut self, s: &mut State, _: &mut HashMap<String, bool>) -> Result<Page> {
+        fn page(&mut self, s: &mut State, _: &mut HashMap<String, (bool, bool)>) -> Result<Page> {
             let p = self.0.pop_front().unwrap()?;
             s.page = if p.done { String::new() } else { "next".into() };
             s.cursor = "cursor".into();

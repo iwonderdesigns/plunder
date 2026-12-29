@@ -230,13 +230,42 @@ pub struct Web {
     pub download: String,
 }
 impl Web {
-    pub fn call(&self, url: &str, id: &str, method: &str, mut args: Value) -> Result<Value> {
+    pub fn call(&self, url: &str, id: &str, method: &str, args: Value) -> Result<Value> {
         if !matches!(
             method,
             "Email/get" | "Email/query" | "Email/changes" | "Mailbox/get"
         ) {
             return Err(Error::Invalid);
         }
+        self.jmap(url, id, method, args)
+    }
+
+    pub fn set_keywords(&self, url: &str, account: &str, args: Value) -> Result<Value> {
+        if !self.editable {
+            return Err(Error::Authorization);
+        }
+        self.jmap(url, account, "Email/set", args)
+    }
+
+    pub fn modify(&self, id: &str, method: &str, args: Value) -> Result<Value> {
+        if !self.editable || !matches!(method, "modify" | "trash" | "untrash") {
+            return Err(Error::Authorization);
+        }
+        let id = super::pages::safe_id(id)?;
+        let request = agent()
+            .post(format!("{GMAIL}/messages/{id}/{method}"))
+            .header("Authorization", format!("Bearer {}", self.token.as_str()));
+        response(
+            if method == "modify" {
+                request.send_json(&args)
+            } else {
+                request.send_empty()
+            }
+            .map_err(http)?,
+        )
+    }
+
+    fn jmap(&self, url: &str, id: &str, method: &str, mut args: Value) -> Result<Value> {
         args["accountId"] = json!(id);
         let data =
             json!({"using":["urn:ietf:params:jmap:core",MAIL],"methodCalls":[[method,args,"p"]]});
@@ -248,7 +277,12 @@ impl Web {
                 .map_err(http)?,
         )?;
         let r = &v["methodResponses"][0];
-        if r[0] == "error" && r[1]["type"] == "cannotCalculateChanges" {
+        if r[0] == "error"
+            && matches!(
+                r[1]["type"].as_str(),
+                Some("cannotCalculateChanges" | "stateMismatch")
+            )
+        {
             return Err(Error::Stale);
         }
         if r[0] != method || r[1]["accountId"] != id || r[2] != "p" {

@@ -2,6 +2,7 @@
 //! extensions and exports from acquiring access to controlled mail.
 mod auth;
 mod content;
+mod edits;
 mod mailbox;
 mod pages;
 mod policy;
@@ -107,6 +108,8 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
  CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
+ CREATE TABLE IF NOT EXISTS pending_edits(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS stars(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS arrivals(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
@@ -266,6 +269,7 @@ impl Profile {
             ["configure", a, rules] => self.configure(a, rules),
             ["tick"] => self.tick(),
             ["sync", a] => self.sync(a),
+            ["edit", a] if valid(a) => self.edit(a, &Self::input()?),
             ["desktop-read", a] if valid(a) => self.desktop_read(a, &Self::input()?),
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),

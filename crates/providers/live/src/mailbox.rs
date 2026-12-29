@@ -57,7 +57,14 @@ impl Profile {
         let offset = offset.min((total - 1).max(0) / SIZE * SIZE);
         let mut statement = self.db.prepare(
             "SELECT id,received,substr(sender,1,512),substr(subject,1,1024),unread,
-             EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a,c.generation
+             EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a,c.generation,
+             EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) OR
+             ((SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AND EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='STARRED')),
+             EXISTS(SELECT 1 FROM edit_grants g JOIN accounts ON g.a=alias WHERE g.a=h.a AND status NOT IN ('disconnected','revoked')),
+             (SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a),
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='INBOX'),
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='TRASH'),
+             EXISTS(SELECT 1 FROM pending_edits e WHERE e.a=h.a AND e.id=h.id)
              FROM headers h JOIN connections c ON c.a=h.a WHERE (?1='*' OR h.a=?1)
              ORDER BY received DESC,h.a,id LIMIT ?2 OFFSET ?3",
         )?;
@@ -66,12 +73,14 @@ impl Profile {
                 Ok(json!({
                     "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,"received":r.get::<_,i64>(1)?,
                     "sender":r.get::<_,String>(2)?, "subject":r.get::<_,String>(3)?,
+                    "pending":r.get::<_,bool>(13)?,"starred":r.get::<_,bool>(8)?,"writable":r.get::<_,bool>(9)?,"gmail":r.get::<_,bool>(10)?,
+                    "inbox":r.get::<_,bool>(11)?,"trash":r.get::<_,bool>(12)?,
                     "unread":r.get::<_,bool>(4)?, "cached":r.get::<_,bool>(5)?
                 }))
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
-            json!({"account":account,"status":status,"total":total,"unread":unread,"offset":offset,"headers":rows}),
+            json!({"account":account,"writable":self.writable(account)?,"status":status,"total":total,"unread":unread,"offset":offset,"headers":rows}),
         )
     }
 
