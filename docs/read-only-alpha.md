@@ -120,7 +120,9 @@ view, or the first account when the list is empty. Once you start typing,
 the draft and its recovery copy stay with that account. Replies and forwards
 stay with the account that received the message.
 
-In an individual account, choose **New local draft** or **Local drafts**.
+Choose **Drafts** in the sidebar to see saved and recovered local drafts across
+connections. Each opens in its original account. In an individual account,
+choose **New local draft** or **Local drafts**.
 Reply and forward from an open message. Reply all uses the recipient headers
 available after the updated sync fetches a message. Review addresses before
 saving, particularly when the login ID differs from the sending address.

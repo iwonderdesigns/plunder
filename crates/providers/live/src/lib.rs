@@ -292,7 +292,7 @@ impl Profile {
             ["configure", a, rules] => self.configure(a, rules),
             ["tick"] => self.tick(),
             ["sync", a] => self.sync(a),
-            ["draft", a] if valid(a) => {
+            ["draft", a] if valid(a) || *a == "*" => {
                 println!("{}", self.draft(a, &Self::bounded_input(4 * 1024 * 1024)?)?);
                 Ok(())
             }

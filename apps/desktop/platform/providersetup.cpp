@@ -131,7 +131,7 @@ QString ProviderSetup::draftId() const {
 }
 
 bool ProviderSetup::draft(const QString &account, const QVariantMap &input) {
-  if (pending || account.isEmpty() || account == "*")
+  if (pending || account.isEmpty() || (account == "*" && input.value("action").toString() != "list"))
     return false;
   request = {"draft", account, input.value("action").toString(), input.value("id").toString()};
   start({"provider", "draft", account},

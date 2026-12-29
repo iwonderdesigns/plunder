@@ -33,7 +33,9 @@ Pane {
     function localRequest(action, value) {
         operation = "draft"
         problem = ""
-        if (!service.draft(account, Object.assign({action, generation}, value))) {
+        const owner = action === "open" ? openedAccount : account
+        const version = action === "open" ? openedGeneration : generation
+        if (!service.draft(owner, Object.assign({action, generation: version}, value))) {
             operation = ""
             problem = describe("busy")
         }
@@ -133,6 +135,7 @@ Pane {
         clear()
         account = name
         folder = view
+        drafts = view === "drafts"
         refreshDue = true
         ensure()
     }
@@ -168,6 +171,8 @@ Pane {
         if ((busy && operation !== "read") || index < 0 || index >= headers.length) return
         list.currentIndex = index
         if (drafts) {
+            openedAccount = current.account
+            openedGeneration = current.generation ?? generation
             localRequest("open", {id: current.id, revision: current.revision})
             return
         }
@@ -203,7 +208,8 @@ Pane {
             field.clear()
             filter(false)
             reveal()
-        } else if (drafts) showDrafts(false)
+        } else if (drafts && unified) begin("*")
+        else if (drafts) showDrafts(false)
         else reveal()
     }
     function describe(error) {
@@ -278,7 +284,8 @@ Pane {
         function onMailReady(action, name, arg, result, error) {
             // Saving can synchronously close the composer and start a new list request.
             if (action === "draft" && arg !== "open" && arg !== "list") return
-            if (live.restartRead || !live.visible || name !== (action === "read" || action === "edit" ? live.openedAccount : live.account) || action !== live.operation) return
+            const specific = action === "read" || action === "edit" || (action === "draft" && arg === "open")
+            if (live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation) return
             live.operation = ""
             if (action === "edit") {
                 if (arg !== live.openedGeneration) return
@@ -293,7 +300,7 @@ Pane {
             }
             if (action === "draft" && arg === "open") {
                 live.localEditor = true
-                live.composer.local(live.account, live.generation, result)
+                live.composer.local(live.openedAccount, live.openedGeneration, result)
             } else if (action === "draft" && arg === "list") {
                 live.headers = result.headers
                 live.total = result.total
@@ -356,7 +363,7 @@ Pane {
             Ink {
                 Layout.fillWidth: true
                 styleName: "heading"
-                text: live.drafts ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? live.app.views.find(v => v.key === live.route)?.name ?? "" : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+                text: live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? live.app.views.find(v => v.key === live.route)?.name ?? "" : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
             }
             RowLayout {
                 visible: live.canEdit

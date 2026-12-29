@@ -1917,14 +1917,14 @@ if (command === 'status') {
   if (filter.folder !== 'inbox') process.exit(1)
   emit({account,status:'local',total:0,offset:0,headers:[]})
 }
-else if (account !== 'lab') process.exit(1)
+else if (account !== 'lab' && account !== '*') process.exit(1)
 else if (command === 'headers') emit({account, generation:'v1', status:'connected', total:0, offset:0, headers:[]})
 else if (command === 'draft') {
   const v = JSON.parse(fs.readFileSync(0,'utf8'))
   const saved = fs.existsSync('draft') && JSON.parse(fs.readFileSync('draft','utf8'))
-  if (v.generation !== 'v1') process.exit(1)
+  if (account === '*' ? v.action !== 'list' : v.generation !== 'v1') process.exit(1)
   if (v.action === 'list') {
-    emit({headers:saved ? [{account,id:saved.id,revision:saved.revision,subject:'Draft',sender:'Lab',received:1}] : [], total:saved ? 1 : 0,offset:0})
+    emit({headers:saved ? [{account:'lab',generation:'v1',id:saved.id,revision:saved.revision,subject:'Draft',sender:'Lab',received:1}] : [], total:saved ? 1 : 0,offset:0})
   } else {
     if (v.action === 'save' && fs.existsSync('conflict')) {
       fs.writeFileSync('stale-id',v.id)
@@ -1981,9 +1981,7 @@ else if (command === 'draft') {
     app.click("saveDraft");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QCOMPARE(app.ids(), sample);
-    app.call("navigate", "provider:lab");
-    QTRY_VERIFY(app.item("liveDrafts")->isVisible());
-    app.click("liveDrafts");
+    app.call("navigate", "live:drafts");
     QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 1);
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(body->isVisible());
@@ -1994,6 +1992,10 @@ else if (command === 'draft') {
     app.click("discardDraft");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 0);
+    app.call("navigate", "provider:lab");
+    QTRY_VERIFY(app.item("liveDrafts")->isVisible());
+    app.click("liveDrafts");
+    QTRY_VERIFY(!app.providers.busy());
     QFile conflict(app.dir.filePath("conflict"));
     QVERIFY(conflict.open(QIODevice::WriteOnly));
     conflict.close();

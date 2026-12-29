@@ -18,24 +18,35 @@ struct Text {
 
 impl Profile {
     pub fn draft_count(&self, a: &str) -> Result<i64> {
-        Ok(self
-            .db
-            .query_row("SELECT count(*) FROM local_drafts WHERE a=?", [a], |r| {
-                r.get(0)
-            })?)
+        Ok(self.db.query_row(
+            "SELECT count(*) FROM local_drafts WHERE ?1='*' OR a=?1",
+            [a],
+            |r| r.get(0),
+        )?)
     }
     pub fn draft(&self, a: &str, v: &Value) -> Result<Value> {
-        self.check_generation(a, v)?;
         let action = field(v, "action")?;
+        if a != "*" {
+            self.check_generation(a, v)?;
+        } else if action != "list" {
+            return Err(Error::Invalid);
+        }
         if action == "list" {
             let offset = v["offset"].as_i64().unwrap_or(0).max(0);
             let total = self.draft_count(a)?;
             let offset = offset.min((total - 1).max(0) / 50 * 50);
-            let mut query=self.db.prepare("SELECT id,revision,modified,recovery IS NOT NULL,substr(json_extract(coalesce(recovery,saved),'$.subject'),1,1024),substr(json_extract(coalesce(recovery,saved),'$.recipient'),1,512) FROM local_drafts WHERE a=? ORDER BY modified DESC,id LIMIT 50 OFFSET ?")?;
+            let mut query = self.db.prepare(
+                "SELECT id,revision,modified,recovery IS NOT NULL,
+                 substr(json_extract(coalesce(recovery,saved),'$.subject'),1,1024),
+                 substr(json_extract(coalesce(recovery,saved),'$.recipient'),1,512),
+                 d.a,c.generation FROM local_drafts d JOIN connections c ON c.a=d.a
+                 WHERE ?1='*' OR d.a=?1 ORDER BY modified DESC,d.a,id LIMIT 50 OFFSET ?2",
+            )?;
             let list = query
                 .query_map(params![a, offset], |r| {
                     Ok(json!({
-                        "account":a,"id":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,
+                        "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,
+                        "id":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,
                         "received":r.get::<_,i64>(2)?,"recovered":r.get::<_,bool>(3)?,
                         "subject":r.get::<_,String>(4)?,"sender":r.get::<_,String>(5)?
                     }))
@@ -226,4 +237,25 @@ fn reply_all_deduplicates_known_identity_and_rejects_header_injection() {
         targets("x@example.invalid\r\nBcc: y@example.invalid", "", "me"),
         ("".into(), "".into())
     );
+}
+
+#[test]
+fn combined_drafts_list_preserves_account_and_recovery_ownership() {
+    let p = sync::fixtures::profile();
+    for (account, action) in [("a", "save"), ("b", "checkpoint")] {
+        let data = json!({"action":action,"generation":p.generation(account).unwrap(),
+            "id":"shared","revision":0,"content":{"recipient":"","subject":account,
+            "body":"never preview","format":"plain"}});
+        p.draft(account, &data).unwrap();
+        assert_eq!(p.draft("*", &data), Err(Error::Invalid));
+    }
+    let page = p.draft("*", &json!({"action":"list"})).unwrap();
+    assert_eq!(page["total"], 2);
+    assert!(!page.to_string().contains("never preview"));
+    for row in page["headers"].as_array().unwrap() {
+        let account = row["account"].as_str().unwrap();
+        assert_eq!(row["generation"], p.generation(account).unwrap());
+        assert_eq!(row["subject"], account);
+        assert_eq!(row["recovered"], account == "b");
+    }
 }

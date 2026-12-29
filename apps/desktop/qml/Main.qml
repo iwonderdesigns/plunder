@@ -257,6 +257,7 @@ ApplicationWindow {
     readonly property var views: connected ? [
         {key: "provider:*", name: qsTr("Unified inbox"), icon: "inbox"},
         {key: "live:stars", name: qsTr("Starred"), icon: "star"},
+        {key: "live:drafts", name: qsTr("Drafts"), icon: "file"},
         {key: "live:archive", name: qsTr("Archive"), icon: "archive"},
         {key: "live:trash", name: qsTr("Trash"), icon: "trash-2"},
         ...providers.accounts.map((row, i) => ({
