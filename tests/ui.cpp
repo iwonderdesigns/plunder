@@ -2352,6 +2352,45 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
+  void pendingSimulation() {
+    Desktop app;
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    app.call("navigate","drafts");
+    auto *list=app.item("pendingRows");
+    auto queue = [&] {
+      QTRY_VERIFY(app.item("draftSimulate")->isEnabled());
+      app.click("draftSimulate");
+      QTRY_VERIFY(app.popupVisible("pendingMail"));
+      QTRY_VERIFY(app.item("queueSimulation")->isEnabled());
+      app.click("queueSimulation");
+      QTRY_COMPARE(list->property("count").toInt(), 1);
+    };
+    auto press = [&](const char *name) {
+      auto *target = visualChild(app.win->contentItem(), name);
+      QVERIFY(target);
+      QTRY_VERIFY(target->isEnabled());
+      target->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTRY_COMPARE(list->property("count").toInt(), 0);
+      QTest::keyClick(app.win, Qt::Key_Escape);
+      QTRY_VERIFY(!app.popupVisible("pendingMail"));
+    };
+    queue();
+    if (const auto path=qEnvironmentVariable("PLUNDER_PENDING_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    press("undoSimulation");
+    QCOMPARE(app.ids().size(),2);
+    queue();
+    press("simulateNow");
+    QTRY_COMPARE(app.ids().size(),1);
+    app.call("navigate","sent");
+    QTRY_VERIFY(app.ids().contains("12"));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\\n")));
+  }
+
   void draftFormats() {
     Desktop app;
     app.theme.setChoice("light");

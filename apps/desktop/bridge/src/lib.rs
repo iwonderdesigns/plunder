@@ -28,6 +28,10 @@ mod ffi {
         #[qinvokable]
         fn checkpoint(&self, payload: &QString) -> bool;
         #[qinvokable]
+        fn outbox(&self, payload: &QString) -> bool;
+        #[qsignal]
+        fn pending_result(self: Pin<&mut Self>, payload: QString);
+        #[qinvokable]
         fn configure(&self, payload: &QString) -> bool;
         #[qinvokable]
         fn revise(&self, payload: &QString) -> bool;
@@ -245,6 +249,7 @@ impl ffi::Mailbox {
                         };
                         let action = match &op {
                             Operation::Edit(_) => "",
+                            Operation::Outbox(_) => "outbox",
                             Operation::Checkpoint { draft: Some(_), .. } => "checkpoint",
                             Operation::Checkpoint { draft: None, .. } => "clear",
                             Operation::SaveDraft { .. } => "save",
@@ -272,7 +277,15 @@ impl ffi::Mailbox {
                             Err(e) if e.kind() == io::ErrorKind::InvalidInput => None,
                             Err(e) => return Err(e),
                         };
-                        if let Some(token) = token {
+                        if action == "outbox" {
+                            let data = result.unwrap_or_default().to_string();
+                            if gui
+                                .queue(move |obj| obj.pending_result(QString::from(&data)))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        } else if let Some(token) = token {
                             // A reply corresponds to exactly one queued request. Watch
                             // updates may arrive either before or after this signal.
                             let accepted = result.is_some();
@@ -352,6 +365,19 @@ impl ffi::Mailbox {
             })
             .is_ok()
         })
+    }
+
+    fn outbox(&self, payload: &QString) -> bool {
+        let Ok(action) = serde_json::from_str::<ipc::Outbox>(&payload.to_string()) else {
+            return false;
+        };
+        // No desktop route to repeat an uncertain submission.
+        if matches!(action, ipc::Outbox::RequeueWithDuplicateRisk(_)) {
+            return false;
+        }
+        self.commands
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(Operation::Outbox(action)).is_ok())
     }
 
     fn configure(&self, payload: &QString) -> bool {

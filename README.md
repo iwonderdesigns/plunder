@@ -170,7 +170,7 @@ Use `plain`, `markdown` or `rich` source. For a quoted reply or forward include 
 
 External editors can read JSON from **draft-export work:12** and return it to **draft-import** on standard input. Change only the top-level body and keep the original snapshot intact. Export includes cleartext content and attached bytes. Use a private pipe or protected editor buffer. Plunder creates no editor file. Keep your edited version if the original changed, was moved or is pending submission.
 
-The CLI can simulate submission of a saved draft. No email leaves the computer. These commands change the sample mailbox. The desktop Send button remains disabled.
+The CLI can simulate submission of a saved draft. No email leaves the computer. These commands change the sample mailbox. On the desktop, select a saved sample draft and choose **Simulate send… → Queue simulation**. **Undo** cancels a queued simulation and **Send now** completes it immediately. Reopen the queue with **More → Pending mail**. An uncertain operation only offers a receipt check.
 
 On a fresh profile, try the Work draft with ID 12. Replace `OPERATION` with the identifier printed by the queue command.
 
@@ -333,7 +333,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Live search in the desktop, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, per-account notification rules and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and desktop live attachment downloads (section 8, Mail content and trust)
-- Inline replies, in-place rich rendering, spell checking, separate compose windows, desktop outbox controls, live sending, reopening editor sessions and provider draft sync (section 6, Composer)
+- Inline replies, in-place rich rendering, spell checking, separate compose windows, live sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Desktop smart folder controls, advanced query editing, document text results and search history
 - Pinned and detachable tabs, independent split views, configurable gestures and full activity history
 - Inline mail result rows and provider matches in the palette (section 6, Search and command palette)

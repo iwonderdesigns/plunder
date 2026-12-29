@@ -336,6 +336,7 @@ ApplicationWindow {
         if (visible && !locked) providers?.refresh()
         if (!visible) {
             live.close()
+            outbox.close()
             pendingEdit = ""
             detail = null
         }
@@ -473,6 +474,8 @@ ApplicationWindow {
         } else if (action === "undo") toast.hide()
     }
 
+    function pendingMail(draft = null) { outbox.begin(draft) }
+    PendingMail { id: outbox; app: win; service: backend }
     function openProvider(account) {
         drawer.close()
         prefs.close()
@@ -751,7 +754,7 @@ ApplicationWindow {
             }
         }
     }
-    readonly property bool mailActive: !masked && !live.visible && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
+    readonly property bool mailActive: !outbox.visible && !masked && !live.visible && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 

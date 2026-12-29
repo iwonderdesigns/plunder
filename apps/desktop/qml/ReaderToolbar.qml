@@ -80,6 +80,13 @@ RowLayout {
         glyph: bar.draft ? "square-pen" : "reply"
     }
     Tool {
+        objectName: "draftSimulate"
+        visible: bar.draft
+        enabled: bar.app.loaded
+        text: qsTr("Simulate send…")
+        onClicked: bar.app.pendingMail(bar.mail)
+    }
+    Tool {
         iconOnly: true
         objectName: "more"
         text: qsTr("More")
@@ -90,6 +97,7 @@ RowLayout {
             objectName: "moreMenu"
             width: 304
             ActionItem { objectName: "menuCompose"; action: bar.commands.compose; glyph: "square-pen" }
+            ActionItem { text: qsTr("Pending mail…"); onTriggered: bar.app.pendingMail() }
             ActionItem { objectName: "menuUndo"; action: bar.commands.undo }
             MenuSeparator {
                 padding: 8
