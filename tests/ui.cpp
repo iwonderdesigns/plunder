@@ -1896,6 +1896,49 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void unavailableAccounts() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+status)
+  if ! test -e retry; then touch retry; echo Storage >&2; exit 1; fi
+  echo '{"account":"lab","status":"connected","generation":"v1"}' ;;
+headers) echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":0,"headers":[]}' ;;
+*) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open());
+    auto *check = app.item("accountCheck");
+    QTRY_VERIFY(check->isVisible() && !app.providers.busy());
+    QVERIFY(!app.item("composeButton")->isEnabled());
+    QVERIFY(!app.item("liveList")->isVisible());
+    QVERIFY(!app.win->title().contains("Sample"));
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      app.theme.setChoice("light");
+      QTest::qWait(120);
+      QVERIFY(app.win->grabWindow().save(dir + "/Account-Problems.png"));
+    }
+    QQuickItem *retry = nullptr;
+    for (auto *child : check->childItems())
+      if (child->property("text").toString() == "Retry")
+        retry = child;
+    QVERIFY(retry && retry->isVisible());
+    retry->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!check->isVisible() && app.item("liveList")->hasActiveFocus());
+    QCOMPARE(app.win->property("activeView").toString(), QString("provider:lab"));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void connectedDrafts() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));

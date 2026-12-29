@@ -153,7 +153,7 @@ Item {
         text: qsTr("Search")
         description: qsTr("Search this view")
         defaultSequence: "Ctrl+K"
-        enabled: registry.app.connected ? !registry.app.connectedMail.drafts && !registry.app.connectedMail.busy : registry.app.ready
+        enabled: registry.app.connected ? !registry.app.awaitingAccounts && !registry.app.connectedMail.drafts && !registry.app.connectedMail.busy : registry.app.ready
         onTriggered: registry.app.openSearch()
     }
     readonly property Command compose: Command {

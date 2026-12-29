@@ -88,11 +88,14 @@ void ProviderSetup::refresh() {
   if (pending)
     return;
   if (!QFileInfo::exists(directory + "/readonly.sqlite")) {
+    unresolved = false;
     rows.clear();
     failure.clear();
     emit changed();
     return;
   }
+  // An unreadable profile is different from a confirmed empty profile.
+  unresolved = rows.isEmpty();
   start({"provider", "status"});
 }
 
@@ -294,11 +297,19 @@ void ProviderSetup::finish(bool success) {
     return;
   } else {
     QVariantList updated;
+    bool summary = false;
     for (const auto &line : out.split('\n')) {
       const auto row = QJsonDocument::fromJson(line).object();
+      summary |= row.value("unified").toBool();
       if (row.contains("account"))
         updated.append(row.toVariantMap());
     }
+    if (updated.isEmpty() && !summary) {
+      failure = "invalid";
+      emit changed();
+      return;
+    }
+    unresolved = false;
     rows = updated;
   }
   emit changed();

@@ -6,6 +6,10 @@ use a desktop test client and complete sign-in in your browser. For IMAP,
 confirm the TLS host, port and username. For JMAP use a same-origin server
 and dedicated access token. Only use controlled test accounts.
 
+If the local account store can’t be opened at startup, unlock your system
+credential store and choose **Retry**. The desktop waits for the account
+check before showing the mailbox.
+
 After sign-in, close Preferences to see connected mail. With one connection,
 Plunder opens that account’s cached mail across folders. With multiple
 connections, it opens **Unified inbox**. Choose an account in the sidebar
@@ -43,6 +47,9 @@ and disposable mode do not support provider sign-in.
 
 Pipe one JSON object from a secret manager into `connect ALIAS`. Use a short
 opaque alphanumeric alias. Never place secrets in arguments, files in Git or logs.
+The following settings assume read-only access. For initial CLI setup with
+edit access, include `"access": "edit"` and use the permissions described
+under [Editing a connected mailbox](#editing-a-connected-mailbox).
 
 * Gmail takes provider "gmail", client_id and client_secret from a dedicated
   desktop test registration. Authorize gmail.readonly in the system browser.
@@ -65,8 +72,10 @@ and rerun to recover committed pages. Gmail replays history after listing,
 JMAP uses Email/changes, and IMAP compares INBOX UID membership and unread
 flags. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
 recheck previously cached IDs missing from the fresh scan. A message
-falling outside a date range alone never authorizes deletion. There is no background
-refresh unless a scheduler invokes the alpha.
+falling outside a date range alone never authorizes deletion. The desktop checks
+scheduled accounts once a minute while the window is visible and unlocked.
+Manual accounts only sync on request. A standalone CLI needs a scheduler
+to run `tick` for periodic checks.
 
 Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
 one-based part (base64url). Transfer byte counts and cache completion are reported on stderr.

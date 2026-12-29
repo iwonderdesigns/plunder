@@ -8,6 +8,7 @@ class ProviderSetup final : public QObject {
   Q_OBJECT
   Q_PROPERTY(QVariantMap alerts READ alerts NOTIFY alertsChanged)
   Q_PROPERTY(bool alertError READ alertError NOTIFY alertsChanged)
+  Q_PROPERTY(bool awaitingAccounts READ awaitingAccounts NOTIFY changed)
   Q_PROPERTY(bool syncing READ syncing NOTIFY changed)
   Q_PROPERTY(bool busy READ busy NOTIFY changed)
   Q_PROPERTY(QVariantList accounts READ accounts NOTIFY changed)
@@ -20,6 +21,7 @@ public:
   bool alertError() const { return failedSave; }
   bool notifyAt(int hour) const;
   Q_INVOKABLE void setAlerts(bool enabled, bool quiet);
+  bool awaitingAccounts() const { return unresolved; }
   bool syncing() const {
     return pending && (request.value(0) == "tick" || request.value(0) == "sync");
   }
@@ -58,6 +60,7 @@ private:
   QVariantList rows;
   QProcess process;
   QVariantMap options{{"enabled", true}, {"quiet", false}};
+  bool unresolved = false;
   bool failedSave = false;
   bool notified = false;
   bool pending = false;

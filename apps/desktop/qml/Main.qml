@@ -58,7 +58,8 @@ ApplicationWindow {
     }
     property bool demoMode: false
     readonly property bool hasConnections: (providers?.accounts?.length ?? 0) > 0
-    readonly property bool connected: hasConnections && !demoMode
+    readonly property bool awaitingAccounts: !!providers?.awaitingAccounts
+    readonly property bool connected: awaitingAccounts || (hasConnections && !demoMode)
     readonly property alias connectedMail: live
     readonly property bool settingsOpen: prefs.visible
     onSettingsOpenChanged: if (!settingsOpen && connected) Qt.callLater(live.ensure)
@@ -254,7 +255,7 @@ ApplicationWindow {
         {name: "Receipts", icon: "tag", hue: "purple"}
     ]
     readonly property int providerUnread: (providers?.accounts ?? []).reduce((n, row) => n + (row.inboxUnread ?? row.unread ?? 0), 0)
-    readonly property var views: connected ? [
+    readonly property var views: awaitingAccounts ? [] : connected ? [
         {key: "provider:*", name: qsTr("Unified inbox"), icon: "inbox"},
         {key: "live:stars", name: qsTr("Starred"), icon: "star"},
         {key: "live:drafts", name: qsTr("Drafts"), icon: "file"},
@@ -635,7 +636,7 @@ ApplicationWindow {
         unread: connected ? providerUnread : ready ? state.unread ?? Number(countFor("inbox")) : -1,
         details: connected ? "" : ready ? accounts.filter(a => a.unified)
             .map(a => a.name + " " + (countFor("account:" + a.accountId) || "0")).join(" · ") : "",
-        status: connected ? qsTr("Connected accounts") : disconnected ? qsTr("Service disconnected")
+        status: awaitingAccounts ? qsTr("Checking accounts") : connected ? qsTr("Connected accounts") : disconnected ? qsTr("Service disconnected")
             : ready ? qsTr("Sample mailbox connected") : qsTr("Connecting…"),
         compose: registry.compose.available,
         search: registry.search.available,
@@ -815,11 +816,21 @@ ApplicationWindow {
             Layout.fillHeight: true
             implicitWidth: 1
         }
+        EmptyState {
+            objectName: "accountCheck"
+            visible: win.awaitingAccounts
+            Layout.fillWidth: true
+            Layout.alignment: Qt.AlignVCenter
+            glyph: "mail"
+            title: win.providers?.busy ? qsTr("Opening accounts…") : qsTr("Couldn’t open your accounts.")
+            actionText: win.providers?.busy ? "" : qsTr("Retry")
+            onAction: win.providers.refresh()
+        }
         LiveMailbox {
             id: live
             app: win
             composer: editor
-            visible: win.connected && win.visible
+            visible: win.connected && !win.awaitingAccounts && win.visible
             Layout.fillWidth: true
             Layout.fillHeight: true
         }
