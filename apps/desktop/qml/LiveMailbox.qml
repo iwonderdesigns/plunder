@@ -423,7 +423,7 @@ Pane {
             if (service.accounts.length) begin(service.accounts.length === 1 ? service.accounts[0].account : "*")
         } else if (refreshDue) {
             refreshDue = false
-            request("headers", String(offset))
+            request("headers", String(offset), true)
         }
     }
     function begin(name, view = name === "*" ? "inbox" : "all") {
@@ -435,7 +435,7 @@ Pane {
         refreshDue = true
         ensure()
     }
-    function request(action, arg) {
+    function request(action, arg, keepOpen = false) {
         if (busy) return
         if (action === "headers") {
             picked = []
@@ -452,10 +452,18 @@ Pane {
             return
         }
         operation = action
-        const filtered = action === "headers" && (folder !== "all" || query || onlyUnread)
-        const started = filtered
-            ? service.browse(account, {folder, query, unread: onlyUnread, offset: Number(arg)})
-            : service.mail(action, action === "read" ? openedAccount : account, arg, openedGeneration)
+        // Only a background reload should follow the open message to a
+        // different page. Paging and filtering explicitly choose their offset.
+        const follow = keepOpen && openedId && openedGeneration
+        let started
+        if (action === "headers" && (follow || folder !== "all" || query || onlyUnread)) {
+            const options = {folder, query, unread: onlyUnread, offset: Number(arg)}
+            if (follow)
+                options.anchor = {account: openedAccount, generation: openedGeneration, id: openedId}
+            started = service.browse(account, options)
+        } else {
+            started = service.mail(action, action === "read" ? openedAccount : account, arg, openedGeneration)
+        }
         if (!started) {
             operation = ""
             problem = qsTr("Another account operation is running. Try again shortly.")
@@ -626,9 +634,12 @@ Pane {
         // scroll position intact when the visible page has not changed.
         if (partial && JSON.stringify(headers) === JSON.stringify(result.headers)) return
         const index = previous ? result.headers.findIndex(m => matches(m, previous)) : -1
-        // A full page of newer arrivals can displace the row being opened.
-        // Let the download finish before the final cache refresh reconciles it.
-        if (partial && index < 0 && operation === "read") return
+        // A partial page cannot distinguish displacement from deletion.
+        // Keep the current page until the scoped refresh resolves that row.
+        if (partial && index < 0 && openedId &&
+                (operation === "read" || result.total > result.headers.length) &&
+                !result.headers.some(m => m.account === openedAccount && m.generation !== openedGeneration))
+            return
         confirmedViews = []
         headers = result.headers
         if (index < 0) {

@@ -2804,7 +2804,7 @@ case "$2" in
   viewed) cat >> viewed; echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}' ;;
   headers) page ;;
   browse)
-    cat >/dev/null
+    case "$(cat)" in *'"folder":"all"'*) page; exit ;; esac
     echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"other","sender":"Studio","subject":"Starred","received":1798479000}]}' ;;
   poll)
     test "$3" = --desktop
@@ -2959,11 +2959,30 @@ case "$2" in
    test "$3" = --desktop
    cat >/dev/null
    echo '{"account":"*","status":"local","offset":0,"total":2,"headers":[{"account":"two","generation":"v1","id":"remote-1","subject":"Two","sender":"Two","received":3},{"account":"lab","generation":"v1","id":"remote-1","subject":"One","sender":"Lab","received":2}]}'
+   while test ! -e displace; do sleep 0.05; done
+   printf '{"account":"*","status":"local","offset":0,"total":52,"headers":['
+   for i in $(seq 1 50); do
+     test "$i" = 1 || printf ','
+     printf '{"account":"two","generation":"v1","id":"new-%s","subject":"Arrival","sender":"Two","received":4}' "$i"
+   done
+   echo ']}'
    while test ! -e finish; do sleep 0.05; done ;;
  browse|headers)
    test "$3" = '*'
-   cat >/dev/null
-   echo '{"account":"*","status":"local","offset":0,"total":2,"headers":[{"account":"lab","generation":"'"$version"'","id":"remote-1","subject":"One","sender":"Lab","received":2},{"account":"two","generation":"v1","id":"remote-1","subject":"Two","sender":"Two","received":1}]}' ;;
+   data=$(cat)
+   offset=0
+   total=2
+   if test -e removed; then
+     echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"two","generation":"v1","id":"remote-1","subject":"Two","sender":"Two","received":1}]}'
+     exit
+   fi
+   if test -e finish; then
+     case "$data" in
+       *'"anchor":{"account":"lab","generation":"v1","id":"remote-1"}'*) offset=50; total=52 ;;
+       *) exit 1 ;;
+     esac
+   fi
+   echo '{"account":"*","status":"local","offset":'"$offset"',"total":'"$total"',"headers":[{"account":"lab","generation":"'"$version"'","id":"remote-1","subject":"One","sender":"Lab","received":2},{"account":"two","generation":"v1","id":"remote-1","subject":"Two","sender":"Two","received":1}]}' ;;
  desktop-read)
    test "$3" = lab || version=v1
    test "$(cat)" = '{"generation":"'"$version"'","id":"remote-1"}'
@@ -3043,11 +3062,22 @@ esac
     QVERIFY(app.providers.syncing());
     QVERIFY(original && web() == original && hasFixtureImage(app.win));
     QCOMPARE(web()->property("url").toUrl(), approved);
+    // No input in the reader while a new page pushes it out of view.
+    auto *live = app.win->property("connectedMail").value<QObject *>();
+    QVERIFY(live);
+    QFile displace(app.dir.filePath("displace"));
+    QVERIFY(displace.open(QIODevice::WriteOnly));
+    displace.close();
+    QTRY_COMPARE(live->property("total").toInt(), 52);
+    QVERIFY(original && web() == original && hasFixtureImage(app.win));
+    QCOMPARE(web()->property("url").toUrl(), approved);
     QFile finish(app.dir.filePath("finish"));
     QVERIFY(finish.open(QIODevice::WriteOnly));
     finish.close();
     QTRY_VERIFY(!refresh.isEmpty() && !app.providers.busy());
     QCOMPARE(refresh.size(), 1);
+    QCOMPARE(live->property("offset").toInt(), 50);
+    QVERIFY(finish.remove());
     QCOMPARE(refresh.first().first().toString(), "headers");
     QCOMPARE(list->property("currentIndex").toInt(), 0);
     QVERIFY(original && web() == original && hasFixtureImage(app.win));
@@ -3069,6 +3099,18 @@ esac
     QTest::keyClick(app.win, Qt::Key_K);
     QTRY_VERIFY(hasFixtureImage(app.win));
     QVERIFY(!QFileInfo::exists(app.dir.filePath("requests")));
+    // A final refresh that only contains the other account must revoke
+    // both URLs even though its provider ID and generation match.
+    const auto removedUrl = web()->property("url").toUrl();
+    QFile removed(app.dir.filePath("removed"));
+    QVERIFY(removed.open(QIODevice::WriteOnly));
+    removed.close();
+    app.providers.refresh();
+    QTRY_COMPARE(list->property("count").toInt(), 1);
+    QTRY_VERIFY(body->property("text").toString().isEmpty() && !web());
+    denied(removedUrl);
+    denied(removedUrl.resolved(QUrl("0")));
+    QVERIFY(removed.remove());
     QVERIFY(QFile::remove(app.dir.filePath("saved")));
     QVERIFY(lock.lock());
     QTRY_VERIFY(!app.win->isVisible());

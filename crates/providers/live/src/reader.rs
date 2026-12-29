@@ -12,7 +12,16 @@ impl Profile {
             field(v, "folder")?,
             v["query"].as_str().ok_or(Error::Invalid)?,
             v["unread"].as_bool().ok_or(Error::Invalid)?,
-            v["selection"] == true,
+            match (v["selection"] == true, v.get("anchor")) {
+                (true, Some(_)) => return Err(Error::Invalid),
+                (true, None) => mailbox::BrowsePage::Selection,
+                (false, Some(row)) => mailbox::BrowsePage::Around {
+                    owner: field(row, "account")?,
+                    generation: field(row, "generation")?,
+                    id: field(row, "id")?,
+                },
+                (false, None) => mailbox::BrowsePage::Headers,
+            },
         )
     }
 }

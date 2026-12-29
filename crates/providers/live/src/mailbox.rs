@@ -1,4 +1,15 @@
 use super::*;
+
+pub(super) enum BrowsePage<'a> {
+    Headers,
+    Around {
+        owner: &'a str,
+        generation: &'a str,
+        id: &'a str,
+    },
+    Selection,
+}
+
 impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
         db.execute_batch("CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
@@ -278,7 +289,14 @@ impl Profile {
         query: &str,
         unread_only: bool,
     ) -> Result<Value> {
-        self.browse_rows(account, offset, folder, query, unread_only, false)
+        self.browse_rows(
+            account,
+            offset,
+            folder,
+            query,
+            unread_only,
+            BrowsePage::Headers,
+        )
     }
 
     pub(super) fn browse_rows(
@@ -288,8 +306,9 @@ impl Profile {
         folder: &str,
         query: &str,
         unread_only: bool,
-        selection: bool,
+        page: BrowsePage<'_>,
     ) -> Result<Value> {
+        let selection = matches!(page, BrowsePage::Selection);
         if offset < 0 || query.len() > 1024 || (selection && offset != 0) {
             return Err(Error::Invalid);
         }
@@ -322,17 +341,61 @@ impl Profile {
         // Keep the count and target IDs on one SQLite snapshot. Large
         // selections fail closed instead of silently editing the first page.
         let _snapshot = self.db.unchecked_transaction()?;
-        let (total, unread): (i64, i64) = self.db.query_row(
-            &format!("SELECT count(*),coalesce(sum(unread),0) FROM ({source}) WHERE {filter}"),
-            params![account, unread_only, query],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
+        // Follow an open message only on background refresh. Resolve it
+        // inside the filtered view, including its connection generation.
+        let view = format!("({source}) WHERE ({filter})");
+        let anchor = if let BrowsePage::Around {
+            owner,
+            generation,
+            id,
+        } = page
+        {
+            self.db
+                .query_row(
+                    &format!(
+                        "SELECT received FROM {view} AND owner=?4 AND generation=?5 AND id=?6"
+                    ),
+                    params![account, unread_only, query, owner, generation, id],
+                    |r| Ok((r.get::<_, i64>(0)?, owner, id)),
+                )
+                .optional()?
+        } else {
+            None
+        };
+        const PAGE_SIZE: i64 = 50;
+        let counts = "count(*),coalesce(sum(unread),0)";
+        let (total, unread, offset): (i64, i64, i64) = if let Some((received, owner, id)) = anchor {
+            // Count preceding rows in the same pass as the badges. Match
+            // the descending date and ascending account/ID tie breakers below.
+            self.db.query_row(
+                &format!(
+                    "SELECT {counts},count(*) FILTER (WHERE received>?4 OR
+                    (received=?4 AND (owner,id)<(?5,?6))) FROM {view}"
+                ),
+                params![account, unread_only, query, received, owner, id],
+                |r| {
+                    Ok((
+                        r.get(0)?,
+                        r.get(1)?,
+                        r.get::<_, i64>(2)? / PAGE_SIZE * PAGE_SIZE,
+                    ))
+                },
+            )?
+        } else {
+            self.db.query_row(
+                &format!("SELECT {counts} FROM {view}"),
+                params![account, unread_only, query],
+                |r| Ok((r.get(0)?, r.get(1)?, offset)),
+            )?
+        };
         if selection && total > 5000 {
             return Err(Error::Invalid);
         }
-        let size = if selection { 5001 } else { 50 };
+        let size = if selection { 5001 } else { PAGE_SIZE };
         let offset = offset.min((total - 1).max(0) / size * size);
-        let mut statement=self.db.prepare(&format!("SELECT * FROM ({source}) WHERE {filter} ORDER BY received DESC,owner,id LIMIT ?4 OFFSET ?5"))?;
+        let mut statement = self.db.prepare(&format!(
+            "SELECT * FROM {view} ORDER BY received DESC,owner,id LIMIT ?4 OFFSET ?5"
+        ))?;
         let rows = statement
             .query_map(params![account, unread_only, query, size, offset], |r| {
                 let mut row=json!({
@@ -509,13 +572,15 @@ fn desktop_pages_are_scoped_and_never_include_cached_bodies() {
         [b"private text".as_slice()],
     )
     .unwrap();
-    let targets = p.browse_rows("*", 0, "all", "", true, true).unwrap();
+    let targets = p
+        .browse_rows("*", 0, "all", "", true, BrowsePage::Selection)
+        .unwrap();
     assert_eq!(targets["headers"].as_array().unwrap().len(), 102);
     assert!(targets["headers"][0].get("sender").is_none());
     assert!(targets["headers"][0].get("subject").is_none());
     assert!(!targets.to_string().contains("private text"));
     let filtered = p
-        .browse_rows("a", 0, "all", "private text", true, true)
+        .browse_rows("a", 0, "all", "private text", true, BrowsePage::Selection)
         .unwrap();
     assert_eq!(filtered["headers"].as_array().unwrap().len(), 1);
     assert_eq!(filtered["headers"][0]["id"], "51");
@@ -539,6 +604,44 @@ fn desktop_pages_are_scoped_and_never_include_cached_bodies() {
     assert_eq!(second["account"], "b");
     assert!(p.headers("missing", 0).is_err());
     assert!(p.headers("a", -1).is_err());
+}
+
+#[test]
+fn refresh_follows_only_a_matching_message_across_pages() {
+    let p = sync::fixtures::profile();
+    p.db.execute_batch(
+        r#"
+        WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<49)
+        INSERT INTO headers SELECT 'a','new-'||n,20,'Lab','News',1,'["INBOX"]' FROM seq;
+        INSERT INTO headers VALUES('a','same',10,'Lab','First',1,'["INBOX"]'),
+                                  ('b','same',10,'Lab','Second',1,'["INBOX"]'),
+                                  ('b','tail',9,'Lab','Last',1,'["INBOX"]');
+    "#,
+    )
+    .unwrap();
+    let mut request = json!({"folder":"inbox","offset":0,"unread":false,"query":"",
+        "anchor":{"account":"b","id":"same","generation":p.generation("b").unwrap()}});
+    let page = p.desktop_browse("*", &request).unwrap();
+    assert_eq!(page["offset"], 50);
+    assert_eq!(page["headers"][0]["account"], "b");
+    assert_eq!(page["headers"][0]["id"], "same");
+    assert_eq!(p.desktop_browse("a", &request).unwrap()["offset"], 0);
+    request["offset"] = json!(50);
+    request["query"] = json!("Second");
+    assert_eq!(p.desktop_browse("*", &request).unwrap()["offset"], 0);
+    request["offset"] = json!(0);
+    request["query"] = json!("");
+    request["anchor"]["generation"] = json!("replaced");
+    assert_eq!(p.desktop_browse("*", &request).unwrap()["offset"], 0);
+    request["anchor"]["generation"] = json!(p.generation("b").unwrap());
+    p.db.execute("UPDATE headers SET unread=0 WHERE a='b' AND id='same'", [])
+        .unwrap();
+    request["unread"] = json!(true);
+    assert_eq!(p.desktop_browse("*", &request).unwrap()["offset"], 0);
+    p.db.execute("DELETE FROM headers WHERE a='b' AND id='same'", [])
+        .unwrap();
+    request["unread"] = json!(false);
+    assert_eq!(p.desktop_browse("*", &request).unwrap()["offset"], 0);
 }
 
 #[test]
