@@ -175,6 +175,7 @@ The service queues a copy for 10 seconds. During that window, `outbox cancel OPE
 | --- | --- |
 | `accept` | The fake provider accepts the message and the draft moves to Sent. |
 | `offline` | The draft stays on hold with zero attempts. |
+| `guard-hold` | Simulate a plugin veto before submission. Cancel to edit the draft. No plugin code is run. |
 | `reject` | The provider refuses the attempt. Cancel to unlock the draft. |
 | `lost-reply` | The response is lost. Checking finds the receipt and moves the draft to Sent once. |
 | `unknown` | Checking finds no receipt. The operation stays uncertain across restarts. |

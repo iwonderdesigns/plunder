@@ -200,3 +200,43 @@ fn interrupted_v6_upgrade_rolls_back_and_missing_queue_fails_closed() {
     drop(store);
     assert!(open(dir.path(), 7).is_err());
 }
+
+#[test]
+fn guard_hold_and_invalid_cc_never_reach_the_transport() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seed(dir.path());
+    let id = start(&mut store, Simulation::GuardHold);
+    store.dispatch_due(10000).unwrap();
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    let status = store.outbox(Outbox::Check(id.clone()), 11000).unwrap();
+    assert_eq!(status["guardHeld"], true);
+    assert_eq!(status["attempts"], 0);
+    assert!(store.outbox(Outbox::Now(id.clone()), 12000).is_err());
+    store.outbox(Outbox::Cancel(id), 13000).unwrap();
+    let request = serde_json::from_str(
+        r#"{"to":"a@example.invalid","envelope":{"cc":["bad\ncc@example.invalid"]}}"#,
+    )
+    .unwrap();
+    let target = store.compose(AccountId::Personal, request).unwrap();
+    assert!(
+        store
+            .outbox(
+                Outbox::Queue {
+                    target,
+                    revision: 1,
+                    simulation: Simulation::Accept
+                },
+                14000
+            )
+            .is_err()
+    );
+    for table in ["fake_receipts", "after_send"] {
+        let count: i64 = store
+            .database
+            .connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
+}

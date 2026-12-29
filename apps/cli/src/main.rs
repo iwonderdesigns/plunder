@@ -14,7 +14,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   offline ACCOUNT [forever|days N|bytes N]
   offline ACCOUNT pin|unpin account|message:ID|folder:NAME|label:NAME
   outbox                 List pending simulations (never sends real mail)
-  outbox queue ACCOUNT:ID accept|offline|reject|lost-reply|unknown
+  outbox queue ACCOUNT:ID accept|offline|guard-hold|reject|lost-reply|unknown
                          Simulate submission in 10 seconds
   outbox cancel|now|check OPERATION
                          Cancel, simulate now or check for a receipt
@@ -202,6 +202,7 @@ async fn run() -> io::Result<()> {
                     let simulation = match *scenario {
                         "accept" => Simulation::Accept,
                         "offline" => Simulation::Offline,
+                        "guard-hold" => Simulation::GuardHold,
                         "reject" => Simulation::Reject,
                         "lost-reply" => Simulation::LostReply,
                         "unknown" => Simulation::Unknown,
@@ -394,6 +395,9 @@ async fn run() -> io::Result<()> {
             for item in entries {
                 let state = match item["state"].as_str() {
                     Some("queued") => "Queued · cancel or simulate now",
+                    Some("held") if item["guardHeld"] == true => {
+                        "Not sent · sample plugin guard blocked submission"
+                    }
                     Some("held") => "Not sent · held for review, cancel to edit",
                     Some("rejected") => "Not sent · rejected, cancel to edit",
                     Some("accepted") => "Accepted by fake provider",

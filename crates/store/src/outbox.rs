@@ -199,7 +199,7 @@ impl Store {
 
     fn status(&self, id: &str) -> Result<Value> {
         self.database.connection.query_row(
-            "SELECT account,draft,revision,state,due,attempts,recipient FROM outbox WHERE id=?1",
+            "SELECT account,draft,revision,state,due,attempts,recipient,simulation FROM outbox WHERE id=?1",
             [id],
             |r| {
                 Ok(json!({
@@ -207,6 +207,7 @@ impl Store {
                     "accountId": r.get::<_,String>(0)?, "draft": r.get::<_,u32>(1)?,
                     "revision": r.get::<_,u32>(2)?, "state": r.get::<_,String>(3)?,
                     "dueMs": r.get::<_,i64>(4)?, "attempts": r.get::<_,u32>(5)?,
+                    "guardHeld": r.get::<_,String>(3)? == "held" && matches!(serde_json::from_str::<Simulation>(&r.get::<_,String>(7)?),Ok(Simulation::GuardHold)),
                     "recipient": r.get::<_,String>(6)?
                 }))
             },
@@ -256,7 +257,7 @@ impl Store {
             .ok_or(STALE)?;
         let draft = self.snapshot(id)?;
         let simulation: Simulation = serde_json::from_str(&scenario).map_err(|_| FAILED)?;
-        if matches!(simulation, Simulation::Offline)
+        if matches!(simulation, Simulation::Offline | Simulation::GuardHold)
             || validate(&draft).is_err()
             || !self.mailbox.messages().iter().any(|m| {
                 m.key == draft.key
@@ -297,7 +298,7 @@ impl Store {
                     .map_err(|_| FAILED)?;
             }
             Simulation::Unknown => {}
-            Simulation::Offline => unreachable!(),
+            Simulation::Offline | Simulation::GuardHold => unreachable!(),
         }
         Ok(())
     }

@@ -167,6 +167,7 @@ pub enum EditChange {
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Simulation {
+    GuardHold,
     Accept,
     Reject,
     Offline,
