@@ -15,6 +15,8 @@ The [read-only alpha](docs/read-only-alpha.md) offers individual accounts and a 
 
 On macOS arm64, the [Qt tests](tests/ui.cpp) cover account management (fa1aded), scheduled checks (382332e), duplicate IDs and notification coalescing (5b8e25f), scoped reads (4840f0e) and history selection (71d5e07, 3fbd498). The [search tests](crates/providers/live/src/search.rs) exercise delayed synthetic results (93a7027).
 
+- [ ] **M3.2 follow-up · Slow content downloads.** A user reported that the read-only mailbox appears frozen during long downloads and gives no visible feedback. Reproduce with a delayed synthetic provider. Measure time to first feedback and time to display content for cached and uncached messages. Investigate download latency and UI responsiveness separately. Verify that loading feedback appears immediately, progress updates when available, and users can navigate away or cancel. Add a Qt regression test that confirms a late response cannot replace the newly selected message.
+
 ## M4.1 · Sample bulk actions
 
 The CLI can archive, trash, star, mark read and label a selection across both sample accounts. The [store tests](crates/store/src/database/tests/edits.rs) cover stale revisions, rollback across encrypted account files and grouped Undo after restart. The [desktop test](tests/ui.cpp) checks CLI changes in an open inbox. Live write grants and provider conflict handling remain open.
