@@ -46,6 +46,10 @@ fn gmail_header(v: &Value) -> Result<Header> {
         id: safe_id(field(v, "id")?)?.into(),
         received: field(v, "internalDate")?.parse::<i64>().map_err(invalid)? / 1000,
         sender: get("from"),
+        reply_to: get("reply-to"),
+        recipients: format!("{}, {}", get("to"), get("cc"))
+            .trim_matches([',', ' '])
+            .to_owned(),
         subject: get("subject"),
         starred: labels.iter().any(|s| s == "STARRED"),
         unread: labels.iter().any(|s| s == "UNREAD"),
@@ -108,7 +112,7 @@ fn gmail(mut get: impl FnMut(&str) -> Result<Value>, s: &mut State) -> Result<Pa
     }
     for id in ids {
         match get(&format!(
-            "{GMAIL}/messages/{id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From"
+            "{GMAIL}/messages/{id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=To&metadataHeaders=Cc"
         )) {
             Ok(v) => {
                 let row = gmail_header(&v)?;
@@ -174,7 +178,7 @@ fn jmap(mut call: impl FnMut(&str, Value) -> Result<Value>, s: &mut State) -> Re
     if !ids.is_empty() {
         let v = call(
             "Email/get",
-            json!({"ids":ids,"properties":["id","receivedAt","subject","from","mailboxIds","keywords"]}),
+            json!({"ids":ids,"properties":["id","receivedAt","subject","from","replyTo","to","cc","mailboxIds","keywords"]}),
         )?;
         page.deleted.extend(strings(&v["notFound"])?);
         for m in v["list"].as_array().ok_or(Error::Invalid)? {
@@ -182,8 +186,21 @@ fn jmap(mut call: impl FnMut(&str, Value) -> Result<Value>, s: &mut State) -> Re
             if !ids.iter().any(|i| i == id) {
                 return Err(Error::Invalid);
             }
+            let addresses = |key: &str| {
+                m[key]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|address| address["email"].as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            };
             page.rows.push(Header {
                 id: id.into(),
+                reply_to: addresses("replyTo"),
+                recipients: format!("{}, {}", addresses("to"), addresses("cc"))
+                    .trim_matches([',', ' '])
+                    .to_owned(),
                 received: DateTime::parse_from_rfc3339(field(m, "receivedAt")?)
                     .map_err(invalid)?
                     .timestamp(),
@@ -262,6 +279,13 @@ fn imap_page<T: io::Read + io::Write>(
                 starred,
                 id: id.clone(),
                 received: f.internal_date().ok_or(Error::Invalid)?.timestamp(),
+                reply_to: h.get_first_value("Reply-To").unwrap_or_default(),
+                recipients: h
+                    .get_all_values("To")
+                    .into_iter()
+                    .chain(h.get_all_values("Cc"))
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 sender: h.get_first_value("From").unwrap_or_default(),
                 subject: h.get_first_value("Subject").unwrap_or_default(),
                 unread,

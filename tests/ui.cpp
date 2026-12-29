@@ -1986,7 +1986,7 @@ else if (command === 'draft') {
         " test \"$3\" = lab; test \"$4\" = 0\n"
         " star=false; test ! -e starred || star=true\n"
         " if test -e synced; then\n"
-        " echo '{\"account\":\"lab\",\"writable\":true,\"status\":\"connected\",\"offset\":0,\"total\":1,\"unread\":1,"
+        " echo '{\"account\":\"lab\",\"generation\":\"v1\",\"writable\":true,\"status\":\"connected\",\"offset\":0,\"total\":1,\"unread\":1,"
         "\"headers\":[{\"generation\":\"v1\",\"id\":\"remote-1\",\"account\":\"lab\",\"sender\":\"Maya Chen\","
         "\"starred\":'\"$star\"',\"writable\":true,\"gmail\":true,\"inbox\":true,\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
         " else echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":0,\"headers\":[]}' ; fi ;;\n"
@@ -1998,7 +1998,7 @@ else if (command === 'draft') {
         " if test \"$3\" = two; then echo '{\"text\":\"Second account\"}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
         " if test -e delay; then touch downloading; exec sleep 10; fi\n"
-        " echo '{\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
+        " echo '{\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
         " *) exit 1 ;;\n"
         "esac\n");
     runner.close();
@@ -2037,6 +2037,15 @@ else if (command === 'draft') {
     QVERIFY(QFileInfo::exists(app.dir.filePath("starred")));
     QCOMPARE(app.ids(), sample);
     capture("Main");
+    app.click("liveReplyAll");
+    QTRY_VERIFY(app.item("draftBody")->isVisible());
+    QCOMPARE(app.item("draftTo")->property("text").toString(), QString("maya@example.invalid"));
+    QCOMPARE(app.item("draftCc")->property("text").toString(), QString("studio@example.invalid"));
+    QVERIFY(app.item("draftBody")->property("text").toString().contains("> Here are"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.item("discardDraft")->isVisible());
+    app.click("discardDraft");
+    QTRY_VERIFY(!app.item("draftBody")->isVisible() && !app.providers.busy());
     app.click("liveSync");
     QTRY_VERIFY(app.item("liveProblem")->isVisible());
     QCOMPARE(list->property("count").toInt(), 1);

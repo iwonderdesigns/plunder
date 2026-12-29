@@ -19,6 +19,8 @@ pub struct Header {
     pub subject: String,
     pub unread: bool,
     pub starred: bool,
+    pub reply_to: String,
+    pub recipients: String,
     pub labels: Vec<String>,
 }
 #[derive(Default)]
@@ -167,6 +169,10 @@ impl Profile {
                         |r| r.get::<_, bool>(0),
                     )?;
                 tx.execute("INSERT INTO headers VALUES(?,?,?,?,?,?,?) ON CONFLICT(a,id) DO UPDATE SET sender=excluded.sender,subject=excluded.subject,unread=excluded.unread,labels=excluded.labels",params![a,h.id,h.received,h.sender,h.subject,h.unread,json!(h.labels).to_string()])?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO reply_headers VALUES(?,?,?,?)",
+                    params![a, h.id, h.reply_to, h.recipients],
+                )?;
                 Self::set_star(&tx, a, &h.id, h.starred)?;
                 if notify {
                     arrivals += tx.execute(

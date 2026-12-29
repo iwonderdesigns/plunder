@@ -227,7 +227,11 @@ impl Profile {
             }
         };
         if part == 0 {
-            println!("{}", json!({"text":String::from_utf8_lossy(&data)}))
+            let (reply, cc) = self.reply_targets(a, id)?;
+            println!(
+                "{}",
+                json!({"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
+            )
         } else {
             println!(
                 "{}",

@@ -8,6 +8,7 @@ Sheet {
     required property var app
     property var connectedDraft: null
     property bool deleting: false
+    property bool showCopies: false
     readonly property bool canSave: visible && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
     property bool saving: false
     property bool saveFailed: false
@@ -46,7 +47,7 @@ Sheet {
     function writeLocal(action) {
         const d = connectedDraft
         return app.providers.draft(fromId, {action, generation: d.generation, id: d.id, revision: d.revision,
-            content: {format, recipient: recipient.text, subject: subject.text, body: body.text}})
+            content: {format, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text}})
     }
     Connections {
         target: editor.app.providers
@@ -75,6 +76,9 @@ Sheet {
         fromId = account
         heading = draft?.recovered ? qsTr("Recovered local draft") : draft ? qsTr("Edit local draft") : qsTr("New local draft")
         recipient.text = value?.recipient ?? ""
+        cc.text = value?.cc ?? ""
+        bcc.text = value?.bcc ?? ""
+        showCopies = !!cc.text || !!bcc.text
         subject.text = value?.subject ?? ""
         format = value?.format ?? "plain"
         body.text = value?.body ?? ""
@@ -83,9 +87,10 @@ Sheet {
         deleting = false
         resetRecovery()
         saveFailed = false
-        original = contents()
+        original = draft?.seed ? JSON.stringify(["plain", account, "", "", "", "", ""]) : contents()
+        if (draft?.seed) heading = draft.seed
         open()
-        if (draft) body.forceActiveFocus()
+        if (draft) { body.cursorPosition = 0; body.forceActiveFocus() }
         else recipient.forceActiveFocus()
     }
     function recoveryResult(ok) {
@@ -160,7 +165,7 @@ Sheet {
         Ink { Layout.preferredWidth: 56; muted: true; text: line.label }
     }
     function contents() {
-        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text])
+        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text, cc.text, bcc.text])
     }
     function cancel(leave = false) {
         leaving = leave
@@ -174,6 +179,8 @@ Sheet {
         if (connectedDraft) {
             connectedDraft = null
             original = ""
+            cc.clear()
+            bcc.clear()
             recipient.clear()
             subject.clear()
             body.clear()
@@ -257,7 +264,24 @@ Sheet {
         Divider {}
         HeaderLine {
             label: qsTr("To")
-            Field { id: recipient; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("To") }
+            Field { id: recipient; objectName: "draftTo"; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("To") }
+            Tool {
+                visible: !!editor.connectedDraft
+                plain: true
+                text: qsTr("Cc / Bcc")
+                current: editor.showCopies
+                onClicked: editor.showCopies = !editor.showCopies
+            }
+        }
+        HeaderLine {
+            visible: !!editor.connectedDraft && editor.showCopies
+            label: qsTr("Cc")
+            Field { id: cc; objectName: "draftCc"; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Cc") }
+        }
+        HeaderLine {
+            visible: !!editor.connectedDraft && editor.showCopies
+            label: qsTr("Bcc")
+            Field { id: bcc; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Bcc") }
         }
         Divider {}
         HeaderLine {

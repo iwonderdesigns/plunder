@@ -7,6 +7,10 @@ use serde::{Deserialize, Serialize};
 #[serde(deny_unknown_fields)]
 struct Text {
     recipient: String,
+    #[serde(default)]
+    cc: String,
+    #[serde(default)]
+    bcc: String,
     subject: String,
     body: String,
     format: String,
@@ -90,6 +94,8 @@ impl Profile {
                         .subject
                         .chars()
                         .chain(text.recipient.chars())
+                        .chain(text.cc.chars())
+                        .chain(text.bcc.chars())
                         .any(char::is_control)
                     || text.body.len() > 2 * 1024 * 1024
                 {
@@ -156,4 +162,68 @@ fn encrypted_draft_survives_restart_and_rejects_conflicting_edits() {
     p.draft("a", &data).unwrap();
     assert_eq!(p.draft("a", &data), Err(Error::Stale));
     assert_eq!(p.draft_count("a").unwrap(), 0);
+}
+
+impl Profile {
+    pub fn reply_targets(&self, a: &str, id: &str) -> Result<(String, String)> {
+        let (sender,reply,others,identity):(String,String,String,String)=self.db.query_row(
+            "SELECT h.sender,coalesce(r.reply_to,''),coalesce(r.recipients,''),identity FROM headers h
+             JOIN accounts ON alias=h.a LEFT JOIN reply_headers r ON h.a=r.a AND h.id=r.id WHERE h.a=? AND h.id=?",
+             params![a,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        Ok(targets(
+            if reply.is_empty() { &sender } else { &reply },
+            &others,
+            &identity,
+        ))
+    }
+}
+
+fn targets(reply: &str, others: &str, identity: &str) -> (String, String) {
+    let mut seen = std::collections::HashSet::from([identity.to_ascii_lowercase()]);
+    let mut addresses = |s: &str| {
+        if s.len() > 16384 || s.chars().any(char::is_control) {
+            return String::new();
+        }
+        let Ok(parsed) = mailparse::addrparse(s) else {
+            return String::new();
+        };
+        parsed
+            .iter()
+            .filter_map(|entry| match entry {
+                mailparse::MailAddr::Single(single)
+                    if !single.addr.contains([',', ';'])
+                        && seen.insert(single.addr.to_ascii_lowercase()) =>
+                {
+                    Some(single.addr.as_str())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    (addresses(reply), addresses(others))
+}
+
+#[test]
+fn reply_all_deduplicates_known_identity_and_rejects_header_injection() {
+    let p = sync::fixtures::profile();
+    p.db.execute(
+        "UPDATE accounts SET identity='me@example.invalid' WHERE alias='a'",
+        [],
+    )
+    .unwrap();
+    let mut page = sync::fixtures::complete("fixture");
+    p.pull("a", &mut page).unwrap();
+    p.db.execute("UPDATE reply_headers SET reply_to='Team <team@example.invalid>', recipients='Me@example.invalid, Team@example.invalid, other@example.invalid'",[]).unwrap();
+    assert_eq!(
+        p.reply_targets("a", "same").unwrap(),
+        (
+            "team@example.invalid".into(),
+            "other@example.invalid".into()
+        )
+    );
+    assert_eq!(
+        targets("x@example.invalid\r\nBcc: y@example.invalid", "", "me"),
+        ("".into(), "".into())
+    );
 }

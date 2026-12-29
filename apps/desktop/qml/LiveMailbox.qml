@@ -51,7 +51,23 @@ Sheet {
     property bool refreshDue: false
     property string problem: ""
     property string status: ""
+    property string replyAddress: ""
+    property string copies: ""
     property string body: ""
+    function respond(kind) {
+        if (!openedId || !body || busy || !current || current.id !== openedId ||
+                current.account !== openedAccount || current.generation !== openedGeneration) return
+        const forward = kind === "forward"
+        const subject = current.subject ?? ""
+        const prefix = forward ? (/^fwd:/i.test(subject) ? "" : "Fwd: ") : (/^re:/i.test(subject) ? "" : "Re: ")
+        localEditor = true
+        composer.local(openedAccount, openedGeneration, {
+            seed: forward ? qsTr("Forward") : kind === "all" ? qsTr("Reply all") : qsTr("Reply"),
+            content: { recipient: forward ? "" : replyAddress, cc: kind === "all" ? copies : "",
+                format: "plain", subject: prefix + subject,
+                body: "\n\n" + body.split("\n").map(line => "> " + line).join("\n") }
+        })
+    }
     property string openedId: ""
     readonly property var current: headers[list.currentIndex] ?? null
     readonly property bool narrow: width < 900
@@ -98,6 +114,8 @@ Sheet {
             localRequest("open", {id: current.id, revision: current.revision})
             return
         }
+        replyAddress = ""
+        copies = ""
         openedAccount = current.account
         openedGeneration = current.generation ?? ""
         openedId = current.id
@@ -151,6 +169,8 @@ Sheet {
         operation = ""
         problem = ""
         account = ""
+        replyAddress = ""
+        copies = ""
         openedAccount = ""
         openedGeneration = ""
         body = ""
@@ -228,6 +248,8 @@ Sheet {
                 if (live.narrow && live.openedId) article.forceActiveFocus(Qt.TabFocusReason)
                 else list.forceActiveFocus(Qt.TabFocusReason)
             } else if (action === "read" && arg === live.openedId) {
+                live.replyAddress = result.reply ?? ""
+                live.copies = result.cc ?? ""
                 live.body = result.text || qsTr("This message is empty.")
             }
         }
@@ -473,6 +495,30 @@ Sheet {
                         text: live.body
                         wrapMode: Text.Wrap
                         styleName: "reading"
+                    }
+                    RowLayout {
+                        visible: !!live.body && !live.busy
+                        spacing: 8
+                        Tool {
+                            objectName: "liveReply"
+                            text: qsTr("Reply")
+                            glyph: "reply"
+                            framed: true
+                            onClicked: live.respond("reply")
+                        }
+                        Tool {
+                            objectName: "liveReplyAll"
+                            visible: !!live.copies
+                            text: qsTr("Reply all")
+                            framed: true
+                            onClicked: live.respond("all")
+                        }
+                        Tool {
+                            objectName: "liveForward"
+                            text: qsTr("Forward")
+                            framed: true
+                            onClicked: live.respond("forward")
+                        }
                     }
                     Tool {
                         visible: !live.body && !live.busy && !!live.problem
