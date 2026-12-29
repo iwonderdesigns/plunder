@@ -1,6 +1,7 @@
 // Policy exercises for trusted synthetic fixtures. No OS, network or mail transport.
 export type Scope = { plugin: string; account: string }
 export type Approval = Scope & {
+  reporting?: boolean; securityFindings?: boolean; aliases?: string[]
   domains?: string[]
   commands?: { executable: string; args: string[] }[]
   recipients?: string[]

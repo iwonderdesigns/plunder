@@ -36,3 +36,23 @@ test('mail.headers excludes blind recipients, bodies and arbitrary extra propert
   assert.deepEqual(observed, fixtures.headers)
   await app.shutdown()
 })
+
+import { protect, dashboard, selectAlias } from './privacy.mts'
+test('alias availability and optional privacy reporting follow the owning account', () => {
+  const aliases = ['alias@example.invalid']
+  const ids = ['home','work'].map(account => ({ account, address: aliases[0], enabled: true }))
+  const host = new Scenario({ ...work, aliases, reporting: true })
+  const select = () => selectAlias(host, work, aliases[0], ids)
+  assert.equal(select(), aliases[0])
+  ids[1].enabled = false
+  assert.throws(select, /unavailable/)
+  const protectWork = () => protect('work', '1', 2, 1)
+  const events = [...protectWork().findings, ...protectWork().findings,
+    ...protect('home', '2', 1, 1).findings, { account: 'work', id: '2', kind: 'suspicious' }]
+  assert.deepEqual(dashboard(host, work, events), { remote: 1, tracker: 1, suspicious: 0 })
+  assert.equal(dashboard(new Scenario({ ...work, reporting: true, securityFindings: true }), work, events).suspicious, 1)
+  assert.throws(() => dashboard(host, home, events), /Scope/)
+  host.revoke()
+  assert.throws(() => dashboard(host, work, events), /Scope/)
+  assert.equal(protectWork().blocked, 3)
+})
