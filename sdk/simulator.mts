@@ -1,6 +1,13 @@
 // Only run trusted local code. This fixture is not a plugin sandbox.
 import type { Settings, Plugin, Context, Headers, Event, Events, Contributions } from './index.mts'
 
+export function publicHeaders({ account, thread, id, from, to, subject, timestamp }: Headers): Headers {
+  if (![account, thread, id, from, subject].every(v => typeof v === 'string') ||
+      !Array.isArray(to) || !to.every(v => typeof v === 'string') || !Number.isFinite(timestamp))
+    throw Error('Invalid headers')
+  return { account, thread, id, from, to: [...to], subject, timestamp }
+}
+
 export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Partial<Context<S>['settings']> = {}) {
   if (plugin.apiVersion !== 1) throw Error('Incompatible API')
   const values = new Map<string, unknown>()
@@ -52,7 +59,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
     },
     async send(mail: Headers, transport: () => Promise<void> = async () => {}) {
       check('ready')
-      mail = structuredClone(mail)
+      mail = publicHeaders(mail)
       const reason = await emit('beforeSend', mail)
       if (reason) return { sent: false, reason }
       await transport()
@@ -61,7 +68,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
     },
     async receive(mail: Headers) {
       check('ready')
-      mail = structuredClone(mail)
+      mail = publicHeaders(mail)
       const key = JSON.stringify([mail.account, mail.id])
       if (received.has(key)) return
       received.add(key)

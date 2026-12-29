@@ -1,0 +1,52 @@
+// Policy exercises for trusted synthetic fixtures. No OS, network or mail transport.
+export type Scope = { plugin: string; account: string }
+export type Approval = Scope & {
+  domains?: string[]
+  commands?: { executable: string; args: string[] }[]
+  recipients?: string[]
+}
+type Submission = {
+  to: string[]; cc: string[]; bcc: string[]; generatedBy: string[]
+}
+export class Scenario {
+  #grant: Approval | undefined
+  constructor(approval: Approval) { this.#grant = structuredClone(approval) }
+  revoke() { this.#grant = undefined }
+  check(scope: Scope) {
+    if (!this.#grant || this.#grant.account !== scope.account || this.#grant.plugin !== scope.plugin)
+      throw Error('Scope denied')
+    return structuredClone(this.#grant)
+  }
+  destination(scope: Scope, chain: string[]) {
+    const { domains } = this.check(scope)
+    if (!chain.length) throw Error('Missing destination')
+    let url: URL | undefined
+    for (const hop of chain) {
+      url = new URL(hop, url)
+      if (url.protocol !== 'https:' || url.username || url.password || url.port ||
+          !domains?.includes(url.hostname)) throw Error('Destination denied')
+    }
+    return url!.href
+  }
+  command(scope: Scope, executable: string, args: string[]) {
+    if (!this.check(scope).commands?.some(c => c.executable === executable &&
+      c.args.length === args.length && c.args.every((arg, i) => arg === args[i])))
+      throw Error('Command denied')
+    return { executable, args: [...args] }
+  }
+  queue(scope: Scope, mail: Submission) {
+    const request = structuredClone({ scope, mail })
+    const review = () => {
+      const { recipients } = this.check(request.scope)
+      const { to, cc, bcc, generatedBy } = request.mail
+      const all = [...to, ...cc, ...bcc]
+      if (!all.length || all.some(r => !recipients?.includes(r))) throw Error('Recipient denied')
+      if (generatedBy.includes(request.scope.plugin) || generatedBy.length >= 4) throw Error('Mail loop')
+    }
+    review()
+    return () => {
+      review()
+      return [...request.mail.generatedBy, request.scope.plugin]
+    }
+  }
+}
