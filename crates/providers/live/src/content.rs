@@ -198,6 +198,16 @@ fn imap_part(
         other.octets as usize,
     )))
 }
+// Only metadata can establish that a message has attachments but no body.
+// Missing bytes from a selected part must instead leave the cache retryable.
+fn no_body(files: &[Value]) -> Result<Vec<u8>> {
+    if files.is_empty() {
+        Err(Error::Missing)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
 impl Session {
     fn content(
         &mut self,
@@ -219,8 +229,11 @@ impl Session {
                 let b = match gmail_part(&m["payload"], &mut part, body) {
                     Some(b) => b,
                     None if body => {
+                        let Some(data) = gmail_html(&m["payload"]) else {
+                            return no_body(files);
+                        };
                         *html = true;
-                        gmail_html(&m["payload"]).ok_or(Error::Missing)?
+                        data
                     }
                     _ => return Err(Error::Missing),
                 };
@@ -231,7 +244,7 @@ impl Session {
                 } else {
                     b
                 };
-                let bytes = field(data, "data")?;
+                let bytes = data["data"].as_str().ok_or(Error::Missing)?;
                 URL_SAFE
                     .decode(bytes)
                     .or_else(|_| URL_SAFE_NO_PAD.decode(bytes))
@@ -252,17 +265,20 @@ impl Session {
                     file(files, att["name"].as_str(), att["size"].as_u64());
                 }
                 let p = if body {
-                    m["textBody"]
+                    let Some(data) = m["textBody"]
                         .as_array()
                         .and_then(|xs| xs.iter().find(|p| p["type"] == "text/plain"))
                         .or_else(|| {
-                            *html = true;
                             m["htmlBody"]
                                 .as_array()?
                                 .iter()
                                 .find(|p| p["type"] == "text/html")
                         })
-                        .ok_or(Error::Missing)?
+                    else {
+                        return no_body(files);
+                    };
+                    *html = data["type"] == "text/html";
+                    data
                 } else {
                     &m["attachments"][part - 1]
                 };
@@ -297,9 +313,12 @@ impl Session {
                 )? {
                     Some(data) => data,
                     None if body => {
+                        let Some(data) = imap_part(b, &mut part, ImapKind::Html, &mut path, false)?
+                        else {
+                            return no_body(files);
+                        };
                         *html = true;
-                        imap_part(b, &mut part, ImapKind::Html, &mut path, false)?
-                            .ok_or(Error::Missing)?
+                        data
                     }
                     _ => return Err(Error::Missing),
                 };
@@ -363,58 +382,57 @@ impl Profile {
         )?)
     }
     fn part_bytes(&self, a: &str, id: &str, part: usize, refresh: bool) -> Result<Vec<u8>> {
-        Ok(
-            match if refresh {
-                None
-            } else {
-                self.cached(a, id, part)?
-            } {
-                Some(d) => d,
-                None => {
-                    if !self.db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM provider_headers WHERE a=? AND id=?)",
-                        params![a, id],
-                        |r| r.get::<_, bool>(0),
-                    )? {
-                        return Err(Error::Missing);
-                    }
-                    eprintln!("Fetching requested part");
-                    let mut files = vec![];
-                    let mut html = false;
-                    let legacy = self.legacy_parts(a, id, part)?;
-                    let result =
-                        self.online(a, |s| s.content(id, part, &mut files, &mut html, legacy));
-                    let d = match result {
-                        Err(Error::Missing) if part == 0 && !files.is_empty() => vec![],
-                        other => other?,
-                    };
-                    let d = if html && !d.is_empty() {
-                        plunder_mail::sheet::readable(&String::from_utf8_lossy(&d))
-                            .ok_or(Error::Invalid)?
-                            .into_bytes()
-                    } else {
-                        d
-                    };
-                    if d.len() > LIMIT {
-                        return Err(Error::Invalid);
-                    }
-                    let tx = self.db.unchecked_transaction()?;
-                    if part == 0 {
-                        tx.execute(
-                            "INSERT OR REPLACE INTO manifests VALUES(?,?,?,?)",
-                            params![a, id, json!(files).to_string(), html],
-                        )?;
-                    }
-                    tx.execute(
-                        "INSERT OR REPLACE INTO parts VALUES(?,?,?,?)",
-                        params![a, id, part, d],
-                    )?;
-                    tx.commit()?;
-                    eprintln!("Cached {} bytes", d.len());
-                    d
-                }
-            },
-        )
+        if !refresh && let Some(data) = self.cached(a, id, part)? {
+            return Ok(data);
+        }
+        if !self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM provider_headers WHERE a=? AND id=?)",
+            params![a, id],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(Error::Missing);
+        }
+        eprintln!("Fetching requested part");
+        let mut files = vec![];
+        let mut html = false;
+        let legacy = self.legacy_parts(a, id, part)?;
+        let result = self.online(a, |s| s.content(id, part, &mut files, &mut html, legacy));
+        self.cache_download(a, id, part, files, html, result)
+    }
+    fn cache_download(
+        &self,
+        a: &str,
+        id: &str,
+        part: usize,
+        files: Vec<Value>,
+        html: bool,
+        result: Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        let d = result?;
+        let d = if html && !d.is_empty() {
+            plunder_mail::sheet::readable(&String::from_utf8_lossy(&d))
+                .ok_or(Error::Invalid)?
+                .into_bytes()
+        } else {
+            d
+        };
+        if d.len() > LIMIT {
+            return Err(Error::Invalid);
+        }
+        let tx = self.db.unchecked_transaction()?;
+        if part == 0 {
+            tx.execute(
+                "INSERT OR REPLACE INTO manifests VALUES(?,?,?,?)",
+                params![a, id, json!(files).to_string(), html],
+            )?;
+        }
+        tx.execute(
+            "INSERT OR REPLACE INTO parts VALUES(?,?,?,?)",
+            params![a, id, part, d],
+        )?;
+        tx.commit()?;
+        eprintln!("Cached {} bytes", d.len());
+        Ok(d)
     }
     fn manifest(&self, a: &str, id: &str) -> Result<(Value, bool)> {
         let row: Option<(String, bool)> = self
@@ -487,6 +505,25 @@ impl Profile {
         }
         Ok(())
     }
+}
+
+#[test]
+fn missing_download_is_retryable_even_with_attachments() {
+    let p = sync::fixtures::profile();
+    p.db.execute("INSERT INTO headers VALUES('a','m',0,'','',0,'[]')", [])
+        .unwrap();
+    let files = vec![json!({"name":"proof.pdf","part":1})];
+    assert_eq!(
+        p.cache_download("a", "m", 0, files.clone(), false, Err(Error::Missing)),
+        Err(Error::Missing)
+    );
+    assert!(p.cached("a", "m", 0).unwrap().is_none());
+    assert_eq!(p.manifest("a", "m").unwrap().0, json!([]));
+    p.cache_download("a", "m", 0, files.clone(), false, Ok(b"retry".to_vec()))
+        .unwrap();
+    assert_eq!(p.cached("a", "m", 0).unwrap().unwrap(), b"retry");
+    assert_eq!(no_body(&files), Ok(vec![]));
+    assert_eq!(no_body(&[]), Err(Error::Missing));
 }
 
 #[test]
