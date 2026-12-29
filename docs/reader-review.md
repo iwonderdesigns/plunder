@@ -87,6 +87,20 @@ another request and replacing the connection under the same alias also kept
 the new message blocked. Reopening either message made no automatic image request.
 The test reports a skip when sandboxed WebEngine is unavailable.
 
+The `liveMailbox` regression in `47743a0` holds the account status response
+while the reader opens Privacy and the user changes **Block remote images**.
+The reader queues the reload and uses the current policy when the provider
+becomes available. The test checks that the automatic request is distinct
+from **Show once** and that re-enabling blocking removes the image.
+
+The offscreen Linux comparison used Html-Dark and Prefs-Privacy at 1100 × 800
+in the Mac dark palette. The connected reader keeps the message list and
+shows a white HTML sheet with a separate blocked-image notice. The reference
+shows an approved landscape in a full-width reader. The Privacy switches align
+at the leading edge of the 380 px control column. The preview uses explanatory
+text in place of trusted sender counts and has separate lock triggers.
+Native Wayland and packaged helper verification remain open.
+
 ## Synthetic reader latency on Linux
 
 On 29 December 2026, five fresh test processes ran the same sequence on Omarchy

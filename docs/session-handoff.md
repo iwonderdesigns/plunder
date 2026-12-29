@@ -6,7 +6,7 @@ The [milestone tracker](../MILESTONES.md) separates implemented work from releas
 
 **Prioritize progressive sync (P09).** Show messages as headers arrive, especially on the first sync. See the [M3.2 acceptance check](../MILESTONES.md#m3--private-read-only-provider-alpha). This is planned work.
 
-1. **M4.5** now has [image isolation coverage](reader-review.md#image-isolation-on-linux) in `liveMailboxImageIsolation` at `78ccfb8`. Run it alongside `liveMailbox`. The latter now waits for the header reload after saving a smart folder (`8caa46c`). Verify that both run on the other platforms with sandboxed WebEngine.
+1. **M4.5** now has [image isolation coverage](reader-review.md#image-isolation-on-linux) in `liveMailboxImageIsolation` at `78ccfb8`. Run it alongside `liveMailbox`. The latter waits for the header reload after saving a smart folder (`8caa46c`) and exercises image settings while account status is pending (`47743a0`). Verify that both run on the other platforms with sandboxed WebEngine.
 2. **M3.2** has [synthetic desktop timings](reader-review.md#synthetic-reader-latency-on-linux). HTML appeared before sync in all five runs. Next, measure encrypted cache access and provider startup separately using synthetic mail, then compare with a concurrent sync. The user's reported delay and apparent sync dependency remain unexplained.
 3. **M0 / M4.5** need clean-install checks for Qt WebEngine Quick, its helper and sandbox on Apple Silicon and both Arch Linux architectures. A successful fallback build can pass without exercising WebEngine. Confirm the rendered HTML, scroll and image tests actually run.
 
@@ -42,4 +42,4 @@ For focused Cocoa verification after building, run
 QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests liveMailboxImageIsolation liveMailbox liveBulk autoLockPreferences
 ```
 
-The Mac dark comparisons used [Html-Dark](../design/wireframes/Html-Dark.html) and [Prefs-Privacy](../design/wireframes/Prefs-Privacy.html) at 1100 × 800. Local comparisons under `build/parity-review/` are generated and untracked. The synthetic image fixture is a solid color, and the connected reader keeps its list pane. Native Linux visual checks remain open.
+The Mac dark comparisons used [Html-Dark](../design/wireframes/Html-Dark.html) and [Prefs-Privacy](../design/wireframes/Prefs-Privacy.html) at 1100 × 800. Local comparisons under `build/parity-review/` are generated and untracked. The synthetic image fixture is a solid color, and the connected reader keeps its list pane. The [offscreen Linux comparison](reader-review.md#image-isolation-on-linux) used the same palette and dimensions. Native Wayland checks remain open.
