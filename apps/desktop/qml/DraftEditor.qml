@@ -19,6 +19,14 @@ Sheet {
         spelling = {offset: -3}
         app.formats.checkSpelling(body.text, start, ++spellRequest)
     }
+    Timer {
+        interval: 15000
+        running: editor.spelling?.offset === -3
+        onTriggered: {
+            ++editor.spellRequest
+            editor.spelling = {offset: -2}
+        }
+    }
     function correctWord(word) {
         if (!spelling || spelling.offset < 0 || body.readOnly || app.locked || app.masked) return
         const start = spelling.offset
@@ -701,7 +709,7 @@ Sheet {
             Ink {
                 Layout.fillWidth: true
                 text: editor.spelling?.offset === -3 ? qsTr("Checking spelling…")
-                    : editor.spelling?.offset === -2 ? qsTr("No dictionary available")
+                    : editor.spelling?.offset === -2 ? qsTr("Spelling unavailable")
                     : editor.spelling?.offset === -1 ? qsTr("Spelling check complete")
                     : qsTr("Check selected word")
             }

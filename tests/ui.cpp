@@ -40,11 +40,21 @@ static QQuickItem *visualChild(QQuickItem *root, const QString &name) {
   return nullptr;
 }
 
+struct FixtureFormats final : DraftFormats {
+  using DraftFormats::DraftFormats;
+  bool spellingAvailable() const override { return true; }
+  void checkSpelling(const QString &text, int start, int request) override {
+    if (!start && text.endsWith("wrng"))
+      emit spellingReady(request, 3, 4, {"wrong"});
+    // The test supplies the remaining callback after a subsequent edit.
+  }
+};
+
 struct Desktop {
   QTemporaryDir dir;
   Theme theme{dir.path()};
   QString layoutPath = dir.filePath("mail-layout.ini");
-  DraftFormats formats{dir.filePath("draft-editor")};
+  FixtureFormats formats{dir.filePath("draft-editor")};
   ProviderSetup providers{dir.path(),dir.filePath("provider-test")};
   QStringList errors;
   OfflineNetwork network;
@@ -62,7 +72,7 @@ struct Desktop {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.setInitialProperties({{"layoutFile", QUrl::fromLocalFile(layoutPath)},
                                {"profiles", QVariant::fromValue(profiles)},
-                               {"formats", QVariant::fromValue(&formats)},
+                               {"formats", QVariant::fromValue<DraftFormats *>(&formats)},
                                {"providers", QVariant::fromValue(&providers)},
                                {"cocoa", cocoa}, {"startHidden", background},
                                  {"appLock", QVariant::fromValue(lock)},
@@ -3044,18 +3054,19 @@ two {"action":"archive","generation":"v2","ids":["same"]}
     QCOMPARE(body->property("text").toString(),QString("- First\n- Second"));
     app.click("draftList");
     QCOMPARE(body->property("text").toString(),QString("First\nSecond"));
-    if (app.formats.spellingAvailable()) {
+    {
+#ifdef Q_OS_MACOS
       if (QGuiApplication::platformName() == "cocoa") {
-        QSignalSpy ready(&app.formats, &DraftFormats::spellingReady);
-        app.formats.checkSpelling("👋 qzzzzxxxyyy", 3, -1);
+        DraftFormats native;
+        QSignalSpy ready(&native, &DraftFormats::spellingReady);
+        native.checkSpelling("👋 qzzzzxxxyyy", 3, -1);
         QTRY_VERIFY(!ready.isEmpty());
         QCOMPARE(ready.first().at(1).toInt(), 3);
       }
+#endif
       body->setProperty("text", "👋 wrng");
       app.click("draftSpell");
       auto *editor = app.win->findChild<QObject *>("draftEditor");
-      const int request = editor->property("spellRequest").toInt();
-      emit app.formats.spellingReady(request, 3, 4, {"wrong"});
       QCOMPARE(body->property("selectedText").toString(),QString("wrng"));
       auto *guess = visualChild(app.win->contentItem(),"suggestion-0");
       QVERIFY(guess);

@@ -6,7 +6,7 @@
 
 // Only emit escaped text, emphasis and explicit line breaks to the preview.
 // The scratch document must never load files or network resources.
-class DraftFormats final : public QObject {
+class DraftFormats : public QObject {
   Q_OBJECT
   Q_PROPERTY(bool spellingAvailable READ spellingAvailable CONSTANT)
   Q_PROPERTY(bool externalAvailable READ externalAvailable CONSTANT)
@@ -31,8 +31,8 @@ class DraftFormats final : public QObject {
     QVariant loadResource(int, const QUrl &) override { return {}; }
   };
 public:
-  bool spellingAvailable() const;
-  Q_INVOKABLE void checkSpelling(const QString &text, int start, int request);
+  virtual bool spellingAvailable() const;
+  Q_INVOKABLE virtual void checkSpelling(const QString &text, int start, int request);
   Q_SIGNAL void spellingReady(int request, int offset, int length, QStringList guesses);
   explicit DraftFormats(QString path = qEnvironmentVariable("PLUNDER_DRAFT_EDITOR"))
       : program(std::move(path)) {
