@@ -7,6 +7,29 @@ Sheet {
     id: editor
     objectName: "draftEditor"
     property var files: []
+    property bool externalEditing: false
+    property string externalError: ""
+    function externalEdit() {
+        if (!connectedDraft || !canSave || conflict || recovery !== wanted || app.locked || app.masked) return
+        showQuote()
+        externalError = ""
+        externalEditing = true
+        app.formats.editExternal(body.text)
+    }
+    Connections {
+        target: editor.app.formats
+        function onExternalFinished(ok, text) {
+            if (!editor.externalEditing) return
+            editor.externalEditing = false
+            if (!ok) editor.externalError = qsTr("Editor stopped. Your original text is unchanged.")
+            else if (text !== body.text) {
+                body.text = text
+                editor.previousFormat = null
+                editor.checkpoint()
+            }
+            body.forceActiveFocus()
+        }
+    }
     property string selectedIdentity: ""
     readonly property var sourceAccount: connectedDraft ? app.providers.accounts.find(row =>
         row.account === fromId && row.generation === connectedDraft.generation) : null
@@ -87,14 +110,14 @@ Sheet {
         body.cursorPosition = cursor + prefix.length
         body.forceActiveFocus()
     }
-    readonly property bool canSave: visible && !frozen && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
+    readonly property bool canSave: visible && !externalEditing && !frozen && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
     property bool saving: false
     property bool saveFailed: false
     property string recovery: ""
     property string pending: ""
     property bool writing: false
     property bool discarding: false
-    readonly property bool hasRecovery: writing || recovery !== ""
+    readonly property bool hasRecovery: externalEditing || writing || recovery !== ""
     readonly property string wanted: dirty ? contents() : ""
     function resetRecovery() {
         recovery = ""
@@ -310,7 +333,7 @@ Sheet {
     closePolicy: Popup.NoAutoClose
     component HeaderLine: RowLayout {
         id: line
-        enabled: !editor.frozen
+        enabled: !editor.externalEditing && !editor.frozen
         property string label
         Layout.fillWidth: true
         Layout.preferredHeight: 44
@@ -323,6 +346,7 @@ Sheet {
         return JSON.stringify([format, fromId, recipient.text, subject.text, body.text + quoted, cc.text, bcc.text, files, selectedIdentity])
     }
     function cancel(leave = false) {
+        if (externalEditing) return
         leaving = leave
         if (frozen && !saving) {
             seconds = 0
@@ -336,6 +360,8 @@ Sheet {
         else discard()
     }
     onClosed: {
+        if (externalEditing) { externalEditing = false; app.formats.stopExternal() }
+        externalError = ""
         replying = false
         quoted = ""
         confirmDiscard.close()
@@ -533,7 +559,7 @@ Sheet {
                 TextArea {
                     id: body
                     persistentSelection: true
-                    readOnly: editor.frozen
+                    readOnly: editor.frozen || editor.externalEditing
                     objectName: "draftBody"
                     padding: 16
                     leftPadding: 16
@@ -575,6 +601,7 @@ Sheet {
             Layout.leftMargin: 16
             Layout.rightMargin: 16
             Layout.preferredHeight: Math.min(count * 50, editor.height < 550 ? 50 : 100)
+            enabled: !editor.externalEditing
             model: editor.files
             clip: true
             ScrollBar.vertical: ScrollBar {}
@@ -610,7 +637,7 @@ Sheet {
             }
         }
         RowLayout {
-            visible: !!editor.quoted && !editor.frozen
+            visible: !!editor.quoted && !editor.frozen && !editor.externalEditing
             Layout.leftMargin: 16
             Tool {
                 objectName: "showQuote"
@@ -626,7 +653,7 @@ Sheet {
             }
         }
         RowLayout {
-            visible: !editor.frozen
+            visible: !editor.frozen && !editor.externalEditing
             Layout.leftMargin: 12
             Tool {
                 visible: !!editor.connectedDraft
@@ -646,6 +673,15 @@ Sheet {
                     editor.previousFormat = null
                     body.forceActiveFocus()
                 }
+            }
+            Tool {
+                objectName: "externalEdit"
+                visible: !!editor.connectedDraft && editor.app.formats.externalAvailable
+                enabled: editor.canSave && !editor.conflict && editor.recovery === editor.wanted
+                iconOnly: true
+                glyph: "square-pen"
+                text: qsTr("Edit body externally")
+                onClicked: editor.externalEdit()
             }
             Tool { objectName: "draftBold"; iconOnly: true; glyph: "bold"; text: qsTr("Bold"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(true) }
             Tool { iconOnly: true; glyph: "italic"; text: qsTr("Italic"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(false) }
@@ -667,7 +703,7 @@ Sheet {
                 styleName: "small"
                 muted: true
                 wrapMode: Text.Wrap
-                text: editor.sendProblem || (editor.submission === "queued" ?
+                text: editor.externalEditing ? qsTr("Waiting for external editor…") : editor.externalError || editor.sendProblem || (editor.submission === "queued" ?
                     (editor.seconds ? qsTr("Sending from %1 in %2 s").arg(editor.sender).arg(editor.seconds) : qsTr("Queued. Review before sending."))
                     : editor.submission === "uncertain" ? qsTr("Acceptance unknown. Check Sent before sending another copy.")
                     : editor.fileProblem || (!editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
@@ -680,6 +716,7 @@ Sheet {
             }
             Tool {
                 objectName: "deleteLocalDraft"
+                enabled: !editor.externalEditing
                 visible: !editor.frozen && !!editor.connectedDraft?.revision && !editor.dirty && !editor.writing && !editor.conflict
                 iconOnly: true
                 glyph: "trash-2"
@@ -689,8 +726,8 @@ Sheet {
             Tool {
                 id: cancelButton
                 framed: true
-                text: editor.frozen ? qsTr("Close") : qsTr("Cancel")
-                onClicked: if (editor.frozen) editor.close(); else editor.cancel()
+                text: editor.externalEditing ? qsTr("Stop editor") : editor.frozen ? qsTr("Close") : qsTr("Cancel")
+                onClicked: if (editor.externalEditing) editor.app.formats.stopExternal(); else if (editor.frozen) editor.close(); else editor.cancel()
             }
             Tool {
                 id: undoSend

@@ -1,15 +1,81 @@
 #pragma once
 #include <QTextBlock>
+#include <QProcess>
+#include <QFileInfo>
 #include <QTextDocument>
 
 // Only emit escaped text, emphasis and explicit line breaks to the preview.
 // The scratch document must never load files or network resources.
 class DraftFormats final : public QObject {
   Q_OBJECT
+  Q_PROPERTY(bool externalAvailable READ externalAvailable CONSTANT)
+  const QString program;
+  QProcess external;
+  QByteArray output;
+  static constexpr int limit = 2 * 1024 * 1024;
+  bool running = false;
+  bool canceled = false;
+  void complete(bool ok) {
+    if (!running)
+      return;
+    running = false;
+    output.append(external.readAllStandardOutput());
+    ok = ok && !canceled && !output.isEmpty() && output.size() <= limit
+         && output.isValidUtf8() && !output.contains('\0');
+    const auto text = ok ? QString::fromUtf8(output) : QString();
+    output.clear();
+    emit externalFinished(ok, text);
+  }
   class Document final : public QTextDocument {
     QVariant loadResource(int, const QUrl &) override { return {}; }
   };
 public:
+  explicit DraftFormats(QString path = qEnvironmentVariable("PLUNDER_DRAFT_EDITOR"))
+      : program(std::move(path)) {
+    external.setStandardErrorFile(QProcess::nullDevice());
+    connect(&external, &QProcess::readyReadStandardOutput, this, [this] {
+      output.append(external.readAllStandardOutput());
+      if (output.size() > limit)
+        stopExternal();
+    });
+    connect(&external, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+      complete(code == 0 && status == QProcess::NormalExit);
+    });
+    connect(&external, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+      if (e == QProcess::FailedToStart)
+        complete(false);
+    });
+  }
+  ~DraftFormats() override {
+    external.disconnect(this);
+    if (running)
+      stopExternal();
+  }
+  bool externalAvailable() const {
+    const QFileInfo file(program);
+    return file.isAbsolute() && file.isFile() && file.isExecutable();
+  }
+  Q_INVOKABLE void stopExternal() {
+    canceled = true;
+    external.kill();
+  }
+  // Only the configured executable can start. Mail never supplies command
+  // arguments, and neither standard stream is written to a temporary file.
+  Q_INVOKABLE void editExternal(const QString &body) {
+    const auto bytes = body.toUtf8();
+    if (running || !externalAvailable() || bytes.size() > limit) {
+      emit externalFinished(false, {});
+      return;
+    }
+    running = true;
+    canceled = false;
+    external.start(program, QStringList{});
+    if (running) {
+      external.write(bytes);
+      external.closeWriteChannel();
+    }
+  }
+  Q_SIGNAL void externalFinished(bool ok, const QString &body);
   Q_INVOKABLE QString convert(const QString &source, const QString &from, const QString &to) const {
     Document doc;
     if (from == "markdown")

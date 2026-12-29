@@ -43,7 +43,7 @@ struct Desktop {
   QTemporaryDir dir;
   Theme theme{dir.path()};
   QString layoutPath = dir.filePath("mail-layout.ini");
-  DraftFormats formats;
+  DraftFormats formats{dir.filePath("draft-editor")};
   ProviderSetup providers{dir.path(),dir.filePath("provider-test")};
   QStringList errors;
   OfflineNetwork network;
@@ -1941,6 +1941,11 @@ esac
 
   void connectedDrafts() {
     Desktop app;
+    QFile external(app.dir.filePath("draft-editor"));
+    QVERIFY(external.open(QIODevice::WriteOnly));
+    external.write("#!/bin/sh\ntest \"$#\" = 0 || exit 1\ntest \"$(cat)\" = j || exit 1\nprintf 'Edited offline'\n");
+    external.close();
+    QVERIFY(external.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
     marker.close();
@@ -2050,6 +2055,13 @@ else if (command === 'draft') {
     QTest::keyClick(app.win, Qt::Key_J);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checkpoint")));
     QVERIFY(!from->isEnabled());
+    QTRY_VERIFY(app.item("externalEdit")->isEnabled());
+    app.click("externalEdit");
+    QTRY_COMPARE(body->property("text").toString(),QString("Edited offline"));
+    QTRY_VERIFY(app.item("externalEdit")->isEnabled());
+    app.click("externalEdit");
+    QTRY_VERIFY(app.item("draftStatus")->property("text").toString().contains("unchanged"));
+    QCOMPARE(body->property("text").toString(),QString("Edited offline"));
     QTRY_VERIFY(app.item("attachFile")->isEnabled());
     auto *editor = app.win->findChild<QObject *>("draftEditor");
     QVERIFY(editor && QMetaObject::invokeMethod(editor,"attach",Q_ARG(QVariant,QString("/synthetic/Notes.txt"))));
@@ -2070,7 +2082,7 @@ else if (command === 'draft') {
     QVERIFY(!from->isVisible());
     QCOMPARE(identity->property("currentText").toString(),QString("alias@example.invalid"));
     QCOMPARE(app.item("draftFiles")->property("count").toInt(),1);
-    QCOMPARE(body->property("text").toString(), QString("j"));
+    QCOMPARE(body->property("text").toString(), QString("Edited offline"));
     app.click("deleteLocalDraft");
     QTRY_VERIFY(app.item("discardDraft")->isVisible());
     app.click("discardDraft");

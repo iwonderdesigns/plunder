@@ -170,6 +170,20 @@ will not overwrite a file. For older cached messages, check for attachments
 to retrieve the file list. Sidebar labels are local to Plunder. Sent depends
 on cached provider folders. IMAP currently imports only Inbox.
 
+### External body editor
+
+Set `PLUNDER_DRAFT_EDITOR` to an absolute path to a trusted executable
+before launch. Choose **Edit body externally** after recovery finishes.
+Plunder passes the UTF-8 source body, including quoted text, on standard
+input. The adapter must wait for editing to finish and write only the
+replacement UTF-8 body to standard output. No arguments or shell are used.
+The adapter runs with your user permissions and can store or transmit
+anything it reads. Plunder creates no plaintext exchange file.
+
+Stop, nonzero exit, empty output, invalid UTF-8 or more than 2 MiB leaves the
+original unchanged. Successful output enters the normal revision-checked
+recovery flow. If another window changed the draft, use **Save a copy**.
+
 ## Controlled sending
 
 **The standard `bin/run` preset builds Release and keeps sending disabled.**
