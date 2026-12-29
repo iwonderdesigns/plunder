@@ -2546,11 +2546,16 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
         " test \"$data\" = '{\"action\":\"star\",\"generation\":\"v1\",\"ids\":[\"remote-1\"]}'\n"
         " touch starred; echo '{\"updated\":1,\"generation\":\"v1\"}' ;;\n"
         " desktop-read) test \"$#\" = 3; data=$(cat)\n"
-        " test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
+        " if test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\",\"refresh\":true}'; then\n"
+        "   touch \"checked-$3\"\n"
+        " else\n"
+        "   test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
+        "   if test \"$3\" = two && test ! -e checked-two; then echo '{\"text\":\"Cached text\",\"legacy\":true,\"refreshHtml\":true}'; exit 0; fi\n"
+        " fi\n"
         " if test \"$3\" = two; then echo '{\"text\":\"Second account\",\"document\":\"<center><h1>The winter issue is here</h1><p>New fiction, poetry and interviews, for the long evenings.</p><table><tr><td style=\\\"background:#16181d;color:#fff;padding:8px 20px;\\\">Read the issue</td></tr></table></center>\",\"html\":true,\"sheet\":{\"heading\":\"The winter issue is here\",\"paragraphs\":[\"New fiction, poetry and interviews.\"],\"imagesBlocked\":true}}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
         " if test -e delay; then echo 'Fetching requested part' >&2; echo '{\"receivedBytes\":32768}' >&2; touch downloading; exec sleep 10; fi\n"
-        " echo '{\"files\":[{\"name\":\"Proof.pdf\",\"size\":8192,\"part\":1}],\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
+        " echo '{\"files\":[{\"name\":\"Proof.pdf\",\"size\":8192,\"part\":1}],\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"refreshHtml\":true,\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
         " *) exit 1 ;;\n"
         "esac\n");
     runner.close();
@@ -2605,6 +2610,15 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QVERIFY(app.item("liveAddressDetails")->property("text").toString().contains("studio@example.invalid"));
     app.click("liveAddresses");
     capture("Main");
+#ifdef PLUNDER_WEBENGINE
+    auto *check = app.item("liveCheckHtml");
+    QVERIFY(check && check->isVisible());
+    QVERIFY(check->mapToScene({}).y() < body->mapToScene({}).y());
+    app.click("liveCheckHtml");
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checked-lab")) && !app.providers.busy());
+    QTRY_VERIFY(app.item("liveHtmlResult")->isVisible());
+    QVERIFY(body->property("text").toString().contains("Review"));
+#endif
     app.click("liveSnooze");
     QTest::keyClick(app.win,Qt::Key_Return);
     QFile snoozed(app.dir.filePath("snoozed"));
@@ -2725,7 +2739,19 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(app.providers.busy());
     QTest::keyClick(app.win, Qt::Key_J);
+    QTRY_COMPARE(body->property("text").toString(), "Cached text");
+    app.win->resize(1100, 800);
+    auto *refresh = app.item("liveCheckHtml");
+    QVERIFY(refresh && refresh->isVisible());
+#ifdef PLUNDER_WEBENGINE
+    QCOMPARE(refresh->property("text").toString(), "Check for HTML…");
+#else
+    QCOMPARE(refresh->property("text").toString(), "Check for attachments…");
+#endif
+    refresh->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_COMPARE(body->property("text").toString(), "Second account");
+    QVERIFY(!refresh->isVisible());
     auto *news=app.item("connectedNewsletter");
     QTRY_VERIFY(news->isVisible() && !body->isVisible());
     app.win->resize(1100,800);

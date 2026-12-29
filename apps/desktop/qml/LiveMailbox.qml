@@ -234,10 +234,12 @@ Pane {
     property var newsletterData: null
     property string htmlUrl: ""
     property bool refreshHtml: false
+    property bool checkedHtml: false
     function releaseDocument() {
         if (htmlUrl) service.releaseHtml(htmlUrl)
         htmlUrl = ""
         refreshHtml = false
+        checkedHtml = false
     }
     Component.onDestruction: if (service) releaseDocument()
     property bool extracted: false
@@ -644,7 +646,9 @@ Pane {
                 live.replyAddress = result.reply ?? ""
                 live.copies = result.cc ?? ""
                 live.files = result.files ?? []
+                const checked = live.refreshHtml && !!live.body
                 live.releaseDocument()
+                live.checkedHtml = checked
                 live.htmlUrl = result.htmlUrl ?? ""
                 live.refreshHtml = !!result.refreshHtml
                 live.newsletterData = result.sheet ?? null
@@ -1147,6 +1151,31 @@ Pane {
                             text: qsTr("Waiting for confirmation. Sync %1 to check this change.").arg(live.openedAccount)
                         }
                         Divider {}
+                        Tool {
+                            objectName: "liveCheckHtml"
+                            visible: live.legacy || live.refreshHtml
+                            enabled: !live.busy
+                            framed: true
+                            text: live.refreshHtml ? qsTr("Check for HTML…") : qsTr("Check for attachments…")
+                            onClicked: {
+                                live.checkedHtml = false
+                                live.problem = ""
+                                live.processed = 0
+                                live.operation = "read"
+                                if (!live.service.mail("refresh-body", live.openedAccount, live.openedId, live.openedGeneration)) {
+                                    live.operation = ""
+                                    live.problem = live.describe("busy")
+                                }
+                            }
+                        }
+                        Ink {
+                            objectName: "liveHtmlResult"
+                            visible: live.refreshHtml && live.checkedHtml
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            muted: true
+                            text: qsTr("No displayable HTML found. Showing plain text.")
+                        }
                         Loader {
                             id: news
                             objectName: "connectedNewsletter"
@@ -1178,19 +1207,6 @@ Pane {
                             lineHeight: Math.round(spec.height * font.pixelSize / spec.size)
                             wrapMode: Text.Wrap
                             styleName: "reading"
-                        }
-                        Tool {
-                            visible: (live.legacy || live.refreshHtml) && !live.busy
-                            text: live.legacy ? qsTr("Check for attachments…") : qsTr("Check for HTML…")
-                            onClicked: {
-                                live.problem = ""
-                                live.processed = 0
-                                live.operation = "read"
-                                if (!live.service.mail("refresh-body", live.openedAccount, live.openedId, live.openedGeneration)) {
-                                    live.operation = ""
-                                    live.problem = live.describe("busy")
-                                }
-                            }
                         }
                         Repeater {
                             model: live.files

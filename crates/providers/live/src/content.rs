@@ -556,11 +556,11 @@ impl Profile {
         }
         Ok(())
     }
-    fn document(&self, a: &str, id: &str) -> Result<Option<Option<String>>> {
+    fn document(&self, a: &str, id: &str) -> Result<Option<String>> {
         Ok(self
             .db
             .query_row(
-                "SELECT document FROM reader_html WHERE a=? AND id=?",
+                "SELECT document FROM reader_html WHERE a=? AND id=? AND document IS NOT NULL",
                 params![a, id],
                 |r| r.get(0),
             )
@@ -752,17 +752,14 @@ fn newsletter_sheet_is_inert_scoped_and_replaced_with_body() {
     );
     assert!(p.reader_sheet("b", "same").unwrap().is_none());
     assert!(p.document("b", "same").unwrap().is_none());
-    assert!(p.document("a", "same").unwrap().flatten().is_some());
+    assert!(p.document("a", "same").unwrap().is_some());
     let alt = HtmlBody::Alternative(b"<p onclick=x>Rich</p>".to_vec());
     assert_eq!(
         p.cache_download("a", "same", 0, vec![], alt, Ok(b"Plain".to_vec()))
             .unwrap(),
         b"Plain"
     );
-    assert_eq!(
-        p.document("a", "same").unwrap().unwrap().unwrap(),
-        "<p>Rich</p>"
-    );
+    assert_eq!(p.document("a", "same").unwrap().unwrap(), "<p>Rich</p>");
     p.cache_download(
         "a",
         "same",
@@ -772,6 +769,8 @@ fn newsletter_sheet_is_inert_scoped_and_replaced_with_body() {
         Ok(b"text".to_vec()),
     )
     .unwrap();
-    assert_eq!(p.document("a", "same").unwrap(), Some(None));
+    // A cached plain-only body must remain eligible for a user-initiated retry.
+    assert!(p.document("a", "same").unwrap().is_none());
+    assert_eq!(p.part_bytes("a", "same", 0, false).unwrap(), b"text");
     assert!(p.reader_sheet("a", "same").unwrap().is_none());
 }

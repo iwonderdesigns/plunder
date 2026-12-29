@@ -181,7 +181,7 @@ into encrypted storage. Moving the original does not affect a saved draft.
 
 With Qt WebEngine Quick, new downloads can show [formatted HTML](reader-review.md#connected-mail)
 on a white reading sheet. Choose **Show plain text** to read the alternative.
-For older cached bodies, **Check for HTML…** fetches the body again.
+When no formatted version is available, **Check for HTML…** below the sender fetches the body again.
 Images remain blocked and links are inert. Use **Save as…** on
 an attachment to export to a new file outside encrypted storage. Plunder
 will not overwrite a file. For older cached messages, check for attachments
