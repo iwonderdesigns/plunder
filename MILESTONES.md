@@ -9,13 +9,24 @@ The [read-only alpha](docs/read-only-alpha.md) offers individual accounts and a 
 - M3.1 adds Gmail desktop OAuth, implicit TLS IMAP and same-origin JMAP bearer setup, scoped disconnect, reauthorization and removal.
 - M3.2 adds resumable sync, stale cursor recovery and explicit body and attachment fetches.
 - M3.3 adds unified counts, scoped caches, offline reads and new arrival events.
-- M3.4 limits provider access to reads and checks redaction and token destinations.
+- M3.4 defaults provider access to reads and checks redaction and token destinations. M4 adds separate opt-in write grants.
 - M3.5 covers the default 90-day range, all history, label overlap and scheduled polling fallback.
 - M3.6 streams local results before provider IDs and reports partial coverage. Offline searches never open provider sessions.
 
 On macOS arm64, the [Qt tests](tests/ui.cpp) cover account management (fa1aded), scheduled checks (382332e), duplicate IDs and notification coalescing (5b8e25f), scoped reads (4840f0e) and history selection (71d5e07, 3fbd498). The [search tests](crates/providers/live/src/search.rs) exercise delayed synthetic results (93a7027).
 
-- [ ] **M3.2 follow-up · Slow content downloads.** A user reported that the read-only mailbox appears frozen during long downloads and gives no visible feedback. Reproduce with a delayed synthetic provider. Measure time to first feedback and time to display content for cached and uncached messages. Investigate download latency and UI responsiveness separately. Verify that loading feedback appears immediately, progress updates when available, and users can navigate away or cancel. Add a Qt regression test that confirms a late response cannot replace the newly selected message.
+- [ ] **M3.2 follow-up · Slow content downloads.** A user reported that the read-only mailbox appears frozen during long downloads and gives no visible feedback. The delayed synthetic Qt test now covers feedback, cancellation and selection changes. Measure time to first feedback and display for cached and uncached messages on controlled accounts. Investigate download latency separately.
+
+## M4 · Connected mail progress
+
+The [connected account guide](docs/read-only-alpha.md#editing-a-connected-mailbox)
+covers opt-in edits, permission downgrade, individual and bulk commands,
+encrypted local drafts and recovery. All verification so far uses synthetic
+mail. M3 controlled acceptance and the M4 release demonstration remain open.
+
+- M4.1 adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Test against controlled accounts before relying on provider behavior. Bulk changes remain sequential and CLI-only.
+- M4.2 adds a separate encrypted draft store for connected accounts, editor checkpoints, revision conflicts, Cc and Bcc, and plain-text quotes for reply, reply all and forward. Provider draft sync, attachments, signatures and actual delivery are outstanding.
+- M3.2 follow-up now has cancellation, status and a delayed Qt regression in `liveMailbox`. Measure real fetch latency and background sync contention separately.
 
 ## M4 · Synthetic daily workflow
 
@@ -23,7 +34,7 @@ The sample service never submits to a network provider. These commits exercise p
 
 | Section | Working sample path and evidence | Remaining work |
 | --- | --- | --- |
-| M4.1 | 17a4b76 and f9512d4 add atomic account-scoped bulk actions, stale selection rejection and grouped Undo. [Store tests](crates/store/src/database/tests/edits.rs) | Approved write grants and provider conflict recovery |
+| M4.1 | 17a4b76 and f9512d4 add atomic account-scoped bulk actions, stale selection rejection and grouped Undo. [Store tests](crates/store/src/database/tests/edits.rs) | Controlled grant and provider conflict verification |
 | M4.2 | 3abeeda adds CLI composition with Cc, quoted replies, forwards, signatures and bounded file copies in encrypted drafts. | Native attachment management, inline replies and full recipient controls |
 | M4.3 | 53a69c6 tests preflight holds, invalid Cc, lost replies and receipt reconciliation in the [simulated outbox](crates/store/src/database/tests/outbox.rs). | Gmail, SMTP and JMAP submission, actual plugin guards and delivery verification |
 | M4.4 | 4ef904c and 93e20a1 add profile notification controls and keyboard navigation. | Per-account rules, remaining Preferences pages, screen reader and recovery review |
@@ -125,7 +136,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 | Milestone and prerequisite | Changes in order | Evidence to advance |
 | --- | --- | --- |
 | **M2 · Durable offline mail** after M0 and the M1 models | Prototype encrypted SQLite and OS credential access. Add per-account migrations, protected files, draft autosave, a durable outbox, backup and restore. Add local search and on-demand content caching. | Interrupt saves, migrations and submission. Recover confirmed drafts and attachments after restart. Check database side files, indexes and backups for plaintext. Measure paging and search with 100,000 headers. |
-| **M3 · Read-only provider alpha** after M2 recovery and M1 reader checks | Run one provider contract suite against the fake adapter, Gmail API, IMAP and JMAP. Add sign-in, newest-page-first sync, a configurable 90-day default header import, on-demand bodies and attachments, and revocation. Keep live writes disabled. | Test each adapter and a mixed two-account profile. Read cached mail offline, recover an invalid cursor and remove one account without disturbing the other. A local-only search issues no provider request. |
+| **M3 · Read-only provider alpha** after M2 recovery and M1 reader checks | Run one provider contract suite against the fake adapter, Gmail API, IMAP and JMAP. Add sign-in, newest-page-first sync, a configurable 90-day default header import, on-demand bodies and attachments, and revocation. Leave write grants disabled for this read-only acceptance run. | Test each adapter and a mixed two-account profile. Read cached mail offline, recover an invalid cursor and remove one account without disturbing the other. A local-only search issues no provider request. |
 | **M4 · Read, organize and send** after M3 | Enable scoped writes, archive and Undo, rich-text compose and reply, attachments, offline drafts and a 10-second Undo Send default. Connect Gmail submission, SMTP and supported JMAP submission. | Send to a controlled mailbox once. Cancel before submission and observe no delivery. Interrupt after submission and verify that an uncertain result requires reconciliation before retry. |
 | **Preview release · applicable M6 checks** after the M4 subset | Prepare a signed, notarized Apple Silicon DMG and native Arch-family packages for x86-64 and ARM64. Test clean install, upgrade, rollback and removal. | Complete the [preview checklist](REVIEW.md#preview-checklist) across the target matrix. Mail works without AI, third-party plugins or a Plunder account. Document limitations by provider and platform. |
 

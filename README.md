@@ -2,7 +2,7 @@
 
 Plunder is an open-source desktop email client in development for macOS and Linux, with a focus on Omarchy. The design pairs a keyboard-driven inbox with a TypeScript plugin SDK.
 
-This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. The unified inbox uses fictional mail. **Preferences → Accounts → Add account** connects [controlled read-only test accounts](docs/read-only-alpha.md). Choose **Open mail** and **Sync** to read an account separately.
+This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. The unified inbox uses fictional mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Open mail** and **Sync** to read an account separately. Accounts start read-only. [Allow mailbox edits](docs/read-only-alpha.md#editing-a-connected-mailbox) per account, or save encrypted local drafts without enabling edits.
 
 - [Implementation milestones](MILESTONES.md) · [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release review](REVIEW.md) · [Design guide](DESIGN.md)
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
@@ -10,7 +10,7 @@ This repository contains a Qt Quick desktop app, a mail CLI, a local Rust servic
 - [Plugin authoring guide](sdk/README.md) · [Follow-ups example](plugins/follow-ups/index.mts)
 - [Contributing and review](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Report a security issue privately](SECURITY.md)
 - [Provider and release prerequisites](docs/provider-and-release-readiness.md)
-- [Controlled read-only provider alpha](docs/read-only-alpha.md)
+- [Controlled provider alpha](docs/read-only-alpha.md)
 - [Coding agent guide](AGENTS.md) · [Plunder skills](.agents/skills/) · [Optional external skills](.agents/external-skills.md)
 
 The original mockups show the earlier working name, KMail.
@@ -25,7 +25,7 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [apps/cli](apps/cli/) | `plunder` for interactive and JSON access to mail | `bin/test -R apps` |
 | [apps/server](apps/server/) | `plunderd` owns the shared sample mailbox | `bin/test -R apps` |
 | [apps/dev-cli](apps/dev-cli/) | `plunder-dev` scaffolds and tests trusted plugins and inspects source archives | `bin/test -R apps` |
-| [crates](crates/) | Domain types, mail, core, encrypted preview store, fake and read-only alpha providers and local IPC | `cargo test --locked` |
+| [crates](crates/) | Domain types, mail, core, encrypted preview store, fake and controlled alpha providers and local IPC | `cargo test --locked` |
 | [tests](tests/) | Cross-process and native Qt tests | `bin/test` |
 | [sdk](sdk/) | TypeScript plugin contract and simulator | `npm test --workspace @plunder/sdk` |
 | [plugins/follow-ups](plugins/follow-ups/) | Bundled example and its behavior tests | `npm test --workspace @plunder/follow-ups` |
@@ -36,7 +36,7 @@ The root [Cargo workspace](Cargo.toml) builds the three command-line programs an
 
 ## Run the desktop preview
 
-The desktop starts [the local service](docs/decisions/0001-local-service.md) automatically. Closing the window leaves the service running. **Quit** or `plunder shutdown` stops it. The next launch restores saved drafts, account settings and mailbox changes. The preview never connects to an account or sends messages. The service can run the bundled [Follow-ups example](#follow-ups-while-locked). The plugin simulator runs separately.
+The desktop starts [the local service](docs/decisions/0001-local-service.md) automatically. Closing the window leaves the service running. **Quit** or `plunder shutdown` stops it. The next launch restores saved drafts, account settings and mailbox changes. The sample mailbox never connects to a provider or sends messages. The service can run the bundled [Follow-ups example](#follow-ups-while-locked). The plugin simulator runs separately.
 
 The service keeps the fictional mailbox in `~/.plunder/preview/`. SQLCipher encrypts the registry (`mail.sqlite`) and the two message databases (`work.sqlite` and `personal.sqlite`) with the profile key. Unlock macOS Keychain or Linux Secret Service to access it. Keep the complete directory, including journals, together. Moving it changes the credential lookup. The service refuses to reset a missing or inconsistent upgraded database.
 
@@ -89,7 +89,7 @@ Use the IDs printed by `list` to target a specific account. For example, `build/
 
 Preview with `build/plunder bulk-preview archive work:3 personal:3`. Stop there to cancel without changes. To reverse only part of the latest move, run `bulk-preview undo work:3`, then `bulk --revision N undo work:3` using the returned revision. Ordinary Undo restores the remaining group.
 
-For the sample mailbox, use **bulk** with 1–100 distinct account-qualified IDs. For example, `build/plunder bulk archive work:3 personal:3` moves both messages together. One `build/plunder undo` restores the group, even after restart. Other actions are `trash`, `star`, `unstar`, `read`, `unread`, `label Studio` (also Travel or Receipts) and `unlabel`. Flags and labels set an explicit value. Use `bulk --revision N` with the revision from `--json status` before reviewing a selection to reject intervening edits. If the mailbox changes during submission, review the selection and retry. Live provider commands remain read-only.
+For the sample mailbox, use **bulk** with 1–100 distinct account-qualified IDs. For example, `build/plunder bulk archive work:3 personal:3` moves both messages together. One `build/plunder undo` restores the group, even after restart. Other actions are `trash`, `star`, `unstar`, `read`, `unread`, `label Studio` (also Travel or Receipts) and `unlabel`. Flags and labels set an explicit value. Use `bulk --revision N` with the revision from `--json status` before reviewing a selection to reject intervening edits. If the mailbox changes during submission, review the selection and retry. Connected mail has a separate [account-scoped edit command](docs/read-only-alpha.md#editing-a-connected-mailbox).
 
 The CLI reads up to eight headers per page from encrypted account tables. The [paging benchmark](docs/paging-review.md) measures the store with 100,032 synthetic messages. `build/plunder --json list` includes previews and omits full bodies and earlier messages. Use `build/plunder --json show work:1` for detail. The desktop keeps small profiles local. Above 96 messages, it requests [windows of up to 96 headers](docs/paging-review.md#desktop-navigation) as you scroll, with the current selection available even outside that range. The reader and draft editor still fetch details on demand. Desktop search uses [encrypted FTS5 indexes](docs/paging-review.md#encrypted-search) and returns up to 50 matching account and message keys per page. It looks for literal, case-insensitive substrings in sender names, addresses, subjects, local bodies, labels, account names and attachment filenames. For example, search for `Paris` or `Cover.jpg`. Short queries of one or two characters can take longer. Searching never fetches attachments or remote content.
 
@@ -231,7 +231,7 @@ Sync is off by default. Choose a local path outside the profile, optionally in a
 
 ### Start at login
 
-On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. In **Preferences → Notifications**, toggle generic tray alerts for read-only mail or pause alerts from 10 PM to 7 AM. The remaining General settings are read-only previews.
+On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. In **Preferences → Notifications**, toggle generic tray alerts for connected mail or pause alerts from 10 PM to 7 AM. The remaining General settings are read-only previews.
 
 Plunder writes a per-user LaunchAgent (`~/Library/LaunchAgents/org.plunder.preview.plist`) or XDG autostart entry (`$XDG_CONFIG_HOME/autostart/org.plunder.preview.desktop`, normally under `~/.config`). It starts the desktop with `--background` and leaves the window hidden. Without a tray, the desktop exits after connecting to the service.
 
@@ -331,6 +331,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
+- Connected provider delivery, draft synchronization, native attachment management and mixed-account bulk changes
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Live search in the desktop, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, per-account notification rules and interactive alerts (Tray-Notifications)

@@ -1,4 +1,4 @@
-# Controlled read-only alpha
+# Controlled provider alpha
 
 In **Preferences → Accounts → Add account**, choose Gmail, IMAP or JMAP.
 Use a unique short account name (letters, digits and hyphens). For Gmail,
@@ -7,14 +7,14 @@ confirm the TLS host, port and username. For JMAP use a same-origin server
 and dedicated access token. Only use controlled test accounts.
 
 Once sign-in succeeds, choose **Open mail** beside the account in Preferences,
-or select it under **Read-only accounts** in the sidebar. Choose **Sync** for
+or select it under **Connected accounts** in the sidebar. Choose **Sync** for
 the first import and subsequent refreshes. The desktop shows 50 headers per
 page and reads plain text on demand. Opening the account alone only accesses
 the local cache. Select a message or press Return to read it. Escape returns
 to the list in narrow windows, then to sample mail. An unsuccessful sync
 leaves the current list and open message available.
 
-With two or more connections, **All read-only mail** combines cached headers and unread counts. Open an individual account to sync it. A tray-enabled desktop requests one generic notification per sync run with new unread arrivals. Initial imports are silent.
+With two or more connections, **All connected mail** combines cached headers and unread counts. Open an individual account to sync it. A tray-enabled desktop requests one generic notification per sync run with new unread arrivals. Initial imports are silent.
 
 Live accounts stay separate from the sample unified inbox and sender selector.
 In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is 90 days. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
@@ -64,6 +64,61 @@ one-based part (base64url). Transfer byte counts and cache completion are report
 The part limit is 16 MiB. Gmail full responses can include inline data.
 Only explicitly requested parts are cached. MIME coverage is partial.
 
+## Editing a connected mailbox
+
+New and upgraded accounts start read-only. For an approved test account,
+choose **Preferences → Accounts → Manage (…) → Allow mailbox edits**.
+Sign in again with the same identity. Gmail needs a desktop OAuth client
+and [gmail.modify](https://developers.google.com/workspace/gmail/api/auth/scopes).
+That scope also permits sending. Plunder provides no connected send command.
+IMAP needs a writable inbox and JMAP needs a token with write access.
+**Make read-only** stops edits locally and invalidates open selections.
+Revoke credentials at the provider to withdraw its grant. Normal sign-in
+without the explicit edit request restores read-only mode.
+
+Open a message to change its read status or star. Opening alone leaves
+the read status unchanged. Gmail supports archive, return to Inbox, trash
+and restore. The account view lists cached mail across labels, so a moved
+message can remain visible. JMAP moves require writable inbox and destination
+roles and a matching Email state. IMAP requires MOVE and an unambiguous
+special-use folder. Its view tracks INBOX only, so a moved message leaves
+that view and must be restored with another client.
+
+For the service CLI, use `provider headers ALIAS 0` to review the generation
+and message IDs. Pipe a JSON object like the following into
+`build/plunderd provider edit ALIAS` in the same runtime directory.
+This command changes provider mail when authorized.
+
+```json
+{"generation":"fixture-generation","action":"star","ids":["fixture-id"]}
+```
+
+Use one account and 1–100 distinct cached IDs. Actions are `read`, `unread`,
+`star`, `unstar`, `archive`, `inbox`, `trash` and `untrash` where supported.
+Gmail also accepts `label` and `unlabel` with an existing user label ID in
+`label`. Requests run sequentially and stop on the first error. Earlier
+changes can already be committed. Sync the individual account to reconcile
+a lost reply before reviewing the remaining rows. Sync reads back uncertain
+changes without reissuing them.
+
+## Drafts and downloads
+
+In an individual account, choose **New local draft** or **Local drafts**.
+Reply and forward from an open message. Reply all uses the recipient headers
+available after the updated sync fetches a message. Review addresses before
+saving, particularly when the login ID differs from the sending address.
+Forwarding quotes the plain text and excludes attachments. Plain, rich
+source and Markdown drafts, Cc and Bcc and recovery copies stay in the
+account’s local encrypted database. They never sync to the provider or
+appear in sample Drafts. Keep a separate copy before deleting a local
+draft. Account removal is blocked until the local drafts are deleted.
+
+If a save conflicts, use **Save a copy**. A changed connection generation
+also blocks copying to the new account. Keep the editor open and copy your
+text before closing it. Escape cancels an active message download. In the
+wide layout selecting a different message supersedes the old request.
+Byte counts appear for streamed content when available.
+
 ## Reading offline
 
 `status` reports per-account health, oldest header, counts and unified totals.
@@ -75,10 +130,9 @@ CLI events. The desktop notification service remains sample-only.
 ## Privacy review
 
 Provider access requires an explicit profile directory. Disposable fixtures
-are rejected before opening a keyring. Gmail requests only gmail.readonly.
+are rejected before opening a keyring. Gmail starts with gmail.readonly.
 JMAP methods are allowlisted and token-bearing URLs stay on the session
-origin. IMAP uses EXAMINE and PEEK. No messages go to HTML or image
-renderers. SQLCipher holds headers, selected parts, cursors and account
+origin. IMAP reads use EXAMINE and PEEK. Authorized edits use SELECT. The connected reader displays plain text. SQLCipher holds headers, selected parts, cursors and account
 configuration. Credentials stay in the OS keyring between invocations.
 Errors use fixed categories and progress reports counts and aliases.
 Treat stdout, terminal scrollback and command-line search terms as sensitive.
