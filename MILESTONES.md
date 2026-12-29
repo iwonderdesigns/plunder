@@ -4,7 +4,7 @@
 
 ## M3 · Private read-only provider alpha
 
-The [service command](docs/read-only-alpha.md) is isolated from the Qt sample preview. The following work has synthetic coverage. The live exit criteria in [PLAN.md](PLAN.md#m3--private-read-only-provider-alpha) remain open.
+The [read-only alpha](docs/read-only-alpha.md) opens each account separately in the desktop. Manual sync, paged headers and on-demand plain text stay isolated from the editable sample inbox. The following work has synthetic coverage. The live exit criteria in [PLAN.md](PLAN.md#m3--private-read-only-provider-alpha) remain open.
 
 - M3.1 adds Gmail desktop OAuth, implicit TLS IMAP and same-origin JMAP bearer setup, scoped disconnect, reauthorization and removal.
 - M3.2 adds resumable sync, stale cursor recovery and explicit body and attachment fetches.

@@ -1716,6 +1716,80 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void liveMailbox() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write("#!/bin/sh\n"
+        "set -eu\n"
+        "cd \"$PLUNDER_RUNTIME_DIR\"\n"
+        "test \"$1\" = provider\n"
+        "case \"$2\" in\n"
+        " status) echo '{\"account\":\"lab\",\"status\":\"connected\"}' ;;\n"
+        " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced ;;\n"
+        " headers) test \"$3\" = lab; test \"$4\" = 0\n"
+        " if test -e synced; then\n"
+        " echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":1,\"unread\":1,"
+        "\"headers\":[{\"id\":\"remote-1\",\"account\":\"lab\",\"sender\":\"Maya Chen\","
+        "\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
+        " else echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":0,\"headers\":[]}' ; fi ;;\n"
+        " read) test \"$3\" = lab; test \"$4\" = remote-1; touch fetched\n"
+        " echo '{\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
+        " *) exit 1 ;;\n"
+        "esac\n");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    QTRY_COMPARE(app.providers.accounts().size(), 1);
+    auto capture = [&](const QString &name) {
+      const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE");
+      if (!dir.isEmpty()) {
+        QTest::qWait(200);
+        QVERIFY(app.win->grabWindow().save(dir + "/" + name + ".png"));
+      }
+    };
+    const auto sample = app.ids();
+    app.call("navigate", "provider:lab");
+    auto *list = app.item("liveList");
+    auto *body = app.item("liveBody");
+    QTRY_VERIFY(list && list->hasActiveFocus() && !app.providers.busy());
+    QCOMPARE(list->property("count").toInt(), 0);
+    app.click("liveSync");
+    QTRY_COMPARE(list->property("count").toInt(), 1);
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("fetched")));
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(body->property("text").toString().contains("<b>Review</b>"));
+    QCOMPARE(body->property("textFormat").toInt(), int(Qt::PlainText));
+    QTest::keyClick(app.win, Qt::Key_E);
+    QCOMPARE(app.ids(), sample);
+    capture("Main");
+    app.click("liveSync");
+    QTRY_VERIFY(app.item("liveProblem")->isVisible());
+    QCOMPARE(list->property("count").toInt(), 1);
+    QVERIFY(body->property("text").toString().contains("Review"));
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(!app.providers.busy());
+    QVERIFY(!app.item("liveProblem")->isVisible());
+    app.theme.setChoice("tokyo-night");
+    app.win->resize(800, 1000);
+    QTRY_VERIFY(!list->isVisible());
+    capture("Omarchy-Reader");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(list->hasActiveFocus());
+    capture("Omarchy-List");
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(!body->property("text").toString().isEmpty());
+    app.win->hide();
+    QTRY_VERIFY(body->property("text").toString().isEmpty());
+    QCOMPARE(list->property("count").toInt(), 0);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void accountPreferences() {
     Desktop other, app;
     QVERIFY(other.open());

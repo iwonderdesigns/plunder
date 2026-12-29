@@ -115,6 +115,7 @@ ScrollView {
         Repeater {
             model: pane.app.providers?.accounts ?? []
             RowLayout {
+                id: liveRow
                 required property var modelData
                 Layout.fillWidth: true
                 Layout.preferredHeight: 50
@@ -129,6 +130,12 @@ ScrollView {
                     text: parent.modelData.status === "connected" ? qsTr("Connected · Read-only") :
                           parent.modelData.status === "revoked" ? qsTr("Sign in needed") :
                           parent.modelData.status === "disconnected" ? qsTr("Disconnected") : qsTr("Check connection")
+                }
+                Tool {
+                    text: qsTr("Open mail")
+                    framed: true
+                    enabled: !pane.app.providers.busy
+                    onClicked: pane.app.openProvider(liveRow.modelData.account)
                 }
             }
         }

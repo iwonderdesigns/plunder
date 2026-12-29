@@ -65,8 +65,21 @@ void ProviderSetup::start(const QStringList &args, QByteArray payload) {
   process.closeWriteChannel();
 }
 
+bool ProviderSetup::mail(const QString &operation, const QString &account,
+                         const QString &argument) {
+  if (pending || account.isEmpty() ||
+      (operation != "sync" && operation != "headers" && operation != "read"))
+    return false;
+  request = {operation, account, argument};
+  QStringList args{"provider", operation, account};
+  if (operation != "sync")
+    args.append(argument);
+  start(args);
+  return true;
+}
+
 void ProviderSetup::cancel() {
-  if (pending && !adding.isEmpty()) {
+  if (pending && (!adding.isEmpty() || !request.isEmpty())) {
     canceled = true;
     process.kill();
   }
@@ -77,10 +90,14 @@ void ProviderSetup::finish(bool success) {
     return;
   pending = false;
   const auto alias = std::exchange(adding, {});
+  const auto completed = std::exchange(request, {});
   const auto out = process.readAllStandardOutput();
   const auto err = process.readAllStandardError();
   if (canceled) {
-    refresh();
+    if (!alias.isEmpty())
+      refresh();
+    else
+      emit changed();
     return;
   }
   if (!success) {
@@ -93,11 +110,42 @@ void ProviderSetup::finish(bool success) {
       failure = "offline";
     else if (err.contains("already running"))
       failure = "busy";
+    else if (err.contains("Throttled"))
+      failure = "throttled";
+    else if (err.contains("Missing"))
+      failure = "missing";
     else if (err.contains("Authorization"))
       failure = "authorization";
     else
       failure = "invalid";
-  } else if (!alias.isEmpty()) {
+  }
+  if (!completed.isEmpty()) {
+    auto result = QJsonDocument::fromJson(out).object();
+    if (success && completed[0] == "headers") {
+      if (result["account"].toString() != completed[1] || !result["headers"].isArray()) {
+        failure = "invalid";
+      } else {
+        for (auto &row : rows) {
+          if (row.toMap()["account"].toString() == completed[1]) {
+            auto counts = result;
+            counts.remove("headers");
+            row = counts.toVariantMap();
+          }
+        }
+      }
+    } else if (success && completed[0] == "read" && !result["text"].isString()) {
+      failure = "invalid";
+    }
+    const auto problem = std::exchange(failure, {});
+    emit changed();
+    emit mailReady(completed[0], completed[1], completed[2], result.toVariantMap(), problem);
+    return;
+  }
+  if (!success) {
+    emit changed();
+    return;
+  }
+  if (!alias.isEmpty()) {
     rows.append(QVariantMap{{"account",alias},{"status","connected"}});
     emit added();
   } else {

@@ -30,6 +30,39 @@ impl Profile {
         }
         Ok(())
     }
+    // The desktop pages one account at a time. Never load a body for a list
+    // preview, including when it is already available in the encrypted cache.
+    pub fn headers(&self, account: &str, offset: i64) -> Result<Value> {
+        if offset < 0 {
+            return Err(Error::Invalid);
+        }
+        let (_, _, status) = self.account(account)?.ok_or(Error::Missing)?;
+        let (total, unread): (i64, i64) = self.db.query_row(
+            "SELECT count(*),coalesce(sum(unread),0) FROM headers WHERE a=?",
+            [account],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )?;
+        const SIZE: i64 = 50;
+        let offset = offset.min((total - 1).max(0) / SIZE * SIZE);
+        let mut statement = self.db.prepare(
+            "SELECT id,received,substr(sender,1,512),substr(subject,1,1024),unread,
+             EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0)
+             FROM headers h WHERE a=? ORDER BY received DESC,id LIMIT ? OFFSET ?",
+        )?;
+        let rows = statement
+            .query_map(params![account, SIZE, offset], |r| {
+                Ok(json!({
+                    "id":r.get::<_,String>(0)?, "account":account,"received":r.get::<_,i64>(1)?,
+                    "sender":r.get::<_,String>(2)?, "subject":r.get::<_,String>(3)?,
+                    "unread":r.get::<_,bool>(4)?, "cached":r.get::<_,bool>(5)?
+                }))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(
+            json!({"account":account,"status":status,"total":total,"unread":unread,"offset":offset,"headers":rows}),
+        )
+    }
+
     pub fn hits(&self, query: &str) -> Result<Vec<Value>> {
         let mut stmt=self.db.prepare("SELECT h.a,h.id,sender,subject,received,unread,data FROM headers h LEFT JOIN parts p ON h.a=p.a AND h.id=p.id AND p.part=0 ORDER BY received DESC,h.a,h.id")?;
         let mut rows = stmt.query([])?;
@@ -127,4 +160,35 @@ mod tests {
             assert_eq!(count(), unread as i32);
         }
     }
+}
+
+#[test]
+fn desktop_pages_are_scoped_and_never_include_cached_bodies() {
+    let p = crate::sync::fixtures::profile();
+    for a in ["a", "b"] {
+        for id in 1..=51 {
+            p.db.execute(
+                "INSERT INTO headers VALUES(?,?,?,'sender',?,1,'[]')",
+                params![a, id.to_string(), id, a],
+            )
+            .unwrap();
+        }
+    }
+    p.db.execute(
+        "INSERT INTO parts VALUES('a','51',0,?)",
+        [b"private text".as_slice()],
+    )
+    .unwrap();
+    let page = p.headers("a", 0).unwrap();
+    assert_eq!(page["total"], 51);
+    assert_eq!(page["headers"].as_array().unwrap().len(), 50);
+    assert_eq!(page["headers"][0]["id"], "51");
+    assert_eq!(page["headers"][0]["cached"], true);
+    assert!(!page.to_string().contains("private text"));
+    let last = p.headers("b", 50).unwrap();
+    assert_eq!(last["headers"][0]["subject"], "b");
+    assert_eq!(last["headers"][0]["id"], "1");
+    assert_eq!(p.headers("b", 0).unwrap()["headers"][0]["cached"], false);
+    assert!(p.headers("missing", 0).is_err());
+    assert!(p.headers("a", -1).is_err());
 }

@@ -191,6 +191,10 @@ impl Profile {
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
             ["status"] => self.status(),
+            ["headers", a, offset] => {
+                println!("{}", self.headers(a, offset.parse().map_err(invalid)?)?);
+                Ok(())
+            }
             ["list"] => self.local(""),
             ["search", "--local", q] => self.search(q, true),
             ["search", q] if !q.starts_with("--") => self.search(q, false),

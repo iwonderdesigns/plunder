@@ -237,6 +237,10 @@ ApplicationWindow {
         {key: "archive", name: qsTr("Archive"), icon: "archive"},
         {key: "trash", name: qsTr("Trash"), icon: "trash-2"},
         ...section(accounts, qsTr("Accounts")),
+        ...(providers?.accounts ?? []).map((row,i) => ({
+            key: "provider:" + row.account, name: row.account, icon: "mail", hue: "blue",
+            section: i === 0 ? qsTr("Read-only accounts") : ""
+        })),
         ...section(labels, qsTr("Labels")),
         ...(agenda ? agendaViews : [])
     ]
@@ -256,6 +260,10 @@ ApplicationWindow {
         return m.folder === key || (m.folder !== "trash" && m.label === key)
     }
     function countFor(key) {
+        if (key.startsWith("provider:")) {
+            const row = providers.accounts.find(a => a.account === key.slice(9))
+            return row?.unread ? String(row.unread) : ""
+        }
         if (agendaViews.some(v => v.key === key)) return reminderView === key ? "1" : ""
         if (windowed) return state.counts?.[key] ? String(state.counts[key]) : ""
         const count = state.messages.filter(m => matches(m, key) && (key === "drafts" || m.unread)).length
@@ -304,7 +312,9 @@ ApplicationWindow {
             shield.present()
             return
         }
+        if (visible && !locked) providers?.refresh()
         if (!visible) {
+            live.close()
             pendingEdit = ""
             detail = null
         }
@@ -442,7 +452,13 @@ ApplicationWindow {
         } else if (action === "undo") toast.hide()
     }
 
+    function openProvider(account) {
+        drawer.close()
+        prefs.close()
+        live.begin(account)
+    }
     function navigate(key) {
+        if (key.startsWith("provider:")) { openProvider(key.slice(9)); return }
         if (agenda && agendaViews.some(v => v.key === key)) {
             agendaView = key
             drawer.close()
@@ -615,7 +631,7 @@ ApplicationWindow {
     }
     function showApplicationMenu() { applicationMenu.open() }
     readonly property bool navigating: !applicationMenu.visible && mailActive
-    readonly property bool mailActive: !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
+    readonly property bool mailActive: !live.visible && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
@@ -698,6 +714,7 @@ ApplicationWindow {
         }
         onOpened: drawerSidebar.reveal()
     }
+    LiveMailbox { id: live; app: win }
     SearchSheet { id: find; objectName: "searchSheet"; app: win }
     PreferencesSheet { id: prefs; app: win; objectName: "preferencesSheet" }
     ShortcutsSheet { id: help; objectName: "shortcutsSheet"; commands: registry.shortcuts }

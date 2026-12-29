@@ -19,15 +19,19 @@ public:
   Q_INVOKABLE void refresh();
   Q_INVOKABLE void add(const QString &alias, const QVariantMap &settings);
   Q_INVOKABLE void cancel();
+  Q_INVOKABLE bool mail(const QString &operation, const QString &account, const QString &argument);
 
 signals:
   void changed();
   void added();
+  void mailReady(const QString &operation, const QString &account,
+                 const QString &argument, const QVariantMap &result, const QString &error);
 
 private:
   void start(const QStringList &args, QByteArray payload = {});
   void finish(bool success);
   QString directory, program, failure, adding;
+  QStringList request;
   QVariantList rows;
   QProcess process;
   bool pending = false;

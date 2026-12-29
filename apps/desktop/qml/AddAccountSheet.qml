@@ -170,7 +170,7 @@ Sheet {
                     Layout.bottomMargin: 14
                     muted: true
                     wrapMode: Text.Wrap
-                    text: !setup.manual ? qsTr("Test accounts are read-only. The inbox still shows sample mail.") :
+                    text: !setup.manual ? qsTr("Test accounts are read-only. Select Open mail after signing in.") :
                           setup.gmail ? qsTr("Use your test registration for the Gmail API. Your browser will open for sign-in.") :
                           qsTr("Use your provider’s server settings. Credentials are saved in your system credential store.")
                 }

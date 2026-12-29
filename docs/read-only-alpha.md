@@ -6,9 +6,17 @@ use a desktop test client and complete sign-in in your browser. For IMAP,
 confirm the TLS host, port and username. For JMAP use a same-origin server
 and dedicated access token. Only use controlled test accounts.
 
-The account appears in Preferences after the service confirms sign-in.
-The inbox and sender selector still use sample mail. Use the commands below
-for live reads. With the ordinary desktop profile, run
+Once sign-in succeeds, choose **Open mail** beside the account in Preferences,
+or select it under **Read-only accounts** in the sidebar. Choose **Sync** for
+the first import and subsequent refreshes. The desktop shows 50 headers per
+page and reads plain text on demand. Opening the account alone only accesses
+the local cache. Select a message or press Return to read it. Escape returns
+to the list in narrow windows, then to sample mail. An unsuccessful sync
+leaves the current list and open message available.
+
+Live accounts stay separate from the sample unified inbox and sender selector.
+Use service commands for search, attachments and account removal. With the
+ordinary desktop profile, run
 `PLUNDER_RUNTIME_DIR="$HOME/.plunder/preview" build/plunderd provider status`
 to see the same account list. For other profiles use their absolute private
 directory. Provider commands share a separate lock and can run alongside

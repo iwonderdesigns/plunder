@@ -1,0 +1,307 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "controls"
+
+// Keep live headers out of the editable sample model, including its shortcuts.
+Sheet {
+    id: live
+    required property var app
+    readonly property var service: app.providers
+    property string account: ""
+    property var headers: []
+    property int offset: 0
+    property int total: 0
+    property string operation: ""
+    property string problem: ""
+    property string status: ""
+    property string body: ""
+    property string openedId: ""
+    readonly property var current: headers[list.currentIndex] ?? null
+    readonly property bool narrow: width < 900
+    readonly property bool busy: !!operation
+    width: parent.width
+    height: parent.height
+    padding: 0
+    closePolicy: Popup.NoAutoClose
+    background: Rectangle { color: theme.colors["surface-window"] }
+
+    function begin(name) {
+        account = name
+        open()
+        request("headers", "0")
+    }
+    function request(action, arg) {
+        if (busy) return
+        problem = ""
+        operation = action
+        if (!service.mail(action, account, arg)) {
+            operation = ""
+            problem = qsTr("Another account operation is running. Try again shortly.")
+        }
+    }
+    function read(index) {
+        if (busy || index < 0 || index >= headers.length) return
+        list.currentIndex = index
+        openedId = current.id
+        body = ""
+        article.contentItem.contentY = 0
+        request("read", openedId)
+        if (narrow) article.forceActiveFocus(Qt.TabFocusReason)
+    }
+    function back() {
+        if (narrow && openedId && !busy) {
+            openedId = ""
+            body = ""
+            problem = ""
+            list.forceActiveFocus(Qt.TabFocusReason)
+        } else close()
+    }
+    function describe(error) {
+        switch (error) {
+        case "authorization": return qsTr("Sign in again to fetch mail. Downloaded mail is still available.")
+        case "offline": return qsTr("Couldn’t connect. Check your network and try again.")
+        case "throttled": return qsTr("Sync is paused. Try again later.")
+        case "storage": return qsTr("Unlock your system credential store and try again.")
+        case "missing": return qsTr("This message or its plain-text version is unavailable.")
+        case "busy": return qsTr("Another account operation is running. Try again shortly.")
+        default: return qsTr("Couldn’t load mail. Check your account and retry.")
+        }
+    }
+    onNarrowChanged: {
+        if (!visible || !openedId) return
+        if (narrow) article.forceActiveFocus(Qt.TabFocusReason)
+        else list.forceActiveFocus(Qt.TabFocusReason)
+    }
+    onOpened: list.forceActiveFocus(Qt.TabFocusReason)
+    onClosed: {
+        if (busy) service.cancel()
+        operation = ""
+        problem = ""
+        account = ""
+        body = ""
+        openedId = ""
+        status = ""
+        headers = []
+        total = 0
+        offset = 0
+        if (app.visible && !app.locked) app.restoreMailFocus()
+    }
+    Shortcut { enabled: live.visible; sequence: "Escape"; onActivated: live.back() }
+    Connections {
+        target: live.service
+        function onMailReady(action, name, arg, result, error) {
+            if (!live.visible || name !== live.account || action !== live.operation) return
+            live.operation = ""
+            if (error) {
+                live.problem = live.describe(error)
+                return
+            }
+            if (action === "sync") {
+                live.request("headers", "0")
+            } else if (action === "headers") {
+                const previous = live.openedId
+                live.status = result.status
+                live.total = result.total
+                live.offset = result.offset
+                live.headers = result.headers
+                const index = live.headers.findIndex(m => m.id === previous)
+                if (index < 0) {
+                    live.body = ""
+                    live.openedId = ""
+                }
+                list.currentIndex = Math.max(0, index)
+                list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+                if (live.narrow && live.openedId) article.forceActiveFocus(Qt.TabFocusReason)
+                else list.forceActiveFocus(Qt.TabFocusReason)
+            } else if (action === "read" && arg === live.openedId) {
+                live.body = result.text || qsTr("This message is empty.")
+            }
+        }
+    }
+    contentItem: ColumnLayout {
+        spacing: 0
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.preferredHeight: 55
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            spacing: 8
+            Tool {
+                objectName: "liveBack"
+                text: live.narrow && live.openedId && !live.busy ? qsTr("Back to list") : qsTr("Back to mail")
+                plain: true
+                glyph: "chevron-left"
+                onClicked: live.back()
+            }
+            Ink {
+                Layout.fillWidth: true
+                styleName: "heading"
+                text: qsTr("%1 · Read-only").arg(live.account)
+            }
+            Ink {
+                muted: true
+                visible: live.busy
+                text: live.operation === "sync" ? qsTr("Syncing…") : qsTr("Loading…")
+            }
+            Tool {
+                objectName: "liveSync"
+                glyph: "refresh-cw"
+                text: qsTr("Sync")
+                framed: true
+                enabled: !live.busy && !["disconnected", "revoked"].includes(live.status)
+                onClicked: live.request("sync", "")
+            }
+        }
+        Divider {}
+        Ink {
+            objectName: "liveProblem"
+            Layout.fillWidth: true
+            Layout.margins: 12
+            visible: !!text
+            text: live.problem || (["disconnected", "revoked"].includes(live.status) ?
+                  qsTr("Sign in again to sync. Downloaded mail is still available.") : "")
+            color: theme.colors["status-danger"]
+            wrapMode: Text.Wrap
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            spacing: 0
+            ColumnLayout {
+                Layout.fillHeight: true
+                Layout.preferredWidth: 359
+                Layout.fillWidth: live.narrow
+                visible: !live.narrow || !live.openedId
+                spacing: 0
+                ListView {
+                    id: list
+                    objectName: "liveList"
+                    Layout.fillHeight: true
+                    Layout.fillWidth: true
+                    Layout.margins: 4
+                    clip: true
+                    activeFocusOnTab: true
+                    model: live.headers
+                    keyNavigationEnabled: false
+                    ScrollBar.vertical: ScrollBar {}
+                    Keys.onReturnPressed: live.read(currentIndex)
+                    Keys.onEnterPressed: live.read(currentIndex)
+                    Keys.onDownPressed: live.read(currentIndex + 1)
+                    Keys.onUpPressed: live.read(currentIndex - 1)
+                    Keys.onPressed: event => {
+                        if (event.key !== Qt.Key_J && event.key !== Qt.Key_K) return
+                        live.read(currentIndex + (event.key === Qt.Key_J ? 1 : -1))
+                        event.accepted = true
+                    }
+                    delegate: ConversationRow {
+                        required property var modelData
+                        required property int index
+                        app: live.app
+                        width: list.width
+                        message: Object.assign({}, modelData, {
+                            time: Qt.formatDateTime(new Date(modelData.received * 1000), "MMM d"),
+                            preview: ""
+                        })
+                        accountHue: "blue"
+                        selected: list.currentIndex === index
+                        listFocused: list.activeFocus
+                        onActivated: {
+                            list.forceActiveFocus()
+                            live.read(index)
+                        }
+                    }
+                    EmptyState {
+                        anchors.centerIn: parent
+                        width: parent.width - 32
+                        visible: !list.count && !live.busy
+                        glyph: "inbox"
+                        title: qsTr("No downloaded messages.")
+                        actionText: !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
+                        onAction: live.request("sync", "")
+                    }
+                }
+                Divider { visible: live.total > list.count }
+                RowLayout {
+                    visible: live.total > list.count
+                    Layout.fillWidth: true
+                    Layout.margins: 8
+                    Tool {
+                        glyph: "chevron-left"
+                        iconOnly: true
+                        text: qsTr("Newer messages")
+                        enabled: !live.busy && live.offset > 0
+                        onClicked: live.request("headers", String(Math.max(0, live.offset - 50)))
+                    }
+                    Ink {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: qsTr("%1–%2 of %3").arg(live.offset + 1).arg(live.offset + list.count).arg(live.total)
+                    }
+                    Tool {
+                        glyph: "chevron-right"
+                        iconOnly: true
+                        text: qsTr("Older messages")
+                        enabled: !live.busy && live.offset + list.count < live.total
+                        onClicked: live.request("headers", String(live.offset + list.count))
+                    }
+                }
+            }
+            Rectangle { visible: !live.narrow; Layout.fillHeight: true; implicitWidth: 1; color: theme.colors.divider }
+            EmptyState {
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                visible: !live.narrow && !live.openedId
+                title: qsTr("Select a message to read it.")
+                glyph: "mail"
+            }
+            ScrollView {
+                id: article
+                visible: !!live.openedId
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                contentHeight: textColumn.implicitHeight + 48
+                clip: true
+                ColumnLayout {
+                    id: textColumn
+                    x: 24
+                    y: 24
+                    width: article.availableWidth - 48
+                    spacing: 16
+                    Ink {
+                        Layout.fillWidth: true
+                        styleName: "title"
+                        text: live.current?.subject || qsTr("No subject")
+                        wrapMode: Text.Wrap
+                        Accessible.role: Accessible.Heading
+                    }
+                    RowLayout {
+                        spacing: 12
+                        Avatar { name: live.current?.sender ?? "" }
+                        ColumnLayout {
+                            spacing: 0
+                            Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: live.current?.sender ?? "" }
+                            Ink { Layout.fillWidth: true; styleName: "small"; muted: true; text: live.account }
+                        }
+                        Ink { muted: true; text: live.current ? Qt.formatDateTime(new Date(live.current.received * 1000), "MMM d, hh:mm") : "" }
+                    }
+                    Divider {}
+                    Ink {
+                        objectName: "liveBody"
+                        Layout.fillWidth: true
+                        text: live.body
+                        wrapMode: Text.Wrap
+                        styleName: "reading"
+                    }
+                    Tool {
+                        visible: !live.body && !live.busy && !!live.problem
+                        text: qsTr("Retry")
+                        framed: true
+                        onClicked: live.read(list.currentIndex)
+                    }
+                }
+            }
+        }
+    }
+}
