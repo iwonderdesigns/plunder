@@ -172,7 +172,7 @@ For approved test mailboxes only, use a desktop build with a debug Rust
 service and set `PLUNDER_TEST_SEND=1` at launch. Choose a writable account
 under **Preferences → Accounts → More → Set up sending** and confirm the
 test address. IMAP needs a separate SMTP login with implicit TLS on port 465.
-Gmail uses the connected identity and JMAP requires a submission identity.
+Gmail uses the connected identity and JMAP accepts up to ten comma-separated submission identities. Each address must match a provider identity. The first is the default. Choosing another address in From saves it with the draft.
 
 **Send contacts the provider after the countdown.** Undo returns to editing.
 **Send now** skips the remaining delay. Closing the editor during the countdown

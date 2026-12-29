@@ -176,7 +176,7 @@ Sheet {
                 id: sendAddress
                 objectName: "senderAddress"
                 Layout.fillWidth: true
-                placeholderText: qsTr("From email address")
+                placeholderText: dialog.account.provider === "jmap" ? qsTr("From addresses, separated by commas") : qsTr("From email address")
                 Accessible.name: placeholderText
             }
             Field {

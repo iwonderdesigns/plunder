@@ -49,6 +49,19 @@ impl Profile {
             .query_row("SELECT address FROM senders WHERE a=?", [a], |r| r.get(0))
             .optional()?)
     }
+    pub(super) fn identities(&self, a: &str) -> Result<Vec<String>> {
+        let Some(primary) = self.sender(a)? else {
+            return Ok(vec![]);
+        };
+        let mut choices = vec![primary];
+        let mut q = self
+            .db
+            .prepare("SELECT address FROM sender_aliases WHERE a=? ORDER BY address")?;
+        for item in q.query_map([a], |r| r.get::<_, String>(0))? {
+            choices.push(item?)
+        }
+        Ok(choices)
+    }
     pub(super) fn clear_sender(&self, a: &str) -> Result<()> {
         if self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM senders WHERE a=? AND host IS NOT NULL)",
@@ -77,20 +90,39 @@ impl Profile {
         if v["disable"] == true {
             return self.clear_sender(a);
         }
-        let address = field(v, "address")?
-            .parse::<lettre::Address>()
-            .map_err(invalid)?
-            .to_string();
+        let mut addresses = Vec::new();
+        for part in field(v, "address")?.split(',') {
+            let address = part
+                .trim()
+                .parse::<lettre::Address>()
+                .map_err(invalid)?
+                .to_string();
+            if addresses.len() >= 10
+                || addresses
+                    .iter()
+                    .any(|value: &String| value.eq_ignore_ascii_case(&address))
+                || address.len() > 320
+            {
+                return Err(Error::Invalid);
+            }
+            addresses.push(address);
+        }
+        let address = addresses.first().ok_or(Error::Invalid)?;
         let (config, identity, _) = self.account(a)?.ok_or(Error::Missing)?;
+        if addresses.len() > 1 && !matches!(config, Config::Jmap { .. }) {
+            return Err(Error::Authorization);
+        }
         let mut host = None;
         let mut login = None;
         match config {
             Config::Gmail => {
-                if !identity.eq_ignore_ascii_case(&address) {
+                if !identity.eq_ignore_ascii_case(address) {
                     return Err(Error::Authorization);
                 }
             }
-            Config::Jmap { .. } => self.online(a, |s| s.check_sender(&address))?,
+            Config::Jmap { .. } => self.online(a, |s| {
+                addresses.iter().try_for_each(|addr| s.check_sender(addr))
+            })?,
             Config::Imap { .. } => {
                 let h = field(v, "host")?;
                 let user = field(v, "login")?;
@@ -108,10 +140,15 @@ impl Profile {
                 login = Some(user);
             }
         }
-        self.db.execute(
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
             "INSERT OR REPLACE INTO senders VALUES(?,?,?,?)",
             params![a, address, host, login],
         )?;
+        for alias in addresses.iter().skip(1) {
+            tx.execute("INSERT INTO sender_aliases VALUES(?,?)", params![a, alias])?;
+        }
+        tx.commit()?;
         Ok(())
     }
     pub(super) fn submission_state(&self, a: &str, id: &str) -> Result<Option<String>> {
@@ -125,8 +162,12 @@ impl Profile {
             .optional()?)
     }
     pub(super) fn queue(&self, a: &str, id: &str, revision: i64, v: &Value) -> Result<()> {
-        let sender = self.sender(a)?.ok_or(Error::Authorization)?;
-        if field(v, "sender")? != sender {
+        let sender = field(v, "sender")?.to_string();
+        if !self.identities(a)?.contains(&sender)
+            || v["content"]["identity"]
+                .as_str()
+                .is_some_and(|choice| !choice.is_empty() && choice != sender)
+        {
             return Err(Error::Stale);
         }
         let gmail = matches!(self.account(a)?.ok_or(Error::Missing)?.0, Config::Gmail);
@@ -242,7 +283,7 @@ impl Profile {
             "SELECT mid,raw,recipients,generation,due<=unixepoch() FROM submissions WHERE a=? AND id=? AND revision=?",params![a,id,revision],
             |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?.ok_or(Error::Stale)?;
         let (from, to): (String, Vec<String>) = serde_json::from_str(&envelope).map_err(storage)?;
-        if self.sender(a)?.as_ref() != Some(&from)
+        if !self.identities(a)?.contains(&from)
             || (action != "check-send" && generation != self.generation(a)?)
         {
             return Err(Error::Stale);
@@ -399,6 +440,32 @@ mod tests {
         let v = json!({"generation":p.generation("a").unwrap(),"action":"queue","id":"draft","sender":"lab@example.invalid","revision":0,
             "content":{"format":"plain","recipient":"Test <to@example.invalid>","cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello"}});
         (p, v)
+    }
+    #[test]
+    fn sender_selection_is_durable_scoped_and_revocable() {
+        let (p, mut v) = setup();
+        let alias = "alias@example.invalid";
+        assert_eq!(
+            p.configure_sender(
+                "a",
+                &json!({"address":"lab@example.invalid,alias@example.invalid"})
+            ),
+            Err(Error::Authorization)
+        );
+        p.db.execute("INSERT INTO sender_aliases VALUES('a',?)", [alias])
+            .unwrap();
+        assert!(p.identities("b").unwrap().is_empty());
+        v["content"]["identity"] = json!(alias);
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        v["sender"] = json!(alias);
+        p.draft("a", &v).unwrap();
+        v["revision"] = json!(1);
+        v["action"] = json!("open");
+        assert_eq!(p.draft("a", &v).unwrap()["content"]["identity"], alias);
+        p.clear_sender("a").unwrap();
+        v["action"] = json!("dispatch");
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        assert!(p.identities("a").unwrap().is_empty());
     }
     #[test]
     fn invalid_recipients_undo_and_lost_acceptance_never_replay() {

@@ -7,8 +7,11 @@ Sheet {
     id: editor
     objectName: "draftEditor"
     property var files: []
-    readonly property string sender: connectedDraft ? app.providers.accounts.find(row =>
-        row.account === fromId && row.generation === connectedDraft.generation)?.sender ?? "" : ""
+    property string selectedIdentity: ""
+    readonly property var sourceAccount: connectedDraft ? app.providers.accounts.find(row =>
+        row.account === fromId && row.generation === connectedDraft.generation) : null
+    readonly property var identities: sourceAccount?.identities ?? (sourceAccount?.sender ? [sourceAccount.sender] : [])
+    readonly property string sender: identities.includes(selectedIdentity) ? selectedIdentity : ""
     readonly property var writingSettings: connectedDraft ? app.providers.accounts.find(row =>
         row.account === fromId && row.generation === connectedDraft.generation)?.writing : null
     property string confirmedContent: ""
@@ -121,7 +124,7 @@ Sheet {
     function writeLocal(action, path = "", now = false) {
         const d = connectedDraft
         return app.providers.draft(fromId, {action, path, sender, now, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
-            content: {format, files, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
+            content: {format, files, identity: selectedIdentity, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
     }
     Connections {
         target: editor.app.providers
@@ -196,6 +199,7 @@ Sheet {
         saved = null
         draftId = 0
         fromId = account
+        selectedIdentity = value?.identity || sourceAccount?.sender || ""
         heading = draft?.recovered ? qsTr("Recovered local draft") : draft ? qsTr("Edit local draft") : qsTr("New local draft")
         recipient.text = value?.recipient ?? ""
         cc.text = value?.cc ?? ""
@@ -298,7 +302,7 @@ Sheet {
         Ink { Layout.preferredWidth: 56; muted: true; text: line.label }
     }
     function contents() {
-        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text + quoted, cc.text, bcc.text, files])
+        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text + quoted, cc.text, bcc.text, files, selectedIdentity])
     }
     function cancel(leave = false) {
         leaving = leave
@@ -324,6 +328,7 @@ Sheet {
             files = []
             fileProblem = ""
             choosingAccount = false
+            selectedIdentity = ""
             connectedDraft = null
             conflict = false
             original = ""
@@ -429,7 +434,21 @@ Sheet {
                     editor.local(row.account, row.generation, null)
                 }
             }
-            Ink { visible: !!editor.connectedDraft && !editor.choosingAccount; text: editor.sender || editor.fromId }
+            Select {
+                id: addressChoice
+                objectName: "connectedIdentity"
+                visible: editor.identities.length > 1 || (!!editor.selectedIdentity && !editor.sender && editor.identities.length > 0)
+                Layout.preferredWidth: Math.min(240, editor.width * 0.36)
+                model: editor.identities
+                currentIndex: editor.identities.indexOf(editor.selectedIdentity)
+                Accessible.name: qsTr("From address")
+                onActivated: index => editor.selectedIdentity = editor.identities[index]
+            }
+            Ink {
+                visible: !!editor.connectedDraft && !editor.choosingAccount && !addressChoice.visible
+                Layout.maximumWidth: editor.width * 0.52
+                text: editor.sender || editor.fromId
+            }
             Item { Layout.fillWidth: true }
             Tool {
                 visible: editor.replying && !editor.split

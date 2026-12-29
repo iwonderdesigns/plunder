@@ -114,6 +114,8 @@ impl Profile {
             if desktop && let Some(a) = row["account"].as_str() {
                 let writing = self.writing(a)?;
                 let mode = self.alert_mode(a)?;
+                let identities = self.identities(a)?;
+                row["identities"] = json!(identities);
                 row["alerts"] = json!(mode);
                 row["writing"] = writing;
             }

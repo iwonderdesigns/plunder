@@ -1955,6 +1955,7 @@ const emit = v => console.log(JSON.stringify(v))
 if (command === 'status') {
   emit({account:'another',generation:'v2',status:'connected'})
   emit({account:'lab',generation:'v1',status:'connected',sender:'lab@example.invalid',
+    identities:['lab@example.invalid','alias@example.invalid'],
     alerts:fs.existsSync('muted') ? 'starred' : 'all',
     writing:fs.existsSync('writing') ? JSON.parse(fs.readFileSync('writing','utf8')) : undefined})
 } else if (command === 'browse' && account === '*') {
@@ -2040,6 +2041,11 @@ else if (command === 'draft') {
     from->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Down);
     QTRY_COMPARE(from->property("currentText").toString(), QString("lab"));
+    auto *identity=app.item("connectedIdentity");
+    QTRY_VERIFY(identity->isVisible());
+    identity->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win,Qt::Key_Down);
+    QTRY_COMPARE(identity->property("currentText").toString(),QString("alias@example.invalid"));
     body->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_J);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checkpoint")));
@@ -2062,6 +2068,7 @@ else if (command === 'draft') {
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(body->isVisible());
     QVERIFY(!from->isVisible());
+    QCOMPARE(identity->property("currentText").toString(),QString("alias@example.invalid"));
     QCOMPARE(app.item("draftFiles")->property("count").toInt(),1);
     QCOMPARE(body->property("text").toString(), QString("j"));
     app.click("deleteLocalDraft");

@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Text {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    identity: String,
     recipient: String,
     #[serde(default)]
     cc: String,
@@ -238,6 +240,12 @@ impl Profile {
             "save" | "checkpoint" | "attach" | "queue" => {
                 let mut text: Text =
                     serde_json::from_value(v["content"].clone()).map_err(invalid)?;
+                if !text.identity.is_empty()
+                    && (text.identity.len() > 320
+                        || text.identity.parse::<lettre::Address>().is_err())
+                {
+                    return Err(Error::Invalid);
+                }
                 if !matches!(text.format.as_str(), "plain" | "rich" | "markdown")
                     || text
                         .subject
