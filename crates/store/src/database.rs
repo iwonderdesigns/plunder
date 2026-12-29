@@ -343,6 +343,7 @@ mod tests {
 
     fn save() -> Command {
         Command::Save {
+            format: None,
             account: AccountId::Personal,
             target: None,
             original: None,

@@ -401,6 +401,7 @@ fn editing_an_older_draft_preserves_its_identity_and_new_position() {
     store.apply(save()).unwrap();
     store
         .apply(Command::Save {
+            format: None,
             account: AccountId::Personal,
             target: Some(TARGET),
             original: Some(plunder_domain::DraftOriginal {

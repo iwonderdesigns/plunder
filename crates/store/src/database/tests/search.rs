@@ -156,6 +156,7 @@ fn v5_backfill_and_draft_reindex_are_atomic() {
     drop(store);
     let mut store = open(dir.path(), 7).unwrap();
     let edit = || Command::Save {
+        format: None,
         account: AccountId::Personal,
         target: Some(TARGET),
         original: Some(plunder_domain::DraftOriginal {

@@ -13,6 +13,7 @@
 
 #include "applock.h"
 #include "providersetup.h"
+#include "draftformats.h"
 #include "autolock.h"
 #include "login.h"
 #include "offlinenetwork.h"
@@ -74,6 +75,7 @@ int main(int argc, char *argv[]) {
     automatic.emplace(profile, *lock);
     watchDesktop(*automatic);
   }
+  DraftFormats formats;
   ProviderSetup providers(profile);
   auto login = LoginStartup::current();
   Theme theme;
@@ -85,7 +87,8 @@ int main(int argc, char *argv[]) {
                    &QQmlEngine::retranslate);
   engine.rootContext()->setContextProperty("translator", &translator);
   engine.rootContext()->setContextProperty("theme", &theme);
-  engine.setInitialProperties({{"providers", QVariant::fromValue(&providers)},
+  engine.setInitialProperties({{"formats", QVariant::fromValue(&formats)},
+                               {"providers", QVariant::fromValue(&providers)},
                                {"cocoa", app.platformName() == "cocoa"},
                                {"login", QVariant::fromValue(&login)},
                                {"appLock", QVariant::fromValue(lock ? &*lock : nullptr)},

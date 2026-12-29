@@ -10,6 +10,7 @@ ApplicationWindow {
     height: 1024
     minimumWidth: 640
     minimumHeight: 480
+    property var formats: null
     property var providers: null
     property var appLock: null
     property var autoLock: null
@@ -313,7 +314,7 @@ ApplicationWindow {
     property string pendingEdit: ""
     readonly property var current: {
         if (!detail || contentKey(detail) !== contentKey(selectedHeader)) return selectedHeader
-        return Object.assign({}, selectedHeader, {body: detail.body, earlier: detail.earlier,
+        return Object.assign({}, selectedHeader, {body: detail.body, envelope: detail.envelope, earlier: detail.earlier,
             sheet: detail.sheet, previewCover: detail.previewCover, coverSizeMB: detail.coverSizeMB})
     }
     readonly property bool loaded: current?.body !== undefined

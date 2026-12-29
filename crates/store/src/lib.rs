@@ -483,6 +483,7 @@ mod tests {
         let mut store = Store::disposable(vec![], NOW, 8192).unwrap();
         let before = store.page(0, None).unwrap();
         let draft = Command::Save {
+            format: None,
             recipient: "test@example.com".into(),
             subject: "A large draft".into(),
             body: "x".repeat(8192),

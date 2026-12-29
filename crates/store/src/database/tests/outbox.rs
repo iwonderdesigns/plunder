@@ -40,6 +40,7 @@ fn restart_before_dispatch_locks_revision_until_cancel() {
     store.dispatch_due(9999).unwrap();
     assert!(store.outbox(queue(Simulation::Accept), 0).is_err());
     let edit = || Command::Save {
+        format: None,
         target: Some(TARGET),
         account: TARGET.account_id,
         original: Some(DraftOriginal {

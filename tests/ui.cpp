@@ -1,6 +1,7 @@
 #include "autolock.h"
 #include "applock.h"
 #include "providersetup.h"
+#include "draftformats.h"
 #include "login.h"
 #include "offlinenetwork.h"
 #include "sampleservice.h"
@@ -41,6 +42,7 @@ static QQuickItem *visualChild(QQuickItem *root, const QString &name) {
 struct Desktop {
   QTemporaryDir dir;
   Theme theme{dir.path()};
+  DraftFormats formats;
   ProviderSetup providers{dir.path(),dir.filePath("provider-test")};
   QStringList errors;
   OfflineNetwork network;
@@ -56,7 +58,8 @@ struct Desktop {
                          errors.append(warning.toString());
                      });
     engine.rootContext()->setContextProperty("theme", &theme);
-    engine.setInitialProperties({{"providers", QVariant::fromValue(&providers)},
+    engine.setInitialProperties({{"formats", QVariant::fromValue(&formats)},
+                               {"providers", QVariant::fromValue(&providers)},
                                {"cocoa", cocoa}, {"startHidden", background},
                                  {"appLock", QVariant::fromValue(lock)},
                                  {"autoLock", QVariant::fromValue(policy)},
@@ -2278,6 +2281,48 @@ private slots:
     QTRY_COMPARE(app.current("id").toInt(), 3);
     QCOMPARE(app.current("accountId").toString(), QString("personal"));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
+  void draftFormats() {
+    Desktop app;
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    auto convert = [&](const QString &text, const QString &from, const QString &to) {
+      return app.formats.convert(text, from, to);
+    };
+    for (const auto &from : {"rich", "plain", "markdown"})
+      for (const auto &to : {"rich", "plain", "markdown"})
+        QCOMPARE(convert("Hello", from, to), "Hello");
+    QCOMPARE(convert("**proof**", "markdown", "rich"), "<b>proof</b>");
+    QCOMPARE(convert("<b>proof</b>", "rich", "markdown"), "**proof**");
+    QVERIFY(!convert("<img src='file:///tmp/ignore'>", "rich", "preview").contains("<img"));
+    app.call("compose", false);
+    auto *body = app.item("draftBody");
+    QTRY_VERIFY(body->isVisible());
+    body->setProperty("text", "Hello");
+    QMetaObject::invokeMethod(body, "selectAll");
+    app.click("draftBold");
+    QTRY_COMPARE(body->property("text").toString(), "<b>Hello</b>");
+    auto capture = [&](int width, const QString &name) {
+      if (const auto dir = qEnvironmentVariable("PLUNDER_FORMAT_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(150);
+        const auto center = app.win->contentItem()->boundingRect().center().toPoint();
+        QVERIFY(app.win->grabWindow().copy(QRect(center - QPoint(width / 2,340), QSize(width,680))).save(dir + "/" + name + ".png"));
+      }
+    };
+    capture(800,"Compose");
+    app.item("draftFormat")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(body->property("text").toString(), "**Hello**");
+    app.click("draftSplit");
+    QTRY_VERIFY(app.item("draftPreview")->isVisible());
+    capture(1100,"Compose-Markdown");
+    app.click("saveDraft");
+    QTRY_COMPARE(app.current("body").toString(), "**Hello**");
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    app.call("compose", true);
+    QTRY_COMPARE(app.item("draftFormat")->property("currentIndex").toInt(), 1);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\\n")));
   }
 
   void draftEditStaysInAccount() {

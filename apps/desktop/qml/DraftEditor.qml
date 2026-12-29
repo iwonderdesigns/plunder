@@ -31,7 +31,7 @@ Sheet {
     }
     function checkpoint() {
         pending = discarding ? "" : wanted
-        writing = app.checkpoint(pending === "" ? null : {action: "save", account: fromId,
+        writing = app.checkpoint(pending === "" ? null : {action: "save", format: format, account: fromId,
             recipient: recipient.text, subject: subject.text, body: body.text,
             target: null, original: null})
         if (!writing) recoveryResult(false)
@@ -60,6 +60,30 @@ Sheet {
         close()
         if (leave) app.close()
     }
+    property string format: "rich"
+    property bool split: false
+    property var previousFormat: null
+    readonly property var formats: ["rich", "markdown", "plain"]
+    function convert(next) {
+        if (next === format) return
+        const value = app.formats.convert(body.text, format, next)
+        previousFormat = {format: format, source: body.text, result: value}
+        body.selectAll()
+        body.remove(0, body.length)
+        body.insert(0, value)
+        format = next
+        body.forceActiveFocus()
+    }
+    function emphasize(bold) {
+        const start = body.selectionStart
+        const end = body.selectionEnd
+        const before = format === "markdown" ? (bold ? "**" : "_") : (bold ? "<b>" : "<i>")
+        const after = format === "markdown" ? before : (bold ? "</b>" : "</i>")
+        body.insert(end, after)
+        body.insert(start, before)
+        body.select(start + before.length, end + before.length)
+        body.forceActiveFocus()
+    }
     property string fromId: ""
     property int draftId: 0
     // Keep the original for atomic comparison by the service, even after reconnect.
@@ -69,8 +93,8 @@ Sheet {
     property bool leaving: false
     property string heading
     property string original
-    width: Math.min(800, parent.width - 48)
-    height: Math.min(640, parent.height - 48)
+    width: Math.min(split ? 1100 : 800, parent.width - 48)
+    height: Math.min(680, parent.height - 48)
     padding: 1
     closePolicy: Popup.NoAutoClose
     component HeaderLine: RowLayout {
@@ -84,7 +108,7 @@ Sheet {
         Ink { Layout.preferredWidth: 56; muted: true; text: line.label }
     }
     function contents() {
-        return JSON.stringify([fromId, recipient.text, subject.text, body.text])
+        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text])
     }
     function cancel(leave = false) {
         leaving = leave
@@ -100,6 +124,9 @@ Sheet {
         fromId = m?.accountId ?? account
         recipient.text = m?.address ?? ""
         subject.text = !m ? "" : draftId || /^re:/i.test(m.subject) ? m.subject : "Re: " + m.subject
+        format = draftId ? (m.envelope?.format ?? "plain") : "rich"
+        previousFormat = null
+        split = false
         body.text = draftId ? m.body : ""
         saveFailed = false
         original = contents()
@@ -116,7 +143,7 @@ Sheet {
         const account = fromId
         // A different From account always gets a new draft.
         const editExisting = draftId && saved.accountId === account
-        if (!saving && app.ready && app.sendCommand({action: "save", account,
+        if (!saving && app.ready && app.sendCommand({action: "save", account, format: format,
             target: editExisting ? app.target(saved) : null,
             original: editExisting ? {address: saved.address, subject: saved.subject, body: saved.body} : null,
             recipient: recipient.text, subject: subject.text, body: body.text})) {
@@ -163,27 +190,77 @@ Sheet {
         HeaderLine {
             label: qsTr("Subject")
             Field { id: subject; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Subject") }
+            Select {
+                objectName: "draftFormat"
+                Accessible.name: qsTr("Message format")
+                Layout.preferredWidth: 138
+                model: [qsTr("Rich text"), qsTr("Markdown"), qsTr("Plain text")]
+                currentIndex: editor.formats.indexOf(editor.format)
+                onActivated: index => editor.convert(editor.formats[index])
+            }
         }
         Divider {}
-        ScrollView {
+        RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            TextArea {
-                id: body
-                objectName: "draftBody"
-                padding: 16
-                leftPadding: 16
-                wrapMode: TextEdit.Wrap
-                textFormat: TextEdit.PlainText
-                placeholderText: qsTr("Write a message…")
-                Accessible.name: qsTr("Message")
-                font.pixelSize: editor.app.messageSize
-                color: theme.colors["text-primary"]
-                placeholderTextColor: theme.colors["text-muted"]
-                // Tab moves between controls, as everywhere else.
-                KeyNavigation.priority: KeyNavigation.BeforeItem
-                KeyNavigation.tab: cancelButton
-                KeyNavigation.backtab: subject
+            spacing: 0
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                TextArea {
+                    id: body
+                    objectName: "draftBody"
+                    padding: 16
+                    leftPadding: 16
+                    wrapMode: TextEdit.Wrap
+                    textFormat: TextEdit.PlainText
+                    placeholderText: qsTr("Write a message…")
+                    Accessible.name: qsTr("Message")
+                    font.pixelSize: editor.app.messageSize
+                    color: theme.colors["text-primary"]
+                    placeholderTextColor: theme.colors["text-muted"]
+                    // Tab moves between controls, as everywhere else.
+                    KeyNavigation.priority: KeyNavigation.BeforeItem
+                    KeyNavigation.tab: cancelButton
+                    KeyNavigation.backtab: subject
+                }
+            }
+            ScrollView {
+                visible: editor.split
+                Layout.preferredWidth: editor.width / 2
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                clip: true
+                Text {
+                    objectName: "draftPreview"
+                    width: parent.width
+                    padding: 16
+                    wrapMode: Text.Wrap
+                    textFormat: Text.RichText
+                    font.pixelSize: editor.app.messageSize
+                    color: theme.colors["text-primary"]
+                    text: editor.visible && editor.split ? editor.app.formats.convert(body.text, editor.format, "preview") : ""
+                }
+            }
+        }
+        RowLayout {
+            Layout.leftMargin: 12
+            Tool {
+                visible: !!editor.previousFormat && body.text === editor.previousFormat.result
+                text: qsTr("Undo conversion")
+                onClicked: {
+                    editor.format = editor.previousFormat.format
+                    body.text = editor.previousFormat.source
+                    editor.previousFormat = null
+                    body.forceActiveFocus()
+                }
+            }
+            Tool { objectName: "draftBold"; text: qsTr("Bold"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(true) }
+            Tool { text: qsTr("Italic"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(false) }
+            Tool {
+                objectName: "draftSplit"
+                text: editor.split ? qsTr("Source only") : qsTr("Split preview")
+                onClicked: editor.split = !editor.split
             }
         }
         Divider {}

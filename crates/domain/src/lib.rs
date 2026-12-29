@@ -110,6 +110,8 @@ pub enum Command {
         revision: Option<u32>,
     },
     Save {
+        #[serde(default)]
+        format: Option<Format>,
         recipient: String,
         subject: String,
         target: Option<MessageKey>,

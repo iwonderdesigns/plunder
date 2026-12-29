@@ -246,6 +246,7 @@ impl Mailbox {
                 }
             }
             Command::Save {
+                format,
                 target,
                 original,
                 recipient,
@@ -286,6 +287,9 @@ impl Mailbox {
                     draft.address = recipient;
                 }
                 draft.subject = subject;
+                if let Some(format) = format {
+                    draft.envelope.get_or_insert_with(Default::default).format = format;
+                }
                 draft.body = body;
                 draft.time = self.now.time.into();
                 draft.date = self.now.date.into();
@@ -408,6 +412,7 @@ impl Mailbox {
             .retain(|a| seen.insert(a.to_lowercase()));
         let key = self
             .apply(Command::Save {
+                format: None,
                 target: None,
                 original: None,
                 account,
@@ -733,6 +738,7 @@ mod tests {
         assert!(
             mailbox
                 .apply(Command::Save {
+                    format: None,
                     original: None,
                     target: Some(work(12)),
                     account: Personal,
@@ -745,6 +751,7 @@ mod tests {
         let saved = baseline(mailbox.message(target).unwrap());
         mailbox
             .apply(Command::Save {
+                format: None,
                 original: Some(saved),
                 target: Some(target),
                 recipient: "nora.ellis@example.com".into(),
@@ -765,6 +772,7 @@ mod tests {
     fn saving_a_draft_keeps_existing_message_ids() {
         let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
         let save = |target, original| Command::Save {
+            format: None,
             original,
             target,
             recipient: "Maya".into(),
