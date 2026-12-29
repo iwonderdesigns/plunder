@@ -158,7 +158,7 @@ static bool writeImageResponse(const QTemporaryDir &dir, int paragraphs = 0) {
   response.write(QJsonDocument(QJsonObject{
       {"document", QStringLiteral("<center><h1>The winter issue is here</h1><!--image-0-->Cover<!--/image--></center>")
                        + QStringLiteral("<p>More reading</p>").repeated(paragraphs)},
-      {"imageCount", 2}, {"images", QJsonObject{{"0", QString::fromLatin1(png.toBase64())}}}
+      {"text", "lab-v1"}, {"imageCount", 2}, {"images", QJsonObject{{"0", QString::fromLatin1(png.toBase64())}}}
   }).toJson(QJsonDocument::Compact));
   return response.flush();
 }
@@ -2798,13 +2798,15 @@ case "$2" in
  desktop-read)
    test "$3" = lab || version=v1
    test "$(cat)" = '{"generation":"'"$version"'","id":"remote-1"}'
+   if test "$3-$version" = lab-v1 && test -e saved; then cat image-response; exit; fi
    echo '{"text":"'"$3-$version"'","document":"<h1>'"$3-$version"'</h1>","html":true,"imageCount":2}' ;;
  desktop-images)
    echo "$3 $(cat)" >> requests
    test "$3-$version" = lab-v1
    cat image-response
    # Leave a valid response in the pipe until cancellation kills this process.
-   if test -e delay; then touch waiting; exec sleep 15; fi ;;
+   if test -e delay; then touch waiting; exec sleep 15; fi
+   touch saved ;;
  *) exit 1 ;;
 esac
 )SH");
@@ -2880,6 +2882,21 @@ esac
     QTRY_VERIFY(!app.win->isVisible() && body->property("text").toString().isEmpty());
     denied(approved);
     denied(approved.resolved(QUrl("0")));
+    lock.unlock();
+
+    openFirst();
+    QTRY_VERIFY(hasFixtureImage(app.win));
+    QVERIFY(web()->property("url").toUrl() != approved);
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_J);
+    blocked("two-v1");
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_K);
+    QTRY_VERIFY(hasFixtureImage(app.win));
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("requests")));
+    QVERIFY(QFile::remove(app.dir.filePath("saved")));
+    QVERIFY(lock.lock());
+    QTRY_VERIFY(!app.win->isVisible());
     lock.unlock();
 
     QFile delay(app.dir.filePath("delay"));

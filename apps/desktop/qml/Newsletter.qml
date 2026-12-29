@@ -67,7 +67,7 @@ ColumnLayout {
                 enabled: !pane.busy
                 plain: true
                 text: qsTr("Show once")
-                Accessible.description: qsTr("Load remote images for this message only. The sender may see that you opened it.")
+                Accessible.description: qsTr("Load and save images locally for this message only. The sender may see that you opened it.")
                 onClicked: pane.showImages()
             }
             Tool {

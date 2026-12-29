@@ -198,7 +198,8 @@ With Qt WebEngine Quick, new downloads can show [formatted HTML](reader-review.m
 on a white reading sheet. Choose **Show plain text** to read the alternative.
 When no formatted version is available, **Check for HTML…** below the sender checks the provider for an HTML part without replacing the saved text.
 The shield beside the image notice opens **Privacy and security**. Use **Show once** to request
-remote images for the current viewing only. For older cached HTML, this also retrieves the
+remote images for this message. Reopening it uses the encrypted
+[image cache](reader-review.md#remote-images-in-connected-mail) while those images remain available. For older cached HTML, this also retrieves the
 HTML part again to find the image references. Turning off **Block remote images** permits
 automatic image requests across the profile. Loading images can disclose your IP and
 reading time. **Block tracking pixels** stays on independently and cannot detect every tracker.

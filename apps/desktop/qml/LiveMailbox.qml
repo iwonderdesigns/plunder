@@ -735,8 +735,9 @@ Pane {
                 const checked = live.refreshHtml && !!live.body
                 live.releaseDocument()
                 live.imageCount = result.imageCount ?? 0
+                live.shownImages = result.shown ?? 0
                 live.htmlUrl = result.htmlUrl ?? ""
-                if (live.htmlUrl && live.imageCount > 0 && !live.service.blockImages)
+                if (live.htmlUrl && live.imageCount > 0 && !live.shownImages && !live.service.blockImages)
                     Qt.callLater(live.loadImages, false)
                 live.refreshHtml = !!result.refreshHtml
                 live.newsletterData = result.sheet ?? null

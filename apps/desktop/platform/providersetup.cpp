@@ -244,8 +244,13 @@ void ProviderSetup::start(const QStringList &args, QByteArray payload) {
   const auto method = args.value(1);
   if (readerMode == ReaderMode::Persistent &&
       (method == "headers" || method == "browse" || method == "desktop-read")) {
-    const QJsonValue input = method == "headers" ? QJsonValue(args.value(3).toInt())
+    QJsonValue input = method == "headers" ? QJsonValue(args.value(3).toInt())
                                                 : QJsonValue(QJsonDocument::fromJson(payload).object());
+    if (method == "desktop-read") {
+      auto body = input.toObject();
+      body["blockPixels"] = protectPixels;
+      input = body;
+    }
     readFrame({{"method", method}, {"account", args.value(2)}, {"input", input}});
     return;
   }
@@ -489,13 +494,11 @@ void ProviderSetup::finish(bool success, QByteArray out, QByteArray err) {
 #ifndef PLUNDER_WEBENGINE
     result.remove("refreshHtml");
 #endif
-    if (imageRequest) {
-      result["imageResult"] = true;
-      result["shown"] = images.size();
-    }
+    if (imageRequest) result["imageResult"] = true;
+    if (completed[0] == "read") result["shown"] = images.size();
     if (success && problem.isEmpty() && completed[0] == "read" && !document.isEmpty()
         && (!imageRequest || !images.isEmpty()))
-      result["htmlUrl"] = stageHtml(renderer, this, document, imageRequest ? images : QJsonObject{});
+      result["htmlUrl"] = stageHtml(renderer, this, document, images);
     emit mailReady(completed[0], completed[1], completed.value(2), result.toVariantMap(), problem);
     if (completed[0] == "manage" && (success || problem == "stale"))
       refresh();

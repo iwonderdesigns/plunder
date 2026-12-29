@@ -168,6 +168,42 @@ fn collect(
 }
 
 impl Profile {
+    // Only explicit approval saves decoded, re-encoded images. Reopening
+    // never needs to repeat the request to the sender.
+    fn save_images(
+        &self,
+        a: &str,
+        id: &str,
+        protect: bool,
+        loaded: &Value,
+        limit: i64,
+    ) -> Result<()> {
+        let data = serde_json::to_vec(loaded).map_err(invalid)?;
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR REPLACE INTO reader_rasters VALUES(?,?,?,?,?)",
+            params![a, id, self.generation(a)?, protect, data],
+        )?;
+        tx.execute("DELETE FROM reader_rasters WHERE rowid IN (
+            SELECT rowid FROM (SELECT rowid,sum(length(data)) OVER (ORDER BY rowid DESC) AS bytes FROM reader_rasters)
+            WHERE bytes>?)",[limit])?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn saved_images(&self, a: &str, id: &str, protect: bool) -> Result<Option<Value>> {
+        let data: Option<Vec<u8>> = self
+            .db
+            .query_row(
+                "SELECT data FROM reader_rasters JOIN connections USING(a,generation)
+             WHERE a=? AND id=? AND protected>=?",
+                params![a, id, protect],
+                |row| row.get(0),
+            )
+            .optional()?;
+        Ok(data.and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+    }
+
     pub(super) fn desktop_images(&self, a: &str, v: &Value) -> Result<()> {
         self.check_generation(a, v)?;
         let id = field(v, "id")?;
@@ -184,6 +220,9 @@ impl Profile {
         let (refs, document) = stored.ok_or(Error::Missing)?;
         let images: Vec<RemoteImage> = serde_json::from_str(&refs).map_err(invalid)?;
         let loaded = collect(&images, protect, fetch);
+        if v["once"] == true && loaded.as_object().is_some_and(|map| !map.is_empty()) {
+            self.save_images(a, id, protect, &loaded, 64 * 1024 * 1024)?;
+        }
         println!(
             "{}",
             json!({"document":document,"images":loaded,"imageCount":images.len()})
@@ -202,6 +241,46 @@ mod tests {
             .unwrap();
         let input = json!({"id":"same","generation":"stale","once":true,"blockPixels":false});
         assert_eq!(p.desktop_images("a", &input), Err(Error::Stale));
+    }
+    #[test]
+    fn saved_images_follow_document_generation_protection_and_budget() {
+        let p = sync::fixtures::profile();
+        let images = json!({"0":"fixture"});
+        for a in ["a", "b"] {
+            p.pull(a, &mut sync::fixtures::complete("Message")).unwrap();
+            p.db.execute("INSERT INTO reader_images VALUES(?,'same','[]')", [a])
+                .unwrap();
+        }
+        let save = |a: &str, protect| {
+            p.save_images(a, "same", protect, &images, images.to_string().len() as i64)
+                .unwrap()
+        };
+        let get = |a: &str, protect| p.saved_images(a, "same", protect).unwrap();
+        p.db.execute_batch(
+            "INSERT INTO reader_html VALUES('a','same','<p>Cover</p>');
+            INSERT INTO parts VALUES('a','same',0,x'41');",
+        )
+        .unwrap();
+        let input = json!({"generation":p.generation("a").unwrap(),"id":"same"});
+        save("a", false);
+        assert!(p.desktop_read("a", &input).unwrap()["images"].is_null());
+        assert_eq!(get("a", false), Some(images.clone()));
+        assert_eq!(get("a", true), None);
+        assert_eq!(get("b", false), None);
+        save("b", true);
+        assert_eq!(get("a", false), None);
+        assert_eq!(get("b", true), Some(images.clone()));
+        p.db.execute("UPDATE connections SET generation='new' WHERE a='b'", [])
+            .unwrap();
+        assert_eq!(get("b", false), None);
+        save("a", true);
+        assert_eq!(p.desktop_read("a", &input).unwrap()["images"], images);
+        p.db.execute(
+            "INSERT OR REPLACE INTO reader_images VALUES('a','same','[]')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(get("a", false), None);
     }
     fn png(n: u32) -> Vec<u8> {
         let mut bytes = io::Cursor::new(Vec::new());

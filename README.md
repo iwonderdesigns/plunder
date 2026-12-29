@@ -97,7 +97,7 @@ The CLI reads up to eight headers per page from encrypted account tables. The [p
 
 Connected inboxes display [sanitized HTML](docs/reader-review.md#connected-mail) on a white sheet when available. Select **Show plain text** to switch views. If a connected message has no formatted version, choose **Check for HTML…** below the sender to request the HTML version while keeping the saved text. Links appear as text.
 
-Remote images are blocked by default. Use **Show once** above a connected HTML message to load images for this viewing only. The shield opens **Preferences → Privacy and security**. **Block remote images** and **Block tracking pixels** are independent profile settings. Loading images can reveal your IP address and when you read mail, even with pixel protection enabled.
+Remote images are blocked by default. Use **Show once** above a connected HTML message to load its images. Plunder keeps an encrypted copy for repeat visits, up to 64 MiB across the profile. The shield opens **Preferences → Privacy and security**. **Block remote images** and **Block tracking pixels** are independent profile settings. Loading images can reveal your IP address and when you read mail, even with pixel protection enabled.
 
 Open **The winter issue** in Personal to see the local newsletter with remote images blocked. Choose **Show plain text** to read its alternative. **Winter field notes** in Work has a bundled attachment preview. The [offline reader review](docs/reader-review.md) explains the limits and network test.
 

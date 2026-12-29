@@ -138,6 +138,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS arrivals(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_images(a TEXT,id TEXT,refs TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS reader_rasters(a TEXT,id TEXT,generation TEXT NOT NULL,protected INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES reader_images ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_html(a TEXT,id TEXT,document TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_sheets(a TEXT,id TEXT,sheet TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
@@ -256,7 +257,15 @@ impl Profile {
         if v["refresh"] == true {
             self.refresh_body(a, field(v, "id")?)?;
         }
-        self.part_result(a, field(v, "id")?, 0, true)
+        let id = field(v, "id")?;
+        let mut result = self.part_result(a, id, 0, true)?;
+        if result["document"].is_string()
+            && let Some(images) =
+                self.saved_images(a, id, v["blockPixels"].as_bool().unwrap_or(true))?
+        {
+            result["images"] = images;
+        }
+        Ok(result)
     }
     fn manage(&self, a: &str, v: &Value) -> Result<()> {
         self.check_generation(a, v)?;

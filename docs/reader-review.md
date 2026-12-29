@@ -60,7 +60,14 @@ rendering and packaged helper deployment remain unverified.
 
 ## Remote images in connected mail
 
-**Show once** scopes approval to one open message. Switching messages revokes the local image URLs.
+**Show once** requests images for one message. The encrypted profile stores
+the resulting PNGs with a 64 MiB budget for encoded data across accounts.
+Reopening the message uses the saved images without a second network request.
+Switching messages or locking revokes the temporary URLs. Reopening creates new ones.
+The oldest entries expire first. Replacing the document, changing the connection
+or enabling stricter pixel protection can also make an entry unavailable.
+When blocking is on, a cache miss requires another explicit request.
+Automatic requests made with blocking off do not populate this cache.
 The shield opens the two independent settings in Privacy and security. Both protections default
 to on. Only these two booleans are stored in the profile's reading.json file. Loading an ordinary
 image may identify the reader. The pixel filter skips obvious tiny or hidden images and likely
