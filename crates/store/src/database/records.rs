@@ -176,28 +176,38 @@ pub(super) fn write(
     }
     if new {
         insert(tx, row, i64::from(revision))?;
-        return super::headers::write(tx, row);
+        super::headers::write(tx, row)?;
+        return super::search::index(tx, row, i64::from(revision));
     }
+    let rank = tx
+        .query_row(
+            &format!("SELECT rank FROM {name}.messages WHERE id=?1"),
+            [row.key.id],
+            |r| r.get(0),
+        )
+        .map_err(storage_error)?;
+    let rank = if front {
+        // Promotion changes the FTS rowid. Retire the old hit in the same
+        // transaction as the header and message, even on a failed edit.
+        tx.execute(&format!("DELETE FROM {name}.search WHERE rowid=?1"), [rank])
+            .map_err(storage_error)?;
+        i64::from(revision)
+    } else {
+        rank
+    };
     let sql = format!(
-        "UPDATE {name}.messages SET data=?1,rank=coalesce(?2,rank)
+        "UPDATE {name}.messages SET data=?1,rank=?2
                        WHERE id=?3 AND provider_id IS ?4"
     );
     let bytes = serde_json::to_vec(row).map_err(unavailable)?;
     let count = tx
-        .execute(
-            &sql,
-            (
-                bytes,
-                front.then_some(revision),
-                row.key.id,
-                &row.provider_id,
-            ),
-        )
+        .execute(&sql, (bytes, rank, row.key.id, &row.provider_id))
         .map_err(storage_error)?;
     if count != 1 {
         return Err(io::Error::other("missing message record"));
     }
-    super::headers::write(tx, row)
+    super::headers::write(tx, row)?;
+    super::search::index(tx, row, rank)
 }
 
 pub(super) fn add_attachment_cache(tx: &Transaction<'_>) -> io::Result<()> {

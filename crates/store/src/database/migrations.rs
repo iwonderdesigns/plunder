@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 5;
+pub(super) const CURRENT: u32 = 6;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -24,6 +24,10 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
             return Err(io::Error::other("mailbox integrity check failed"));
         }
     }
+    // The derived index can be recreated from authoritative local mail.
+    if version == 6 {
+        super::search::create(tx, true)?;
+    }
     while version < CURRENT {
         match version {
             0 => seed(tx, initial)?,
@@ -31,13 +35,14 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
             2 => super::records::split(tx)?,
             3 => super::records::add_attachment_cache(tx)?,
             4 => super::headers::create(tx)?,
+            5 => super::search::create(tx, false)?,
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;
         tx.pragma_update(None, "user_version", version)
             .map_err(storage_error)?;
     }
-    // Never recreate a missing table on an already upgraded profile.
+    // Never recreate a missing state table on an already upgraded profile.
     for query in [
         "SELECT id, items, delivered FROM follow_up_work LIMIT 0",
         "SELECT id, received, header FROM follow_up_events LIMIT 0",

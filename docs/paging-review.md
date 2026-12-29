@@ -24,3 +24,25 @@ The timings exclude Keychain, process launch, IPC and Qt rendering. Cold desktop
 ## Correctness checks
 
 The store suite covers migration from schema 4, failed header writes, missing headers, a delivery moving Personal 4 across a page boundary, and reopening after saving a draft. The IPC test restarts collection on a revision change. The Qt test `selectionFollowsAccountAcrossCliMoves` keeps Personal 3 selected while the CLI archives and restores Work 3 in the normal sample.
+
+## Encrypted search
+
+The header measurements above were recorded with schema 5 at `5659d3c`. The [schema 6 search test](../crates/store/src/database/tests/search.rs) uses the same fixture and hardware, with FTS5 enabled in both SQLCipher accounts.
+
+```sh
+cargo test --locked --release -p plunder-store encrypted_search_baseline -- --ignored --nocapture
+```
+
+Seeding with the indexes took 2.167 seconds. Each of 30 runs opened the store, searched for `fixture body` (all 100,032 messages), repeated the query, followed the cursor for the next 50 keys and searched for `body 100000` (one match). The OS file cache remained warm.
+
+| Operation | Median | p95 |
+| --- | ---: | ---: |
+| Reopen encrypted store | 1.138 s | 1.154 s |
+| First 50 matching keys | 1.251 ms | 1.288 ms |
+| Repeat first page | 0.194 ms | 0.212 ms |
+| Next 50 matching keys | 0.178 ms | 0.193 ms |
+| Single match | 0.645 ms | 0.659 ms |
+
+Store reopen increased from 489 ms to 1,154 ms at p95. Startup still checks the encrypted databases and loads the complete sample mailbox. Investigate that cost when moving to a windowed model. The search figures cover store queries only. The desktop currently collects all matching keys over IPC before showing them. Queries shorter than three characters use a literal scan and are outside this benchmark.
+
+The regression suite checks that edits remove old terms, failed saves roll back index changes, a missing index can be rebuilt, and duplicate local IDs in separate accounts stay distinct across result pages. IPC restarts collection if a delivery or edit changes the revision.

@@ -2,7 +2,7 @@ use super::*;
 use plunder_mail::Message;
 use std::time::{Duration, Instant};
 
-fn fixture(work: u32, personal: u32) -> Vec<Message> {
+pub(super) fn fixture(work: u32, personal: u32) -> Vec<Message> {
     let mut rows = Vec::new();
     for id in 1..=work {
         for account_id in [AccountId::Work, AccountId::Personal] {
@@ -26,12 +26,12 @@ fn fixture(work: u32, personal: u32) -> Vec<Message> {
     rows
 }
 
-fn seeded(dir: &Path, rows: Vec<Message>) -> Store {
+pub(super) fn seeded(dir: &Path, rows: Vec<Message>) -> Store {
     let db = Database::with_key(dir, |_| Ok(Zeroizing::new(vec![7; 32]))).unwrap();
     Store::load(db, rows, SampleTime::default(), 65536).unwrap()
 }
 
-fn report(name: &str, mut samples: Vec<Duration>) {
+pub(super) fn report(name: &str, mut samples: Vec<Duration>) {
     samples.sort();
     let percentile = |p: usize| samples[(samples.len() * p).div_ceil(100) - 1];
     eprintln!(
@@ -142,7 +142,8 @@ fn upgrade_and_header_changes_commit_with_their_messages() {
         .database
         .connection
         .execute_batch(
-            "DROP TABLE work.headers; DROP TABLE personal.headers; PRAGMA user_version=4;",
+            "DROP TABLE work.search; DROP TABLE personal.search;
+             DROP TABLE work.headers; DROP TABLE personal.headers; PRAGMA user_version=4;",
         )
         .unwrap();
     drop(store);

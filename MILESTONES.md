@@ -1,6 +1,6 @@
 # Plunder implementation milestones
 
-**Next change · M2.2** — Add encrypted full-text search and paged results across both accounts. Continue M0 packaging and provider registration in parallel.
+**Next change · M2.2** — Load desktop mail in windows of headers and preserve selection across page changes. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
@@ -12,8 +12,8 @@ Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commi
 - [x] **M2.1 · Account-scoped message storage.** Commit `4eebba4` introduced [schema 3](crates/store/src/database/records.rs) to split Work and Personal into separate SQLCipher files. Verified overlapping local and provider IDs, unified order, recovery of drafts from both accounts, isolated edits, stale files and interrupted migration on macOS arm64.
 - [x] **M2.1 · Attachment lifecycle.** Commit `2c7a853` introduced schema 4 to cache the sample JPEG on explicit CLI fetch. [Encrypted store tests](crates/store/src/database/tests/attachments.rs) on macOS arm64 cover restart, account isolation, failed writes, upgrade rollback and eviction with a pending draft.
 - [x] **M2.1 · Backup recovery.** Commit `ad0b090` added [offline backup and restore](README.md#back-up-and-restore-the-sample-mailbox) for the registry and both encrypted accounts. [Recovery tests](crates/store/src/database/tests/backups.rs) on macOS arm64 cover drafts, attachments, paused grants, incomplete archives, incorrect keys and an isolated Keychain round trip.
-- [x] **M2.2 · Large mailbox paging.** Schema 5 adds account-scoped header pages. [Release measurements](docs/paging-review.md) cover 100,000 Work and 32 Personal messages on macOS arm64. Store and Qt tests cover overlapping IDs and selection across updates.
-- [ ] **M2.2 · Full-text search.** Index downloaded sample content with FTS5, page matching keys across accounts and check edits, duplicate IDs, revision changes and search latency.
+- [x] **M2.2 · Large mailbox paging.** Commit `5659d3c` added account-scoped header pages in schema 5. [Release measurements](docs/paging-review.md) cover 100,000 Work and 32 Personal messages on macOS arm64. Store and Qt tests cover overlapping IDs and selection across updates.
+- [x] **M2.2 · Full-text search.** Schema 6 adds encrypted account indexes and merges pages of 50 matching keys. [Tests](crates/store/src/database/tests/search.rs) cover duplicate IDs, revision changes, draft edits, literal search terms, missing indexes and [release latency](docs/paging-review.md#encrypted-search) on macOS arm64.
 - [ ] **M2.2 · Windowed navigation.** Load only the desktop pages needed for navigation and preserve the selected account and message as rows move.
 
 ## Starting point

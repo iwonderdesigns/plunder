@@ -108,9 +108,6 @@ impl Store {
     }
 
     pub fn page(&self, offset: usize, query: Option<&str>) -> Result<Value, &'static str> {
-        let rows = self.mailbox.messages();
-        let offset = offset.min(rows.len());
-        let end = (offset + PAGE_SIZE).min(rows.len());
         // Unread totals are computed once per committed revision. Exclude
         // the last mutation's delta from the page envelope.
         let mut page = self.latest.clone();
@@ -118,32 +115,23 @@ impl Store {
             fields.remove("header");
             fields.remove("index");
         }
-        page["next"] = json!((end < rows.len()).then_some(end));
-        // Search only the local sample. Return keys, never matching body text.
-        page["messages"] = if let Some(query) = query {
-            let wanted = query.to_lowercase();
-            rows[offset..end]
-                .iter()
-                .filter(|m| {
-                    [
-                        &m.sender,
-                        &m.address,
-                        &m.subject,
-                        &m.body,
-                        &m.attachment,
-                        &m.account,
-                        &m.label,
-                    ]
-                    .iter()
-                    .any(|s| s.to_lowercase().contains(&wanted))
-                })
-                .map(|m| json!(m.key))
-                .collect()
+        if let Some(query) = query {
+            let (hits, next) = self
+                .database
+                .search(self.mailbox.accounts(), self.revision, offset, query)
+                .map_err(|_| "cannot search local mailbox")?;
+            page["messages"] = json!(hits);
+            page["next"] = json!(next);
         } else {
-            self.database
+            let rows = self.mailbox.messages();
+            let offset = offset.min(rows.len());
+            let end = (offset + PAGE_SIZE).min(rows.len());
+            page["next"] = json!((end < rows.len()).then_some(end));
+            page["messages"] = self
+                .database
                 .headers(&rows[offset..end])
-                .map_err(|_| "cannot read mailbox headers")?
-        };
+                .map_err(|_| "cannot read mailbox headers")?;
+        }
         Ok(page)
     }
 

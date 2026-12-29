@@ -4,6 +4,7 @@ mod backup;
 mod headers;
 mod migrations;
 mod records;
+mod search;
 use plunder_core::Mailbox;
 use plunder_mail::SampleTime;
 use rusqlite::Connection;
@@ -294,6 +295,7 @@ mod tests {
     mod attachments;
     mod backups;
     mod paging;
+    mod search;
     mod upgrades;
     use super::*;
     use crate::Store;
