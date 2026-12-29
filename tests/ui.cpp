@@ -1,4 +1,5 @@
 #include "mailrenderer.h"
+#include <QtTest/qtestwheel.h>
 #include <QApplication>
 #include "profiles.h"
 #include "autolock.h"
@@ -2553,7 +2554,7 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
         "   test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
         "   if test \"$3\" = two && test ! -e checked-two; then echo '{\"text\":\"Cached text\",\"legacy\":true,\"refreshHtml\":true}'; exit 0; fi\n"
         " fi\n"
-        " if test \"$3\" = two; then echo '{\"text\":\"Second account\",\"document\":\"<center><h1>The winter issue is here</h1><p>New fiction, poetry and interviews, for the long evenings.</p><table><tr><td style=\\\"background:#16181d;color:#fff;padding:8px 20px;\\\">Read the issue</td></tr></table></center>\",\"html\":true,\"sheet\":{\"heading\":\"The winter issue is here\",\"paragraphs\":[\"New fiction, poetry and interviews.\"],\"imagesBlocked\":true}}'; exit 0; fi\n"
+        " if test \"$3\" = two; then echo '{\"text\":\"Second account\",\"document\":\"<center><h1>The winter issue is here</h1><p>New fiction, poetry and interviews, for the long evenings.</p><table><tr><td style=\\\"background:#16181d;color:#fff;padding:8px 20px;\\\">Read the issue</td></tr></table></center><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p>\",\"html\":true,\"sheet\":{\"heading\":\"The winter issue is here\",\"paragraphs\":[\"New fiction, poetry and interviews.\"],\"imagesBlocked\":true}}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
         " if test -e delay; then echo 'Fetching requested part' >&2; echo '{\"receivedBytes\":32768}' >&2; touch downloading; exec sleep 10; fi\n"
         " echo '{\"files\":[{\"name\":\"Proof.pdf\",\"size\":8192,\"part\":1}],\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"refreshHtml\":true,\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
@@ -2813,6 +2814,12 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
         return false;
       };
       QTRY_VERIFY_WITH_TIMEOUT(painted(), 5000);
+      QTRY_VERIFY(web->height() > 800);
+      const QPointF start = web->mapToScene({30, 110});
+      QTest::wheelEvent(app.win, start, {0, -120}, {0, -65});
+      QTRY_VERIFY(web->mapToScene({30, 110}).y() < start.y() - 20);
+      QTest::wheelEvent(app.win, start, {0, 240});
+      QTRY_COMPARE(web->mapToScene({30, 110}).y(), start.y());
     }
 #endif
     capture("Html-Dark");

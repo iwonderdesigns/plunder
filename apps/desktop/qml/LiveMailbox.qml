@@ -1198,6 +1198,7 @@ Pane {
                                 sheet: live.newsletterData
                                 documentUrl: live.htmlUrl
                                 service: live.service
+                                viewport: article.contentItem
                                 messageSize: live.app.messageSize
                             }
                         }

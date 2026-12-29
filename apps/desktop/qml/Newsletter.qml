@@ -10,6 +10,7 @@ ColumnLayout {
     property bool plain: false
     property string documentUrl: ""
     property var service
+    property Flickable viewport
     property bool failed: false
     readonly property bool showText: plain || failed
     function loadDocument() {
@@ -66,11 +67,35 @@ ColumnLayout {
             id: browser
             anchors.centerIn: parent
             width: Math.max(1, parent.width - 48)
-            height: Math.min(10000, Math.max(80, Math.ceil(item?.contentsSize?.height ?? 0)))
+            height: Math.min(4096, Math.max(80, Math.ceil(item?.contentsSize?.height ?? 0)))
             onStatusChanged: if (status === Loader.Error) pane.failed = true
             onLoaded: {
                 item.failed.connect(() => pane.failed = true)
                 item.zoomFactor = Qt.binding(() => pane.messageSize / 16)
+            }
+        }
+        // WebEngine consumes wheel events even when its entire page fits.
+        // Keep clicks and selection native. Hand vertical motion to the
+        // enclosing reader except within an oversized document.
+        MouseArea {
+            anchors.fill: browser
+            enabled: !!pane.viewport && !!browser.item
+            acceptedButtons: Qt.NoButton
+            onWheel: wheel => {
+                const flick = pane.viewport
+                const page = browser.item
+                const delta = wheel.pixelDelta.y || wheel.angleDelta.y * 0.5
+                const top = browser.mapToItem(flick, 0, 0).y
+                const remaining = page.contentsSize.height - page.height - page.scrollPosition.y
+                if (!delta || (delta < 0 && top <= 0 && remaining > 1) ||
+                        (delta > 0 && page.scrollPosition.y > 0 && top + page.height >= flick.height)) {
+                    wheel.accepted = false
+                    return
+                }
+                flick.cancelFlick()
+                const limit = Math.max(0, flick.contentHeight - flick.height)
+                flick.contentY = Math.max(0, Math.min(limit, flick.contentY - delta))
+                wheel.accepted = true
             }
         }
         ColumnLayout {
