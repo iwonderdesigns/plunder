@@ -4,7 +4,7 @@ The [milestone tracker](../MILESTONES.md) separates implemented work from releas
 
 ## Resume here
 
-**Prioritize progressive sync (P09).** Show messages as headers arrive, especially on the first sync. See the [M3.2 acceptance check](../MILESTONES.md#m3--private-read-only-provider-alpha). This is planned work.
+**Progressive sync (P09)** landed in `0505294`. The desktop requests the active page over stdin and receives filtered header snapshots after commits during manual and scheduled sync. The [M3.2 checks](../MILESTONES.md#m3--private-read-only-provider-alpha) use synthetic mail. The provider lock still prevents opening another message until the run finishes or stops.
 
 Two [M4.5 reader reports](../MILESTONES.md#latest-m4-checks--synthetic-mail-on-macos-arm64-unless-noted) remain open. **Show once** images sometimes disappear shortly after appearing, and HTML scrolling lacks trackpad momentum. Neither cause has been confirmed.
 
@@ -22,10 +22,12 @@ Continue with **synthetic mail only**. Do not inspect the user's mailbox or use 
 
 ## Verification and local setup
 
+On Omarchy x86-64, `bin/check` passed at `0505294` with all 73 desktop tests. `progressiveSync` passed three focused release runs. Offscreen Tokyo Night comparisons used Omarchy-Inbox at 1440 × 1024 and Omarchy-List at 800 × 1000. The connected account keeps its own search row and sync controls. Header-only rows omit body previews and the reader stays empty until a message opens. Native Wayland, Mac and live provider checks remain open.
+
 On Omarchy 4.6.3 x86-64 with Qt 6.12.1, `bin/check` passed at `8caa46c`. The focused release tests ran three times with no skips. Reproduce with the following command after building.
 
 ```sh
-QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PLUNDER_THEME=light build/plunder_tests liveMailboxImageIsolation liveMailbox
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PLUNDER_THEME=light build/plunder_tests progressiveSync liveMailboxImageIsolation liveMailbox
 ```
 
 On the development Mac, Homebrew Qt 6.12.1 uses the separately installed `qtwebengine` module. Run `bin/run` to rebuild and launch. Use isolated fixtures for testing. The full local `bin/check` passed. After a final aggregate image limit and stale-response guard, focused Rust, Clippy, QML and native Mac checks passed. No live provider or external image host was used for acceptance.
@@ -41,7 +43,7 @@ bin/check
 For focused Cocoa verification after building, run
 
 ```sh
-QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests liveMailboxImageIsolation liveMailbox liveBulk autoLockPreferences
+QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests progressiveSync liveMailboxImageIsolation liveMailbox liveBulk autoLockPreferences
 ```
 
 The Mac dark comparisons used [Html-Dark](../design/wireframes/Html-Dark.html) and [Prefs-Privacy](../design/wireframes/Prefs-Privacy.html) at 1100 × 800. Local comparisons under `build/parity-review/` are generated and untracked. The synthetic image fixture is a solid color, and the connected reader keeps its list pane. The [offscreen Linux comparison](reader-review.md#image-isolation-on-linux) used the same palette and dimensions. Native Wayland checks remain open.
