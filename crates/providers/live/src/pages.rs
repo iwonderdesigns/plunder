@@ -219,6 +219,24 @@ fn jmap(mut call: impl FnMut(&str, Value) -> Result<Value>, s: &mut State) -> Re
     }
     Ok(page)
 }
+// The IMAP crate returns noncanonical spellings of system flags as
+// Custom. Both sync and edit readback must interpret them identically.
+pub(super) fn imap_flags(flags: &[imap::types::Flag<'_>]) -> (bool, bool) {
+    use imap::types::Flag;
+    let mut unread = true;
+    let mut starred = false;
+    for flag in flags {
+        match flag {
+            Flag::Seen => unread = false,
+            Flag::Flagged => starred = true,
+            Flag::Custom(name) if name.eq_ignore_ascii_case(r"\Seen") => unread = false,
+            Flag::Custom(name) if name.eq_ignore_ascii_case(r"\Flagged") => starred = true,
+            _ => (),
+        }
+    }
+    (unread, starred)
+}
+
 fn imap_page<T: io::Read + io::Write>(
     client: &mut imap::Session<T>,
     epoch: u32,
@@ -273,8 +291,7 @@ fn imap_page<T: io::Read + io::Write>(
             let Some(header) = f.header() else { continue };
             let (h, _) = mailparse::parse_headers(header).map_err(invalid)?;
             let id = key(uid);
-            let unread = !f.flags().contains(&imap::types::Flag::Seen);
-            let starred = f.flags().contains(&imap::types::Flag::Flagged);
+            let (unread, starred) = imap_flags(f.flags());
             page.rows.push(Header {
                 starred,
                 id: id.clone(),
@@ -401,7 +418,7 @@ mod tests {
         }
         let header = "Subject: synthetic\r\n\r\n";
         let script = format!(
-            "* OK ready\r\na1 OK login\r\n* SEARCH 7\r\na2 OK search\r\n* SEARCH 7\r\na3 OK search\r\n* SEARCH 7\r\na4 OK search\r\n* 1 FETCH (UID 7 FLAGS (\\Flagged) INTERNALDATE \"01-Jan-2025 00:00:00 +0000\" BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetch\r\n",
+            "* OK ready\r\na1 OK login\r\n* SEARCH 7\r\na2 OK search\r\n* SEARCH\r\na3 OK search\r\n* SEARCH 7\r\na4 OK search\r\n* 1 FETCH (UID 7 FLAGS (\\seen \\FLAGGED) INTERNALDATE \"01-Jan-2025 00:00:00 +0000\" BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetch\r\n",
             header.len()
         );
         let mut client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes())));
@@ -421,6 +438,7 @@ mod tests {
         assert_eq!(p.deleted, ["1-7"]);
         assert_eq!(p.rows[0].id, "2-7");
         assert!(p.rows[0].starred);
+        assert!(!p.rows[0].unread);
         assert_eq!(p.rows[0].subject, "synthetic");
     }
 }

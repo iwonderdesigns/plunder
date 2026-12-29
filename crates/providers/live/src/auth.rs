@@ -316,13 +316,12 @@ impl Web {
         )
     }
 }
-pub type Inbox = imap::Session<native_tls::TlsStream<TcpStream>>;
-pub enum Session {
+pub enum Session<T: Read + Write = native_tls::TlsStream<TcpStream>> {
     Gmail(Web),
-    Imap(Box<Inbox>, u32),
+    Imap(Box<imap::Session<T>>, u32),
     Jmap(Web, String, String),
 }
-impl Session {
+impl<T: Read + Write> Session<T> {
     pub fn check_access(&mut self) -> Result<()> {
         match self {
             Self::Gmail(w) | Self::Jmap(w, ..) if w.editable => Ok(()),
@@ -339,6 +338,8 @@ impl Session {
             _ => Err(Error::Authorization),
         }
     }
+}
+impl Session {
     pub fn login(c: &Config, s: &str) -> Result<(Self, String)> {
         match c {
             Config::Gmail => {

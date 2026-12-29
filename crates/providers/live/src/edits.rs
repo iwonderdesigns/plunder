@@ -1,7 +1,6 @@
 //! A pending row survives process death. Sync reads
 //! back the provider's result and never repeats the mutation.
 use super::{auth::GMAIL, pages::safe_id, *};
-use imap::types::Flag;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Action {
@@ -122,7 +121,7 @@ pub(super) trait MailEdits {
     fn flags(&mut self, id: &str) -> Result<Flags>;
     fn change(&mut self, id: &str, action: &Action, before: &Flags) -> Result<()>;
 }
-impl MailEdits for Session {
+impl<T: io::Read + io::Write> MailEdits for Session<T> {
     fn check_write_access(&mut self) -> Result<()> {
         self.check_access()
     }
@@ -171,14 +170,17 @@ impl MailEdits for Session {
             Session::Imap(c, epoch) => {
                 let n = uid(id, *epoch)?;
                 let rows = c.uid_fetch(n.to_string(), "(UID FLAGS)").map_err(offline)?;
+                // An unsolicited update can precede the requested flags.
                 let row = rows
                     .iter()
+                    .rev()
                     .find(|r| r.uid == Some(n))
                     .ok_or(Error::Missing)?;
+                let (unread, starred) = pages::imap_flags(row.flags());
                 Ok(Flags {
                     labels: vec!["INBOX".into()],
-                    unread: !row.flags().contains(&Flag::Seen),
-                    starred: row.flags().contains(&Flag::Flagged),
+                    unread,
+                    starred,
                     ..Flags::default()
                 })
             }
@@ -721,6 +723,76 @@ mod tests {
             assert!(p.plan("a", &v).is_err());
         }
     }
+    #[test]
+    fn imap_read_verifies_seen_on_the_requested_uid() {
+        use std::io::Write;
+        struct Wire<'a> {
+            input: io::Cursor<Vec<u8>>,
+            commands: &'a mut Vec<u8>,
+        }
+        impl io::Read for Wire<'_> {
+            fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+                self.input.read(b)
+            }
+        }
+        impl Write for Wire<'_> {
+            fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+                self.commands.write(b)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        for (flags, seen) in [
+            (r"\Seen \Flagged", true),
+            (r"\SEEN \fLaGgEd", true),
+            (r"Seen \Flagged", false),
+        ] {
+            let p = profile();
+            p.db.execute_batch(r#"
+                UPDATE accounts SET config='{"Imap":{"host":"mail.invalid","port":993,"user":"lab"}}' WHERE alias='a';
+                INSERT INTO headers VALUES('a','42-7',11,'','First',1,'["INBOX"]');
+                INSERT INTO parts VALUES('a','42-7',0,x'41');"#).unwrap();
+            p.access("a", true).unwrap();
+            let request =
+                json!({"action":"read","generation":p.generation("a").unwrap(),"ids":["42-7"]});
+            let plan = p.plan("a", &request).unwrap();
+            let script = format!(
+                "* OK ready\r\na1 OK login\r\n\
+                * OK [UIDVALIDITY 42] valid\r\na2 OK [READ-ONLY] examine\r\n\
+                * OK [UIDVALIDITY 42] valid\r\na3 OK [READ-WRITE] select\r\n\
+                * 2 FETCH (UID 7 FLAGS (\\Flagged))\r\na4 OK fetch\r\n\
+                a5 OK store\r\n\
+                * 2 FETCH (UID 7 FLAGS ())\r\n* 2 FETCH (FLAGS ({flags}) UID 7)\r\n* 1 FETCH (UID 6 FLAGS (\\Seen))\r\na6 OK fetch\r\n"
+            );
+            let mut commands = Vec::new();
+            let mut client = imap::Client::new(Wire {
+                input: io::Cursor::new(script.into_bytes()),
+                commands: &mut commands,
+            });
+            client.read_greeting().unwrap();
+            let mut inbox = client.login("fixture", "test").map_err(|_| ()).unwrap();
+            let epoch = inbox.examine("INBOX").unwrap().uid_validity.unwrap();
+            let mut session = Session::Imap(Box::new(inbox), epoch);
+            session.check_access().unwrap();
+            let (id, action) = &plan[0];
+            let result = p.apply_edit("a", &mut session, id, action, &request);
+            drop(session);
+            let text = String::from_utf8(commands).unwrap();
+            assert!(text.contains("UID STORE 7 +FLAGS.SILENT (\\Seen)\r\n"));
+            assert_eq!(
+                result,
+                if seen { Ok(()) } else { Err(Error::Stale) },
+                "{flags}"
+            );
+            let page = p.headers("a", 0).unwrap();
+            assert_eq!(page["unread"], i32::from(!seen));
+            assert_eq!(page["headers"][0]["starred"], true);
+            assert_eq!(page["headers"][0]["pending"], false);
+        }
+    }
+
     #[test]
     fn cached_views_during_backoff_stay_read() {
         let p = profile();
