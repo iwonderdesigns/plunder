@@ -45,3 +45,15 @@ Only explicitly requested parts are cached. MIME coverage is partial.
 literal in sender, subject or cached plain text. `notifications ALIAS` lists new
 unread IDs since initial sync, without message contents. These are persistent
 CLI events. The desktop notification service remains sample-only.
+
+## Privacy review
+
+Provider access requires an explicit profile directory. Disposable fixtures
+are rejected before opening a keyring. Gmail requests only gmail.readonly.
+JMAP methods are allowlisted and token-bearing URLs stay on the session
+origin. IMAP uses EXAMINE and PEEK. No messages go to HTML or image
+renderers. SQLCipher holds headers, selected parts, cursors and account
+configuration. Credentials stay in the OS keyring between invocations.
+Errors use fixed categories and progress reports counts and aliases.
+Treat stdout, terminal scrollback and command-line search terms as sensitive.
+The app password or externally issued token may itself allow broader access.

@@ -64,30 +64,45 @@ impl Config {
     pub fn credentials(&self, v: &Value) -> Result<Zeroizing<String>> {
         Ok(Zeroizing::new(match self {
             Self::Gmail => authorize(field(v, "client_id")?, field(v, "client_secret")?)?,
-            _ => field(v, "secret")?.to_owned(),
+            _ => {
+                let secret = field(v, "secret")?;
+                if secret.chars().any(char::is_control) {
+                    return Err(Error::Invalid);
+                }
+                secret.to_owned()
+            }
         }))
     }
 }
 fn agent() -> ureq::Agent {
     ureq::Agent::config_builder()
         .max_redirects(0)
+        .http_status_as_error(false)
         .timeout_global(Some(TIME))
         .build()
         .into()
 }
-fn http(e: ureq::Error) -> Error {
-    match e {
-        ureq::Error::StatusCode(401 | 403) => Error::Authorization,
-        ureq::Error::StatusCode(400) => Error::Invalid,
-        ureq::Error::StatusCode(404) => Error::Missing,
-        ureq::Error::StatusCode(429) => Error::Throttled(60),
-        _ => Error::Offline,
+fn http(_: ureq::Error) -> Error {
+    Error::Offline
+}
+fn check(r: &ureq::http::Response<ureq::Body>) -> Result<()> {
+    match r.status().as_u16() {
+        200..=299 => Ok(()),
+        401 | 403 => Err(Error::Authorization),
+        404 => Err(Error::Missing),
+        429 | 503 => Err(Error::Throttled(
+            r.headers()
+                .get("Retry-After")
+                .and_then(|s| s.to_str().ok()?.parse::<u64>().ok())
+                .unwrap_or(60)
+                .clamp(1, 86400),
+        )),
+        500..=599 => Err(Error::Offline),
+        _ => Err(Error::Invalid),
     }
 }
 fn response(mut r: ureq::http::Response<ureq::Body>) -> Result<Value> {
-    if !r.status().is_success() {
-        return Err(Error::Invalid);
-    }
+    check(&r)?;
     r.body_mut()
         .with_config()
         .limit(24 * 1024 * 1024)
@@ -95,15 +110,14 @@ fn response(mut r: ureq::http::Response<ureq::Body>) -> Result<Value> {
         .map_err(offline)
 }
 fn exchange(data: &[(&str, &str)]) -> Result<Value> {
-    response(
-        agent()
-            .post("https://oauth2.googleapis.com/token")
-            .send_form(data.iter().copied())
-            .map_err(|e| match e {
-                ureq::Error::StatusCode(400) => Error::Authorization,
-                _ => http(e),
-            })?,
-    )
+    let r = agent()
+        .post("https://oauth2.googleapis.com/token")
+        .send_form(data.iter().copied())
+        .map_err(http)?;
+    if r.status() == 400 {
+        return Err(Error::Authorization);
+    }
+    response(r)
 }
 fn callback(line: &str, state: &str) -> Result<String> {
     let mut parts = line.split_whitespace();
@@ -195,6 +209,9 @@ fn authorize(id: &str, secret: &str) -> Result<String> {
         ("redirect_uri", &redirect),
         ("grant_type", "authorization_code"),
     ])?;
+    if field(&token, "scope")? != "https://www.googleapis.com/auth/gmail.readonly" {
+        return Err(Error::Authorization);
+    }
     Ok(json!({"id":id,"secret":secret,"refresh":field(&token,"refresh_token")?}).to_string())
 }
 pub struct Web {
@@ -203,6 +220,12 @@ pub struct Web {
 }
 impl Web {
     pub fn call(&self, url: &str, id: &str, method: &str, mut args: Value) -> Result<Value> {
+        if !matches!(
+            method,
+            "Email/get" | "Email/query" | "Email/changes" | "Mailbox/get"
+        ) {
+            return Err(Error::Invalid);
+        }
         args["accountId"] = json!(id);
         let data =
             json!({"using":["urn:ietf:params:jmap:core",MAIL],"methodCalls":[[method,args,"p"]]});
@@ -334,13 +357,34 @@ impl Web {
             .header("Authorization", format!("Bearer {}", self.token.as_str()))
             .call()
             .map_err(http)?;
-        if !r.status().is_success() {
-            return Err(Error::Invalid);
-        }
+        check(&r)?;
         r.body_mut()
             .with_config()
             .limit(16 * 1024 * 1024)
             .read_to_vec()
             .map_err(offline)
     }
+}
+
+#[test]
+fn refuse_cross_origin_download_and_writes_before_network() {
+    let w = Web {
+        token: Zeroizing::new("test".into()),
+        download: "https://other.invalid/{blobId}".into(),
+    };
+    assert_eq!(
+        w.call("https://test.invalid", "a", "Email/set", json!({})),
+        Err(Error::Invalid)
+    );
+    assert_eq!(
+        w.blob("https://test.invalid", "a", "test"),
+        Err(Error::Invalid)
+    );
+    assert_eq!(format!("{:?}", offline("sensitive detail")), "Offline");
+    let r = ureq::http::Response::builder()
+        .status(429)
+        .header("Retry-After", "240")
+        .body(ureq::Body::builder().data("private"))
+        .unwrap();
+    assert_eq!(check(&r), Err(Error::Throttled(240)));
 }

@@ -86,7 +86,8 @@ impl Profile {
             return Err(Error::Storage);
         }
         let db = Connection::open(path)?;
-        db.pragma_update(None, "key", auth::encode(&key))?;
+        let pass = Zeroizing::new(auth::encode(&key));
+        db.pragma_update(None, "key", pass.as_str())?;
         db.query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))?;
         Self::init(db, namespace)
     }
@@ -153,7 +154,11 @@ impl Profile {
         }
         let v: Value = serde_json::from_str(&input).map_err(invalid)?;
         let c = Config::parse(&v)?;
+        if self.account(a)?.is_some_and(|(old, _, _)| old != c) {
+            return Err(Error::Invalid);
+        }
         let secret = c.credentials(&v)?;
+        drop(v);
         let (_, id) = Session::login(&c, &secret)?;
         self.verify(a, &c, &id, existing)?;
         let tx = self.db.unchecked_transaction()?;
@@ -179,6 +184,13 @@ impl Profile {
 }
 
 pub fn run(dir: &Path, args: &[std::path::PathBuf]) -> io::Result<()> {
+    if std::env::var_os("PLUNDER_RUNTIME_DIR").is_none()
+        || dir.join("password.salt").try_exists()?
+    {
+        return Err(io::Error::other(
+            "use a dedicated PLUNDER_RUNTIME_DIR for the read-only alpha",
+        ));
+    }
     let args: Vec<_> = args
         .iter()
         .map(|v| v.to_str().unwrap_or_default())
@@ -202,5 +214,13 @@ mod tests {
         assert!(p.verify("a", &Config::Gmail, "one", true).is_ok());
         assert!(p.verify("a", &Config::Gmail, "two", true).is_err());
         assert!(p.verify("a", &Config::Gmail, "one", false).is_err());
+    }
+}
+
+#[test]
+fn provider_commands_reject_mutations() {
+    let p = sync::fixtures::profile();
+    for command in ["send", "trash", "archive", "star", "mark-read", "label"] {
+        assert_eq!(p.command(&[command, "a", "same"]), Err(Error::Invalid));
     }
 }

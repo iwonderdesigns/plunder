@@ -411,3 +411,9 @@ test('local private search, prompt binding and background document extraction', 
   call('shutdown')
   await done
 })
+
+test('disposable profiles refuse provider commands before opening the keyring', t => {
+  const options = profile(t)
+  assert.throws(() => execFileSync(server, ['provider', 'connect', 'test'], options), /persistent profile/)
+  assert.ok(!readdirSync(options.env.PLUNDER_RUNTIME_DIR).includes('readonly.sqlite'))
+})

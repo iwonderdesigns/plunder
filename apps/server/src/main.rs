@@ -271,7 +271,7 @@ async fn send(stream: &mut UnixStream, reply: Reply) -> io::Result<()> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
+    const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd provider COMMAND | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
     let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     if args.len() == 1 && args[0].as_os_str() == "--extract-pdf" {
         return extraction::pdf_child();
@@ -341,7 +341,7 @@ async fn main() -> io::Result<()> {
         && std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1")
     {
         return Err(io::Error::other(
-            "backup and restore require a persistent profile",
+            "this operation requires a persistent profile",
         ));
     }
     if args.first().is_some_and(|a| a.as_os_str() == "provider") {
