@@ -8,11 +8,11 @@ The [milestone tracker](../MILESTONES.md) separates implemented work from releas
 
 **Progressive sync (P09)** landed in `0505294`. The desktop requests the active page over stdin and receives filtered header snapshots after commits during manual and scheduled sync. The [M3.2 checks](../MILESTONES.md#m3--private-read-only-provider-alpha) use synthetic mail. In `8e99f7e`, one foreground reader can browse and download messages during sync. The starting view receives committed pages. Switching folders loads saved headers and the current view refreshes after sync. Canceling a download and stopping sync are independent. Edits and draft operations still need exclusive access.
 
-Two [M4.5 reader reports](../MILESTONES.md#latest-m4-checks--synthetic-mail-on-macos-arm64-unless-noted) remain open. **Show once** images sometimes disappear shortly after appearing, and HTML scrolling lacks trackpad momentum. Neither cause has been confirmed.
+Two [M4.5 reader reports](../MILESTONES.md#latest-m4-checks--synthetic-mail-on-macos-arm64-unless-noted) remain open. **Show once** images sometimes disappear shortly after appearing, and HTML scrolling lacks trackpad momentum. The Linux reader now handles phased swipes without native momentum for documents up to the WebEngine height limit. Physical gestures and the long-document handoff remain open.
 
-1. **M4.5** now has [image isolation coverage](reader-review.md#image-isolation-on-linux) in `liveMailboxImageIsolation` at `78ccfb8`. Run it alongside `liveMailbox`. The latter waits for the header reload after saving a smart folder (`8caa46c`) and exercises image settings while account status is pending (`47743a0`). Verify that both run on the other platforms with sandboxed WebEngine.
-2. **M3.2** has [synthetic desktop timings](reader-review.md#synthetic-reader-latency-on-linux). HTML appeared before sync in all five runs. Next, measure encrypted cache access and provider startup separately using synthetic mail, then compare with a concurrent sync. Check whether the user's reported delay persists with concurrent browsing enabled.
-3. **M0 / M4.5** need clean-install checks for Qt WebEngine Quick, its helper and sandbox on Apple Silicon and both Arch Linux architectures. A successful fallback build can pass without exercising WebEngine. Confirm the rendered HTML, scroll and image tests actually run.
+1. **M4.5** now has [image isolation coverage](reader-review.md#image-isolation-on-linux) in `liveMailboxImageIsolation` at `78ccfb8`. In `a77287d` the same document and approved image survived row reordering and the final sync refresh. Run it alongside `liveMailbox`. The latter waits for the header reload after saving a smart folder (`8caa46c`) and exercises image settings while account status is pending (`47743a0`). Verify that both run on the other platforms with sandboxed WebEngine.
+2. **M3.2** has [synthetic desktop timings](reader-review.md#synthetic-reader-latency-on-linux). HTML appeared before sync in all five runs. The [encrypted profile probe](reader-review.md#encrypted-reader-timing-on-linux) now isolates the largest measured cost. Opening the profile on each read took about 250 ms even when idle. Next, prototype reusing a connection across foreground reads, preserving generation checks and releasing operation locks. Measure with synthetic mail before and during sync. Keyring, authenticated provider startup and network timings remain open.
+3. **M0 / M4.5** have a [staged Linux check](reader-review.md#reader-refresh-and-scrolling-on-linux) with the system WebEngine helper. They still need clean-install checks for Qt WebEngine Quick, its helper and sandbox on Apple Silicon and both Arch Linux architectures. A successful fallback build can pass without exercising WebEngine. Confirm the rendered HTML, scroll and image tests actually run.
 
 Continue with **synthetic mail only**. Do not inspect the user's mailbox or use real accounts. Leave live acceptance, sending and provider draft uploads pending. Keep important state, including drafts, recoverable from encrypted storage. Commit each completed step separately.
 
@@ -23,6 +23,18 @@ Continue with **synthetic mail only**. Do not inspect the user's mailbox or use 
 - In connected HTML, **Show once** applies to the current viewing. The shield opens **Privacy and security**. Remote images and tracking pixels are blocked by default. The two settings persist per profile. Image requests can reveal the reader's IP and open time. See [image restrictions](reader-review.md#remote-images-in-connected-mail). Link opening, read receipts and automatic screen-sharing detection remain unavailable.
 
 ## Verification and local setup
+
+On Omarchy x86-64, the [encrypted reader timing](reader-review.md#encrypted-reader-timing-on-linux),
+[staged reader checks](reader-review.md#reader-refresh-and-scrolling-on-linux) and
+[paged navigation regression](paging-review.md#scrolling-after-a-page-refresh)
+cover the latest P10 work. The background processes request a nice increment
+of 5. A local PDF extraction child ran at nice 5 with the parent at 0.
+
+The core, app, install and QML checks passed across local runs. After the
+release test rebuild was interrupted, all 73 desktop tests passed with no
+skips using Clang at `-O0` for `tests/ui.cpp` and the release app libraries.
+The sync test waits for the final header response before pressing Return.
+Repeat `bin/check` with the standard release test build on the next run.
 
 On Omarchy x86-64, `bin/check` passed at `8e99f7e` with all 73 desktop tests. `progressiveSync` passed three focused release runs. Offscreen Tokyo Night comparisons during sync used Omarchy-Inbox at 1440 × 1024 with the first message open and Omarchy-List at 800 × 1000 after Escape returned focus to the list. The connected account keeps its own search row and sync controls. Header-only rows omit body previews and the reader stays empty until a message opens. Native Wayland, Mac and live provider checks remain open.
 

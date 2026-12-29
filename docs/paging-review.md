@@ -66,6 +66,22 @@ The timings exclude startup, IPC and Qt. The separate Qt test `windowedNavigatio
 
 Cocoa comparisons used Main in light and Omarchy-Inbox in Tokyo Night at 1440 × 1024 logical pixels, then Omarchy-Reader and Omarchy-List in Tokyo Night at 800 × 1000. The capture scale was 0.875. The initial selection, list geometry and tiled return matched the intended layout. The preview has extra sample rows and badges, macOS omits Linux keycaps, and Follow-ups is disabled by default. The tiled reader retains a taller image preview and a Preview action. Wayland rendering and desktop frame timings remain unverified.
 
+### Scrolling after a page refresh
+
+On Omarchy x86-64, four of five focused runs stayed at offset 171 after
+Undo and an immediate scroll to the beginning. A queued selection reveal
+could move the list back after the scroll. In `1bf06d0`, a paged list
+restores its selection during the model reset. The extended
+`windowedNavigation` test verifies that the viewport reaches the beginning,
+the first page is loaded and no replacement request remains pending. Five
+focused runs passed with the extended assertions.
+
+The offscreen Tokyo Night comparison used Omarchy-Inbox at 1440 × 1024
+and Omarchy-List at 800 × 1000. The first row retained its focus outline
+and unread gutter. The large fixture adds rows and changes the counts.
+The desktop also shows the attachment icon, Sample indicator and Preview
+action in the wide layout.
+
 ## Local expressions
 
 On macOS 27.2.1 arm64, the optimized schema 10 test evaluated `account:work is:unread subject:synthetic` over 100,032 synthetic messages in an open encrypted store. Across 30 runs, median latency was 2.19 ms and p95 was 2.58 ms. Each run counted 33,333 matches and returned the first 200 keys. This measures private query evaluation over loaded mail without extracted documents. It excludes startup, IPC, desktop rendering and history writes. Broad regular expressions and document-heavy profiles need separate measurements.

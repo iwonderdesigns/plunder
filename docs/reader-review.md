@@ -128,3 +128,72 @@ HTML appeared before sync in all five runs. The first HTML display includes
 WebEngine startup. These observations include test and capture overhead and
 exclude actual provider sessions, encrypted storage and sync contention.
 The reported delay still needs controlled measurements with those costs separated.
+
+## Encrypted reader timing on Linux
+
+On 29 December 2026 the [release probe](../crates/providers/live/src/latency.rs)
+ran on Omarchy x86-64 with an Intel Core i5-1145G7. It reopened a temporary
+SQLCipher profile 30 times per condition. Each connection checked the account
+generation and read the same 8 KiB synthetic body twice. During the second
+series another connection committed 31 batches of 50 synthetic headers,
+waiting 25 ms between pulls. The writer used the same scheduling priority as
+the reader to exercise contention.
+
+| Stage | Idle median | Idle p95 | During sync median | During sync p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Reader lock, encrypted open and schema setup | 249 ms | 263 ms | 258 ms | 365 ms |
+| First cached body lookup | 142 µs | 220 µs | 133 µs | 309 µs |
+| Repeat lookup on the same connection | 29 µs | 63 µs | 28 µs | 57 µs |
+
+Run from the repository root with other builds stopped.
+
+```sh
+cargo test --locked --release -p plunder-live latency::encrypted_reader -- --ignored --show-output
+```
+
+These are fresh database connections with a warm filesystem cache. They exclude
+the OS keyring, provider authentication, network, serialization and rendering.
+A separate 30-run launch check timed `build/plunderd --help` through process
+exit with stdout discarded. The median was 5.1 ms and p95 was 6.7 ms while
+other tests were running. This isolates executable launch and exit from
+profile access and provider session setup. The desktop timings above use a
+different fixture and should be kept separate.
+
+Encrypted open alone exceeded the [proposed 100 ms cached thread goal](../PLAN.md#initial-engineering-budgets).
+Next, test reusing a connection for repeated foreground reads. Keep account
+generation checks on every request, release locks between operations and
+verify that lock, profile replacement and service loss invalidate the reader.
+Repeat with a large seeded account before treating these numbers as a baseline.
+
+## Reader refresh and scrolling on Linux
+
+On Omarchy 4.6.3 x86-64 with Qt 6.12.1, `liveMailboxImageIsolation`
+(`a77287d`) kept the same WebEngine view, private URL and visible fixture
+image during scheduled sync. The selected row moved when another account
+with the same message ID changed position. The final header refresh restored
+the original order without another image request. This sequence did not
+reproduce the intermittent loss of **Show once** images.
+
+In `liveMailbox`, a Linux swipe ending without momentum stopped abruptly
+before `a65131a`. The [reader](../apps/desktop/qml/Newsletter.qml) now
+lets Qt coast after a fast phased pixel swipe when the document fits the
+WebEngine surface (up to 4096 logical pixels). A new swipe stops the motion.
+The test also checks native momentum, ordinary wheel input and scrolling in
+a taller document. The fallback leaves taller documents to WebEngine.
+A separate exploratory sequence that switched from momentum within a tall
+document to a reverse wheel event left the page 120 px down. Verify the
+boundary in both directions on physical Wayland and Mac trackpads.
+
+Three completed release runs used a temporary CMake installation, an empty
+working directory, isolated home and runtime directories, and offscreen
+software rendering. The installed desktop linked system Qt WebEngine Quick.
+The Qt test executable copied beside the installed programs launched
+`/usr/lib/qt6/QtWebEngineProcess` with no sandbox override. All three focused
+tests ran without skips. This checks system Qt discovery on the development
+machine. Clean-install acceptance with the packaged app remains open.
+
+The [Html-Dark](../design/wireframes/Html-Dark.html) comparison used 1100 × 800
+in the Mac dark palette on Linux. The connected view retained its list and
+the white sheet with 24 px padding. The fixture showed blocked images, then
+one approved solid-color image with the remaining images blocked. The
+reference shows sender approval and an illustrated banner.
