@@ -143,7 +143,7 @@ static QJsonObject reminders() {
   return QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
 }
 
-static bool writeImageResponse(const QTemporaryDir &dir) {
+static bool writeImageResponse(const QTemporaryDir &dir, int paragraphs = 0) {
   QImage art(160, 52, QImage::Format_RGB32);
   art.fill(QColor("#d900ab"));
   QByteArray png;
@@ -152,7 +152,8 @@ static bool writeImageResponse(const QTemporaryDir &dir) {
   QFile response(dir.filePath("image-response"));
   if (!response.open(QIODevice::WriteOnly)) return false;
   response.write(QJsonDocument(QJsonObject{
-      {"document", "<center><h1>The winter issue is here</h1><!--image-0-->Cover<!--/image--></center>"},
+      {"document", QStringLiteral("<center><h1>The winter issue is here</h1><!--image-0-->Cover<!--/image--></center>")
+                       + QStringLiteral("<p>More reading</p>").repeated(paragraphs)},
       {"imageCount", 2}, {"images", QJsonObject{{"0", QString::fromLatin1(png.toBase64())}}}
   }).toJson(QJsonDocument::Compact));
   return response.flush();
@@ -2857,7 +2858,7 @@ esac
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
     marker.close();
-    QVERIFY(writeImageResponse(app.dir));
+    QVERIFY(writeImageResponse(app.dir, 40));
     QFile runner(app.dir.filePath("provider-test"));
     QVERIFY(runner.open(QIODevice::WriteOnly));
     const QByteArray script("#!/bin/sh\n"
@@ -3171,8 +3172,16 @@ esac
       QTest::wheelEvent(app.win, start, {0, 240});
       QTRY_COMPARE(web->mapToScene({30, 110}).y(), start.y());
       QTRY_VERIFY(web->property("contentsSize").toSizeF().height() > web->height());
-      QTest::wheelEvent(app.win, start, {0, -720}, {0, -420});
-      QTRY_VERIFY(web->mapToScene({}).y() < 90);
+      // Keep native momentum deltas while scrolling toward WebEngine.
+      const auto swipe = [&](Qt::ScrollPhase phase, int pixels) {
+        QTest::wheelEvent(app.win, start, {0, -120}, {0, pixels}, Qt::NoModifier, phase);
+      };
+      swipe(Qt::ScrollBegin, -30);
+      swipe(Qt::ScrollUpdate, -200);
+      const auto beforeCoast = web->mapToScene({}).y();
+      swipe(Qt::ScrollMomentum, -190);
+      QTRY_VERIFY(web->mapToScene({}).y() < beforeCoast && web->mapToScene({}).y() < 90);
+      swipe(Qt::ScrollEnd, -1);
       QTest::wheelEvent(app.win, start, {0, -240});
       QTRY_VERIFY(web->property("scrollPosition").toPointF().y() > 0);
       QTest::wheelEvent(app.win, start, {0, 1440});
@@ -3201,6 +3210,34 @@ esac
       QVERIFY(app.providers.blockImages() && app.providers.blockPixels());
       QTRY_VERIFY_WITH_TIMEOUT(hasFixtureImage(app.win), 5000);
       capture("Html-Once");
+#if defined(Q_OS_LINUX) && defined(PLUNDER_WEBENGINE)
+      // Some touchpads send a phased swipe with no native momentum events.
+      auto *sheet = visualChild(news, "mailWebView");
+      QVERIFY(sheet);
+      QTRY_VERIFY(sheet->height() > 1000 && sheet->height() < 4096);
+      const auto point = sheet->mapToScene({30, 40});
+      const auto gesture = [&](Qt::ScrollPhase phase, int pixels) {
+        QTest::wheelEvent(app.win, point, {0, -120}, {0, pixels}, Qt::NoModifier, phase);
+      };
+      gesture(Qt::ScrollBegin, -5);
+      gesture(Qt::ScrollUpdate, -40);
+      gesture(Qt::ScrollUpdate, -40);
+      gesture(Qt::ScrollEnd, -1);
+      const auto released = sheet->mapToScene({}).y();
+      QTRY_VERIFY_WITH_TIMEOUT(sheet->mapToScene({}).y() < released - 10, 500);
+      gesture(Qt::ScrollBegin, -1);
+      const auto stopped = sheet->mapToScene({}).y();
+      QTest::qWait(80);
+      QCOMPARE(sheet->mapToScene({}).y(), stopped);
+      gesture(Qt::ScrollUpdate, -30);
+      gesture(Qt::ScrollMomentum, -20);
+      gesture(Qt::ScrollEnd, -1);
+      const auto nativeEnd = sheet->mapToScene({}).y();
+      QTest::qWait(80);
+      QCOMPARE(sheet->mapToScene({}).y(), nativeEnd);
+      QTest::wheelEvent(app.win, point, {0, 2880});
+      QTRY_COMPARE(sheet->mapToScene({30, 40}).y(), point.y());
+#endif
       // Preferences refreshes accounts on open. Toggle the policy while
       // that request still owns the provider process.
       QFile holdStatus(app.dir.filePath("hold-status"));

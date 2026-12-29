@@ -20,6 +20,7 @@ ColumnLayout {
     property bool failed: false
     readonly property bool showText: plain || failed
     function loadDocument() {
+        motion.stop()
         failed = false
         browser.source = ""
         if (documentUrl && !plain)
@@ -108,12 +109,41 @@ ColumnLayout {
         // Keep clicks and selection native. Hand vertical motion to the
         // enclosing reader except within an oversized document.
         MouseArea {
+            id: motion
             anchors.fill: browser
             enabled: !!pane.viewport && !!browser.item
             acceptedButtons: Qt.NoButton
+            // Linux touchpads can end a swipe without sending momentum.
+            // Estimate release speed only while the outer reader owns the
+            // whole document. WebEngine handles its own oversized pages.
+            property real velocity: 0
+            property double lastUpdate: 0
+            property bool coasting: false
+            function stop() {
+                if (coasting && pane.viewport) pane.viewport.cancelFlick()
+                coasting = false
+                velocity = 0
+                lastUpdate = 0
+            }
+            onEnabledChanged: if (!enabled) stop()
+            Component.onDestruction: stop()
             onWheel: wheel => {
                 const flick = pane.viewport
                 const page = browser.item
+                const now = Date.now()
+                if (wheel.phase === Qt.ScrollBegin || wheel.phase === Qt.ScrollMomentum ||
+                        wheel.phase === Qt.NoScrollPhase) stop()
+                if (wheel.phase === Qt.ScrollEnd && lastUpdate) {
+                    const speed = velocity
+                    const recent = now - lastUpdate < 80
+                    stop()
+                    if (recent && Math.abs(speed) >= 200) {
+                        coasting = true
+                        flick.flick(0, speed)
+                    }
+                    wheel.accepted = true
+                    return
+                }
                 const delta = wheel.pixelDelta.y || wheel.angleDelta.y * 0.5
                 const top = browser.mapToItem(flick, 0, 0).y
                 const remaining = page.contentsSize.height - page.height - page.scrollPosition.y
@@ -122,7 +152,16 @@ ColumnLayout {
                     wheel.accepted = false
                     return
                 }
-                flick.cancelFlick()
+                if (Qt.platform.os === "linux" && wheel.pixelDelta.y &&
+                        page.contentsSize.height <= page.height + 1 &&
+                        (wheel.phase === Qt.ScrollBegin || wheel.phase === Qt.ScrollUpdate)) {
+                    const elapsed = now - lastUpdate
+                    if (lastUpdate && elapsed < 80)
+                        velocity = Math.max(-3000, Math.min(3000, delta * 1000 / Math.max(16, elapsed)))
+                    else velocity = 0
+                    lastUpdate = now
+                }
+                if (flick.flicking) flick.cancelFlick()
                 const limit = Math.max(0, flick.contentHeight - flick.height)
                 flick.contentY = Math.max(0, Math.min(limit, flick.contentY - delta))
                 wheel.accepted = true
