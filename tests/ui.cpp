@@ -1793,10 +1793,21 @@ private slots:
     QTRY_VERIFY(add->hasActiveFocus());
     QVERIFY(!secret->isVisible());
     QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("preferencesSheet"));
     app.call("preferences");
-    QTRY_VERIFY(!app.providers.busy());
+    QTRY_VERIFY(app.popupVisible("preferencesSheet") && add->isVisible() && add->isEnabled() && !app.providers.busy());
+    // The live account replaces the sample rows. Wait for Qt to lay out
+    // the new row before using scene coordinates for the second click.
+    QSignalSpy frame(app.win,&QQuickWindow::frameSwapped);
+    app.win->update();
+    QTRY_VERIFY(!frame.isEmpty() && add->isEnabled());
     QCOMPARE(app.providers.accounts().first().toMap()["account"].toString(), QString("lab"));
     app.click("addAccount");
+    QTRY_VERIFY(email->isVisible());
+    QTRY_VERIFY(email->hasActiveFocus());
+    // A late status refresh temporarily disables the form.
+    app.providers.refresh();
+    QTRY_VERIFY(!app.providers.busy());
     QTRY_VERIFY(email->hasActiveFocus());
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(add->hasActiveFocus());
