@@ -129,6 +129,28 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 | **M4 · Read, organize and send** after M3 | Enable scoped writes, archive and Undo, rich-text compose and reply, attachments, offline drafts and a 10-second Undo Send default. Connect Gmail submission, SMTP and supported JMAP submission. | Send to a controlled mailbox once. Cancel before submission and observe no delivery. Interrupt after submission and verify that an uncertain result requires reconciliation before retry. |
 | **Preview release · applicable M6 checks** after the M4 subset | Prepare a signed, notarized Apple Silicon DMG and native Arch-family packages for x86-64 and ARM64. Test clean install, upgrade, rollback and removal. | Complete the [preview checklist](REVIEW.md#preview-checklist) across the target matrix. Mail works without AI, third-party plugins or a Plunder account. Document limitations by provider and platform. |
 
+## M5 · Plugin beta verification
+
+Only the reviewed Follow-ups bundle runs in the sample service. The [developer CLI](sdk/README.md#local-source-review)
+can inspect source archives. The [trusted simulator](sdk/simulator.mts) runs separately.
+Scenario modules under sdk exercise proposed policies with synthetic inputs and caller-owned
+checkpoints. They do not persist user data or grant capabilities to installed plugins.
+
+| Section | Verified path | Still needed before release |
+| --- | --- | --- |
+| M5.1 | [Static v1 schema](sdk/manifest.schema.json), adapter, migration guide and shared event cases | Production event envelopes, journal integration and compatibility review |
+| M5.2 | [Work-only service](apps/server/src/follow_ups.rs), fresh bounded QuickJS child, safe mode, encrypted retries and revocation | General grant broker, OS containment and independent verification on macOS and both Linux architectures |
+| M5.3 | Scaffold, static check, contribution list, deterministic source archive and checksum inspection | Executable packaging, install and removal, native preview, hot reload and independent author exercise |
+| M5.4 | [Concurrent sessions](sdk/broker.test.mjs), conflicting shortcuts, scope reduction and incompatible upgrades | Multiple production workers and desktop command registration |
+| M5.5 | [Follow-ups](plugins/follow-ups/index.mts) uses SDK views and hooks. [Blank subject](plugins/blank-subject/index.mts) runs in the simulator | Replace pilot-specific service wiring and integrate required guards with the outbox |
+| M5.6 | Header filtering, ordered send checks, revocation, failure, loop, redirect, argument and recipient tests | Independently verify every external capability at dispatch before enabling it |
+| M5.7 | [Alias and privacy fixtures](sdk/privacy.mts) cover scope, optional reporting and disabled reports | Identity service and bundled dashboard |
+| M5.8 | [Schedule fixtures](sdk/automation.test.mjs) cover replay, profile preferences and notification rules | Persistent scheduler, real profile switching and automation plugin |
+| M5.9 | Manual reminders survive automatic tracking. Focus, private quotes and disabled conditions have fixture tests | Encrypted notes, native Focus and full Waiting for view |
+| M5.10 | [Composition fixtures](sdk/composition.mts) cover snippets, local attachment selection, upload consent and recurring approvals | Durable recurring actions and transport reconciliation through the service |
+| M5.11 | [Search fixtures](sdk/search.mts) cover OCR access, unavailable conditions, previews and replay | Integrate extraction, eviction and smart folder triggers with the encrypted index |
+| M5.12 | [Command fixtures](sdk/commands.mts) cover stale editor results, macro approval, routing and removal | Host command registration, external editor integration and provider execution |
+
 ## M5 and M6 · Plugins and stable v1
 
 - [ ] **M5 · Plugin beta.** Begin the broker and worker alongside M2–M4 once service events are defined. Specify grants, event ordering and timeouts. Use Follow-ups for M1.4 to exercise a message action, sidebar view, preferences and a matching reply through the public SDK. Verify denied access, revocation, worker crashes and shutdown on every target before enabling third-party loading.

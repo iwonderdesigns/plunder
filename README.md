@@ -24,7 +24,7 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [apps/desktop](apps/desktop/) | `plunder-desktop` and its CXX-Qt bridge | `bin/test -R '^(desktop\|qml)$'` |
 | [apps/cli](apps/cli/) | `plunder` for interactive and JSON access to mail | `bin/test -R apps` |
 | [apps/server](apps/server/) | `plunderd` owns the shared sample mailbox | `bin/test -R apps` |
-| [apps/dev-cli](apps/dev-cli/) | `plunder-dev` creates and tests trusted plugins | `bin/test -R apps` |
+| [apps/dev-cli](apps/dev-cli/) | `plunder-dev` scaffolds and tests trusted plugins and inspects source archives | `bin/test -R apps` |
 | [crates](crates/) | Domain types, mail, core, encrypted preview store, fake and read-only alpha providers and local IPC | `cargo test --locked` |
 | [tests](tests/) | Cross-process and native Qt tests | `bin/test` |
 | [sdk](sdk/) | TypeScript plugin contract and simulator | `npm test --workspace @plunder/sdk` |
@@ -358,6 +358,8 @@ bin/check
 This checks Rust formatting, lints the default Rust workspace members, type-checks the SDK and plugin sources, tests each npm workspace and runs the remaining native and core checks. For Node-only work use `npm run typecheck` and `npm test`. Keep the root `Cargo.lock` and `package-lock.json` in version control. Build output and local npm dependencies are ignored.
 
 ## Run the plugin tests
+
+The [M5 checklist](MILESTONES.md#m5--plugin-beta-verification) distinguishes the bounded service pilot from the synthetic SDK scenarios. The [blank-subject guard](plugins/blank-subject/index.mts) exercises cancellation in the simulator. The [source review commands](sdk/README.md#local-source-review) inspect declarations without running plugin code.
 
 Use Node.js 24 or later. The simulator runs trusted local code with synthetic mail.
 
