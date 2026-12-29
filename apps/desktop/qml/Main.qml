@@ -361,6 +361,7 @@ ApplicationWindow {
         }
         if (visible && !locked) providers?.refresh()
         if (!visible) {
+            providers?.closeReader()
             live.clear()
             outbox.close()
             pendingEdit = ""
@@ -430,6 +431,7 @@ ApplicationWindow {
         }
         onDisconnectedChanged: {
             if (disconnected) {
+                win.providers?.closeReader()
                 win.reading = false
                 if (!editor.connectedDraft) {
                     editor.resetRecovery()

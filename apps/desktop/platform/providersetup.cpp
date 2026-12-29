@@ -11,8 +11,8 @@
 #include <QJsonObject>
 #include <QRegularExpression>
 
-ProviderSetup::ProviderSetup(QString profile, QString executable)
-    : directory(std::move(profile)), program(std::move(executable)) {
+ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mode)
+    : readerMode(mode), directory(std::move(profile)), program(std::move(executable)) {
   QFile reading(directory + "/reading.json");
   if (reading.open(QIODevice::ReadOnly)) {
     const auto data = QJsonDocument::fromJson(reading.read(1024)).object();
@@ -31,6 +31,9 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
     program = QCoreApplication::applicationDirPath() + "/plunderd";
   auto env = QProcessEnvironment::systemEnvironment();
   env.insert("PLUNDER_RUNTIME_DIR", directory);
+  readerIdle.setSingleShot(true);
+  readerIdle.setInterval(60000);
+  connect(&readerIdle, &QTimer::timeout, this, &ProviderSetup::closeReader);
   process.setProcessEnvironment(env);
   syncProcess.setProcessEnvironment(env);
   connect(&syncProcess, &QProcess::readyReadStandardOutput, this, [this] {
@@ -43,20 +46,7 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
     }
   });
   connect(&process, &QProcess::readyReadStandardError, this, [this] {
-    diagnostics.append(process.readAllStandardError());
-    if ((request.value(0) == "edit" || request.value(0) == "read" || request.value(0) == "save-part") && !canceled) {
-      while (diagnostics.contains('\n')) {
-        const auto end = diagnostics.indexOf('\n');
-        const auto line = diagnostics.left(end);
-        const auto bytes = QJsonDocument::fromJson(line).object()[request.value(0) == "edit" ? "updated" : "receivedBytes"].toInt();
-        if (bytes > 0)
-          emit progress(bytes);
-        else if (line != "Fetching requested part")
-          break;
-        diagnostics.remove(0, end + 1);
-      }
-      return;
-    }
+    receiveProgress(process.readAllStandardError());
   });
   connect(&syncProcess, &QProcess::readyReadStandardError, this, [this] {
     syncProcess.setReadChannel(QProcess::StandardError);
@@ -83,19 +73,28 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
     if (refreshAfterSync && !pending) refresh();
   }, Qt::QueuedConnection);
   connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-    finish(status == QProcess::NormalExit && code == 0);
+    finish(status == QProcess::NormalExit && code == 0,
+           process.readAllStandardOutput(), process.readAllStandardError());
   });
   connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
     if (e == QProcess::FailedToStart)
-      finish(false);
+      finish(false, {}, {});
   });
 }
 
 ProviderSetup::~ProviderSetup() {
   syncProcess.disconnect(this);
   stopSync();
+  // Idle readers may still be exiting after their pipe was closed. Reap
+  // them at teardown only, never while switching views or locking.
+  for (auto *worker : findChildren<QProcess *>(QString(), Qt::FindDirectChildrenOnly)) {
+    worker->disconnect(this);
+    if (worker->state() == QProcess::NotRunning) continue;
+    worker->kill();
+    worker->waitForFinished(1000);
+  }
   process.disconnect(this);
-  cancel();
+  if (!reading) cancel();
 }
 
 bool ProviderSetup::notifyAt(int hour) const {
@@ -139,6 +138,7 @@ void ProviderSetup::refresh() {
     return;
   refreshAfterSync = false;
   if (!QFileInfo::exists(directory + "/readonly.sqlite")) {
+    closeReader();
     unresolved = false;
     rows.clear();
     failure.clear();
@@ -164,12 +164,93 @@ void ProviderSetup::add(const QString &alias, const QVariantMap &settings) {
         QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson(QJsonDocument::Compact));
 }
 
+void ProviderSetup::receiveProgress(QByteArray data) {
+  diagnostics.append(data);
+  if ((request.value(0) == "edit" || request.value(0) == "read" || request.value(0) == "save-part") && !canceled) {
+    while (diagnostics.contains('\n')) {
+      const auto end = diagnostics.indexOf('\n');
+      const auto line = diagnostics.left(end);
+      const auto bytes = QJsonDocument::fromJson(line).object()[request.value(0) == "edit" ? "updated" : "receivedBytes"].toInt();
+      if (bytes > 0)
+        emit progress(bytes);
+      else if (line != "Fetching requested part")
+        break;
+      diagnostics.remove(0, end + 1);
+    }
+  }
+}
+
+// One request at a time. A complete JSON line means the Rust side has
+// released its operation lock, so a slot may immediately start the next job.
+void ProviderSetup::readFrame(const QJsonObject &frame) {
+  readerIdle.stop();
+  reading = true;
+  if (!reader) {
+    auto *worker = new QProcess(this);
+    reader = worker;
+    worker->setProcessEnvironment(process.processEnvironment());
+    connect(worker, &QProcess::readyReadStandardError, this, [this, worker] {
+      const auto data = worker->readAllStandardError();
+      if (reader == worker && reading) receiveProgress(data);
+    });
+    connect(worker, &QProcess::readyReadStandardOutput, this, [this, worker] {
+      if (reader != worker || !reading || canceled) return;
+      reply.append(worker->readAllStandardOutput());
+      if (!reply.endsWith('\n')) return;
+      reading = false;
+      readerIdle.start();
+      finish(true, std::exchange(reply, {}), worker->readAllStandardError());
+    });
+    connect(worker, &QProcess::finished, this, [this, worker] { readerExited(worker); });
+    connect(worker, &QProcess::errorOccurred, this, [this, worker](QProcess::ProcessError error) {
+      if (error == QProcess::FailedToStart) readerExited(worker);
+      else if (error == QProcess::WriteError || error == QProcess::ReadError) worker->kill();
+    });
+    worker->start(program, {"provider", "desktop-reader"});
+  }
+  if (reader) reader->write(QJsonDocument(frame).toJson(QJsonDocument::Compact) + '\n');
+}
+
+void ProviderSetup::readerExited(QProcess *worker) {
+  worker->deleteLater();
+  if (reader != worker) return;
+  reader = nullptr;
+  readerIdle.stop();
+  reply.clear();
+  if (std::exchange(reading, false))
+    finish(false, {}, worker->readAllStandardError());
+}
+
+void ProviderSetup::closeReader() {
+  readerIdle.stop();
+  if (!reader) return;
+  if (reading) {
+    // A complete response might already be waiting in the pipe. Discard
+    // it on service loss too, even if the UI did not initiate cancellation.
+    disconnect(reader, &QProcess::readyReadStandardOutput, this, nullptr);
+    reader->kill();
+  } else {
+    // Retire this pipe immediately. A new request may arrive before EOF.
+    std::exchange(reader, nullptr)->closeWriteChannel();
+  }
+}
+
 void ProviderSetup::start(const QStringList &args, QByteArray payload) {
   diagnostics.clear();
   pending = true;
   canceled = false;
   failure.clear();
   emit changed();
+  const auto method = args.value(1);
+  if (readerMode == ReaderMode::Persistent &&
+      (method == "headers" || method == "browse" || method == "desktop-read")) {
+    const QJsonValue input = method == "headers" ? QJsonValue(args.value(3).toInt())
+                                                : QJsonValue(QJsonDocument::fromJson(payload).object());
+    readFrame({{"method", method}, {"account", args.value(2)}, {"input", input}});
+    return;
+  }
+  if (method != "status" && method != "desktop-images" && method != "save-part")
+    closeReader();
   process.start(program, args);
   if (!payload.isEmpty()) {
     process.write(payload);
@@ -314,6 +395,11 @@ void ProviderSetup::manage(const QString &account, const QVariantMap &settings) 
 }
 
 void ProviderSetup::cancel() {
+  if (reading) {
+    canceled = true;
+    closeReader();
+    return;
+  }
   if (request.value(0) == "save-part" || request.value(0) == "draft" || request.value(0) == "edit" || (request.value(0) == "manage"
       && request.value(2) != "reauthorize" && request.value(2) != "enable-edits"))
     return;
@@ -323,14 +409,13 @@ void ProviderSetup::cancel() {
   }
 }
 
-void ProviderSetup::finish(bool success) {
+void ProviderSetup::finish(bool success, QByteArray out, QByteArray err) {
   if (!pending)
     return;
   pending = false;
   const auto alias = std::exchange(adding, {});
   const auto completed = std::exchange(request, {});
-  const auto out = process.readAllStandardOutput();
-  const auto err = diagnostics + process.readAllStandardError();
+  err.prepend(diagnostics);
   diagnostics.clear();
   if (canceled) {
     if (!alias.isEmpty())

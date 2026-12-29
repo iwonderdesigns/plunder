@@ -59,7 +59,11 @@ struct Desktop {
   Theme theme{dir.path()};
   QString layoutPath = dir.filePath("mail-layout.ini");
   FixtureFormats formats{dir.filePath("draft-editor")};
-  ProviderSetup providers{dir.path(),dir.filePath("provider-test")};
+  // Existing command fixtures read until EOF. The session fixture below
+  // explicitly uses the same persistent pipe as the bundled provider.
+  explicit Desktop(ProviderSetup::ReaderMode mode = ProviderSetup::ReaderMode::OneShot)
+      : providers(dir.path(), dir.filePath("provider-test"), mode) {}
+  ProviderSetup providers;
   QStringList errors;
   OfflineNetwork network;
   QQmlApplicationEngine engine;
@@ -2541,6 +2545,70 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QTest::keyClick(app.win,Qt::Key_W,Qt::ShiftModifier|Qt::ControlModifier);
     QTRY_VERIFY(!app.item("connectedTabs")->isVisible() && !app.providers.busy());
     QVERIFY2(app.errors.isEmpty(),qPrintable(app.errors.join('\n')));
+  }
+
+  void persistentReader() {
+    QTemporaryDir profile;
+    AppLock lock(profile.path(), [](auto finish) { finish(true); });
+    Desktop app(ProviderSetup::ReaderMode::Persistent);
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+if test "$2" = status; then
+  echo '{"account":"lab","generation":"v1","status":"connected"}'
+  exit
+fi
+test "$2" = desktop-reader
+echo x >> starts
+while IFS= read -r frame; do
+  case "$frame" in
+    *'"method":"headers"'*|*'"method":"browse"'*)
+      echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"m","sender":"Lab","subject":"First","received":1}]}' ;;
+    *'"id":"slow"'*) echo '{"receivedBytes":8192}' >&2; exec sleep 30 ;;
+    *'"id":"lost"'*) printf 'partial'; exit 1 ;;
+    *'"generation":"v1","id":"m"'*)
+      printf '{"text":"Reused'
+      sleep 0.02
+      echo ' reader"}' ;;
+    *) exit 1 ;;
+  esac
+done
+echo x >> retired
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open(false, nullptr, false, &lock));
+    auto *list = app.item("liveList");
+    QTRY_VERIFY(list && list->hasActiveFocus() && !app.providers.busy());
+    const auto starts = [&] { return QFileInfo(app.dir.filePath("starts")).size(); };
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(app.item("liveBody")->property("text").toString(), "Reused reader");
+    QCOMPARE(starts(), 2);
+    QVERIFY(lock.lock());
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("retired")));
+    lock.unlock();
+    QTRY_VERIFY(list->hasActiveFocus() && !app.providers.busy() && starts() == 4);
+    QSignalSpy replies(&app.providers, &ProviderSetup::mailReady);
+    QSignalSpy progress(&app.providers, &ProviderSetup::progress);
+    QVERIFY(app.providers.mail("read", "lab", "slow", "v1"));
+    QTRY_VERIFY(!progress.isEmpty());
+    app.providers.cancel();
+    QTRY_VERIFY(!app.providers.busy());
+    QVERIFY(replies.isEmpty());
+    QVERIFY(app.providers.mail("read", "lab", "lost", "v1"));
+    QTRY_COMPARE(replies.size(), 1);
+    QVERIFY(!replies.first().at(4).toString().isEmpty());
+    QVERIFY(replies.first().at(3).toMap().isEmpty());
+    QVERIFY(app.providers.mail("read", "lab", "m", "v1"));
+    QTRY_COMPARE(replies.size(), 2);
+    QCOMPARE(replies.last().at(3).toMap().value("text").toString(), "Reused reader");
+    QCOMPARE(starts(), 8);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
   void progressiveSync() {

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QProcess>
+#include <QTimer>
 #include <QVariantList>
 
 // Only the bundled service handles provider connections and keyring access.
@@ -29,7 +30,8 @@ public:
   Q_INVOKABLE bool requestImages(const QString &account, const QString &id, const QString &generation, bool once);
   Q_INVOKABLE QObject *htmlProfile() const;
   Q_INVOKABLE void releaseHtml(const QString &url);
-  explicit ProviderSetup(QString profile, QString executable = {});
+  enum class ReaderMode { Persistent, OneShot };
+  explicit ProviderSetup(QString profile, QString executable = {}, ReaderMode mode = ReaderMode::Persistent);
   ~ProviderSetup() override;
   QVariantMap alerts() const { return options; }
   bool alertError() const { return failedSave; }
@@ -47,6 +49,7 @@ public:
   Q_INVOKABLE bool sync(const QString &account, const QVariantMap &view);
   Q_INVOKABLE void add(const QString &alias, const QVariantMap &settings);
   Q_INVOKABLE void cancel();
+  Q_INVOKABLE void closeReader();
   Q_INVOKABLE void stopSync();
   Q_INVOKABLE void manage(const QString &account, const QVariantMap &settings);
   Q_INVOKABLE QString draftId() const;
@@ -76,7 +79,15 @@ private:
   bool blockRemote = true, protectPixels = true, imageSaveFailed = false;
   class MailRenderer *renderer = nullptr;
   void start(const QStringList &args, QByteArray payload = {});
-  void finish(bool success);
+  void finish(bool success, QByteArray out, QByteArray err);
+  void receiveProgress(QByteArray data);
+  void readFrame(const QJsonObject &frame);
+  void readerExited(QProcess *worker);
+  ReaderMode readerMode;
+  QProcess *reader = nullptr;
+  QTimer readerIdle;
+  bool reading = false;
+  QByteArray reply;
   void startSync(const QStringList &args, const QVariantMap &view);
   void finishSync(bool success);
   QProcess syncProcess;
