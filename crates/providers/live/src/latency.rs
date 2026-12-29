@@ -67,11 +67,15 @@ fn encrypted_reader() {
         report(&format!("{label} repeat cached read"), warm);
     };
     measure("idle");
+    let _lock = lock_profile(dir, &["sync", "a"]).unwrap();
+    during_sync(writer, || measure("sync"));
+}
+
+fn during_sync(writer: Profile, measure: impl FnOnce()) {
     std::thread::scope(|scope| {
         let (ready, started) = std::sync::mpsc::channel();
         let (stop, done) = std::sync::mpsc::channel();
         let worker = scope.spawn(move || {
-            let _lock = lock_profile(dir, &["sync", "a"]).unwrap();
             for page in 0.. {
                 commit_page(&writer, page);
                 if page == 0 {
@@ -87,7 +91,7 @@ fn encrypted_reader() {
             unreachable!()
         });
         started.recv().unwrap();
-        measure("sync");
+        measure();
         stop.send(()).unwrap();
         println!("Committed {} batches of 50 headers", worker.join().unwrap());
     });
@@ -115,18 +119,7 @@ fn desktop_pipe() {
     let path = dir.join("readonly.sqlite");
     let open = |_: &Path| Profile::open_keyed(&path, String::new(), &[5; 32]);
     if path.metadata().unwrap().len() == 0 {
-        open(&dir).unwrap().db.execute_batch(r#"
-            BEGIN;
-            INSERT INTO accounts VALUES('a','"Gmail"','a','connected'),('b','"Gmail"','b','connected');
-            UPDATE connections SET generation='v1';
-            INSERT INTO progress(a,state) VALUES('a','{"since":10}');
-            INSERT INTO headers VALUES('b','small',1,'Lab','Small',0,'["INBOX"]');
-            WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<100000)
-            INSERT INTO headers SELECT 'a','m'||n,n,'Lab','Synthetic '||n,0,'["INBOX"]' FROM seq;
-            INSERT INTO parts SELECT a,id,0,CAST(printf('%s %08180d',id,1) AS BLOB)
-                FROM headers WHERE received >= 99950;
-            COMMIT;
-        "#).unwrap();
+        seed_inbox(&open(&dir).unwrap());
     }
     reader::serve_pipe(&dir, io::stdin().lock(), io::stdout().lock(), open).unwrap();
 }
@@ -148,4 +141,58 @@ fn desktop_writer() {
         std::thread::sleep(Duration::from_millis(25));
     }
     panic!("desktop did not stop the synthetic sync");
+}
+
+fn seed_inbox(profile: &Profile) {
+    profile.db.execute_batch(r#"
+            BEGIN;
+            INSERT INTO accounts VALUES('a','"Gmail"','a','connected'),('b','"Gmail"','b','connected');
+            UPDATE connections SET generation='v1';
+            INSERT INTO progress(a,state) VALUES('a','{"since":10}');
+            INSERT INTO headers VALUES('b','small',1,'Lab','Small',0,'["INBOX"]');
+            WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<100000)
+            INSERT INTO headers SELECT 'a','m'||n,n,'Lab','Synthetic '||n,0,'["INBOX"]' FROM seq;
+            INSERT INTO parts SELECT a,id,0,CAST(printf('%s %08180d',id,1) AS BLOB)
+                FROM headers WHERE received >= 99950;
+            COMMIT;
+        "#).unwrap();
+}
+
+#[test]
+#[ignore = "release timing probe, see docs/reader-review.md"]
+fn unified_refresh() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("readonly.sqlite");
+    let open = || Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
+    let old = open();
+    let old_writer = open();
+    old.db.execute_batch("DROP INDEX unified_newest").unwrap();
+    seed_inbox(&old);
+    let request = json!({"folder":"inbox","offset":0,"query":"","unread":false,
+        "anchor":{"account":"a","id":"m99920","generation":"v1"}});
+    let measure = |profile: &Profile, phase: &str| {
+        let mut samples = Vec::new();
+        for _ in 0..10 {
+            let start = Instant::now();
+            let page = profile.desktop_browse("*", &request).unwrap();
+            samples.push(start.elapsed());
+            assert_eq!(page["offset"], 50);
+            assert_eq!(page["headers"][30]["id"], "m99920");
+            // Allow the writer to commit between simulated refreshes.
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        report(phase, samples);
+    };
+    measure(&old, "original idle");
+    during_sync(old_writer, || measure(&old, "original sync"));
+    drop(old);
+    let before = path.metadata().unwrap().len();
+    let reader = open();
+    println!(
+        "Index growth: {} bytes",
+        path.metadata().unwrap().len() - before
+    );
+    measure(&reader, "indexed idle");
+    let writer = open();
+    during_sync(writer, || measure(&reader, "indexed sync"));
 }
