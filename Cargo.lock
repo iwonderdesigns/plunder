@@ -2036,6 +2036,7 @@ dependencies = [
  "chrono",
  "getrandom 0.3.4",
  "imap",
+ "imap-proto",
  "keyring",
  "mailparse",
  "native-tls",

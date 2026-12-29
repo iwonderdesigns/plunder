@@ -78,6 +78,7 @@ fn agent() -> ureq::Agent {
 fn http(e: ureq::Error) -> Error {
     match e {
         ureq::Error::StatusCode(401 | 403) => Error::Authorization,
+        ureq::Error::StatusCode(400) => Error::Invalid,
         ureq::Error::StatusCode(404) => Error::Missing,
         ureq::Error::StatusCode(429) => Error::Throttled(60),
         _ => Error::Offline,
@@ -198,8 +199,30 @@ fn authorize(id: &str, secret: &str) -> Result<String> {
 }
 pub struct Web {
     token: Zeroizing<String>,
+    pub download: String,
 }
 impl Web {
+    pub fn call(&self, url: &str, id: &str, method: &str, mut args: Value) -> Result<Value> {
+        args["accountId"] = json!(id);
+        let data =
+            json!({"using":["urn:ietf:params:jmap:core",MAIL],"methodCalls":[[method,args,"p"]]});
+        let v = response(
+            agent()
+                .post(url)
+                .header("Authorization", format!("Bearer {}", self.token.as_str()))
+                .send_json(&data)
+                .map_err(http)?,
+        )?;
+        let r = &v["methodResponses"][0];
+        if r[0] == "error" && r[1]["type"] == "cannotCalculateChanges" {
+            return Err(Error::Stale);
+        }
+        if r[0] != method || r[1]["accountId"] != id || r[2] != "p" {
+            return Err(Error::Invalid);
+        }
+        Ok(r[1].clone())
+    }
+
     pub fn get(&self, url: &str) -> Result<Value> {
         response(
             agent()
@@ -228,19 +251,22 @@ impl Session {
                     ("grant_type", "refresh_token"),
                 ])?;
                 let w = Web {
+                    download: String::new(),
                     token: Zeroizing::new(field(&t, "access_token")?.to_owned()),
                 };
                 let id = field(&w.get(&format!("{GMAIL}/profile"))?, "emailAddress")?.to_owned();
                 Ok((Self::Gmail(w), id))
             }
             Config::Jmap { host } => {
-                let w = Web {
+                let mut w = Web {
+                    download: String::new(),
                     token: Zeroizing::new(s.to_owned()),
                 };
                 let url =
                     Url::parse(&format!("https://{host}/.well-known/jmap")).map_err(invalid)?;
                 let v = w.get(url.as_str())?;
                 let id = field(&v["primaryAccounts"], MAIL)?;
+                w.download = field(&v, "downloadUrl")?.to_string();
                 let api = Url::parse(field(&v, "apiUrl")?).map_err(invalid)?;
                 if api.origin() != url.origin()
                     || v["accounts"][id]["accountCapabilities"][MAIL].is_null()
@@ -287,5 +313,34 @@ fn callback_requires_one_matching_state() {
         "GET /?state=s&error=no",
     ] {
         assert!(callback(request, "s").is_err())
+    }
+}
+impl Web {
+    pub fn blob(&self, api: &str, a: &str, id: &str) -> Result<Vec<u8>> {
+        let url = Url::parse(
+            &self
+                .download
+                .replace("{accountId}", super::pages::safe_id(a)?)
+                .replace("{blobId}", super::pages::safe_id(id)?)
+                .replace("{name}", "part")
+                .replace("{type}", "application%2Foctet-stream"),
+        )
+        .map_err(invalid)?;
+        if url.origin() != Url::parse(api).map_err(invalid)?.origin() {
+            return Err(Error::Invalid);
+        }
+        let mut r = agent()
+            .get(url.as_str())
+            .header("Authorization", format!("Bearer {}", self.token.as_str()))
+            .call()
+            .map_err(http)?;
+        if !r.status().is_success() {
+            return Err(Error::Invalid);
+        }
+        r.body_mut()
+            .with_config()
+            .limit(16 * 1024 * 1024)
+            .read_to_vec()
+            .map_err(offline)
     }
 }

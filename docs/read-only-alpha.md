@@ -22,3 +22,18 @@ Use `status`, `disconnect ALIAS` (drop local credential, preserve cache),
 credential and account data). Revoke the grant separately at the provider.
 OS keyring failure cancels setup. Live sign-in and revocation require controlled
 accounts per [provider readiness](provider-and-release-readiness.md).
+
+## Synchronization
+
+Run `sync ALIAS` to import recent headers, then repeat to refresh. Interrupt
+and rerun to recover committed pages. Gmail replays history after listing,
+JMAP uses Email/changes, and IMAP compares INBOX UID membership and unread
+flags. Invalid history starts a fresh scan. Only explicit tombstones or
+authoritative IMAP removal delete cached mail. A missed deletion during an
+expired Gmail/JMAP history gap may remain cached. There is no background
+refresh unless a scheduler invokes the alpha.
+
+Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
+one-based part (base64url). Fetch and cache completion are reported on stderr.
+The part limit is 16 MiB. Gmail full responses can include inline data.
+Only explicitly requested parts are cached. MIME coverage is partial.

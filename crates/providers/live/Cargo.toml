@@ -14,6 +14,7 @@ sha2 = "0.10"
 url = "2"
 ureq = { version = "3", features = ["json"] }
 imap = "3.0.0-alpha.15"
+imap-proto = "0.16"
 native-tls = "0.2"
 mailparse = "0.16"
 chrono = "0.4"

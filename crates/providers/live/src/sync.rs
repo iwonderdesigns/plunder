@@ -1,0 +1,210 @@
+use super::*;
+use chrono::Utc;
+use serde::{Deserialize, Serialize};
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+#[serde(default)]
+pub struct State {
+    pub since: i64,
+    pub cursor: String,
+    pub page: String,
+    pub incremental: bool,
+}
+#[derive(Default, Debug)]
+pub struct Header {
+    pub id: String,
+    pub received: i64,
+    pub sender: String,
+    pub subject: String,
+    pub unread: bool,
+    pub labels: Vec<String>,
+}
+#[derive(Default)]
+pub struct Page {
+    pub rows: Vec<Header>,
+    pub deleted: Vec<String>,
+    pub done: bool,
+}
+pub trait Source {
+    fn page(
+        &mut self,
+        state: &mut State,
+        known: &mut std::collections::HashMap<String, bool>,
+    ) -> Result<Page>;
+}
+impl Profile {
+    pub fn online<T>(&self, a: &str, work: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+        let (c, id, status) = self.account(a)?.ok_or(Error::Missing)?;
+        if matches!(status.as_str(), "disconnected" | "revoked") {
+            return Err(Error::Authorization);
+        }
+        self.db
+            .execute("INSERT OR IGNORE INTO progress(a) VALUES(?)", [a])?;
+        let retry: i64 = self
+            .db
+            .query_row("SELECT retry FROM progress WHERE a=?", [a], |r| r.get(0))?;
+        if retry > Utc::now().timestamp() {
+            return Err(Error::Throttled(
+                (retry - Utc::now().timestamp()).max(1) as u64
+            ));
+        }
+        let result = (|| {
+            let secret = Zeroizing::new(self.entry(a)?.get_password().map_err(storage)?);
+            let (mut session, who) = Session::login(&c, &secret)?;
+            if id != who {
+                return Err(Error::Authorization);
+            }
+            work(&mut session)
+        })();
+        let (status, wait) = match &result {
+            Err(Error::Authorization) => ("revoked", 0),
+            Err(Error::Offline) => ("offline", 30),
+            Err(Error::Throttled(s)) => ("throttled", *s as i64),
+            Err(Error::Missing) | Ok(_) => ("connected", 0),
+            _ => ("failed", 0),
+        };
+        self.db.execute(
+            "UPDATE accounts SET status=? WHERE alias=?",
+            params![status, a],
+        )?;
+        self.db.execute(
+            "UPDATE progress SET retry=? WHERE a=?",
+            params![Utc::now().timestamp() + wait, a],
+        )?;
+        result
+    }
+    pub fn sync(&self, a: &str) -> Result<()> {
+        self.online(a, |s| self.pull(a, s))
+    }
+    pub fn pull(&self, a: &str, s: &mut impl Source) -> Result<()> {
+        let raw: String = self
+            .db
+            .query_row("SELECT state FROM progress WHERE a=?", [a], |r| r.get(0))?;
+        let mut state: State = serde_json::from_str(&raw).map_err(storage)?;
+        if state.since == 0 {
+            state.since = Utc::now().timestamp() - 90 * 86400;
+        }
+        let mut known = self
+            .db
+            .prepare("SELECT id,unread FROM headers WHERE a=?")?
+            .query_map([a], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut reset = false;
+        loop {
+            let page = match s.page(&mut state, &mut known) {
+                Err(Error::Stale) if !reset => {
+                    reset = true;
+                    state = State {
+                        since: state.since,
+                        ..State::default()
+                    };
+                    continue;
+                }
+                r => r?,
+            };
+            let tx = self.db.unchecked_transaction()?;
+            for id in page.deleted {
+                tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
+            }
+            for h in &page.rows {
+                if h.received < state.since {
+                    continue;
+                }
+                tx.execute("INSERT INTO headers VALUES(?,?,?,?,?,?,?) ON CONFLICT(a,id) DO UPDATE SET sender=excluded.sender,subject=excluded.subject,unread=excluded.unread,labels=excluded.labels",params![a,h.id,h.received,h.sender,h.subject,h.unread,json!(h.labels).to_string()])?;
+            }
+            tx.execute(
+                "UPDATE progress SET state=? WHERE a=?",
+                params![json!(state).to_string(), a],
+            )?;
+            tx.commit()?;
+            eprintln!(
+                "{}",
+                json!({"account":a,"headers":page.rows.len(),"complete":page.done})
+            );
+            if page.done {
+                return Ok(());
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod fixtures {
+    use super::*;
+    use std::collections::{HashMap, VecDeque};
+    pub struct Fake(pub VecDeque<Result<Page>>);
+    impl Source for Fake {
+        fn page(&mut self, s: &mut State, _: &mut HashMap<String, bool>) -> Result<Page> {
+            let p = self.0.pop_front().unwrap()?;
+            s.page = if p.done { String::new() } else { "next".into() };
+            s.cursor = "cursor".into();
+            s.incremental = p.done;
+            Ok(p)
+        }
+    }
+    pub fn profile() -> Profile {
+        let p = Profile::init(Connection::open_in_memory().unwrap(), String::new()).unwrap();
+        for a in ["a", "b"] {
+            p.db.execute(
+                "INSERT INTO accounts VALUES(?,'\"Gmail\"',?,'connected')",
+                [a, a],
+            )
+            .unwrap();
+            p.db.execute(
+                "INSERT INTO progress(a,state) VALUES(?,'{\"since\":10}')",
+                [a],
+            )
+            .unwrap();
+        }
+        p
+    }
+    pub fn row(subject: &str) -> Header {
+        Header {
+            id: "same".into(),
+            received: 11,
+            subject: subject.into(),
+            unread: true,
+            ..Header::default()
+        }
+    }
+    pub fn complete(subject: &str) -> Fake {
+        Fake(
+            [Ok(Page {
+                rows: vec![row(subject)],
+                done: true,
+                ..Page::default()
+            })]
+            .into(),
+        )
+    }
+    #[test]
+    fn page_survives_failure_then_stale_cursor_replays_without_duplicates() {
+        let p = profile();
+        let mut failed = Fake(
+            [
+                Ok(Page {
+                    rows: vec![row("original")],
+                    ..Page::default()
+                }),
+                Err(Error::Offline),
+            ]
+            .into(),
+        );
+        assert_eq!(p.pull("a", &mut failed), Err(Error::Offline));
+        let state: String =
+            p.db.query_row("SELECT state FROM progress WHERE a='a'", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(serde_json::from_str::<State>(&state).unwrap().page, "next");
+        let mut retry = complete("changed");
+        retry.0.push_front(Err(Error::Stale));
+        p.pull("a", &mut retry).unwrap();
+        assert_eq!(
+            p.db.query_row(
+                "SELECT count(*) FROM headers WHERE subject='changed'",
+                [],
+                |r| r.get::<_, usize>(0)
+            )
+            .unwrap(),
+            1
+        );
+    }
+}

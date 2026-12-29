@@ -1,6 +1,9 @@
 //! Read-only alpha. A separate profile namespace prevents sample commands,
 //! extensions and exports from acquiring access to controlled mail.
 mod auth;
+mod content;
+mod pages;
+mod sync;
 use auth::{Config, Session};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
@@ -19,6 +22,7 @@ enum Error {
     Authorization,
     Throttled(u64),
     Missing,
+    Stale,
 }
 impl From<rusqlite::Error> for Error {
     fn from(_: rusqlite::Error) -> Self {
@@ -87,7 +91,11 @@ impl Profile {
     }
     fn init(db: Connection, namespace: String) -> Result<Self> {
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA temp_store=MEMORY;
- CREATE TABLE IF NOT EXISTS accounts(alias TEXT PRIMARY KEY, config TEXT NOT NULL, identity TEXT NOT NULL, status TEXT NOT NULL);")?;
+ CREATE TABLE IF NOT EXISTS accounts(alias TEXT PRIMARY KEY, config TEXT NOT NULL, identity TEXT NOT NULL, status TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
+ CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
+ CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Ok(Self { db, namespace })
     }
     fn account(&self, a: &str) -> Result<Option<(Config, String, String)>> {
@@ -156,6 +164,9 @@ impl Profile {
         match args {
             ["connect" | "reauthorize", a] if valid(a) => self.setup(a, args[0] == "reauthorize"),
             ["disconnect" | "remove", a] if valid(a) => self.forget(a, args[0] == "remove"),
+            ["sync", a] => self.sync(a),
+            ["read", a, id] => self.read(a, id, 0),
+            ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
             ["status"] => {
                 let mut st = self
                     .db
