@@ -65,6 +65,8 @@ fn valid(alias: &str) -> bool {
 struct Profile {
     db: Connection,
     namespace: String,
+    #[cfg(test)]
+    test_imap: Option<fn() -> Session<std::net::TcpStream>>,
 }
 impl Profile {
     fn entry(&self, id: &str) -> Result<keyring::Entry> {
@@ -145,7 +147,12 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Self::install_views(&db)?;
-        Ok(Self { db, namespace })
+        Ok(Self {
+            db,
+            namespace,
+            #[cfg(test)]
+            test_imap: None,
+        })
     }
     fn account(&self, a: &str) -> Result<Option<(Config, String, String)>> {
         let row = self

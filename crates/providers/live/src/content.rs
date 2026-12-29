@@ -284,7 +284,7 @@ fn with_alternative(
     primary
 }
 
-impl Session {
+impl<T: Read + io::Write> Session<T> {
     fn content(
         &mut self,
         id: &str,
@@ -549,6 +549,12 @@ impl Profile {
         let mut files = vec![];
         let mut html = HtmlBody::Absent;
         let legacy = self.legacy_parts(a, id, part)?;
+        #[cfg(test)]
+        if let Some(connect) = self.test_imap {
+            assert!(!html_only && part == 0);
+            let result = connect().content(id, part, &mut files, &mut html, legacy, false);
+            return self.cache_download(a, id, part, files, html, result);
+        }
         let result = self.online(a, |s| {
             s.content(id, part, &mut files, &mut html, legacy, html_only)
         });

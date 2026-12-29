@@ -189,6 +189,9 @@ class DesktopTest : public QObject {
     Desktop app(ProviderSetup::ReaderMode::Persistent);
     for (auto name : {"readonly.sqlite", "synthetic-reader"})
       QVERIFY(QFile(app.dir.filePath(name)).open(QIODevice::WriteOnly));
+    const bool misses = qEnvironmentVariableIsSet("PLUNDER_READER_MISSES");
+    if (misses)
+      QVERIFY(QFile(app.dir.filePath("uncached")).open(QIODevice::WriteOnly));
     QFile runner(app.dir.filePath("provider-test"));
     QVERIFY(runner.open(QIODevice::WriteOnly));
     runner.write(R"SH(#!/bin/sh
@@ -220,7 +223,7 @@ touch retired
     const auto measure = [&](const char *phase, int count) {
       for (int i = 0; i < count; ++i) {
         list->forceActiveFocus();
-        const auto prefix = QString("m%1 ").arg(100000 - row);
+        const auto prefix = QString(misses ? "42-%1 " : "m%1 ").arg(100000 - row);
         QElapsedTimer clock;
         qint64 feedback = -1, content = -1;
         bool pending = false, ready = false;
@@ -238,6 +241,10 @@ touch retired
         clock.start();
         QTest::keyClick(app.win, row++ ? Qt::Key_J : Qt::Key_Return);
         QVERIFY(QTest::qWaitFor([&] { return content >= 0; }, 5000));
+        if (misses) {
+          QVERIFY(feedback >= 0 && feedback < content);
+          QVERIFY(content >= 250000);
+        }
         qInfo() << phase << feedback << content;
       }
     };

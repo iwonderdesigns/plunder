@@ -117,9 +117,28 @@ fn desktop_pipe() {
     let dir = std::env::current_dir().unwrap();
     assert!(dir.join("synthetic-reader").is_file());
     let path = dir.join("readonly.sqlite");
-    let open = |_: &Path| Profile::open_keyed(&path, String::new(), &[5; 32]);
+    let misses = dir.join("uncached").is_file();
+    let open = |_: &Path| {
+        let mut profile = Profile::open_keyed(&path, String::new(), &[5; 32])?;
+        if misses {
+            profile.test_imap = Some(loopback_imap);
+        }
+        Ok(profile)
+    };
     if path.metadata().unwrap().len() == 0 {
-        seed_inbox(&open(&dir).unwrap());
+        let profile = open(&dir).unwrap();
+        seed_inbox(&profile);
+        if misses {
+            profile
+                .db
+                .execute_batch(
+                    "BEGIN;
+                DELETE FROM parts;
+                UPDATE headers SET id='42-'||received WHERE a='a' AND received>=99950;
+                COMMIT;",
+                )
+                .unwrap();
+        }
     }
     reader::serve_pipe(&dir, io::stdin().lock(), io::stdout().lock(), open).unwrap();
 }
@@ -199,4 +218,71 @@ fn unified_refresh() {
     measure(&reader, "indexed idle");
     let writer = open();
     during_sync(writer, || measure(&reader, "indexed sync"));
+}
+
+// A fresh connection for each cache miss. No credentials, external host,
+// platform keyring or provider endpoint is involved.
+fn loopback_imap() -> Session<std::net::TcpStream> {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::{TcpListener, TcpStream};
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let stream = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut socket, peer) = listener.accept().unwrap();
+    assert_eq!(peer, stream.local_addr().unwrap());
+    let timeout = Some(Duration::from_secs(3));
+    stream.set_read_timeout(timeout).unwrap();
+    socket.set_read_timeout(timeout).unwrap();
+    std::thread::spawn(move || {
+        let mut lines = BufReader::new(socket.try_clone().unwrap()).lines();
+        let mut command = || lines.next().unwrap().unwrap();
+        socket.write_all(b"* OK ready\r\n").unwrap();
+        assert!(command().starts_with("a1 LOGIN "));
+        socket.write_all(b"a1 OK login\r\n").unwrap();
+        assert_eq!(command(), "a2 EXAMINE \"INBOX\"");
+        socket
+            .write_all(b"* OK [UIDVALIDITY 42] valid\r\na2 OK examined\r\n")
+            .unwrap();
+        let fetch = command();
+        let uid = fetch
+            .strip_prefix("a3 UID FETCH ")
+            .unwrap()
+            .strip_suffix(" (UID BODYSTRUCTURE)")
+            .unwrap()
+            .parse::<u32>()
+            .unwrap();
+        write!(socket, "* 1 FETCH (UID {uid} BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 8192 1))\r\na3 OK structure\r\n").unwrap();
+        assert_eq!(
+            command(),
+            format!("a4 UID FETCH {uid} (UID BODY.PEEK[1]<0.8192>)")
+        );
+        std::thread::sleep(Duration::from_millis(250));
+        let body = format!("{:x<8192}", format!("42-{uid} "));
+        write!(
+            socket,
+            "* 1 FETCH (UID {uid} BODY[1]<0> {{8192}}\r\n{body})\r\na4 OK fetched\r\n"
+        )
+        .unwrap();
+    });
+    let mut client = imap::Client::new(stream);
+    client.read_greeting().unwrap();
+    let mut inbox = client.login("fixture", "test").map_err(|_| ()).unwrap();
+    let epoch = inbox.examine("INBOX").unwrap().uid_validity.unwrap();
+    Session::Imap(Box::new(inbox), epoch)
+}
+
+#[test]
+#[ignore = "requires loopback sockets"]
+fn imap_miss_then_cached_read() {
+    let mut p = sync::fixtures::profile();
+    p.db.execute("INSERT INTO headers VALUES('a','42-7',7,'','',0,'[]')", [])
+        .unwrap();
+    p.test_imap = Some(loopback_imap);
+    let input = json!({"generation": p.generation("a").unwrap(),"id":"42-7"});
+    let result = p.desktop_read("a", &input).unwrap();
+    let text = result["text"].as_str().unwrap();
+    assert!(text.starts_with("42-7 "));
+    assert_eq!(text.len(), 8192);
+    p.test_imap = Some(|| panic!("repeated the download"));
+    assert_eq!(result, p.desktop_read("a", &input).unwrap());
 }
