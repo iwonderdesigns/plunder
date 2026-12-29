@@ -162,6 +162,8 @@ Save a synthetic draft with `build/plunder compose work [FILE ...]` or substitut
 
 Use `plain`, `markdown` or `rich` source. For a quoted reply or forward include `"replyAll":{"accountId":"work","id":1}` or `forward` with the same key shape. The sample stores one primary address and optional Cc recipients. Replies include the available Cc list. Up to 16 attachments totaling 1 MiB are copied into the encrypted draft. The desktop editor uses source text with an optional split preview. Rich source supports `<b>` and `<i>`. Use Bold or Italic on a selection. Switching formats can discard unsupported markup, links or images. Use **Undo conversion** before editing further to return to the original. Saved formats survive reopening. The editor preserves the saved envelope when editing in the original account. Inspect recipients and files with `--json show` before simulation.
 
+External editors can read JSON from **draft-export work:12** and return it to **draft-import** on standard input. Change only the top-level body and keep the original snapshot intact. Export includes cleartext content and attached bytes. Use a private pipe or protected editor buffer. Plunder creates no editor file. Keep your edited version if the original changed, was moved or is pending submission.
+
 The CLI can simulate submission of a saved draft. No email leaves the computer. These commands change the sample mailbox. The desktop Send button remains disabled.
 
 On a fresh profile, try the Work draft with ID 12. Replace `OPERATION` with the identifier printed by the queue command.

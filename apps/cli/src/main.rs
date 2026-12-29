@@ -28,6 +28,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   attachment status|fetch|evict work:1  Manage the sample attachment cache
   compose auto|work|personal [FILE ...]    Save a sample draft from JSON on stdin
   favorites | snooze ID MINUTES | wake ID | thread ID NAME | category ID NAME
+  draft-export ACCOUNT:ID | draft-import    Exchange a draft as JSON via stdout and stdin
   show ID                Read one sample message
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
@@ -336,6 +337,34 @@ async fn run() -> io::Result<()> {
             }
             Operation::Compose(account, Box::new(draft))
         }
+        ["draft-export", key] => {
+            let target = target(key).await?;
+            let original = call(Operation::Detail { target }).await?;
+            if original["folder"] != "drafts" {
+                return Err(io::Error::other("expected a draft"));
+            }
+            let body = original["body"].as_str().unwrap_or_default();
+            println!("{}", serde_json::json!({"body":body,"original":original}));
+            return Ok(());
+        }
+        ["draft-import"] => {
+            use std::io::Read;
+            let mut data = Vec::new();
+            io::stdin()
+                .take(ipc::MAX_PAYLOAD as u64 + 1)
+                .read_to_end(&mut data)?;
+            if data.len() > ipc::MAX_PAYLOAD {
+                return Err(io::Error::other("draft exchange too large"));
+            }
+            let mut input: Value = serde_json::from_slice(&data)
+                .map_err(|_| io::Error::other("invalid draft exchange"))?;
+            let body = serde_json::from_value(input["body"].take())
+                .map_err(|_| io::Error::other("missing draft body"))?;
+            Operation::ImportDraft {
+                original: input["original"].take(),
+                body,
+            }
+        }
         ["show", number] => Operation::Detail {
             target: target(number).await?,
         },
@@ -402,7 +431,7 @@ async fn run() -> io::Result<()> {
     };
     let reply = call(operation).await?;
     match args.as_slice() {
-        ["compose", ..] => println!("{reply}"),
+        ["compose" | "draft-import", ..] => println!("{reply}"),
         ["show", _] if !json => {
             let m: Message = serde_json::from_value(reply)?;
             println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);

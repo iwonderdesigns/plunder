@@ -254,6 +254,45 @@ impl Store {
         Ok(true)
     }
 
+    // The exported snapshot is untrusted. Compare every saved field, including
+    // account, recipient, format and attachment bytes, under the write lock.
+    pub fn import_draft(
+        &mut self,
+        original: Value,
+        body: String,
+    ) -> Result<MessageKey, &'static str> {
+        use plunder_domain::{DraftOriginal, Folder};
+        let key: MessageKey =
+            serde_json::from_value(original.clone()).map_err(|_| "invalid draft key")?;
+        let current = self
+            .mailbox
+            .messages()
+            .iter()
+            .find(|row| row.key == key)
+            .ok_or("draft removed")?;
+        if current.folder != Folder::Drafts || json!(current) != original {
+            return Err("draft changed, keep the external copy and review both versions");
+        }
+        if current.body == body {
+            return Ok(key);
+        }
+        let command = Command::Save {
+            target: Some(key),
+            account: key.account_id,
+            format: None,
+            original: Some(DraftOriginal {
+                address: current.address.clone(),
+                subject: current.subject.clone(),
+                body: current.body.clone(),
+            }),
+            recipient: current.address.clone(),
+            subject: current.subject.clone(),
+            body,
+        };
+        self.apply(command)?;
+        Ok(key)
+    }
+
     pub fn compose_as(
         &mut self,
         choice: Option<plunder_domain::AccountId>,

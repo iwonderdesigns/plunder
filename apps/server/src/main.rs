@@ -227,6 +227,19 @@ impl Service {
                 }
                 result
             }
+            Operation::ImportDraft { original, body } => {
+                let mut store = self.mailbox()?;
+                let before = store.latest()["revision"].clone();
+                store
+                    .import_draft(original, body)
+                    .map(|key| {
+                        if store.latest()["revision"] != before {
+                            self.changes.send_replace(());
+                        }
+                        json!(key)
+                    })
+                    .map_err(String::from)
+            }
             Operation::Organize(key, change) => self
                 .mailbox()?
                 .organize(key, change)

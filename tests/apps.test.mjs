@@ -299,6 +299,11 @@ test('sample outbox protects pending revisions and reconciles a lost reply once'
   }))
   const key = 'work:' + draft.id
   assert.equal(call('show', key).envelope.files[0].name, 'note.txt')
+  const exchange = call('draft-export', key)
+  const apply = body => execFileSync(cli, ['draft-import'], { ...options, input: JSON.stringify({ ...exchange, body }) })
+  apply('Edited offline')
+  assert.equal(call('show', key).body, 'Edited offline')
+  assert.throws(() => apply('Stale editor'), /draft changed/)
   const pending = outbox('queue', key, 'accept')
   assert.equal(outbox('cancel', pending.operation).attempts, 0)
   assert.equal(call('show', key).folder, 'drafts')

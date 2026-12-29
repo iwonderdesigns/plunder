@@ -65,6 +65,10 @@ pub enum Operation {
     Offline(plunder_domain::AccountId, plunder_domain::Offline),
     Outbox(Outbox),
     Edit(MailEdit),
+    ImportDraft {
+        original: Value,
+        body: String,
+    },
     Organize(MessageKey, plunder_domain::Organize),
     Compose(Option<AccountId>, Box<plunder_domain::Composition>),
     Bulk {

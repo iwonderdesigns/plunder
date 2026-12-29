@@ -314,3 +314,44 @@ fn distinct_profiles_restore_pending_drafts_and_sender_choices_independently() {
             .is_empty()
     );
 }
+
+#[test]
+fn external_draft_roundtrip_rejects_late_edits_and_trashed_or_sent_targets() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = seed(dir.path());
+    let old = store.detail(TARGET).unwrap();
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    store
+        .import_draft(old.clone(), "Edited offline".into())
+        .unwrap();
+    assert!(store.import_draft(old, "Late".into()).is_err());
+    let next = store.detail(TARGET).unwrap();
+    assert_eq!(next["body"], "Edited offline");
+    store.apply(Command::Trash { target: TARGET }).unwrap();
+    assert!(store.import_draft(next, "Late".into()).is_err());
+    store.apply(Command::Restore { target: TARGET }).unwrap();
+    let final_version = store.detail(TARGET).unwrap();
+    let id = store
+        .outbox(
+            Outbox::Queue {
+                target: TARGET,
+                revision: 1,
+                simulation: Simulation::Accept,
+            },
+            0,
+        )
+        .unwrap()["operation"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(
+        store
+            .import_draft(final_version.clone(), "Late".into())
+            .is_err()
+    );
+    store.outbox(Outbox::Now(id), 1).unwrap();
+    assert!(store.import_draft(final_version, "Late".into()).is_err());
+    assert_eq!(store.detail(TARGET).unwrap()["folder"], "sent");
+    assert_eq!(store.detail(TARGET).unwrap()["body"], "Edited offline");
+}
