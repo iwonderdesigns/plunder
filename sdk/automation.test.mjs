@@ -1,0 +1,33 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { advance, notify } from './automation.mts'
+
+const profiles = [
+  { id: 'office', alerts: true, accounts: ['work'], plugins: {
+    automation: { enabled: true, settings: { mutedSender: 'robot@example.invalid' } },
+    reminders: { enabled: true, settings: { time: '09:00' } }
+  } },
+  { id: 'weekend', alerts: false, accounts: ['home'], plugins: {
+    automation: { enabled: true, settings: {} },
+    reminders: { enabled: false, settings: { time: '11:00' } }
+  } }
+]
+test('scheduled switches keep preferences and plugin settings separate across wake and replay', () => {
+  const schedule = [{ id: 'mon', at: 200, profile: 'office' }, { id: 'sat', at: 100, profile: 'weekend' }]
+  const start = { active: 'office', completed: [] }
+  const sat = advance(profiles, schedule, start, 150)
+  assert.equal(sat.current.plugins.reminders.enabled, false)
+  assert.equal(notify(sat.current, 'home', 'friend@example.invalid'), false)
+  sat.current.plugins.reminders.settings.time = '20:00'
+  assert.equal(profiles[1].plugins.reminders.settings.time, '11:00')
+  const mon = advance(profiles, schedule, JSON.parse(JSON.stringify(sat.checkpoint)), 220)
+  assert.equal(mon.current.plugins.reminders.settings.time, '09:00')
+  assert.equal(notify(mon.current, 'work', 'robot@example.invalid'), false)
+  assert.equal(notify(mon.current, 'work', 'friend@example.invalid'), true)
+  assert.equal(notify(mon.current, 'home', 'friend@example.invalid'), false)
+  assert.deepEqual(advance(profiles, schedule, start, 220), mon)
+  assert.deepEqual(advance(profiles, schedule, mon.checkpoint, 220), mon)
+  const disabled = structuredClone(profiles)
+  disabled[0].plugins.automation.enabled = false
+  assert.equal(advance(disabled, schedule, start, 150).current.id, 'office')
+})
