@@ -178,7 +178,10 @@ Gmail uses the connected identity and JMAP requires a submission identity.
 **Send now** skips the remaining delay. Closing the editor during the countdown
 leaves the message in **Pending** for manual review. Opening it does not restart
 the countdown. If delivery is uncertain, check Sent before taking further
-action. Plunder never automatically repeats the submission. SMTP acceptance
+action. **Check Sent** requires an exact Message-ID match in Sent. For IMAP
+it examines one unambiguous Sent folder read-only. Some SMTP servers do
+not store a copy, so a missing result leaves delivery uncertain.
+Plunder never automatically repeats the submission. SMTP acceptance
 keeps an encrypted local copy including the private recipient envelope until
 account removal. Newly accepted SMTP messages appear in Sent even offline. The local copy
 supports search, replies and attachment export. It cannot be moved or edited

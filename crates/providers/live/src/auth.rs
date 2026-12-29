@@ -572,7 +572,12 @@ impl Session {
             _ => Err(Error::Authorization),
         }
     }
-    pub(super) fn find_sent(&self, mid: &str) -> Result<Option<String>> {
+    pub(super) fn find_sent(&mut self, mid: &str) -> Result<Option<String>> {
+        let token = mid
+            .strip_prefix('<')
+            .and_then(|s| s.strip_suffix("@plunder.invalid>"))
+            .ok_or(Error::Invalid)?;
+        pages::safe_id(token)?;
         let mid = mid.trim_matches(['<', '>']);
         match self {
             Self::Gmail(w) => {
@@ -580,7 +585,19 @@ impl Session {
                 url.query_pairs_mut()
                     .append_pair("q", &format!("in:sent rfc822msgid:{mid}"));
                 let result = w.get(url.as_str())?;
-                Ok(result["messages"][0]["id"].as_str().map(str::to_owned))
+                let Some(id) = result["messages"][0]["id"].as_str() else {
+                    return Ok(None);
+                };
+                if result["messages"].as_array().is_none_or(|m| m.len() != 1)
+                    || result["nextPageToken"].is_string()
+                {
+                    return Ok(None);
+                }
+                let message = w.get(&format!(
+                    "{GMAIL}/messages/{}?format=metadata&metadataHeaders=Message-ID",
+                    pages::safe_id(id)?
+                ))?;
+                Ok(gmail_receipt(&message, id, mid))
             }
             Self::Jmap(w, url, a) => {
                 let sent = w.role(url, a, "sent")?;
@@ -590,9 +607,135 @@ impl Session {
                     "Email/query",
                     json!({"filter":{"inMailbox":sent,"header":["Message-ID",mid]}}),
                 )?;
-                Ok(result["ids"][0].as_str().map(str::to_owned))
+                let Some(id) = result["ids"][0].as_str() else {
+                    return Ok(None);
+                };
+                if result["ids"].as_array().is_none_or(|ids| ids.len() != 1) {
+                    return Ok(None);
+                }
+                let message = w.call(
+                    url,
+                    a,
+                    "Email/get",
+                    json!({"ids":[id],"properties":["id","messageId","mailboxIds"]}),
+                )?;
+                Ok(jmap_receipt(&message["list"][0], id, &sent, mid))
             }
-            Self::Imap(..) => Ok(None),
+            Self::Imap(client, _) => imap_receipt(client.as_mut(), mid),
         }
+    }
+}
+
+fn gmail_receipt(m: &Value, id: &str, mid: &str) -> Option<String> {
+    let mut ids = m["payload"]["headers"].as_array()?.iter().filter(|h| {
+        h["name"]
+            .as_str()
+            .is_some_and(|v| v.eq_ignore_ascii_case("Message-ID"))
+    });
+    let header = ids.next()?["value"].as_str()?.trim();
+    (m["id"] == id
+        && m["labelIds"].as_array()?.iter().any(|v| v == "SENT")
+        && header == format!("<{mid}>")
+        && ids.next().is_none())
+    .then(|| id.to_owned())
+}
+fn jmap_receipt(m: &Value, id: &str, sent: &str, mid: &str) -> Option<String> {
+    (m["id"] == id && m["messageId"] == json!([mid]) && m["mailboxIds"][sent] == true)
+        .then(|| id.to_owned())
+}
+
+// The account session is discarded immediately after Check Sent. Never select
+// a writable mailbox or use a translated folder name to infer the Sent role.
+fn imap_receipt<T: Read + Write>(
+    client: &mut imap::Session<T>,
+    mid: &str,
+) -> Result<Option<String>> {
+    use imap_proto::NameAttribute;
+    use mailparse::MailHeaderMap;
+    let names = client.list(None, Some("*")).map_err(offline)?;
+    let folder = destinations::unique(
+        names
+            .iter()
+            .filter(|n| {
+                n.attributes().contains(&NameAttribute::Sent)
+                    && !n.attributes().contains(&NameAttribute::NoSelect)
+                    && !n.name().eq_ignore_ascii_case("INBOX")
+            })
+            .map(|n| n.name().to_owned()),
+    );
+    let Some(folder) = folder else {
+        return Ok(None);
+    };
+    let selected = client.examine(folder).map_err(offline)?;
+    let ids = client
+        .uid_search(format!("HEADER Message-ID \"<{mid}>\""))
+        .map_err(offline)?;
+    if ids.len() != 1 {
+        return Ok(None);
+    }
+    let uid = *ids.iter().next().ok_or(Error::Missing)?;
+    let rows = client
+        .uid_fetch(uid.to_string(), "(UID BODY.PEEK[HEADER])")
+        .map_err(offline)?;
+    let Some(header) = rows
+        .iter()
+        .find(|r| r.uid == Some(uid))
+        .and_then(|r| r.header())
+    else {
+        return Ok(None);
+    };
+    let (headers, _) = mailparse::parse_headers(header).map_err(invalid)?;
+    if headers.get_all_values("Message-ID") != [format!("<{mid}>")] {
+        return Ok(None);
+    }
+    Ok(selected
+        .uid_validity
+        .map(|epoch| format!("sent-{epoch}-{uid}")))
+}
+
+#[test]
+fn only_exact_sent_receipts_confirm_delivery() {
+    let mid = "test@plunder.invalid";
+    let mut g = json!({"id":"m","labelIds":["SENT"],"payload":{"headers":[{"name":"Message-ID","value":"<test@plunder.invalid>"}]}});
+    assert_eq!(gmail_receipt(&g, "m", mid).as_deref(), Some("m"));
+    assert!(gmail_receipt(&g, "m", "other").is_none());
+    g["labelIds"] = json!(["DRAFT"]);
+    assert!(gmail_receipt(&g, "m", mid).is_none());
+    let j = json!({"id":"m","mailboxIds":{"s":true},"messageId":[mid]});
+    assert_eq!(jmap_receipt(&j, "m", "s", mid).as_deref(), Some("m"));
+    assert!(jmap_receipt(&j, "m", "draft", mid).is_none());
+    assert!(jmap_receipt(&j, "other", "s", mid).is_none());
+}
+
+#[test]
+fn imap_checks_a_unique_sent_role_and_exact_header() {
+    use std::io;
+    struct Wire(io::Cursor<Vec<u8>>);
+    impl Read for Wire {
+        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+            self.0.read(b)
+        }
+    }
+    impl Write for Wire {
+        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+            let line = String::from_utf8_lossy(b);
+            assert!(!line.contains(" SELECT ") && !line.contains("BODY["));
+            Ok(b.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+    for (value, matched) in [("test", true), ("test-extra", false)] {
+        let header = format!("Message-ID: <{value}@plunder.invalid>\r\n\r\n");
+        let script = format!(
+            "* OK ready\r\na1 OK login\r\n* LIST (\\Sent) \"/\" \"Enviados\"\r\na2 OK list\r\n* OK [UIDVALIDITY 42] valid\r\na3 OK [READ-ONLY] examine\r\n* SEARCH 7\r\na4 OK search\r\n* 1 FETCH (UID 7 BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetch\r\n",
+            header.len()
+        );
+        let mut client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes())));
+        client.read_greeting().unwrap();
+        let mut session = client.login("fixture", "test").map_err(|_| ()).unwrap();
+        let result = imap_receipt(&mut session, "test@plunder.invalid").unwrap();
+        assert_eq!(result.as_deref(), matched.then_some("sent-42-7"));
     }
 }

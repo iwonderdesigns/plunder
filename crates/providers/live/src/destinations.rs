@@ -12,7 +12,7 @@ pub(super) struct Roles {
     pub trash: Option<String>,
 }
 
-fn unique(mut names: impl Iterator<Item = String>) -> Option<String> {
+pub(super) fn unique(mut names: impl Iterator<Item = String>) -> Option<String> {
     let name = names.next()?;
     (!name.is_empty() && !name.chars().any(char::is_control) && names.next().is_none())
         .then_some(name)
