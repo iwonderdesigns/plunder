@@ -1909,7 +1909,14 @@ process.chdir(process.env.PLUNDER_RUNTIME_DIR)
 const [, , provider, command, account] = process.argv
 if (provider !== 'provider') process.exit(1)
 const emit = v => console.log(JSON.stringify(v))
-if (command === 'status') emit({account:'lab',status:'connected'})
+if (command === 'status') {
+  emit({account:'another',generation:'v2',status:'connected'})
+  emit({account:'lab',generation:'v1',status:'connected'})
+} else if (command === 'browse' && account === '*') {
+  const filter = JSON.parse(fs.readFileSync(0,'utf8'))
+  if (filter.folder !== 'inbox') process.exit(1)
+  emit({account,status:'local',total:0,offset:0,headers:[]})
+}
 else if (account !== 'lab') process.exit(1)
 else if (command === 'headers') emit({account, generation:'v1', status:'connected', total:0, offset:0, headers:[]})
 else if (command === 'draft') {
@@ -1945,8 +1952,9 @@ else if (command === 'draft') {
     app.theme.setChoice("light");
     QVERIFY(app.open());
     const auto sample = app.ids();
-    QTRY_COMPARE(app.providers.accounts().size(), 1);
-    QTRY_VERIFY(app.item("liveCompose")->isVisible());
+    QTRY_COMPARE(app.providers.accounts().size(), 2);
+    QTRY_VERIFY(app.item("liveCompose")->isVisible() && !app.providers.busy());
+    QCOMPARE(app.win->property("activeView").toString(), QString("provider:*"));
     auto *compose = visualChild(app.win->contentItem(), "composeButton");
     QVERIFY(compose && compose->isEnabled());
     compose->forceActiveFocus(Qt::TabFocusReason);
@@ -1954,9 +1962,16 @@ else if (command === 'draft') {
     auto *body = app.item("draftBody");
     QTRY_VERIFY(body->isVisible());
     QVERIFY(!app.item("draftAccount")->isVisible());
+    auto *from = app.item("connectedFrom");
+    QVERIFY(from->isVisible() && from->isEnabled());
+    QCOMPARE(from->property("currentText").toString(), QString("another"));
+    from->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(from->property("currentText").toString(), QString("lab"));
     body->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_J);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checkpoint")));
+    QVERIFY(!from->isEnabled());
     QTRY_VERIFY(app.item("saveDraft")->isEnabled());
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
       QTest::qWait(120);
@@ -1966,10 +1981,13 @@ else if (command === 'draft') {
     app.click("saveDraft");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QCOMPARE(app.ids(), sample);
+    app.call("navigate", "provider:lab");
+    QTRY_VERIFY(app.item("liveDrafts")->isVisible());
     app.click("liveDrafts");
     QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 1);
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(body->isVisible());
+    QVERIFY(!from->isVisible());
     QCOMPARE(body->property("text").toString(), QString("j"));
     app.click("deleteLocalDraft");
     QTRY_VERIFY(app.item("discardDraft")->isVisible());

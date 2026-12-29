@@ -114,6 +114,12 @@ changes without reissuing them.
 
 ## Drafts and downloads
 
+With multiple accounts, choose **From** before typing a new draft. Compose
+starts with the account in view, the selected message’s account in a combined
+view, or the first account when the list is empty. Once you start typing,
+the draft and its recovery copy stay with that account. Replies and forwards
+stay with the account that received the message.
+
 In an individual account, choose **New local draft** or **Local drafts**.
 Reply and forward from an open message. Reply all uses the recipient headers
 available after the updated sync fetches a message. Review addresses before

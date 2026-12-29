@@ -7,6 +7,9 @@ Sheet {
     id: editor
     required property var app
     property var connectedDraft: null
+    // A checkpoint belongs to exactly one account. Only an untouched new
+    // draft can change owners without transferring stored mail.
+    property bool choosingAccount: false
     property bool deleting: false
     property bool conflict: false
     property bool showCopies: false
@@ -74,6 +77,7 @@ Sheet {
         }
     }
     function local(account, generation, draft) {
+        choosingAccount = !draft && app.providers.accounts.length > 1
         const value = draft?.content
         connectedDraft = {generation, id: draft?.id ?? app.providers.draftId(), revision: draft?.revision ?? 0}
         saved = null
@@ -183,6 +187,7 @@ Sheet {
     onClosed: {
         confirmDiscard.close()
         if (connectedDraft) {
+            choosingAccount = false
             connectedDraft = null
             conflict = false
             original = ""
@@ -271,7 +276,23 @@ Sheet {
                 hue: editor.app.accounts[currentIndex]?.hue ?? ""
                 Accessible.name: qsTr("From")
             }
-            Ink { visible: !!editor.connectedDraft; text: editor.fromId }
+            Select {
+                objectName: "connectedFrom"
+                visible: editor.choosingAccount
+                enabled: visible && !editor.dirty && !editor.hasRecovery && !editor.saving &&
+                         !editor.saveFailed && editor.connectedDraft?.revision === 0
+                model: editor.app.providers?.accounts ?? []
+                textRole: "account"
+                currentIndex: model.findIndex(a => a.account === editor.fromId)
+                Accessible.name: qsTr("From")
+                Accessible.description: qsTr("Choose the account before typing. Drafts stay in that account.")
+                onActivated: index => {
+                    const row = model[index]
+                    if (!enabled || !row?.generation || row.account === editor.fromId) return
+                    editor.local(row.account, row.generation, null)
+                }
+            }
+            Ink { visible: !!editor.connectedDraft && !editor.choosingAccount; text: editor.fromId }
             Item { Layout.fillWidth: true }
         }
         Divider {}
