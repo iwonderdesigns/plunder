@@ -17,9 +17,25 @@ On macOS arm64, the [Qt tests](tests/ui.cpp) cover account management (fa1aded),
 
 - [ ] **M3.2 follow-up · Slow content downloads.** A user reported that the read-only mailbox appears frozen during long downloads and gives no visible feedback. Reproduce with a delayed synthetic provider. Measure time to first feedback and time to display content for cached and uncached messages. Investigate download latency and UI responsiveness separately. Verify that loading feedback appears immediately, progress updates when available, and users can navigate away or cancel. Add a Qt regression test that confirms a late response cannot replace the newly selected message.
 
-## M4.1 · Sample bulk actions
+## M4 · Synthetic daily workflow
 
-The CLI can archive, trash, star, mark read and label a selection across both sample accounts. The [store tests](crates/store/src/database/tests/edits.rs) cover stale revisions, rollback across encrypted account files and grouped Undo after restart. The [desktop test](tests/ui.cpp) checks CLI changes in an open inbox. Live write grants and provider conflict handling remain open.
+The sample service never submits to a network provider. These commits exercise parts of each [M4 section](PLAN.md#m4--complete-daily-mail-workflow) on macOS arm64. Controlled provider acceptance, Linux verification and the two release-artifact demonstrations remain open.
+
+| Section | Working sample path and evidence | Remaining work |
+| --- | --- | --- |
+| M4.1 | 17a4b76 and f9512d4 add atomic account-scoped bulk actions, stale selection rejection and grouped Undo. [Store tests](crates/store/src/database/tests/edits.rs) | Approved write grants and provider conflict recovery |
+| M4.2 | 3abeeda adds CLI composition with Cc, quoted replies, forwards, signatures and bounded file copies in encrypted drafts. | Native attachment management, inline replies and full recipient controls |
+| M4.3 | 53a69c6 tests preflight holds, invalid Cc, lost replies and receipt reconciliation in the [simulated outbox](crates/store/src/database/tests/outbox.rs). | Gmail, SMTP and JMAP submission, actual plugin guards and delivery verification |
+| M4.4 | 4ef904c and 93e20a1 add profile notification controls and keyboard navigation. | Per-account rules, remaining Preferences pages, screen reader and recovery review |
+| M4.5 | 05fd582 covers visual masking over drafts and [inert image and URL policy tests](crates/mail/src/privacy.rs). | OS sharing detection, reader integration, receipt prompts and warning attribution |
+| M4.6 | e4f401f checks automatic and explicit account selection and independent encrypted profiles with a checkpoint and pending send. | Interactive profile switcher, multiple identities per account and live reconnect |
+| M4.7 | f47daf2 adds local groups, category search, snooze, wake and Favorites across archive and unstar. | Mixed-provider reconciliation, provider snooze, native grouping and category controls |
+| M4.8 | 80bdb06 adds three source formats, emphasis, split preview and recovery format persistence. | Full rich and inline Markdown editing, quote positioning, spell checking and detachable editors |
+| M4.9 | c691ffc tests offline JSON draft exchange, late edits and conflicts after discard or acceptance. | Editor launch, automatic exchange and provider draft reconciliation |
+| M4.10 | e2d5514 and 3815310 cover per-account delays, local schedules, simple templates, attachment checks and [desktop simulation](tests/ui.cpp). | Provider scheduling, advanced rules, template UI and send checks after recipient changes |
+| M4.11 | e5aca8a adds three palette modes, built-in view tabs, reader position restoration, mouse navigation, previews and partial Undo. | Pinned and detachable tabs, independent split views, configurable gestures, cancellation during background work and activity history |
+
+The [README](README.md#simulate-an-outgoing-message) explains how to try the simulations with fictional mail.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 

@@ -97,8 +97,8 @@ RowLayout {
             objectName: "moreMenu"
             width: 304
             ActionItem { objectName: "menuCompose"; action: bar.commands.compose; glyph: "square-pen" }
-            ActionItem { text: qsTr("Pending mail…"); onTriggered: bar.app.pendingMail() }
             ActionItem { objectName: "menuUndo"; action: bar.commands.undo }
+            ActionItem { text: qsTr("Pending mail…"); onTriggered: bar.app.pendingMail() }
             MenuSeparator {
                 padding: 8
                 contentItem: Divider {}
