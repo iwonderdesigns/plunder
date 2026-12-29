@@ -143,6 +143,29 @@ static QJsonObject reminders() {
   return QJsonDocument::fromJson(cli.readAllStandardOutput()).object();
 }
 
+static bool writeImageResponse(const QTemporaryDir &dir) {
+  QImage art(160, 52, QImage::Format_RGB32);
+  art.fill(QColor("#d900ab"));
+  QByteArray png;
+  QBuffer encoded(&png);
+  if (!encoded.open(QIODevice::WriteOnly) || !art.save(&encoded, "PNG")) return false;
+  QFile response(dir.filePath("image-response"));
+  if (!response.open(QIODevice::WriteOnly)) return false;
+  response.write(QJsonDocument(QJsonObject{
+      {"document", "<center><h1>The winter issue is here</h1><!--image-0-->Cover<!--/image--></center>"},
+      {"imageCount", 2}, {"images", QJsonObject{{"0", QString::fromLatin1(png.toBase64())}}}
+  }).toJson(QJsonDocument::Compact));
+  return response.flush();
+}
+
+static bool hasFixtureImage(QQuickWindow *win) {
+  const auto frame = win->grabWindow();
+  for (int y = 0; y < frame.height(); y += 5)
+    for (int x = 0; x < frame.width(); x += 5)
+      if (frame.pixelColor(x, y) == QColor("#d900ab")) return true;
+  return false;
+}
+
 class DesktopTest : public QObject {
   Q_OBJECT
   std::optional<SampleService> service;
@@ -2512,23 +2535,156 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QVERIFY2(app.errors.isEmpty(),qPrintable(app.errors.join('\n')));
   }
 
+  void liveMailboxImageIsolation() {
+    QTemporaryDir profile;
+    AppLock lock(profile.path(), [](auto finish) { finish(true); });
+    Desktop app;
+    if (!app.providers.imageSupport())
+      QSKIP("Requires sandboxed Qt WebEngine Quick");
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QVERIFY(writeImageResponse(app.dir));
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+version=v1
+test ! -e replaced || version=v2
+case "$2" in
+ status)
+   echo '{"account":"lab","status":"connected","generation":"'"$version"'"}'
+   echo '{"account":"two","status":"connected","generation":"v1"}' ;;
+ browse|headers)
+   test "$3" = '*'
+   cat >/dev/null
+   echo '{"account":"*","status":"local","offset":0,"total":2,"headers":[{"account":"lab","generation":"'"$version"'","id":"remote-1","subject":"One","sender":"Lab","received":2},{"account":"two","generation":"v1","id":"remote-1","subject":"Two","sender":"Two","received":1}]}' ;;
+ desktop-read)
+   test "$3" = lab || version=v1
+   test "$(cat)" = '{"generation":"'"$version"'","id":"remote-1"}'
+   echo '{"text":"'"$3-$version"'","document":"<h1>'"$3-$version"'</h1>","html":true,"imageCount":2}' ;;
+ desktop-images)
+   echo "$3 $(cat)" >> requests
+   test "$3-$version" = lab-v1
+   cat image-response
+   # Leave a valid response in the pipe until cancellation kills this process.
+   if test -e delay; then touch waiting; exec sleep 15; fi ;;
+ *) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open(false, nullptr, false, &lock));
+    auto *list = app.item("liveList");
+    auto *body = app.item("liveBody");
+    const auto web = [&] { return visualChild(app.win->contentItem(), "mailWebView"); };
+    const auto blocked = [&](const QString &text) {
+      QTRY_COMPARE(body->property("text").toString(), text);
+      QTRY_VERIFY(web() && web()->property("ready").toBool() && !app.providers.busy());
+      QVERIFY(visualChild(app.win->contentItem(), "showImagesOnce"));
+      QVERIFY(!hasFixtureImage(app.win));
+      QVERIFY(!QFileInfo::exists(app.dir.filePath("requests")));
+    };
+    const auto openFirst = [&] {
+      QTRY_VERIFY(list->hasActiveFocus() && !app.providers.busy());
+      QTRY_COMPARE(list->property("count").toInt(), 2);
+      QTest::keyClick(app.win, Qt::Key_Return);
+    };
+    const auto approve = [&] {
+      app.click("showImagesOnce");
+      QFile requests(app.dir.filePath("requests"));
+      QTRY_VERIFY(requests.exists());
+      QTRY_VERIFY(requests.size() > 0);
+      QVERIFY(requests.open(QIODevice::ReadOnly));
+      const auto line = requests.readAll().trimmed();
+      QVERIFY(line.startsWith("lab "));
+      const auto data = QJsonDocument::fromJson(line.mid(4)).object();
+      QCOMPARE(data["generation"].toString(), "v1");
+      QCOMPARE(data["id"].toString(), "remote-1");
+      QVERIFY(data["once"].toBool());
+      QVERIFY(requests.remove());
+    };
+    // Probe the old URL directly through the same off-the-record profile.
+    const auto denied = [&](const QUrl &url) {
+      QQmlComponent component(&app.engine, QUrl("qrc:/web/MailWebView.qml"));
+      QScopedPointer<QObject> probe(component.createWithInitialProperties({
+          {"profile", QVariant::fromValue(app.providers.htmlProfile())}, {"documentUrl", url}}));
+      QVERIFY2(probe, qPrintable(component.errorString()));
+      QSignalSpy failed(probe.data(), SIGNAL(failed()));
+      QTRY_VERIFY(!failed.isEmpty());
+      QVERIFY(!probe->property("ready").toBool());
+    };
+    openFirst();
+    blocked("lab-v1");
+    approve();
+    QTRY_VERIFY(hasFixtureImage(app.win));
+    QVERIFY(web());
+    const auto approved = web()->property("url").toUrl();
+    QCOMPARE(approved.scheme(), "plunder-mail");
+    QVERIFY(lock.lock());
+    QTRY_VERIFY(!app.win->isVisible() && body->property("text").toString().isEmpty());
+    denied(approved);
+    denied(approved.resolved(QUrl("0")));
+    lock.unlock();
+
+    QFile delay(app.dir.filePath("delay"));
+    QVERIFY(delay.open(QIODevice::WriteOnly));
+    delay.close();
+    QFile waiting(app.dir.filePath("waiting"));
+    QSignalSpy replies(&app.providers, &ProviderSetup::mailReady);
+    const auto delayApproval = [&] {
+      blocked("lab-v1");
+      replies.clear();
+      approve();
+      QTRY_VERIFY(waiting.exists() && app.providers.busy());
+      QVERIFY(waiting.remove());
+    };
+    const auto lockReader = [&] {
+      QVERIFY(web());
+      const auto previous = web()->property("url").toUrl();
+      QVERIFY(lock.lock());
+      QTRY_VERIFY(!app.providers.busy() && body->property("text").toString().isEmpty());
+      for (const auto &reply : replies)
+        QVERIFY(!reply.at(3).toMap().value("imageResult").toBool());
+      denied(previous);
+    };
+
+    // Same provider ID and generation, different account.
+    openFirst();
+    delayApproval();
+    QVERIFY(web());
+    const auto first = web()->property("url").toUrl();
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_J);
+    blocked("two-v1");
+    denied(first);
+    lockReader();
+    lock.unlock();
+    QTRY_VERIFY(list->hasActiveFocus() && !app.providers.busy());
+    QTest::keyClick(app.win, Qt::Key_J);
+    blocked("two-v1");
+
+    // Replace the original connection while locked, reusing its alias and ID.
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_K);
+    delayApproval();
+    lockReader();
+    QFile replacement(app.dir.filePath("replaced"));
+    QVERIFY(replacement.open(QIODevice::WriteOnly));
+    replacement.close();
+    lock.unlock();
+    openFirst();
+    blocked("lab-v2");
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void liveMailbox() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
     marker.close();
-    QImage art(160, 52, QImage::Format_RGB32);
-    art.fill(QColor("#d900ab"));
-    QByteArray png;
-    QBuffer encoded(&png);
-    QVERIFY(encoded.open(QIODevice::WriteOnly) && art.save(&encoded, "PNG"));
-    QFile response(app.dir.filePath("image-response"));
-    QVERIFY(response.open(QIODevice::WriteOnly));
-    response.write(QJsonDocument(QJsonObject{
-        {"document", "<center><h1>The winter issue is here</h1><!--image-0-->Cover<!--/image--></center>"},
-        {"imageCount", 2}, {"images", QJsonObject{{"0", QString::fromLatin1(png.toBase64())}}}
-    }).toJson(QJsonDocument::Compact));
-    response.close();
+    QVERIFY(writeImageResponse(app.dir));
     QFile runner(app.dir.filePath("provider-test"));
     QVERIFY(runner.open(QIODevice::WriteOnly));
     const QByteArray script("#!/bin/sh\n"
@@ -2864,14 +3020,7 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
       approval.close();
       QVERIFY(approval.remove());
       QVERIFY(app.providers.blockImages() && app.providers.blockPixels());
-      const auto hasImage = [&] {
-        const auto frame = app.win->grabWindow();
-        for (int y = 0; y < frame.height(); y += 5)
-          for (int x = 0; x < frame.width(); x += 5)
-            if (frame.pixelColor(x,y) == QColor("#d900ab")) return true;
-        return false;
-      };
-      QTRY_VERIFY_WITH_TIMEOUT(hasImage(), 5000);
+      QTRY_VERIFY_WITH_TIMEOUT(hasFixtureImage(app.win), 5000);
       capture("Html-Once");
       app.click("imagePrivacy");
       auto *images = app.item("blockRemoteImages");
@@ -2894,7 +3043,7 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
       QTest::keyClick(app.win, Qt::Key_Escape);
       QTRY_VERIFY(!images->isVisible() && !app.providers.busy());
       QTRY_VERIFY(visualChild(news, "showImagesOnce") && visualChild(news, "showImagesOnce")->isVisible());
-      QTRY_VERIFY(!hasImage());
+      QTRY_VERIFY(!hasFixtureImage(app.win));
     }
     auto *toggle=visualChild(news,"togglePlain");
     QVERIFY(toggle);
