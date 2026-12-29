@@ -82,3 +82,39 @@ After changing the reviewed SDK or example, run `node plugins/follow-ups/bundle.
 2. Dispatch multiple plugins in stable order with deadlines. Surface failed send checks for review, keep receiving on observer failure and bound shutdown cleanup. Allow disabling a faulty plugin without starting it.
 3. Render contributions with native themed controls on macOS and Omarchy. Support keyboard navigation, localization, shortcut conflicts and compact layouts. Remove UI and subscriptions on disable. Extend the view model with detail panes, forms, compose tools and commands.
 4. Extend the development CLI with manifest validation, fixture replay, UI previews and reload on save. Publish schema versions, examples and compatibility tests alongside the SDK.
+
+## Migrating a prototype to the v1 manifest
+
+Use [Follow-ups](../plugins/follow-ups/manifest.json) as the static JSON example.
+Keep the existing namespaced ID and preference keys so the plugin can identify its
+existing data. Copy the API major, display name, version, requested permissions,
+events and preference definitions from the source. Add the author, minimum host
+version, relative JavaScript bundle path, message action and sidebar view IDs,
+localized string tables and resource paths. Include all fields, even empty lists
+and maps. The current preview accepts numeric major.minor.patch releases.
+A request for a permission does not grant it on any account.
+
+Read manifest.json as text and call `parseManifest(text, hostVersion)` from
+`@plunder/sdk/manifest` before importing a trusted module. This lets tools inspect
+a declaration without executing the entry point. For a reviewed local example
+use `simulate(bindManifest(manifest, plugin))`. The adapter rejects mismatched
+metadata before activation and checks the resulting UI IDs before exposing them.
+A preference may hide a declared action or view. Existing source-only tests can
+keep calling `simulate(plugin)`. The adapter does not verify archive contents,
+enforce account grants or isolate code. Third-party loading remains disabled.
+
+### Simulator event contract
+
+Lifecycle hooks receive null. Start runs beforeStartup then afterStartup.
+Each mail operation snapshots headers at entry and gives each hook a private
+copy. Only beforeSend can cancel, with send.cancel and a nonblank reason.
+A thrown check holds the operation. Only successful transport triggers afterSend.
+Observer errors appear in app.errors and never retry transport or reject delivery.
+Incoming messages pass through beforeReceive, storage and afterReceive once per
+account and message ID per simulator instance. Shutdown stops admitting new
+operations, runs beforeShutdown, closes services, then calls afterShutdown.
+Await each operation before shutdown. The simulator has no durable event journal.
+
+[Shared conformance cases](conformance.json) contain invalid overrides for the
+Follow-ups manifest, synthetic headers and expected event traces. Run
+`node --test sdk/plugin.test.mjs` to exercise them.

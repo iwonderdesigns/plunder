@@ -1,0 +1,58 @@
+{
+  "apiVersion": 1,
+  "id": "plunder.follow-ups",
+  "name": "Follow-ups",
+  "version": "1.0.0",
+  "permissions": [
+    "mail.headers",
+    "storage"
+  ],
+  "events": [
+    "afterSend",
+    "afterReceive"
+  ],
+  "preferences": {
+    "time": {
+      "type": "time",
+      "label": "Default time",
+      "default": "09:00"
+    },
+    "cancel": {
+      "type": "toggle",
+      "label": "Cancel when the sender replies",
+      "default": true
+    },
+    "automatic": {
+      "type": "toggle",
+      "label": "Remind me after sending",
+      "default": false
+    },
+    "action": {
+      "type": "toggle",
+      "label": "Show message action",
+      "default": true
+    },
+    "sidebar": {
+      "type": "toggle",
+      "label": "Show sidebar section",
+      "default": true
+    }
+  },
+  "author": "Plunder",
+  "minimumHost": "0.1.0",
+  "entry": "bundle.js",
+  "messageActions": [
+    "remind"
+  ],
+  "views": [
+    "today",
+    "upcoming",
+    "completed"
+  ],
+  "strings": {
+    "en": {
+      "name": "Follow-ups"
+    }
+  },
+  "resources": []
+}

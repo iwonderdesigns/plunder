@@ -1,0 +1,24 @@
+{
+  "hostVersion": "0.1.0",
+  "invalidOverrides": [
+    {"apiVersion": 2}, {"id": "local"}, {"minimumHost": "0.10.0"},
+    {"entry": "../bundle.js"}, {"resources": ["assets/../bundle.js"]},
+    {"permissions": ["mail.headers", "mail.body"]},
+    {"events": ["afterReceive", "afterReceive"]}, {"events": ["unknown"]},
+    {"permissions": ["storage"]}, {"permissions": ["mail.headers", "send.cancel"]},
+    {"preferences": {"due": {"type": "time", "label": "Due", "default": "24:00"}}},
+    {"views": ["today", "today"]}, {"install": "script"}
+  ],
+  "headers": {
+    "account": "work", "id": "m1", "thread": "t1", "timestamp": 1700000000000,
+    "from": "sender@example.invalid", "to": ["reader@example.invalid"], "subject": "Fixture"
+  },
+  "traces": {
+    "accepted": ["beforeSend", "afterSend"],
+    "held": ["beforeSend"],
+    "transportFailure": ["beforeSend"],
+    "incoming": ["beforeReceive", "stored", "afterReceive"],
+    "duplicate": [],
+    "shutdown": ["beforeShutdown", "servicesClosed", "afterShutdown"]
+  }
+}

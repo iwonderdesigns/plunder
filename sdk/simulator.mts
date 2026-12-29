@@ -52,6 +52,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
     },
     async send(mail: Headers, transport: () => Promise<void> = async () => {}) {
       check('ready')
+      mail = structuredClone(mail)
       const reason = await emit('beforeSend', mail)
       if (reason) return { sent: false, reason }
       await transport()
@@ -60,6 +61,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
     },
     async receive(mail: Headers) {
       check('ready')
+      mail = structuredClone(mail)
       const key = JSON.stringify([mail.account, mail.id])
       if (received.has(key)) return
       received.add(key)

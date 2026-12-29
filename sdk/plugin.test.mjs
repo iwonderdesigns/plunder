@@ -1,3 +1,4 @@
 // Keep the dependency-free suite entry point for CTest and SDK contributors.
 import './simulator.test.mjs'
 import '../plugins/follow-ups/test.mjs'
+import './manifest.test.mjs'

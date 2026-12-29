@@ -4,9 +4,10 @@
   "private": true,
   "exports": {
     ".": "./index.mts",
+    "./manifest": "./manifest.mts",
     "./simulator": "./simulator.mts"
   },
   "scripts": {
-    "test": "node --test simulator.test.mjs"
+    "test": "node --test simulator.test.mjs manifest.test.mjs"
   }
 }
