@@ -206,6 +206,20 @@ account removal. Newly accepted SMTP messages appear in Sent even offline. The l
 supports search, replies and attachment export. It cannot be moved or edited
 on the server. Messages sent from other IMAP clients are not imported.
 
+**Schedule send** beside Send saves an encrypted local submission. Choose
+tomorrow, next Monday or a local date and time within the next year. Closing
+the editor leaves the schedule active. Open **Pending** and choose **Cancel
+schedule** to edit again before dispatch. This differs from the ordinary Undo
+countdown, which never resumes automatically.
+
+With test sending enabled, a provider tick checks for due schedules even on
+accounts with manual mail sync. The desktop checks about once a minute while
+the mailbox is open, unlocked and idle, outside Preferences and the editor.
+Keep it awake and online. Missed times run on the next eligible check.
+Changed account permissions require canceling and scheduling again.
+An interrupted submission requires review in **Pending** and is never retried
+automatically after the transport starts.
+
 ## Reading offline
 
 `status` reports per-account health, oldest header, counts and unified totals.

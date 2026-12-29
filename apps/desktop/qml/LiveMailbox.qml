@@ -806,6 +806,7 @@ Pane {
                                 modelData.id === live.openedId && live.files.length > 0),
                             time: Qt.formatDateTime(new Date(modelData.received * 1000), "MMM d"),
                             preview: modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, hh:mm")) :
+                                     modelData.submission === "scheduled" ? qsTr("Scheduled · %1").arg(modelData.account) :
                                      modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
                                      modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :
                                      modelData.recovered ? qsTr("Recovery copy") : live.unified ? modelData.account : ""

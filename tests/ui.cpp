@@ -2066,7 +2066,8 @@ else if (command === 'draft') {
       const result = {id:v.id,revision:v.revision+1,content:v.content}
       if (v.action === 'queue') {
         if (v.sender !== 'lab@example.invalid' || v.content.recipient !== 'to@example.invalid') process.exit(1)
-        result.submission='queued'
+        result.submission=v.scheduleAt ? 'scheduled' : 'queued'
+        result.scheduleAt=v.scheduleAt
       }
       if (v.action === 'dispatch') {
         if (saved.submission !== 'queued' || !v.now) process.exit(1)
@@ -2150,7 +2151,11 @@ else if (command === 'draft') {
     app.click("discardDraft");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 0);
+    QSignalSpy openedAccount(&app.providers, &ProviderSetup::mailReady);
     app.call("navigate", "provider:lab");
+    QTRY_VERIFY(std::any_of(openedAccount.cbegin(),openedAccount.cend(),[](const auto &event) {
+      return event.at(0).toString() == "headers" && event.at(1).toString() == "lab";
+    }));
     QTRY_VERIFY(app.item("liveDrafts")->isVisible() && !app.providers.busy());
     app.item("liveDrafts")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win,Qt::Key_Space);
@@ -2169,6 +2174,30 @@ else if (command === 'draft') {
     QTest::keyClick(app.win,Qt::Key_Z,Qt::ControlModifier);
     QTRY_VERIFY(app.item("sendConnected")->isVisible() && app.item("sendConnected")->isEnabled());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
+    app.click("scheduleSend");
+    QTRY_VERIFY(app.item("scheduleTomorrow")->hasActiveFocus());
+    app.item("scheduleCustom")->setProperty("text","2000-01-01 00:00");
+    QVERIFY(!app.item("schedulePick")->isEnabled());
+    app.item("scheduleCustom")->setProperty("text",QDateTime::currentDateTime().addDays(2).toString("yyyy-MM-dd HH:mm"));
+    QTRY_VERIFY(app.item("schedulePick")->isEnabled());
+    app.item("scheduleCustom")->setProperty("text","");
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      const auto center = app.win->contentItem()->boundingRect().center().toPoint();
+      QVERIFY(app.win->grabWindow().copy(QRect(center - QPoint(400,340), QSize(800,680))).save(dir + "/Schedule-Send.png"));
+    }
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_VERIFY(app.item("draftStatus")->property("text").toString().contains("No file attached"));
+    app.click("scheduleSend");
+    QTRY_VERIFY(app.item("scheduleTomorrow")->hasActiveFocus());
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_VERIFY(app.item("undoConnectedSend")->isVisible());
+    QVERIFY(!app.item("sendNowConnected")->isVisible());
+    QVERIFY(app.item("draftStatus")->property("text").toString().contains("Scheduled"));
+    app.click("undoConnectedSend");
+    QTRY_VERIFY(app.item("sendConnected")->isVisible() && app.item("sendConnected")->isEnabled());
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
+    app.click("sendConnected");
     app.click("sendConnected");
     QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
@@ -2186,7 +2215,11 @@ else if (command === 'draft') {
     app.click("sendNowConnected");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QVERIFY(QFileInfo::exists(app.dir.filePath("accepted")));
+    openedAccount.clear();
     app.call("navigate", "provider:lab");
+    QTRY_VERIFY(std::any_of(openedAccount.cbegin(),openedAccount.cend(),[](const auto &event) {
+      return event.at(0).toString() == "headers" && event.at(1).toString() == "lab";
+    }));
     QTRY_VERIFY(app.item("liveDrafts")->isVisible() && !app.providers.busy());
     app.item("liveDrafts")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win,Qt::Key_Space);

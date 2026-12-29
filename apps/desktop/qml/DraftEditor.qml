@@ -78,22 +78,24 @@ Sheet {
         row.account === fromId && row.generation === connectedDraft.generation)?.writing : null
     property string confirmedContent: ""
     property string submission: ""
+    property double scheduleAt: 0
+    readonly property bool scheduled: submission === "scheduled"
     property string sendProblem: ""
     property int seconds: 0
     readonly property bool frozen: !!submission
-    function sendAction(action, immediate = false) {
+    function sendAction(action, immediate = false, at = null) {
         if (!visible || !connectedDraft || writing || saving || discarding || app.locked || !app.visible) return
         if (action === "queue" && (!canSave || !sender || conflict)) return
         if (action === "queue" && writingSettings?.warn !== false && !files.length &&
                 /\battach(?:ed|ing|ments?)?\b/i.test(subject.text + " " + body.text.split("\n>").shift()) &&
-                confirmedContent !== contents()) {
-            confirmedContent = contents()
-            sendProblem = qsTr("No file attached. Attach a file or press Send again to continue.")
+                confirmedContent !== contents() + (at ?? "")) {
+            confirmedContent = contents() + (at ?? "")
+            sendProblem = at ? qsTr("No file attached. Attach a file or choose the same schedule again.") : qsTr("No file attached. Attach a file or press Send again to continue.")
             return
         }
         seconds = 0
         sendProblem = ""
-        saving = writeLocal(action, "", immediate)
+        saving = writeLocal(action, "", immediate, at)
         if (!saving) sendProblem = qsTr("Account busy. Reopen the draft to review its status.")
     }
     Timer {
@@ -110,7 +112,7 @@ Sheet {
     }
     Shortcut {
         sequence: "Ctrl+Z"
-        enabled: editor.visible && editor.submission === "queued" && !editor.saving
+        enabled: editor.visible && (editor.scheduled || editor.submission === "queued") && !editor.saving
         onActivated: editor.sendAction("undo-send")
     }
     property bool attaching: false
@@ -184,9 +186,9 @@ Sheet {
             target: null, original: null})
         if (!writing) recoveryResult(false)
     }
-    function writeLocal(action, path = "", now = false) {
+    function writeLocal(action, path = "", now = false, scheduleAt = null) {
         const d = connectedDraft
-        return app.providers.draft(fromId, {action, path, sender, now, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
+        return app.providers.draft(fromId, {action, path, sender, now, scheduleAt, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
             content: {format, files, identity: selectedIdentity, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
     }
     Connections {
@@ -211,6 +213,7 @@ Sheet {
                 }
                 editor.resetRecovery()
                 editor.original = editor.contents()
+                editor.scheduleAt = result.scheduleAt ?? 0
                 editor.submission = result.submission ?? ""
                 if (editor.submission === "accepted") {
                     editor.app.notifyAccepted()
@@ -252,6 +255,7 @@ Sheet {
     function local(account, generation, draft) {
         seconds = 0
         sendProblem = ""
+        scheduleAt = draft?.scheduleAt ?? 0
         submission = draft?.submission ?? ""
         confirmedContent = ""
         choosingAccount = !draft && app.providers.accounts.length > 1
@@ -804,7 +808,7 @@ Sheet {
                 styleName: "small"
                 muted: true
                 wrapMode: Text.Wrap
-                text: editor.externalEditing ? qsTr("Waiting for external editor…") : editor.externalError || editor.sendProblem || (editor.submission === "queued" ?
+                text: editor.externalEditing ? qsTr("Waiting for external editor…") : editor.externalError || editor.sendProblem || (editor.scheduled ? qsTr("Scheduled for %1. Close to allow delivery.").arg(new Date(editor.scheduleAt * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)) : editor.submission === "queued" ?
                     (editor.seconds ? qsTr("Sending from %1 in %2 s").arg(editor.sender).arg(editor.seconds) : qsTr("Queued. Review before sending."))
                     : editor.submission === "uncertain" ? qsTr("Acceptance unknown. Check Sent before sending another copy.")
                     : editor.fileProblem || (!editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
@@ -833,8 +837,8 @@ Sheet {
             Tool {
                 id: undoSend
                 objectName: "undoConnectedSend"
-                visible: editor.submission === "queued"
-                text: qsTr("Undo send")
+                visible: editor.scheduled || editor.submission === "queued"
+                text: editor.scheduled ? qsTr("Cancel schedule") : qsTr("Undo send")
                 framed: true
                 onClicked: editor.sendAction("undo-send")
             }
@@ -860,6 +864,7 @@ Sheet {
                 showKeys: false
             }
             Tool {
+                id: sendButton
                 objectName: "sendConnected"
                 visible: !!editor.sender && !editor.frozen
                 enabled: editor.canSave && !editor.conflict && !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
@@ -867,6 +872,82 @@ Sheet {
                 glyph: "send"
                 text: qsTr("Send")
                 onClicked: editor.sendAction("queue")
+            }
+            Tool {
+                visible: sendButton.visible
+                enabled: sendButton.enabled
+                objectName: "scheduleSend"
+                glyph: "chevron-down"
+                iconOnly: true
+                text: qsTr("Schedule send")
+                onClicked: schedule.open()
+                Popup {
+                    id: schedule
+                    width: Math.min(360, editor.width - 24)
+                    x: parent.width - width
+                    y: -height - 4
+                    modal: true
+                    dim: false
+                    focus: true
+                    padding: 12
+                    background: Raised {}
+                    property date today
+                    function morning(days) {
+                        return new Date(today.getFullYear(), today.getMonth(), today.getDate() + days, 8)
+                    }
+                    function choose(when) {
+                        close()
+                        editor.sendAction("queue", false, Math.floor(when.getTime() / 1000))
+                    }
+                    onAboutToShow: {
+                        today = new Date()
+                        custom.clear()
+                    }
+                    onOpened: tomorrow.forceActiveFocus(Qt.TabFocusReason)
+                    contentItem: ColumnLayout {
+                        spacing: 6
+                        Ink { styleName: "heading"; text: qsTr("Schedule") }
+                        Tool {
+                            id: tomorrow
+                            objectName: "scheduleTomorrow"
+                            text: qsTr("Tomorrow morning · %1").arg(Qt.formatDateTime(schedule.morning(1), "ddd h:mm AP"))
+                            onClicked: schedule.choose(schedule.morning(1))
+                        }
+                        Tool {
+                            readonly property date monday: schedule.morning(8 - (schedule.today.getDay() || 7))
+                            text: qsTr("Monday morning · %1").arg(Qt.formatDateTime(monday, "MMM d, h:mm AP"))
+                            onClicked: schedule.choose(monday)
+                        }
+                        RowLayout {
+                            Field {
+                                id: custom
+                                objectName: "scheduleCustom"
+                                Layout.fillWidth: true
+                                Accessible.name: qsTr("Local date and time")
+                                placeholderText: qsTr("YYYY-MM-DD HH:MM")
+                                readonly property date when: Date.fromLocaleString(Qt.locale("C"), text, "yyyy-MM-dd HH:mm")
+                                onAccepted: if (pick.enabled) pick.clicked()
+                            }
+                            Tool {
+                                id: pick
+                                objectName: "schedulePick"
+                                text: qsTr("Schedule")
+                                framed: true
+                                enabled: !!custom.text && Qt.formatDateTime(custom.when, "yyyy-MM-dd HH:mm") === custom.text
+                                    && custom.when - schedule.today >= 60000 && custom.when - schedule.today <= 366 * 86400000
+                                onClicked: schedule.choose(custom.when)
+                            }
+                        }
+                        Divider {}
+                        Ink {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            muted: true
+                            styleName: "small"
+                            text: qsTr("Plunder sends locally at the next mail check. Keep this computer awake and online with the mailbox open and unlocked. Close drafts and Preferences first.")
+                        }
+                    }
+                }
             }
         }
     }

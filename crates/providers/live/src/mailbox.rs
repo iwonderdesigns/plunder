@@ -140,8 +140,15 @@ impl Profile {
                 [&account],
                 |r| r.get(0),
             )?;
+            let scheduled = submission::enabled()
+                && self.db.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM submissions s JOIN connections c ON c.a=s.a
+                    AND c.generation=s.generation WHERE s.a=? AND state='scheduled')",
+                    [&account],
+                    |r| r.get::<_, bool>(0),
+                )?;
             rows.push(
-                json!({"nextWake":next_wake,"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"nextWake":next_wake,"scheduled":scheduled,"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));

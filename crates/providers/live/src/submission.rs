@@ -81,7 +81,7 @@ impl Profile {
             return Err(Error::Authorization);
         }
         if self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM submissions WHERE a=? AND state='queued')",
+            "SELECT EXISTS(SELECT 1 FROM submissions WHERE a=? AND state IN ('queued','scheduled'))",
             [a],
             |r| r.get::<_, bool>(0),
         )? {
@@ -175,6 +175,17 @@ impl Profile {
         let text = &v["content"];
         let subject = field(text, "subject")?;
         let delay = self.writing(a)?["undo"].as_u64().ok_or(Error::Storage)?;
+        let now = chrono::Utc::now().timestamp();
+        let (due, state) = match v.get("scheduleAt") {
+            None | Some(Value::Null) => (now + delay as i64, "queued"),
+            Some(value) => {
+                let at = value.as_i64().ok_or(Error::Invalid)?;
+                if !(now + 60..=now + 366 * 86400).contains(&at) {
+                    return Err(Error::Invalid);
+                }
+                (at, "scheduled")
+            }
+        };
         let body = field(text, "body")?;
         let mut builder = Message::builder()
             .message_id(Some(mid.clone()))
@@ -248,7 +259,7 @@ impl Profile {
             .map(ToString::to_string)
             .collect();
         self.db.execute(
-            "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,unixepoch()+?,'queued')",
+            "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,?,?)",
             params![
                 a,
                 id,
@@ -257,18 +268,46 @@ impl Profile {
                 mid,
                 raw,
                 json!([sender, recipients]).to_string(),
-                delay
+                due,
+                state
             ],
         )?;
         Ok(())
     }
+    pub(super) fn scheduled_at(&self, a: &str, id: &str) -> Result<Option<i64>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT due FROM submissions WHERE a=? AND id=? AND state='scheduled'",
+                params![a, id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    // A tick may claim explicit schedules only. Ordinary Undo countdowns
+    // require a foreground editor, even after their deadline passes.
+    pub(super) fn due_schedules(&self) -> Result<Vec<(String, String, i64)>> {
+        if !enabled() {
+            return Ok(vec![]);
+        }
+        let mut query = self.db.prepare("SELECT s.a,s.id,s.revision FROM submissions s
+            JOIN connections c ON c.a=s.a AND c.generation=s.generation
+            JOIN edit_grants g ON g.a=s.a JOIN accounts acc ON acc.alias=s.a
+            WHERE state='scheduled' AND due<=unixepoch() AND acc.status NOT IN ('revoked','disconnected')
+            ORDER BY due,s.a,s.id")?;
+        Ok(query
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
     pub(super) fn submission(&self, a: &str, id: &str, v: &Value) -> Result<Value> {
         let revision = v["revision"].as_i64().ok_or(Error::Invalid)?;
         let action = field(v, "action")?;
         let state = self.submission_state(a, id)?.ok_or(Error::Stale)?;
         if action == "undo-send" {
             if self.db.execute(
-                "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state='queued'",
+                "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state IN ('queued','scheduled')",
                 params![a, id, revision],
             )? != 1
             {
@@ -294,7 +333,12 @@ impl Profile {
             }
             return Ok(json!({"id":id,"revision":revision,"submission":"uncertain"}));
         }
-        if action != "dispatch" || state != "queued" || (!due && v["now"] != true) {
+        let permitted = match (action, state.as_str()) {
+            ("dispatch", "queued") => due || v["now"] == true,
+            ("dispatch-scheduled", "scheduled") => due,
+            _ => false,
+        };
+        if !permitted {
             return Err(Error::Stale);
         }
         let envelope = Envelope::new(
@@ -317,19 +361,20 @@ impl Profile {
                     .map_err(storage)?,
             );
             let transport = smtp(&h, &user, &secret)?;
-            self.dispatch_once(a, id, revision, || {
+            self.claim_and_dispatch(a, id, revision, &mid, || {
                 let r = transport.send_raw(&envelope, &raw).map_err(offline)?;
                 if !r.is_positive() {
                     return Err(Error::Invalid);
                 }
-                Ok(mid)
+                Ok(mid.clone())
             })
         } else {
             let mut session = self.ticket(a)?.login()?;
             session.check_sender(&from)?;
-            self.dispatch_once(a, id, revision, || session.submit(&from, &to, &raw))
+            self.claim_and_dispatch(a, id, revision, &mid, || session.submit(&from, &to, &raw))
         }
     }
+    #[cfg(test)]
     fn dispatch_once(
         &self,
         a: &str,
@@ -337,7 +382,35 @@ impl Profile {
         revision: i64,
         transport: impl FnOnce() -> Result<String>,
     ) -> Result<Value> {
-        if self.db.execute("UPDATE submissions SET state='uncertain' WHERE a=? AND id=? AND revision=? AND state='queued'",params![a,id,revision])?!=1{return Err(Error::Stale);}
+        let mid: String = self
+            .db
+            .query_row(
+                "SELECT mid FROM submissions WHERE a=? AND id=?",
+                params![a, id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(Error::Stale)?;
+        self.claim_and_dispatch(a, id, revision, &mid, transport)
+    }
+
+    fn claim_and_dispatch(
+        &self,
+        a: &str,
+        id: &str,
+        revision: i64,
+        mid: &str,
+        transport: impl FnOnce() -> Result<String>,
+    ) -> Result<Value> {
+        if self.db.execute(
+            "UPDATE submissions SET state='uncertain' WHERE a=? AND id=? AND revision=? AND mid=?
+            AND generation=(SELECT generation FROM connections WHERE a=submissions.a)
+            AND (state='queued' OR (state='scheduled' AND due<=unixepoch()))",
+            params![a, id, revision, mid],
+        )? != 1
+        {
+            return Err(Error::Stale);
+        }
         match transport() {
             Ok(receipt) => self.accept(a, id, revision, &receipt),
             Err(_) => Ok(json!({"id":id,"revision":revision,"submission":"uncertain"})),
@@ -441,6 +514,64 @@ mod tests {
             "content":{"format":"plain","recipient":"Test <to@example.invalid>","cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello"}});
         (p, v)
     }
+    #[test]
+    fn schedules_are_cancelable_and_never_dispatched_early_or_replayed() {
+        let (p, mut v) = setup();
+        v["scheduleAt"] = json!(1);
+        assert_eq!(p.draft("a", &v), Err(Error::Invalid));
+        let at = chrono::Utc::now().timestamp() + 3600;
+        v["scheduleAt"] = json!(at);
+        assert_eq!(p.draft("a", &v).unwrap()["submission"], "scheduled");
+        assert!(p.due_schedules().unwrap().is_empty());
+        v["revision"] = json!(1);
+        v["action"] = json!("open");
+        assert_eq!(p.draft("a", &v).unwrap()["scheduleAt"], at);
+        v["action"] = json!("dispatch");
+        v["now"] = json!(true);
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        assert_eq!(
+            p.dispatch_once("a", "draft", 1, || panic!()),
+            Err(Error::Stale)
+        );
+        v["action"] = json!("undo-send");
+        p.draft("a", &v).unwrap();
+        v["action"] = json!("queue");
+        p.draft("a", &v).unwrap();
+        p.db.execute("UPDATE submissions SET due=0", []).unwrap();
+        assert_eq!(
+            p.due_schedules().unwrap(),
+            vec![("a".into(), "draft".into(), 2)]
+        );
+        p.dispatch_once("a", "draft", 2, || Err(Error::Offline))
+            .unwrap();
+        assert!(p.due_schedules().unwrap().is_empty());
+        assert_eq!(
+            p.dispatch_once("a", "draft", 2, || panic!()),
+            Err(Error::Stale)
+        );
+    }
+
+    #[test]
+    fn a_due_schedule_cannot_outlive_its_grant_or_trigger_an_ordinary_queue() {
+        let (p, mut v) = setup();
+        p.draft("a", &v).unwrap();
+        v["id"] = json!("later");
+        v["scheduleAt"] = json!(chrono::Utc::now().timestamp() + 3600);
+        p.draft("a", &v).unwrap();
+        p.db.execute("UPDATE submissions SET due=0", []).unwrap();
+        assert_eq!(
+            p.due_schedules().unwrap(),
+            vec![("a".into(), "later".into(), 1)]
+        );
+        p.access("a", false).unwrap();
+        assert!(p.due_schedules().unwrap().is_empty());
+        assert_eq!(
+            p.dispatch_once("a", "later", 1, || panic!()),
+            Err(Error::Stale)
+        );
+        assert_eq!(p.pending_count("a").unwrap(), 2);
+    }
+
     #[test]
     fn sender_selection_is_durable_scoped_and_revocable() {
         let (p, mut v) = setup();

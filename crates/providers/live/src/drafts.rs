@@ -231,7 +231,7 @@ impl Profile {
                 )
                 .map_err(storage)?;
                 return Ok(
-                    json!({"id":id,"revision":revision,"content":content,"submission":state,"recovered":recovery.is_some()}),
+                    json!({"id":id,"revision":revision,"content":content,"submission":state,"scheduleAt":self.scheduled_at(a,id)?,"recovered":recovery.is_some()}),
                 );
             }
             "delete" | "discard" if revision > 0 => {
@@ -303,7 +303,7 @@ impl Profile {
             UNION SELECT json_extract(value,'$.token') FROM local_drafts,json_each(recovery,'$.files') WHERE a=?1 AND local_drafts.id=?2)",params![a,id])?;
         tx.commit()?;
         Ok(
-            json!({"id":id,"revision":next,"added":added,"undo":self.writing(a)?["undo"],"submission":if action=="queue"{Some("queued")}else{None}}),
+            json!({"id":id,"revision":next,"added":added,"undo":self.writing(a)?["undo"],"submission":if action=="queue"{Some(if v["scheduleAt"].is_null(){"queued"}else{"scheduled"})}else{None},"scheduleAt":v["scheduleAt"]}),
         )
     }
 }

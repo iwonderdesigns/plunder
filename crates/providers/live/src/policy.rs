@@ -94,6 +94,16 @@ impl Profile {
     }
     pub fn tick(&self) -> Result<()> {
         let mut failed = false;
+        for (a, id, revision) in self.due_schedules()? {
+            let result = self.submission(
+                &a,
+                &id,
+                &json!({"action":"dispatch-scheduled","revision":revision}),
+            );
+            if !matches!(result, Ok(ref receipt) if receipt["submission"] == "accepted") {
+                failed = true;
+            }
+        }
         for (a, interval) in self.due(Utc::now().timestamp())? {
             let jitter = i64::from(getrandom::u32().map_err(storage)? % 15);
             self.db.execute(

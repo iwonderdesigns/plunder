@@ -212,7 +212,7 @@ void ProviderSetup::poll() {
     return;
   for (const auto &row : rows) {
     const auto mode = row.toMap()["policy"].toMap()["mode"].toString();
-    if (mode == "poll" || mode == "realtime") {
+    if (mode == "poll" || mode == "realtime" || row.toMap()["scheduled"].toBool()) {
       request = {"tick"};
       start({"provider", "tick"});
       return;
