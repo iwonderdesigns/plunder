@@ -2,6 +2,7 @@
 //! extensions and exports from acquiring access to controlled mail.
 mod auth;
 mod content;
+mod drafts;
 mod edits;
 mod mailbox;
 mod pages;
@@ -108,6 +109,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
  CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
+ CREATE TABLE IF NOT EXISTS local_drafts(a TEXT REFERENCES accounts ON DELETE RESTRICT,id TEXT,revision INTEGER NOT NULL,saved TEXT,recovery TEXT,modified INTEGER NOT NULL,PRIMARY KEY(a,id));
  CREATE TABLE IF NOT EXISTS pending_edits(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS stars(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
@@ -182,15 +184,18 @@ impl Profile {
         self.connect(a, existing, c, &v, false)
     }
     fn input() -> Result<Value> {
+        Self::bounded_input(16384)
+    }
+    fn bounded_input(limit: usize) -> Result<Value> {
         if io::stdin().is_terminal() {
             return Err(Error::Invalid);
         }
         let mut input = Zeroizing::new(String::new());
         io::stdin()
-            .take(16385)
+            .take(limit as u64 + 1)
             .read_to_string(&mut input)
             .map_err(invalid)?;
-        if input.len() > 16384 {
+        if input.len() > limit {
             return Err(Error::Invalid);
         }
         serde_json::from_str(&input).map_err(invalid)
@@ -269,6 +274,10 @@ impl Profile {
             ["configure", a, rules] => self.configure(a, rules),
             ["tick"] => self.tick(),
             ["sync", a] => self.sync(a),
+            ["draft", a] if valid(a) => {
+                println!("{}", self.draft(a, &Self::bounded_input(4 * 1024 * 1024)?)?);
+                Ok(())
+            }
             ["edit", a] if valid(a) => self.edit(a, &Self::input()?),
             ["desktop-read", a] if valid(a) => self.desktop_read(a, &Self::input()?),
             ["read", a, id] => self.read(a, id, 0),

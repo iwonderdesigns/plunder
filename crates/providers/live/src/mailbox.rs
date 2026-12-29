@@ -23,7 +23,7 @@ impl Profile {
                 Config::Jmap { .. } => "jmap",
             };
             rows.push(
-                json!({"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));
@@ -80,7 +80,7 @@ impl Profile {
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
-            json!({"account":account,"writable":self.writable(account)?,"status":status,"total":total,"unread":unread,"offset":offset,"headers":rows}),
+            json!({"account":account,"generation":if account=="*"{None}else{Some(self.generation(account)?)},"drafts":self.draft_count(account)?,"writable":self.writable(account)?,"status":status,"total":total,"unread":unread,"offset":offset,"headers":rows}),
         )
     }
 
