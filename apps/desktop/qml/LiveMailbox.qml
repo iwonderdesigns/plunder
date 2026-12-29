@@ -183,6 +183,7 @@ Pane {
         startBatch(groups, picked.length)
     }
     function startBatch(groups, count) {
+        feedback.reset()
         stoppingBatch = false
         pendingNotice = groups[0].change.batch ?? ""
         batchSize = count
@@ -213,6 +214,19 @@ Pane {
     property bool restartRead: false
     property bool refreshDue: false
     property string problem: ""
+    onProblemChanged: if (problem && visible) feedback.post(problem, true)
+    FeedbackToast {
+        id: feedback
+        objectName: "liveProblem"
+        parent: live
+        z: 5
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 24
+        anchors.bottomMargin: 88
+        width: Math.min(implicitWidth, parent.width - 48)
+        paused: bulkToast.visible
+    }
     property string status: ""
     property string replyAddress: ""
     property string copies: ""
@@ -234,12 +248,10 @@ Pane {
     property var newsletterData: null
     property string htmlUrl: ""
     property bool refreshHtml: false
-    property bool checkedHtml: false
     function releaseDocument() {
         if (htmlUrl) service.releaseHtml(htmlUrl)
         htmlUrl = ""
         refreshHtml = false
-        checkedHtml = false
     }
     Component.onDestruction: if (service) releaseDocument()
     property bool extracted: false
@@ -432,6 +444,7 @@ Pane {
             localRequest("open", {id: current.id, revision: current.revision})
             return
         }
+        feedback.reset()
         showAddress = false
         replyAddress = ""
         copies = ""
@@ -494,6 +507,7 @@ Pane {
     function clear() {
         pendingNotice = ""
         bulkToast.hide()
+        feedback.reset()
         batches = []
         picked = []
         anchorIndex = -1
@@ -591,7 +605,10 @@ Pane {
             if (action === "save-part") {
                 if (arg !== live.openedId) return
                 if (error) live.problem = qsTr("Couldn’t save the attachment. Check the connection and choose a new filename.")
-                else live.savedPart = live.savingPart
+                else {
+                    live.savedPart = live.savingPart
+                    feedback.post(qsTr("Attachment saved"), false)
+                }
                 live.savingPart = 0
                 return
             }
@@ -608,7 +625,9 @@ Pane {
                 return
             }
             if (error) {
-                live.problem = live.describe(error)
+                live.problem = action === "read" && live.refreshHtml && live.body && error === "missing"
+                    ? qsTr("HTML unavailable. Showing saved text. Sync and try again.")
+                    : live.describe(error)
                 return
             }
             if (action === "draft" && arg === "open") {
@@ -648,13 +667,16 @@ Pane {
                 live.files = result.files ?? []
                 const checked = live.refreshHtml && !!live.body
                 live.releaseDocument()
-                live.checkedHtml = checked
                 live.htmlUrl = result.htmlUrl ?? ""
                 live.refreshHtml = !!result.refreshHtml
                 live.newsletterData = result.sheet ?? null
                 live.extracted = !!result.html
                 live.legacy = !!result.legacy
                 live.body = result.text || qsTr("This message has no readable text.")
+                if (checked) {
+                    if (live.htmlUrl) feedback.reset()
+                    else feedback.post(qsTr("No displayable HTML found. Showing plain text."), false)
+                }
             }
         }
     }
@@ -846,12 +868,11 @@ Pane {
         }
         Divider {}
         Ink {
-            objectName: "liveProblem"
             Layout.fillWidth: true
             Layout.margins: 12
             visible: !!text
-            text: live.problem || (["disconnected", "revoked"].includes(live.status) ?
-                  qsTr("Sign in again to sync. Downloaded mail is still available.") : "")
+            text: ["disconnected", "revoked"].includes(live.status) ?
+                  qsTr("Sign in again to sync. Downloaded mail is still available.") : ""
             color: theme.colors["status-danger"]
             wrapMode: Text.Wrap
         }
@@ -1145,7 +1166,7 @@ Pane {
                                 live.copies ? qsTr("Reply all also includes %1").arg(live.copies) : ""].filter(Boolean).join("\n")
                         }
                         Ink {
-                            visible: !!live.current?.pending && !live.problem
+                            visible: !!live.current?.pending
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             text: qsTr("Waiting for confirmation. Sync %1 to check this change.").arg(live.openedAccount)
@@ -1158,7 +1179,6 @@ Pane {
                             framed: true
                             text: live.refreshHtml ? qsTr("Check for HTML…") : qsTr("Check for attachments…")
                             onClicked: {
-                                live.checkedHtml = false
                                 live.problem = ""
                                 live.processed = 0
                                 live.operation = "read"
@@ -1167,14 +1187,6 @@ Pane {
                                     live.problem = live.describe("busy")
                                 }
                             }
-                        }
-                        Ink {
-                            objectName: "liveHtmlResult"
-                            visible: live.refreshHtml && live.checkedHtml
-                            Layout.fillWidth: true
-                            wrapMode: Text.Wrap
-                            muted: true
-                            text: qsTr("No displayable HTML found. Showing plain text.")
                         }
                         Loader {
                             id: news

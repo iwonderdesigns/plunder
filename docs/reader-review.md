@@ -30,7 +30,11 @@ The connected reader uses a separate path from the sample newsletter. Gmail, JMA
 look for an HTML body on demand. The encrypted provider database stores a sanitized fragment
 alongside the original plain alternative or text extracted from HTML. Search and replies
 continue to use text. Reopening cached mail does not require a network request.
-**Check for HTML…** below the sender requests a fresh body when no sanitized HTML is cached, including for older messages.
+**Check for HTML…** below the sender requests the HTML part directly when no sanitized HTML is cached.
+Missing plain parts do not block this request. The existing text and attachment numbering survive the check.
+The connected reader shows transient results in one dismissible toast above the reply controls.
+Repeated notices share a count and the queue holds up to two additional notices.
+Errors take priority over confirmations. The toast yields to a time-limited Undo action.
 
 The [Rust reader](../crates/mail/src/reader.rs) rebuilds headings, paragraphs, lists, tables,
 quotes and simple inline formatting. It accepts a small set of colors, sizes, alignment,

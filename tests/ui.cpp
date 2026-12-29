@@ -2547,6 +2547,7 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
         " touch starred; echo '{\"updated\":1,\"generation\":\"v1\"}' ;;\n"
         " desktop-read) test \"$#\" = 3; data=$(cat)\n"
         " if test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\",\"refresh\":true}'; then\n"
+        "   if test -e missing-html; then echo Missing >&2; exit 1; fi\n"
         "   touch \"checked-$3\"\n"
         " else\n"
         "   test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
@@ -2616,7 +2617,39 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QVERIFY(check->mapToScene({}).y() < body->mapToScene({}).y());
     app.click("liveCheckHtml");
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checked-lab")) && !app.providers.busy());
-    QTRY_VERIFY(app.item("liveHtmlResult")->isVisible());
+    auto *notice = app.item("liveProblem");
+    QTRY_VERIFY(notice->isVisible());
+    QVERIFY(notice->property("text").toString().contains("No displayable HTML"));
+    const auto listTop = list->mapToScene({});
+    const auto bodyTop = body->mapToScene({});
+    QFile missingHtml(app.dir.filePath("missing-html"));
+    QVERIFY(missingHtml.open(QIODevice::WriteOnly));
+    missingHtml.close();
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      app.click("liveCheckHtml");
+      QTRY_VERIFY(!app.providers.busy() && notice->property("warning").toBool());
+      QCOMPARE(list->mapToScene({}), listTop);
+      QCOMPARE(body->mapToScene({}), bodyTop);
+    }
+    QVERIFY(missingHtml.remove());
+    QTRY_VERIFY(notice->property("text").toString().contains("×2"));
+    QVERIFY(notice->property("text").toString().contains("HTML unavailable"));
+    capture("Html-Error");
+    const auto originalSize = app.win->size();
+    app.win->resize(640, 680);
+    QTRY_VERIFY(!list->isVisible() && notice->width() <= 592);
+    QTRY_VERIFY(notice->height() >= 56 && notice->mapToScene({}).x() >= 24);
+    capture("Html-Error-Compact");
+    app.win->resize(originalSize);
+    QTRY_VERIFY(list->isVisible());
+    for (int i = 1; i <= 5; ++i)
+      QVERIFY(QMetaObject::invokeMethod(notice, "post", Q_ARG(QVariant, QString::number(i)), Q_ARG(QVariant, true)));
+    QCOMPARE(notice->property("overflow").toInt(), 3);
+    for (int i = 0; i < 3; ++i) {
+      if (i) QTRY_COMPARE(notice->property("text").toString(), QString::number(i));
+      app.click("dismissFeedback");
+    }
+    QTRY_VERIFY(!notice->isVisible());
     QVERIFY(body->property("text").toString().contains("Review"));
 #endif
     app.click("liveSnooze");
