@@ -6,6 +6,7 @@
 #include <QSaveFile>
 #include <QTime>
 #include <QUuid>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -31,6 +32,15 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
   auto env = QProcessEnvironment::systemEnvironment();
   env.insert("PLUNDER_RUNTIME_DIR", directory);
   process.setProcessEnvironment(env);
+  connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
+    if (!syncing()) return;
+    // QProcess may split a line or deliver multiple committed pages together.
+    while (process.canReadLine()) {
+      const auto page = QJsonDocument::fromJson(process.readLine()).object();
+      if (!canceled && page["headers"].isArray() && page["headers"].toArray().size() <= 50)
+        emit syncPage(page.toVariantMap());
+    }
+  });
   connect(&process, &QProcess::readyReadStandardError, this, [this] {
     diagnostics.append(process.readAllStandardError());
     if ((request.value(0) == "edit" || request.value(0) == "read" || request.value(0) == "save-part") && !canceled) {
@@ -220,7 +230,7 @@ bool ProviderSetup::mail(const QString &operation, const QString &account,
     return true;
   }
   if (pending || account.isEmpty() ||
-      (operation != "sync" && operation != "headers" && operation != "read"))
+      (operation != "headers" && operation != "read"))
     return false;
   request = {operation, account, argument};
   if (operation == "read") {
@@ -228,21 +238,30 @@ bool ProviderSetup::mail(const QString &operation, const QString &account,
           QJsonDocument(QJsonObject{{"id", argument}, {"generation", generation}}).toJson(QJsonDocument::Compact));
     return true;
   }
-  QStringList args{"provider", operation, account};
-  if (operation != "sync")
-    args.append(argument);
-  start(args);
+  start({"provider", operation, account, argument});
   return true;
 }
 
-void ProviderSetup::poll() {
+bool ProviderSetup::sync(const QString &account, const QVariantMap &view) {
+  if (pending || account.isEmpty()) return false;
+  request = {"sync", account};
+  start({"provider", "sync", account, "--desktop"},
+        QJsonDocument::fromVariant(view).toJson(QJsonDocument::Compact));
+  return true;
+}
+
+void ProviderSetup::poll(const QVariantMap &view) {
   if (pending)
     return;
   for (const auto &row : rows) {
     const auto mode = row.toMap()["policy"].toMap()["mode"].toString();
     if (mode == "poll" || mode == "realtime" || row.toMap()["scheduled"].toBool()) {
       request = {"tick"};
-      start({"provider", "tick"});
+      if (view.isEmpty())
+        start({"provider", "tick"});
+      else
+        start({"provider", "tick", "--desktop"},
+              QJsonDocument::fromVariant(view).toJson(QJsonDocument::Compact));
       return;
     }
   }
@@ -359,7 +378,7 @@ void ProviderSetup::finish(bool success) {
     if (success && problem.isEmpty() && completed[0] == "read" && !document.isEmpty()
         && (!imageRequest || !images.isEmpty()))
       result["htmlUrl"] = stageHtml(renderer, this, document, imageRequest ? images : QJsonObject{});
-    emit mailReady(completed[0], completed[1], completed[2], result.toVariantMap(), problem);
+    emit mailReady(completed[0], completed[1], completed.value(2), result.toVariantMap(), problem);
     if (completed[0] == "manage" && (success || problem == "stale"))
       refresh();
     return;

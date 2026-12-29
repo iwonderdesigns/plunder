@@ -324,7 +324,15 @@ Pane {
     readonly property bool narrow: app.narrow
     readonly property bool syncing: !!service?.syncing
     readonly property bool busy: !!operation || syncing
-    onSyncingChanged: processed = 0
+    property bool followSync: false
+    onSyncingChanged: {
+        processed = 0
+        followSync = syncing && visible && !drafts && !selecting
+    }
+    function syncView() {
+        if (!visible || !account || drafts || selecting) return {}
+        return {account, folder, query, unread: onlyUnread, offset}
+    }
     padding: 0
     background: Rectangle { color: theme.colors["surface-window"] }
 
@@ -434,7 +442,7 @@ Pane {
         }
         operation = action
         const filtered = action === "headers" && (folder !== "all" || query || onlyUnread)
-        const started = filtered
+        const started = action === "sync" ? service.sync(account, syncView()) : filtered
             ? service.browse(account, {folder, query, unread: onlyUnread, offset: Number(arg)})
             : service.mail(action, action === "read" ? openedAccount : account, arg, openedGeneration)
         if (!started) {
@@ -528,6 +536,7 @@ Pane {
         else clear()
     }
     function clear() {
+        followSync = false
         pendingNotice = ""
         bulkToast.hide()
         feedback.reset()
@@ -559,6 +568,26 @@ Pane {
         total = 0
         offset = 0
     }
+    function applyHeaders(result, partial) {
+        const previous = openedId ? {id: openedId, account: openedAccount, generation: openedGeneration} : current
+        generation = result.generation ?? ""
+        writable = !!result.writable
+        status = result.status
+        total = result.total
+        offset = result.offset
+        // Backfill often changes only the total. Keep the delegates and
+        // scroll position intact when the visible page has not changed.
+        if (partial && JSON.stringify(headers) === JSON.stringify(result.headers)) return
+        headers = result.headers
+        const index = previous ? headers.findIndex(m => matches(m, previous)) : -1
+        if (index < 0) {
+            body = ""
+            openedId = ""
+        }
+        list.currentIndex = Math.max(0, index)
+        list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+        if (!partial && !field.activeFocus) reveal()
+    }
     Connections {
         target: live.service
         function onImagePolicyChanged() {
@@ -566,6 +595,10 @@ Pane {
             const index = live.headers.findIndex(row => row.account === live.openedAccount &&
                 row.id === live.openedId && (row.generation ?? "") === live.openedGeneration)
             if (index >= 0) live.read(index)
+        }
+        function onSyncPage(page) {
+            if (live.followSync && live.visible && !live.app.locked && page.account === live.account)
+                live.applyHeaders(page, true)
         }
         function onSyncStopped(failed) {
             if (live.operation === "sync") live.operation = ""
@@ -682,27 +715,12 @@ Pane {
                 list.currentIndex = 0
                 list.forceActiveFocus(Qt.TabFocusReason)
             } else if (action === "sync") {
-                live.offset = 0
                 live.refreshDue = true
                 live.service.refresh()
             } else if (action === "headers") {
-                const previous = live.openedId
-                live.generation = result.generation ?? ""
-                live.writable = !!result.writable
                 live.problem = live.editError
                 live.editError = ""
-                live.status = result.status
-                live.total = result.total
-                live.offset = result.offset
-                live.headers = result.headers
-                const index = live.headers.findIndex(m => m.id === previous && m.account === live.openedAccount && (m.generation ?? "") === live.openedGeneration)
-                if (index < 0) {
-                    live.body = ""
-                    live.openedId = ""
-                }
-                list.currentIndex = Math.max(0, index)
-                list.positionViewAtIndex(list.currentIndex, ListView.Contain)
-                if (!field.activeFocus) live.reveal()
+                live.applyHeaders(result, false)
             } else if (action === "read" && arg === live.openedId) {
                 live.replyAddress = result.reply ?? ""
                 live.copies = result.cc ?? ""
@@ -868,7 +886,7 @@ Pane {
                       live.operation === "edit" ? qsTr("Saving…") :
                       live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
                           live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
-                      live.syncing ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
+                      live.syncing ? (live.processed === 1 ? qsTr("Checked 1 header") : live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
             }
             Tool {
                 objectName: "stopBatch"

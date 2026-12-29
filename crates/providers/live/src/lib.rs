@@ -333,8 +333,16 @@ impl Profile {
             ["connect" | "reauthorize", a] if valid(a) => self.setup(a, args[0] == "reauthorize"),
             ["disconnect" | "remove", a] if valid(a) => self.forget(a, args[0] == "remove"),
             ["configure", a, rules] => self.configure(a, rules),
-            ["tick"] => self.tick(),
-            ["sync", a] => self.sync(a),
+            ["tick"] => self.tick(None),
+            ["tick", "--desktop"] => self.tick(Some(&sync::View::input()?)),
+            ["sync", a, "--desktop"] if valid(a) => {
+                let view = sync::View::input()?;
+                if view.account != *a {
+                    return Err(Error::Invalid);
+                }
+                self.sync(a, Some(&view))
+            }
+            ["sync", a] => self.sync(a, None),
             ["draft", a] if valid(a) || *a == "*" => {
                 println!("{}", self.draft(a, &Self::bounded_input(4 * 1024 * 1024)?)?);
                 Ok(())
@@ -478,7 +486,7 @@ fn encrypted_search_and_partial_sync_survive_restart() {
         p.cached("a", "same", 0).unwrap().unwrap(),
         b"synthetic body"
     );
-    assert_eq!(p.sync("a"), Err(Error::Authorization));
+    assert_eq!(p.sync("a", None), Err(Error::Authorization));
 }
 
 #[test]

@@ -2535,6 +2535,108 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QVERIFY2(app.errors.isEmpty(),qPrintable(app.errors.join('\n')));
   }
 
+  void progressiveSync() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+page() {
+  rows=
+  SEP=
+  count=0
+  for id in 3 2 1; do
+    if test -e "committed-$id"; then
+      rows="$rows$SEP"'{"account":"lab","generation":"v1","id":"mail-'"$id"'","sender":"Studio","subject":"Issue '"$id"'","received":'"$((1798479000+id))"',"unread":true}'
+      SEP=,
+      count=$((count+1))
+    fi
+  done
+  echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":'"$count"',"headers":['"$rows"']}'
+}
+commit_page() {
+  touch "committed-$1"
+  page
+  echo '{"headers":1,"arrivals":0}' >&2
+}
+case "$2" in
+  status) echo '{"account":"lab","generation":"v1","status":"connected","policy":{"mode":"poll"}}' ;;
+  headers) page ;;
+  sync)
+    test "$3" = lab && test "$4" = --desktop
+    test "$(cat)" = '{"account":"lab","folder":"all","offset":0,"query":"","unread":false}'
+    commit_page 1
+    while test ! -e next; do sleep 0.05; done
+    commit_page 2
+    while test ! -e finish; do sleep 0.05; done ;;
+  tick)
+    test "$3" = --desktop
+    cat >/dev/null
+    commit_page 3
+    exec sleep 15 ;;
+  desktop-read) touch fetched; echo '{"text":"First issue"}' ;;
+  *) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("tokyo-night");
+    QVERIFY(app.open());
+    auto *list = app.item("liveList");
+    auto *live = app.win->property("connectedMail").value<QObject *>();
+    QVERIFY(list && live);
+    QTRY_VERIFY(list->hasActiveFocus() && !app.providers.busy());
+    QCOMPARE(list->property("count").toInt(), 0);
+    QSignalSpy notices(&app.providers, &ProviderSetup::newMail);
+    app.click("liveSync");
+    QTRY_COMPARE(list->property("count").toInt(), 1);
+    QTRY_VERIFY(visualChild(list, "providerRow-0"));
+    QVERIFY(app.providers.syncing() && app.item("liveStopSync")->isVisible());
+    QCOMPARE(list->property("currentIndex").toInt(), 0);
+    const auto capture = [&](const QString &name) {
+      const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE");
+      if (!dir.isEmpty()) {
+        QTest::qWait(150);
+        QVERIFY(app.win->grabWindow().save(dir + "/" + name + ".png"));
+      }
+    };
+    capture("Sync-First");
+    QFile next(app.dir.filePath("next"));
+    QVERIFY(next.open(QIODevice::WriteOnly));
+    next.close();
+    QTRY_COMPARE(list->property("count").toInt(), 2);
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    QVERIFY(app.providers.syncing() && !QFileInfo::exists(app.dir.filePath("fetched")));
+    app.win->resize(800, 1000);
+    QTRY_VERIFY(list->width() > 700);
+    capture("Sync-List");
+    QFile finish(app.dir.filePath("finish"));
+    QVERIFY(finish.open(QIODevice::WriteOnly));
+    finish.close();
+    QTRY_VERIFY(!app.providers.busy() && list->hasActiveFocus());
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    QCOMPARE(notices.count(), 0);
+    app.win->resize(1440, 1024);
+    QTRY_VERIFY(list->width() < 400);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(live->property("openedId").toString(), "mail-1");
+    QTRY_COMPARE(live->property("body").toString(), "First issue");
+    app.providers.poll({{"account","lab"},{"folder","all"},{"offset",0},{"query",""},{"unread",false}});
+    QTRY_COMPARE(list->property("count").toInt(), 3);
+    QVERIFY(app.providers.syncing());
+    QCOMPARE(list->property("currentIndex").toInt(), 2);
+    QCOMPARE(live->property("body").toString(), "First issue");
+    app.click("liveStopSync");
+    QTRY_VERIFY(!app.providers.busy() && !app.item("liveStopSync")->isVisible());
+    QCOMPARE(list->property("count").toInt(), 3);
+    QCOMPARE(live->property("openedId").toString(), "mail-1");
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void liveMailboxImageIsolation() {
     QTemporaryDir profile;
     AppLock lock(profile.path(), [](auto finish) { finish(true); });

@@ -28,7 +28,13 @@ are silent. Under **Preferences → Notifications**, choose all new mail, starre
 workspace for this session. Choose **Return to connected mail** to switch back.
 In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is 90 days. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
 During a manual or scheduled sync the main window shows how many headers
-were checked. **Stop sync** ends the current run, including any remaining
+were checked. The first page appears as soon as it is saved. As more batches
+arrive, the active list updates using its folder, search and unread filters.
+An open message stays readable while it remains on that page. Wait for sync
+to finish or stop it before opening another message. Populating the list
+does not download bodies or attachments.
+
+**Stop sync** ends the current run, including any remaining
 accounts in a scheduled run. Committed pages stay on disk. The next sync
 resumes from the saved cursor. Stopping a run leaves the schedule unchanged.
 

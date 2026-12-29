@@ -41,7 +41,8 @@ public:
   QVariantList accounts() const { return rows; }
   QString error() const { return failure; }
   Q_INVOKABLE void refresh();
-  Q_INVOKABLE void poll();
+  Q_INVOKABLE void poll(const QVariantMap &view = {});
+  Q_INVOKABLE bool sync(const QString &account, const QVariantMap &view);
   Q_INVOKABLE void add(const QString &alias, const QVariantMap &settings);
   Q_INVOKABLE void cancel();
   Q_INVOKABLE void manage(const QString &account, const QVariantMap &settings);
@@ -61,6 +62,7 @@ signals:
   void added();
   void accountsLoaded();
   void progress(int headers);
+  void syncPage(const QVariantMap &page);
   void syncStopped(bool failed);
   void newMail();
   void mailReady(const QString &operation, const QString &account,

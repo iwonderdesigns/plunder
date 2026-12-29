@@ -37,6 +37,38 @@ pub trait Source {
         known: &mut std::collections::HashMap<String, (bool, bool)>,
     ) -> Result<Page>;
 }
+// Only desktop sync requests a page of cached headers. The query arrives
+// over stdin and message data never goes to the progress/diagnostic channel.
+#[derive(Clone, Deserialize)]
+pub(super) struct View {
+    pub account: String,
+    offset: i64,
+    folder: String,
+    query: String,
+    unread: bool,
+}
+
+impl View {
+    pub fn input() -> Result<Self> {
+        serde_json::from_value(Profile::input()?).map_err(invalid)
+    }
+
+    fn snapshot(&self, profile: &Profile, changed: &str) -> Option<Value> {
+        if self.account != "*" && self.account != changed {
+            return None;
+        }
+        profile
+            .browse(
+                &self.account,
+                self.offset,
+                &self.folder,
+                &self.query,
+                self.unread,
+            )
+            .ok()
+    }
+}
+
 pub struct Ticket {
     config: Config,
     identity: String,
@@ -109,7 +141,7 @@ impl Profile {
         )?;
         Ok(())
     }
-    pub fn sync(&self, a: &str) -> Result<()> {
+    pub fn sync(&self, a: &str, view: Option<&View>) -> Result<()> {
         self.online(a, |s| {
             if let Some(roles) = s.read_roles()? {
                 self.db.execute(
@@ -117,7 +149,11 @@ impl Profile {
                     params![a, json!(roles).to_string()],
                 )?;
             }
-            self.pull(a, s)?;
+            self.pull_pages(a, s, || {
+                if let Some(page) = view.and_then(|v| v.snapshot(self, a)) {
+                    println!("{page}");
+                }
+            })?;
             self.reconcile_edits(a, s)
         })
     }
@@ -128,7 +164,12 @@ impl Profile {
             .optional()?
             .unwrap_or_else(|| "all".into()))
     }
+    #[cfg(test)]
     pub fn pull(&self, a: &str, s: &mut impl Source) -> Result<()> {
+        self.pull_pages(a, s, || {})
+    }
+
+    fn pull_pages(&self, a: &str, s: &mut impl Source, mut committed: impl FnMut()) -> Result<()> {
         let raw: String = self
             .db
             .query_row("SELECT state FROM progress WHERE a=?", [a], |r| r.get(0))?;
@@ -214,6 +255,7 @@ impl Profile {
                 params![json!(state).to_string(), a],
             )?;
             tx.commit()?;
+            committed();
             // A vanished row in a bounded scan is not a deletion. Check the
             // provider explicitly and preserve outstanding checks on failure.
             if page.done {
@@ -300,6 +342,64 @@ pub(crate) mod fixtures {
             .into(),
         )
     }
+    #[test]
+    fn committed_pages_are_visible_before_a_later_failure() {
+        let p = profile();
+        p.pull("b", &mut complete("Other account")).unwrap();
+        let view: View = serde_json::from_value(json!({
+            "account":"a","folder":"all","offset":0,"query":"Issue","unread":true
+        }))
+        .unwrap();
+        let unified = View {
+            account: "*".into(),
+            query: String::new(),
+            ..view.clone()
+        };
+        assert!(view.snapshot(&p, "b").is_none());
+        let mut source = Fake(
+            [
+                Ok(Page {
+                    rows: vec![row("Issue one")],
+                    ..Page::default()
+                }),
+                Ok(Page {
+                    rows: vec![
+                        Header {
+                            id: "second".into(),
+                            received: 12,
+                            ..row("Issue two")
+                        },
+                        Header {
+                            id: "read".into(),
+                            unread: false,
+                            ..row("Issue three")
+                        },
+                        Header {
+                            id: "other".into(),
+                            ..row("Other")
+                        },
+                    ],
+                    ..Page::default()
+                }),
+                Err(Error::Offline),
+            ]
+            .into(),
+        );
+        let mut snapshots = vec![];
+        let result = p.pull_pages("a", &mut source, || {
+            assert!(p.db.is_autocommit());
+            snapshots.push(view.snapshot(&p, "a").unwrap());
+        });
+        assert_eq!(result, Err(Error::Offline));
+        assert_eq!(snapshots.len(), 2);
+        assert_eq!(snapshots[0]["total"], 1);
+        assert_eq!(snapshots[0]["headers"][0]["subject"], "Issue one");
+        assert_eq!(snapshots[1]["total"], 2);
+        assert_eq!(snapshots[1]["headers"][0]["subject"], "Issue two");
+        assert_eq!(snapshots[1]["headers"][1]["cached"], false);
+        assert_eq!(unified.snapshot(&p, "a").unwrap()["total"], 4);
+    }
+
     #[test]
     fn page_survives_failure_then_stale_cursor_replays_without_duplicates() {
         let p = profile();

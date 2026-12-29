@@ -366,7 +366,7 @@ mod tests {
         }
         p.db.execute("UPDATE accounts SET status='revoked' WHERE alias='a'", [])
             .unwrap();
-        assert_eq!(p.sync("a"), Err(Error::Authorization));
+        assert_eq!(p.sync("a", None), Err(Error::Authorization));
         assert_eq!(p.counts().unwrap()[2]["unread"], 2);
         assert_eq!(p.counts().unwrap()[1]["status"], "connected");
         assert_eq!(p.hits("shared").unwrap().len(), 2);

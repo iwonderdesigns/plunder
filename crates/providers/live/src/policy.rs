@@ -92,7 +92,7 @@ impl Profile {
         }
         Ok(due)
     }
-    pub fn tick(&self) -> Result<()> {
+    pub fn tick(&self, view: Option<&sync::View>) -> Result<()> {
         let mut failed = false;
         for (a, id, revision) in self.due_schedules()? {
             let result = self.submission(
@@ -110,7 +110,7 @@ impl Profile {
                 "UPDATE policies SET due=? WHERE a=?",
                 params![Utc::now().timestamp() + interval + jitter, a],
             )?;
-            if let Err(e) = self.sync(&a) {
+            if let Err(e) = self.sync(&a, view) {
                 failed = true;
                 eprintln!("{a}: {e:?}")
             }
