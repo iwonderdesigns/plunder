@@ -646,6 +646,11 @@ mod tests {
         v["action"] = json!("delete");
         assert_eq!(p.draft("a", &v), Err(Error::Stale));
         p.accept("a", "draft", 2, "accepted").unwrap();
+        for action in ["save", "checkpoint", "queue"] {
+            v["action"] = json!(action);
+            v["revision"] = json!(0);
+            assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        }
         assert_eq!(p.draft_count("a").unwrap(), 0);
         assert_eq!(
             p.dispatch_once("a", "draft", 2, || panic!()),

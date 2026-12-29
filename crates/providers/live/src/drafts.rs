@@ -215,7 +215,8 @@ impl Profile {
         let (revision, saved, recovery) = existing.unwrap_or_default();
         if revision == 0
             && tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM receipts WHERE a=? AND draft_id=?)",
+                "SELECT EXISTS(SELECT 1 FROM receipts WHERE a=?1 AND draft_id=?2)
+                    OR EXISTS(SELECT 1 FROM deleted_drafts WHERE a=?1 AND id=?2)",
                 params![a, id],
                 |r| r.get::<_, bool>(0),
             )?
@@ -242,6 +243,11 @@ impl Profile {
             }
             "delete" | "discard" if revision > 0 => {
                 if action == "delete" || saved.is_none() {
+                    // An explicit deletion retires the ID. Clearing a recovery
+                    // checkpoint can leave the same empty editor open.
+                    if action == "delete" {
+                        tx.execute("INSERT INTO deleted_drafts VALUES(?,?)", params![a, id])?;
+                    }
                     tx.execute(
                         "DELETE FROM local_drafts WHERE a=? AND id=?",
                         params![a, id],
@@ -328,6 +334,7 @@ fn encrypted_draft_survives_restart_and_rejects_conflicting_edits() {
         .unwrap();
     }
     let mut data = json!({"generation":p.generation("a").unwrap(),"action":"save","revision":0,"id":"unique","content":{"recipient":"user@example.invalid","subject":"Synthetic","body":"private draft fixture","format":"markdown"}});
+    let mut initial = data.clone();
     p.draft("a", &data).unwrap();
     assert_eq!(p.draft("a", &data), Err(Error::Stale));
     assert_eq!(p.draft("b", &data), Err(Error::Stale));
@@ -359,6 +366,12 @@ fn encrypted_draft_survives_restart_and_rejects_conflicting_edits() {
     data["action"] = json!("delete");
     p.draft("a", &data).unwrap();
     assert_eq!(p.draft("a", &data), Err(Error::Stale));
+    drop(p);
+    let p = open();
+    assert_eq!(p.draft("a", &initial), Err(Error::Stale));
+    initial["generation"] = json!(p.generation("b").unwrap());
+    p.draft("b", &initial).unwrap();
+    assert_eq!(p.draft_count("b").unwrap(), 1);
     assert_eq!(p.draft_count("a").unwrap(), 0);
 }
 
@@ -500,4 +513,19 @@ fn writing_settings_are_scoped_and_reject_stale_edits() {
     assert_eq!(p.writing("a").unwrap()["undo"], 20);
     assert_eq!(p.writing("a").unwrap()["signature"], "Synthetic");
     assert_eq!(p.writing("b").unwrap()["signature"], "");
+}
+
+#[test]
+fn clearing_an_unsaved_checkpoint_keeps_the_editor_usable() {
+    let p = sync::fixtures::profile();
+    let mut v = json!({"action":"checkpoint","generation":p.generation("a").unwrap(),"id":"open","revision":0,
+        "content":{"format":"plain","subject":"","recipient":"","body":"First"}});
+    p.draft("a", &v).unwrap();
+    v["action"] = json!("discard");
+    v["revision"] = json!(1);
+    assert_eq!(p.draft("a", &v).unwrap()["revision"], 0);
+    v["action"] = json!("save");
+    v["revision"] = json!(0);
+    v["content"]["body"] = json!("Second");
+    assert_eq!(p.draft("a", &v).unwrap()["revision"], 1);
 }
