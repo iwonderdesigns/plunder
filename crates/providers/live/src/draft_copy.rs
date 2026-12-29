@@ -72,23 +72,29 @@ impl Profile {
         let status = |state: &str, source: i64| json!({"id":id,"revision":revision,"copyRevision":source,"copyState":state});
         if let Some((source, mid, expected)) = &previous {
             let found = provider.lookup(mid)?;
-            let Some(found) = found else {
-                return Ok(status(
-                    if expected.is_some() {
-                        "conflict"
-                    } else {
-                        "unknown"
-                    },
-                    *source,
-                ));
-            };
-            pages::safe_id(&found)?;
-            if expected.as_ref().is_some_and(|old| old != &found) {
+            if let Some(remote) = &found {
+                pages::safe_id(remote)?;
+            }
+            // Never hold SQLite across the provider request. Apply its result
+            // only to the same local revision and the same copy attempt.
+            let tx = self.db.unchecked_transaction()?;
+            self.check_copy_target(a, id, v, mid, expected.as_deref())?;
+            if expected.is_some() && found != *expected {
+                tx.execute(
+                    "INSERT OR IGNORE INTO draft_copy_conflicts VALUES(?)",
+                    [mid],
+                )?;
+                tx.commit()?;
                 return Ok(status("conflict", *source));
             }
+            let Some(found) = found else {
+                return Ok(status("unknown", *source));
+            };
             if expected.is_none() {
                 self.confirm_copy(a, id, mid, &found)?;
             }
+            tx.execute("DELETE FROM draft_copy_conflicts WHERE mid=?", [mid])?;
+            tx.commit()?;
             if lookup || *source == revision || expected.is_none() {
                 return Ok(status("confirmed", *source));
             }
@@ -128,7 +134,8 @@ impl Profile {
             return Err(Error::Stale);
         }
         let claimed = if let Some((_, old, _)) = previous {
-            tx.execute("UPDATE draft_copies SET revision=?,mid=?,remote=NULL WHERE a=? AND id=? AND mid=? AND remote IS NOT NULL",
+            tx.execute("UPDATE draft_copies SET revision=?,mid=?,remote=NULL WHERE a=? AND id=? AND mid=? AND remote IS NOT NULL
+                AND NOT EXISTS(SELECT 1 FROM draft_copy_conflicts c WHERE c.mid=draft_copies.mid)",
                 params![revision,mid,a,id,old])?
         } else {
             tx.execute(
@@ -140,11 +147,37 @@ impl Profile {
             return Err(Error::Stale);
         }
         tx.commit()?;
-        let Ok(remote) = provider.create(&folder, &raw) else {
+        let response = provider.create(&folder, &raw);
+        let tx = self.db.unchecked_transaction()?;
+        self.check_copy_target(a, id, v, &mid, None)?;
+        let Ok(remote) = response else {
             return Ok(status("unknown", revision));
         };
         self.confirm_copy(a, id, &mid, &remote)?;
+        tx.commit()?;
         Ok(status("confirmed", revision))
+    }
+
+    fn check_copy_target(
+        &self,
+        a: &str,
+        id: &str,
+        v: &Value,
+        mid: &str,
+        remote: Option<&str>,
+    ) -> Result<()> {
+        self.check_generation(a, v)?;
+        let current: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_drafts d JOIN draft_copies c USING(a,id)
+                WHERE d.a=? AND d.id=? AND d.revision=? AND c.mid=? AND c.remote IS ?
+                AND NOT EXISTS(SELECT 1 FROM submissions s WHERE s.a=d.a AND s.id=d.id))",
+            params![a, id, v["revision"].as_i64(), mid, remote],
+            |r| r.get(0),
+        )?;
+        if !current || !self.writable(a)? {
+            return Err(Error::Stale);
+        }
+        Ok(())
     }
 
     fn confirm_copy(&self, a: &str, id: &str, mid: &str, remote: &str) -> Result<()> {
@@ -245,9 +278,106 @@ mod tests {
             p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
             "conflict"
         );
+        drop(p);
+        let p = open();
+        assert_eq!(
+            p.draft("a", &open_request).unwrap()["copy"]["confirmed"],
+            false
+        );
+        f.found = Some("remote".into());
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
+            "confirmed"
+        );
+        assert_eq!(
+            p.draft("a", &open_request).unwrap()["copy"]["confirmed"],
+            true
+        );
         assert_eq!(f.created, 1);
         assert_eq!(p.pending_count("a").unwrap(), 0);
     }
+    #[test]
+    fn delayed_lookup_cannot_confirm_after_an_edit_or_deletion() {
+        struct Delayed<'a>(&'a Profile, Value);
+        impl DraftProvider for Delayed<'_> {
+            fn prepare(&mut self, _: &str) -> Result<String> {
+                panic!("unexpected upload preparation")
+            }
+            fn create(&mut self, _: &str, _: &[u8]) -> Result<String> {
+                panic!("unexpected upload")
+            }
+            fn lookup(&mut self, _: &str) -> Result<Option<String>> {
+                self.0.draft("a", &self.1)?;
+                Ok(Some("mail1".into()))
+            }
+        }
+        for action in ["checkpoint", "delete"] {
+            let p = sync::fixtures::profile();
+            let mut v = save(&p);
+            p.copy_revision("a", "draft", &v, &mut Fake::default())
+                .unwrap();
+            v["action"] = json!("check-copy");
+            let mut edit = v.clone();
+            edit["action"] = json!(action);
+            edit["content"]["body"] = json!("Newer text");
+            assert_eq!(
+                p.copy_revision("a", "draft", &v, &mut Delayed(&p, edit)),
+                Err(Error::Stale)
+            );
+            if action == "checkpoint" {
+                v["action"] = json!("open");
+                v["revision"] = json!(2);
+                assert_eq!(p.draft("a", &v).unwrap()["content"]["body"], "Newer text");
+            } else {
+                assert_eq!(
+                    p.db.query_row("SELECT count(*) FROM draft_copies", [], |r| r
+                        .get::<_, i64>(0))
+                        .unwrap(),
+                    0
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn late_creation_keeps_the_attempt_for_lookup_only() {
+        let p = sync::fixtures::profile();
+        let mut v = save(&p);
+        struct Delayed<'a>(&'a Profile, Value);
+        impl DraftProvider for Delayed<'_> {
+            fn prepare(&mut self, _: &str) -> Result<String> {
+                Ok("Drafts".into())
+            }
+            fn create(&mut self, _: &str, _: &[u8]) -> Result<String> {
+                self.1["action"] = json!("save");
+                self.1["content"]["body"] = json!("Second revision");
+                self.0.draft("a", &self.1)?;
+                Ok("mail1".into())
+            }
+            fn lookup(&mut self, _: &str) -> Result<Option<String>> {
+                panic!("unexpected lookup")
+            }
+        }
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut Delayed(&p, v.clone())),
+            Err(Error::Stale)
+        );
+        v["revision"] = json!(2);
+        v["action"] = json!("open");
+        let opened = p.draft("a", &v).unwrap();
+        assert_eq!(opened["content"]["body"], "Second revision");
+        assert_eq!(opened["copy"], json!({"revision":1,"confirmed":false}));
+        let mut f = Fake {
+            found: Some("mail1".into()),
+            ..Default::default()
+        };
+        v["action"] = json!("publish-copy");
+        let checked = p.copy_revision("a", "draft", &v, &mut f).unwrap();
+        assert_eq!(checked["copyState"], "confirmed");
+        assert_eq!(checked["copyRevision"], 1);
+        assert_eq!(f.created, 0);
+    }
+
     #[test]
     fn edits_during_preflight_prevent_upload() {
         let p = sync::fixtures::profile();

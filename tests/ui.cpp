@@ -2207,7 +2207,11 @@ else if (command === 'draft') {
     }
     if (fs.existsSync('stale-id') && fs.readFileSync('stale-id','utf8') === v.id) process.exit(1)
     if (saved && !fs.existsSync('stale-id') && (saved.id !== v.id || saved.revision !== v.revision)) process.exit(1)
-    if (v.action === 'open') emit(saved)
+    if (v.action === 'open') {
+      if (fs.existsSync('copy-conflict'))
+        saved.copy = {revision:saved.revision-1,confirmed:false}
+      emit(saved)
+    }
     else if (v.action === 'publish-copy' || v.action === 'check-copy') {
       if (v.content || v.sender !== 'alias@example.invalid' || !saved || !saved.content.files.length) process.exit(1)
       const create = v.action === 'publish-copy'
@@ -2336,6 +2340,25 @@ else if (command === 'draft') {
     app.click("closeCopy");
     QTRY_VERIFY(!app.popupVisible("copyReview"));
     QCOMPARE(body->property("text").toString(),QString("Edited offline"));
+    // An unresolved earlier revision must offer lookup even after a local edit.
+    QVERIFY(QFile(app.dir.filePath("copy-conflict")).open(QIODevice::WriteOnly));
+    body->setProperty("text", "Edited after conflict");
+    QTRY_VERIFY(app.item("saveDraft")->isEnabled());
+    app.click("saveDraft");
+    QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
+    app.item("liveList")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(body->isVisible() && copy->isEnabled());
+    app.click("draftCopy");
+    QTRY_VERIFY(app.item("closeCopy")->hasActiveFocus());
+    QCOMPARE(app.item("confirmCopy")->property("text").toString(),QString("Check copy"));
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      QVERIFY(app.win->grabWindow().save(dir + "/Draft-Check.png"));
+    }
+    QTest::keyClick(app.win,Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("copyReview"));
+    QCOMPARE(body->property("text").toString(),QString("Edited after conflict"));
     app.click("deleteLocalDraft");
     QTRY_VERIFY(app.item("discardDraft")->isVisible());
     app.click("discardDraft");

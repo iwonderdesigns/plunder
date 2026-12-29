@@ -250,8 +250,11 @@ The service accepts `publish-copy` and `check-copy` through `provider draft`.
 Supply the generation, ID and revision on standard input. Publishing also
 requires the sender and, for another version, the previous copy revision.
 After a lost response the service only looks up the original Message-ID.
-A missing or changed match stops creation. Check Drafts and Sent before
-taking further action. There is no automatic two-way sync.
+A missing or changed match stops creation. Reopening the draft keeps
+**Check copy** available, even after a newer local edit. Only an exact
+match clears the conflict. A reply that arrives after a local edit cannot
+confirm the new revision. Reopen the draft and check Drafts and Sent
+before taking further action. There is no automatic two-way sync.
 
 ## Controlled sending
 

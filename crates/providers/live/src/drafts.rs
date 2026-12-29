@@ -233,7 +233,9 @@ impl Profile {
                     recovery.as_ref().or(saved.as_ref()).ok_or(Error::Missing)?,
                 )
                 .map_err(storage)?;
-                let copy=tx.query_row("SELECT revision,remote IS NOT NULL FROM draft_copies WHERE a=? AND id=?",params![a,id],|r|Ok(json!({"revision":r.get::<_,i64>(0)?,"confirmed":r.get::<_,bool>(1)?}))).optional()?;
+                let copy=tx.query_row("SELECT revision,remote IS NOT NULL AND NOT EXISTS(
+                    SELECT 1 FROM draft_copy_conflicts c WHERE c.mid=d.mid)
+                    FROM draft_copies d WHERE a=? AND id=?",params![a,id],|r|Ok(json!({"revision":r.get::<_,i64>(0)?,"confirmed":r.get::<_,bool>(1)?}))).optional()?;
                 return Ok(
                     json!({"id":id,"revision":revision,"copy":copy,"content":content,"submission":state,"scheduleAt":self.scheduled_at(a,id)?,"recovered":recovery.is_some()}),
                 );
