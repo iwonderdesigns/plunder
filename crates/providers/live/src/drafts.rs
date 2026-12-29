@@ -115,6 +115,17 @@ impl Profile {
             {
                 return Err(Error::Invalid);
             }
+            if let Some(value) = v.get("template") {
+                let template = value.as_str().ok_or(Error::Invalid)?;
+                if template.len() > 8192
+                    || template
+                        .chars()
+                        .any(|c| c.is_control() && !matches!(c, '\n' | '\t'))
+                {
+                    return Err(Error::Invalid);
+                }
+                current["template"] = value.clone();
+            }
             for key in ["format", "undo", "warn"] {
                 current[key] = v[key].clone();
             }
@@ -472,12 +483,14 @@ fn attachment_is_private_and_discard_restores_saved_bytes() {
 #[test]
 fn writing_settings_are_scoped_and_reject_stale_edits() {
     let p = sync::fixtures::profile();
-    let mut v = json!({"generation":p.generation("a").unwrap(),"action":"writing","revision":0,"format":"markdown","undo":20,"warn":false});
+    let mut v = json!({"generation":p.generation("a").unwrap(),"action":"writing","revision":0,"format":"markdown","undo":20,"warn":false,"template":"Dear {{recipient}}"});
     p.manage("a", &v).unwrap();
     v["signature"] = json!("Synthetic");
     assert_eq!(p.manage("a", &v), Err(Error::Stale));
     v["revision"] = json!(1);
     p.manage("a", &v).unwrap();
+    assert_eq!(p.writing("a").unwrap()["template"], "Dear {{recipient}}");
+    assert!(p.writing("b").unwrap()["template"].is_null());
     assert_eq!(p.writing("a").unwrap()["undo"], 20);
     assert_eq!(p.writing("a").unwrap()["signature"], "Synthetic");
     assert_eq!(p.writing("b").unwrap()["signature"], "");

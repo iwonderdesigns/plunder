@@ -1977,7 +1977,10 @@ else if (command === 'manage') {
     process.exit(0)
   }
   if (v.action !== 'writing' || account !== 'lab' || v.generation !== 'v1') process.exit(1)
-  fs.writeFileSync('writing', JSON.stringify({signature:v.signature,revision:1,format:'plain',undo:10,warn:true}))
+  const previous=fs.existsSync('writing') ? JSON.parse(fs.readFileSync('writing','utf8')) : {revision:0,format:'plain',undo:10,warn:true}
+  if (previous.revision !== v.revision) process.exit(1)
+  fs.writeFileSync('writing', JSON.stringify({...previous,...v,revision:v.revision+1}))
+  if (v.signature) fs.writeFileSync('signed','')
   emit({})
 }
 else if (command === 'headers') emit({account, generation:'v1', status:'connected', total:0, offset:0, headers:[]})
@@ -2160,14 +2163,19 @@ else if (command === 'draft') {
     }
     QVERIFY(prefs->setProperty("page",7));
     QTRY_VERIFY(app.item("writingFormat")->isVisible());
+    auto *account=app.item("writingAccount");
+    account->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win,Qt::Key_Down);
+    QTRY_COMPARE(account->property("currentText").toString(),QString("lab"));
+    app.item("templateText")->setProperty("text","Hello {{recipient}} from {{account}}");
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
       QTest::qWait(120);
       QVERIFY(app.win->grabWindow().save(dir+"/Prefs-Composing.png"));
     }
+    app.item("saveWriting")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("writing")) && !app.providers.busy());
     prefs->setProperty("page",8);
-    auto *account=app.item("writingAccount");
-    account->forceActiveFocus(Qt::TabFocusReason);
-    QTest::keyClick(app.win,Qt::Key_Down);
     QTRY_COMPARE(account->property("currentText").toString(),QString("lab"));
     app.item("signatureText")->setProperty("text","Lab signature");
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
@@ -2179,12 +2187,17 @@ else if (command === 'draft') {
     saveWriting->forceActiveFocus(Qt::TabFocusReason);
     QTRY_VERIFY(saveWriting->hasActiveFocus());
     QTest::keyClick(app.win, Qt::Key_Space);
-    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("writing")) && !app.providers.busy());
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("signed")) && !app.providers.busy());
     QTest::keyClick(app.win,Qt::Key_Escape);
     QTRY_VERIFY(!app.popupVisible("preferencesSheet") && !app.providers.busy());
     app.click("liveCompose");
     QTRY_VERIFY(body->isVisible());
     QCOMPARE(body->property("text").toString(),QString("\n\nLab signature"));
+    app.item("draftTo")->setProperty("text","Synthetic");
+    QTRY_VERIFY(app.item("insertTemplate")->isVisible());
+    app.item("insertTemplate")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QCOMPARE(body->property("text").toString(),QString("Hello Synthetic from lab\n\nLab signature"));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 

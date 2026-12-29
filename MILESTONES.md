@@ -34,6 +34,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - M4.7 uses connected accounts in the main sidebar, with cached Unified inbox, Starred, Sent, Archive and Trash, unread counts, local labels, local text search and unread filtering. Local snoozes survive sync and hide mail until the saved wake time without moving provider mail. The sample workspace is a separate session choice. Provider coverage depends on folder sync and role discovery.
 - M4.8 adds list toggling for selected lines, keyboard-friendly formatting and posting above or below the quoted message.
 - M4.9 adds an opt-in external body editor over standard streams. Reopening the draft after an adapter failure retains the previous successful edit. Provider draft conflict checks remain open.
+- M4.10 adds one encrypted message template per account with explicit insertion at the cursor and recipient, subject and account substitutions. Scheduling and conditional templates remain open.
 - M4.11 shows progress for scheduled and manual sync, with cancellation and a cache reload after stopping. A delayed synthetic poll in `liveMailbox` verifies that the current message remains readable.
 - M3.2 follow-up now has cancellation, status and a delayed Qt regression in `liveMailbox`. Measure real fetch latency and background sync contention separately.
 

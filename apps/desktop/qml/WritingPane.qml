@@ -20,7 +20,7 @@ ScrollView {
         format.currentIndex = formats.indexOf(prefs?.format ?? "plain")
         delay.currentIndex = delays.indexOf(prefs?.undo ?? 10)
         warning.checked = prefs?.warn ?? true
-        signature.text = prefs?.signature ?? ""
+        signature.text = signatures ? prefs?.signature ?? "" : prefs?.template ?? ""
         feedback = ""
     }
     function reset() {
@@ -94,24 +94,23 @@ ScrollView {
             SettingSwitch { id: warning; Accessible.name: parent.label }
         }
         Ink {
-            visible: pane.signatures
-            text: qsTr("Plunder adds this text to new messages. Leave blank for no signature.")
+            text: pane.signatures ? qsTr("Plunder adds this text to new messages. Leave blank for no signature.") :
+                qsTr("Message template · Insert at the cursor with {{recipient}}, {{subject}} or {{account}}.")
             muted: true
             Layout.fillWidth: true
             wrapMode: Text.Wrap
         }
         ScrollView {
-            visible: pane.signatures
             Layout.fillWidth: true
-            Layout.preferredHeight: 160
+            Layout.preferredHeight: pane.signatures ? 160 : 100
             TextArea {
                 id: signature
-                objectName: "signatureText"
+                objectName: pane.signatures ? "signatureText" : "templateText"
                 textFormat: TextEdit.PlainText
                 wrapMode: TextEdit.Wrap
                 padding: 12
                 color: theme.colors["text-primary"]
-                Accessible.name: qsTr("Signature")
+                Accessible.name: pane.signatures ? qsTr("Signature") : qsTr("Message template")
                 background: Rectangle {
                     color: "transparent"
                     border.color: theme.colors[signature.activeFocus ? "focus" : "control-border"]
@@ -130,6 +129,7 @@ ScrollView {
                     const settings = {action: "writing", generation: pane.row.generation, revision: pane.row.writing?.revision ?? 0}
                     if (pane.signatures) settings.signature = signature.text
                     else {
+                        settings.template = signature.text
                         settings.format = pane.formats[format.currentIndex]
                         settings.undo = pane.delays[delay.currentIndex]
                         settings.warn = warning.checked

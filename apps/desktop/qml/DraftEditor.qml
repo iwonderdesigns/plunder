@@ -288,6 +288,15 @@ Sheet {
         format = next
         body.forceActiveFocus()
     }
+    function insertTemplate() {
+        const values = {recipient: recipient.text, subject: subject.text, account: fromId}
+        const text = writingSettings.template.replace(/\{\{(recipient|subject|account)\}\}/g,
+            (token, key) => values[key])
+        const pos = body.cursorPosition
+        body.insert(pos, text)
+        body.cursorPosition = pos + text.length
+        body.forceActiveFocus()
+    }
     function toggleList() {
         const text = body.text
         const start = text.slice(0, body.selectionStart).lastIndexOf("\n") + 1
@@ -682,6 +691,14 @@ Sheet {
                 glyph: "square-pen"
                 text: qsTr("Edit body externally")
                 onClicked: editor.externalEdit()
+            }
+            Tool {
+                objectName: "insertTemplate"
+                visible: !!editor.writingSettings?.template
+                text: qsTr("Insert template")
+                glyph: "file"
+                iconOnly: true
+                onClicked: editor.insertTemplate()
             }
             Tool { objectName: "draftBold"; iconOnly: true; glyph: "bold"; text: qsTr("Bold"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(true) }
             Tool { iconOnly: true; glyph: "italic"; text: qsTr("Italic"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(false) }

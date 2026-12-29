@@ -160,7 +160,7 @@ wide layout selecting a different message supersedes the old request.
 Byte counts appear for streamed content when available.
 
 **Preferences → Composing** sets the format, attachment reminder and Undo
-delay by account. **Signatures** adds one plain-text signature to new messages.
+delay by account. Save a template here and choose **Insert template** in the editor. The values of `{{recipient}}`, `{{subject}}` and `{{account}}` are copied once at insertion. Review them again if recipients change. **Signatures** adds one plain-text signature to new messages.
 Use the paperclip to attach up to 32 files totaling 16 MiB. Plunder copies them
 into encrypted storage. Moving the original does not affect a saved draft.
 
