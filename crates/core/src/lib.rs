@@ -336,6 +336,95 @@ impl Mailbox {
         Ok(Some(changed))
     }
 
+    pub fn compose(
+        &mut self,
+        account: AccountId,
+        mut request: plunder_domain::Composition,
+    ) -> Result<MessageKey, &'static str> {
+        if request.reply_all.is_some() && request.forward.is_some() {
+            return Err("choose reply or forward");
+        }
+        let mut names = std::collections::HashSet::new();
+        for file in &request.envelope.files {
+            if file.name.is_empty()
+                || file.name.contains(['/', '\\'])
+                || file.name.chars().any(char::is_control)
+                || matches!(file.name.as_str(), "." | "..")
+                || !names.insert(file.name.to_lowercase())
+            {
+                return Err("invalid or duplicate attachment name");
+            }
+        }
+        if request.envelope.files.len() > 16
+            || request
+                .envelope
+                .files
+                .iter()
+                .map(|f| f.bytes.len())
+                .sum::<usize>()
+                > 1024 * 1024
+        {
+            return Err("sample attachments exceed limit");
+        }
+        if !request.signature.is_empty() {
+            request.body.push_str("\n\n-- \n");
+            request.body.push_str(&request.signature);
+        }
+        if let Some(key) = request.reply_all.or(request.forward) {
+            let source = self.message(key)?;
+            let reply = request.reply_all.is_some();
+            if reply {
+                if request.to.is_empty() {
+                    request.to.clone_from(&source.address);
+                }
+                if let Some(env) = &source.envelope {
+                    request.envelope.cc.extend(env.cc.iter().cloned());
+                }
+            }
+            let prefix = if reply { "Re:" } else { "Fwd:" };
+            if request.subject.is_empty() {
+                request.subject.clone_from(&source.subject);
+                if !source
+                    .subject
+                    .to_ascii_lowercase()
+                    .starts_with(&prefix.to_ascii_lowercase())
+                {
+                    request.subject = format!("{prefix} {}", source.subject);
+                }
+            }
+            request.body.push_str("\n\n");
+            for line in source.body.lines() {
+                request.body.push_str("> ");
+                request.body.push_str(line);
+                request.body.push('\n');
+            }
+        }
+        let mut seen = std::collections::HashSet::from([request.to.to_lowercase()]);
+        request
+            .envelope
+            .cc
+            .retain(|a| seen.insert(a.to_lowercase()));
+        let key = self
+            .apply(Command::Save {
+                target: None,
+                original: None,
+                account,
+                recipient: request.to,
+                subject: request.subject,
+                body: request.body,
+            })?
+            .ok_or("missing draft")?;
+        let row = self.message(key)?;
+        row.attachment = request
+            .envelope
+            .files
+            .first()
+            .map(|f| f.name.clone())
+            .unwrap_or_default();
+        row.envelope = Some(request.envelope);
+        Ok(key)
+    }
+
     pub fn grouped_undo_targets(&self) -> Vec<MessageKey> {
         if self.undo_group.is_empty() {
             return Vec::new();

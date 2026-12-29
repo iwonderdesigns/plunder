@@ -1,6 +1,7 @@
 use super::paging::{fixture, seeded};
 use super::*;
 use plunder_domain::{EditChange, Folder, MailEdit};
+use serde_json::json;
 
 fn intent(change: EditChange) -> MailEdit {
     MailEdit {
@@ -141,4 +142,29 @@ fn second_account_failure_rolls_back_the_whole_selection() {
     assert_eq!(store.page(0, None).unwrap(), before);
     drop(store);
     assert_eq!(open(dir.path(), 7).unwrap().page(0, None).unwrap(), before);
+}
+
+#[test]
+fn rich_draft_and_reply_all_preserve_recipients_and_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seeded(dir.path(), fixture(2, 2));
+    let save = |v| serde_json::from_value(v).unwrap();
+    let key = store.compose(AccountId::Work,save(json!({"to":"a@example.invalid","subject":"Notes","body":"Hello","signature":"Alex","envelope":{"cc":["b@example.invalid"],"files":[{"name":"note.txt","bytes":[42]}]}}))).unwrap();
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    let row = store.detail(key).unwrap();
+    assert_eq!(row["envelope"]["files"][0]["bytes"][0], 42);
+    assert_eq!(row["envelope"]["format"], "rich");
+    let reply=store.compose(AccountId::Work,save(json!({"replyAll":key,"body":"Thanks","envelope":{"format":"markdown","cc":["a@example.invalid"]}}))).unwrap();
+    let row = store.detail(reply).unwrap();
+    assert_eq!(row["subject"], "Re: Notes");
+    assert_eq!(row["envelope"]["cc"], json!(["b@example.invalid"]));
+    assert!(row["body"].as_str().unwrap().contains("> Alex"));
+    let fwd = store
+        .compose(
+            AccountId::Work,
+            save(json!({"forward":reply,"envelope":{"format":"plain"}})),
+        )
+        .unwrap();
+    assert_eq!(store.detail(fwd).unwrap()["subject"], "Fwd: Re: Notes");
 }

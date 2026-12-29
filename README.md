@@ -150,7 +150,15 @@ OS credential storage is the default. For a separate new password profile, set a
 
 ### Simulate an outgoing message
 
-The CLI can simulate submission of a saved plain draft with one recipient and no attachment. No email leaves the computer. These commands change the sample mailbox. The desktop Send button remains disabled.
+Save a synthetic draft with `build/plunder compose work [FILE ...]` or substitute `personal`. Supply JSON on standard input, for example:
+
+```json
+{"to":"team@example.invalid","subject":"Proofs","body":"Please review.","signature":"Alex","envelope":{"format":"markdown","cc":["studio@example.invalid"]}}
+```
+
+Use `plain`, `markdown` or `rich` source. For a quoted reply or forward include `"replyAll":{"accountId":"work","id":1}` or `forward` with the same key shape. The sample stores one primary address and optional Cc recipients. Replies include the available Cc list. Up to 16 attachments totaling 1 MiB are copied into the encrypted draft. The desktop editor still edits the source text and preserves the saved envelope. Inspect recipients and files with `--json show` before simulation.
+
+The CLI can simulate submission of a saved draft. No email leaves the computer. These commands change the sample mailbox. The desktop Send button remains disabled.
 
 On a fresh profile, try the Work draft with ID 12. Replace `OPERATION` with the identifier printed by the queue command.
 

@@ -56,21 +56,28 @@ pub(super) fn guard_write(
     Ok(())
 }
 
-// The preview accepts one plain address. MIME and real delivery are outside this transport.
-fn validate(draft: &Message) -> Result<()> {
-    let address = &draft.address;
-    if draft.folder != Folder::Drafts
-        || address.len() > 320
-        || !address.split_once('@').is_some_and(|(local, host)| {
+fn valid_address(address: &str) -> bool {
+    address.len() <= 320
+        && address.split_once('@').is_some_and(|(local, host)| {
             !local.is_empty() && !host.is_empty() && !host.contains('@')
         })
-        || address
+        && !address
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || ",;<>".contains(c))
+}
+
+fn validate(draft: &Message) -> Result<()> {
+    if draft.folder != Folder::Drafts
+        || !valid_address(&draft.address)
         || draft.subject.contains(['\r', '\n', '\0'])
-        || !draft.attachment.is_empty()
+        || draft
+            .envelope
+            .as_ref()
+            .is_some_and(|e| e.cc.iter().any(|a| !valid_address(a)))
+        || (!draft.attachment.is_empty()
+            && draft.envelope.as_ref().is_none_or(|e| e.files.is_empty()))
     {
-        return Err("expected a plain draft with one recipient and no attachment");
+        return Err("expected a saved draft with valid recipients and attachments");
     }
     Ok(())
 }
@@ -258,6 +265,7 @@ impl Store {
                     && m.address == draft.address
                     && m.body == draft.body
                     && m.subject == draft.subject
+                    && m.envelope == draft.envelope
             })
         {
             db.execute("UPDATE outbox SET state='held' WHERE id=?1", [id])

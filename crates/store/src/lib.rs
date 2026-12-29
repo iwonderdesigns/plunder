@@ -224,6 +224,17 @@ impl Store {
         self.publish(next, target, session, false, None)
     }
 
+    pub fn compose(
+        &mut self,
+        account: plunder_domain::AccountId,
+        request: plunder_domain::Composition,
+    ) -> Result<MessageKey, &'static str> {
+        let mut next = self.mailbox.clone();
+        let key = next.compose(account, request)?;
+        self.publish(next, Some(key), None, false, None)?;
+        Ok(key)
+    }
+
     pub fn bulk(
         &mut self,
         base: u32,

@@ -38,6 +38,8 @@ pub struct Message {
     pub account: String,
     #[serde(default, rename = "contentRevision")]
     pub content_revision: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub envelope: Option<plunder_domain::Envelope>,
     #[serde(default)]
     pub body: String,
     #[serde(default)]

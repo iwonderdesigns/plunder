@@ -293,7 +293,16 @@ test('sample outbox protects pending revisions and reconciles a lost reply once'
   const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
   const outbox = (...args) => call('outbox', ...args)
   assert.deepEqual(outbox(), [])
-  assert.throws(() => outbox('queue', 'work:1', 'accept'), /plain draft/)
+  writeFileSync(join(options.cwd, 'note.txt'), 'fixture')
+  const draft = JSON.parse(execFileSync(cli, ['--json', 'compose', 'work', 'note.txt'], {
+    ...options, input: JSON.stringify({ to: 'test@example.invalid', body: 'Hello', envelope: { format: 'markdown' } })
+  }))
+  const key = 'work:' + draft.id
+  assert.equal(call('show', key).envelope.files[0].name, 'note.txt')
+  const pending = outbox('queue', key, 'accept')
+  assert.equal(outbox('cancel', pending.operation).attempts, 0)
+  assert.equal(call('show', key).folder, 'drafts')
+  assert.throws(() => outbox('queue', 'work:1', 'accept'), /saved draft/)
   const work = outbox('queue', 'work:12', 'lost-reply')
   assert.equal(work.state, 'queued')
   assert.equal(work.attempts, 0)

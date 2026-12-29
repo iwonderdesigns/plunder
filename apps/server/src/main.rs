@@ -224,6 +224,14 @@ impl Service {
                 }
                 result
             }
+            Operation::Compose(account, request) => self
+                .mailbox()?
+                .compose(account, *request)
+                .map(|key| {
+                    self.changes.send_replace(());
+                    json!(key)
+                })
+                .map_err(String::from),
             Operation::Bulk {
                 base,
                 targets,

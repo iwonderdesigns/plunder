@@ -26,6 +26,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   follow-ups disable work   Revoke access and erase Work reminders
   receive-sample         Deliver the fictional reply once per profile
   attachment status|fetch|evict work:1  Manage the sample attachment cache
+  compose work|personal [FILE ...]    Save a sample draft from JSON on stdin
   show ID                Read one sample message
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
@@ -270,6 +271,45 @@ async fn run() -> io::Result<()> {
         ["receive-sample"] => Operation::ReceiveSample,
         ["shutdown"] => Operation::Shutdown,
         ["list"] => return list(ipc::headers(None).await?, json),
+        ["compose", name, files @ ..] => {
+            use std::io::Read;
+            let account = match *name {
+                "work" => AccountId::Work,
+                "personal" => AccountId::Personal,
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            let mut data = Vec::new();
+            io::stdin().take(1_048_577).read_to_end(&mut data)?;
+            if data.len() > 1_048_576 {
+                return Err(io::Error::other("draft too large"));
+            }
+            let mut draft: plunder_domain::Composition = serde_json::from_slice(&data)
+                .map_err(|_| io::Error::other("invalid draft JSON"))?;
+            let mut remaining = 1_048_576;
+            for file in files {
+                let path = std::path::Path::new(file);
+                if !path.is_file() {
+                    return Err(io::Error::other("expected a regular attachment file"));
+                }
+                let name = path
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .ok_or_else(|| io::Error::other("invalid filename"))?
+                    .to_owned();
+                let mut bytes = Vec::new();
+                std::fs::File::open(path)?
+                    .take(remaining + 1)
+                    .read_to_end(&mut bytes)?;
+                remaining = remaining
+                    .checked_sub(bytes.len() as u64)
+                    .ok_or_else(|| io::Error::other("attachments exceed 1 MiB"))?;
+                draft
+                    .envelope
+                    .files
+                    .push(plunder_domain::DraftFile { name, bytes });
+            }
+            Operation::Compose(account, Box::new(draft))
+        }
         ["show", number] => Operation::Detail {
             target: target(number).await?,
         },
@@ -336,6 +376,7 @@ async fn run() -> io::Result<()> {
     };
     let reply = call(operation).await?;
     match args.as_slice() {
+        ["compose", ..] => println!("{reply}"),
         ["show", _] if !json => {
             let m: Message = serde_json::from_value(reply)?;
             println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);

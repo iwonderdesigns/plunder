@@ -239,3 +239,39 @@ pub enum LocalSearch {
     Pause(bool),
     Retry(MessageKey),
 }
+
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Format {
+    Plain,
+    Markdown,
+    #[default]
+    Rich,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DraftFile {
+    pub name: String,
+    pub bytes: Vec<u8>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct Envelope {
+    pub format: Format,
+    pub cc: Vec<String>,
+    pub files: Vec<DraftFile>,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct Composition {
+    pub to: String,
+    pub subject: String,
+    pub body: String,
+    pub signature: String,
+    pub reply_all: Option<MessageKey>,
+    pub forward: Option<MessageKey>,
+    pub envelope: Envelope,
+}
