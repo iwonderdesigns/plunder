@@ -305,6 +305,14 @@ impl Profile {
     fn accept(&self, a: &str, id: &str, revision: i64, receipt: &str) -> Result<Value> {
         let tx = self.db.unchecked_transaction()?;
         if tx.execute("INSERT INTO receipts SELECT a,mid,?,unixepoch(),id FROM submissions WHERE a=? AND id=? AND revision=? AND state='uncertain'",params![receipt,a,id,revision])?!=1{return Err(Error::Stale);}
+        // SMTP acceptance does not guarantee a provider Sent copy. Archive the
+        // exact payload and private envelope before deleting the local draft.
+        if matches!(self.account(a)?, Some((Config::Imap { .. }, _, _))) {
+            tx.execute(
+                "INSERT INTO smtp_copies SELECT a,mid,raw,recipients FROM submissions WHERE a=? AND id=?",
+                params![a, id],
+            )?;
+        }
         tx.execute("DELETE FROM submissions WHERE a=? AND id=?", params![a, id])?;
         if tx.execute(
             "DELETE FROM local_drafts WHERE a=? AND id=? AND revision=?",
@@ -398,6 +406,11 @@ mod tests {
         assert!(envelope.contains("blind@example.invalid"));
         p.dispatch_once("a", "draft", 1, || Ok("synthetic".into()))
             .unwrap();
+        let copy: (Vec<u8>, String) = p.db.query_row(
+            "SELECT raw, recipients FROM smtp_copies JOIN receipts USING(a,mid) WHERE draft_id='draft'", [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        ).unwrap();
+        assert_eq!(copy, (raw, envelope));
         assert_eq!(p.draft_count("a").unwrap(), 0);
     }
 }
