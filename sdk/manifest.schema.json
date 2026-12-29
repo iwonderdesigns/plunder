@@ -1,0 +1,177 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "apiVersion",
+    "id",
+    "name",
+    "author",
+    "version",
+    "minimumHost",
+    "entry",
+    "events",
+    "permissions",
+    "resources",
+    "messageActions",
+    "views",
+    "strings",
+    "preferences"
+  ],
+  "properties": {
+    "apiVersion": {
+      "const": 1
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$"
+    },
+    "name": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "author": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "version": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "minimumHost": {
+      "type": "string",
+      "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$"
+    },
+    "entry": {
+      "type": "string",
+      "allOf": [
+        {
+          "pattern": "^(?:[a-zA-Z0-9_-]+\\/)*[a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*$"
+        },
+        {
+          "pattern": "\\.js$"
+        }
+      ]
+    },
+    "events": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "beforeStartup",
+          "afterStartup",
+          "beforeSend",
+          "afterSend",
+          "beforeReceive",
+          "afterReceive",
+          "beforeShutdown",
+          "afterShutdown"
+        ]
+      }
+    },
+    "permissions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "mail.headers",
+          "storage",
+          "send.cancel"
+        ]
+      }
+    },
+    "resources": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^(?:[a-zA-Z0-9_-]+\\/)*[a-zA-Z0-9_-]+(?:\\.[a-zA-Z0-9_-]+)*$"
+      }
+    },
+    "messageActions": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-zA-Z0-9_-]*$"
+      }
+    },
+    "views": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z][a-zA-Z0-9_-]*$"
+      }
+    },
+    "strings": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]+)*$"
+      },
+      "additionalProperties": {
+        "type": "object",
+        "propertyNames": {
+          "pattern": "^[a-z][a-zA-Z0-9_-]*$"
+        },
+        "additionalProperties": {
+          "type": "string",
+          "pattern": "\\S"
+        }
+      }
+    },
+    "preferences": {
+      "type": "object",
+      "propertyNames": {
+        "pattern": "^[a-z][a-zA-Z0-9_-]*$"
+      },
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "label",
+              "default"
+            ],
+            "properties": {
+              "type": {
+                "const": "toggle"
+              },
+              "label": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "default": {
+                "type": "boolean"
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "type",
+              "label",
+              "default"
+            ],
+            "properties": {
+              "type": {
+                "const": "time"
+              },
+              "label": {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              "default": {
+                "type": "string",
+                "pattern": "^([01]\\d|2[0-3]):[0-5]\\d$"
+              }
+            }
+          }
+        ]
+      }
+    }
+  }
+}

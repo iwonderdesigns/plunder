@@ -118,3 +118,5 @@ Await each operation before shutdown. The simulator has no durable event journal
 [Shared conformance cases](conformance.json) contain invalid overrides for the
 Follow-ups manifest, synthetic headers and expected event traces. Run
 `node --test sdk/plugin.test.mjs` to exercise them.
+
+Use the [v1 JSON Schema](manifest.schema.json) for editor completion. The validator additionally checks compatibility and relationships between fields. Breaking field or event changes require a new API major.

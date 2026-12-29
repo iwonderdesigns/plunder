@@ -94,3 +94,32 @@ export function bindManifest<S extends Settings>(m: Manifest, plugin: Plugin<S>)
     return ui
   } }
 }
+
+// Structural schema for editors. parseManifest also enforces host compatibility
+// and cross-field rules such as mail.headers on actions and mail events.
+const text = { type: 'string', pattern: '\\S' }
+const strings = (items: object) => ({ type: 'array', uniqueItems: true, items })
+const ids = strings({ type: 'string', pattern: identifier.source })
+const release = { type: 'string', pattern: version.source }
+const closed = (properties: Record<string, unknown>) => ({
+  type: 'object', additionalProperties: false, required: Object.keys(properties), properties
+})
+export const manifestSchema = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  ...closed({
+    apiVersion: { const: 1 }, id: { type: 'string', pattern: '^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$' },
+    name: text, author: text, version: release, minimumHost: release,
+    entry: { type: 'string', allOf: [{ pattern: path.source }, { pattern: '\\.js$' }] },
+    events: strings({ enum: events }), permissions: strings({ enum: permissions }),
+    resources: strings({ type: 'string', pattern: path.source }),
+    messageActions: ids, views: ids,
+    strings: { type: 'object', propertyNames: { pattern: '^[a-z]{2,3}(-[A-Za-z0-9]+)*$' },
+      additionalProperties: { type: 'object', propertyNames: { pattern: identifier.source }, additionalProperties: text } },
+    preferences: { type: 'object', propertyNames: { pattern: identifier.source }, additionalProperties: {
+      oneOf: [
+        closed({ type: { const: 'toggle' }, label: text, default: { type: 'boolean' } }),
+        closed({ type: { const: 'time' }, label: text, default: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' } })
+      ]
+    } }
+  } satisfies Record<keyof Manifest, unknown>)
+}

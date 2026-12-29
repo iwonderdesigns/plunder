@@ -66,3 +66,8 @@ test('event boundaries preserve the accepted snapshot and deduplicate per accoun
   assert.deepEqual(app.trace, traces.shutdown)
   assert.deepEqual(app.errors, [])
 })
+
+test('published editor schema stays synchronized with v1 declarations', async () => {
+  const { manifestSchema } = await import('./manifest.mts')
+  assert.deepEqual(JSON.parse(read('manifest.schema.json')), manifestSchema)
+})
