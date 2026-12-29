@@ -1,4 +1,4 @@
-//! Read-only alpha. A separate profile namespace prevents sample commands,
+//! Connected mail defaults to read-only. A separate profile namespace prevents sample commands,
 //! extensions and exports from acquiring access to controlled mail.
 mod auth;
 mod content;
@@ -102,6 +102,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS connections(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, generation TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))));
  INSERT OR IGNORE INTO connections(a) SELECT alias FROM accounts;
  CREATE TRIGGER IF NOT EXISTS new_connection AFTER INSERT ON accounts BEGIN INSERT INTO connections(a) VALUES(new.alias); END;
+ CREATE TABLE IF NOT EXISTS edit_grants(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS policies(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,rules TEXT,due INTEGER);
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
@@ -130,6 +131,25 @@ impl Profile {
             _ => Err(Error::Invalid),
         }
     }
+    fn writable(&self, a: &str) -> Result<bool> {
+        Ok(self.db.query_row("SELECT EXISTS(SELECT 1 FROM edit_grants JOIN accounts ON alias=a WHERE a=? AND status NOT IN ('disconnected','revoked'))", [a], |r| r.get(0))?)
+    }
+    // Called inside the transaction changing the credential or local grant.
+    // Rotate even on downgrade so other windows cannot replay stale actions.
+    fn access(&self, a: &str, write: bool) -> Result<()> {
+        if self.db.execute(
+            "UPDATE connections SET generation=lower(hex(randomblob(16))) WHERE a=?",
+            [a],
+        )? != 1
+        {
+            return Err(Error::Missing);
+        }
+        self.db.execute("DELETE FROM edit_grants WHERE a=?", [a])?;
+        if write {
+            self.db.execute("INSERT INTO edit_grants VALUES(?)", [a])?;
+        }
+        Ok(())
+    }
     fn forget(&self, a: &str, remove: bool) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         if tx.execute(
@@ -143,6 +163,9 @@ impl Profile {
         {
             return Err(Error::Missing);
         }
+        if !remove {
+            self.access(a, false)?;
+        }
         match self.entry(a)?.delete_credential() {
             Ok(()) | Err(keyring::Error::NoEntry) => (),
             _ => return Err(Error::Storage),
@@ -153,7 +176,7 @@ impl Profile {
     fn setup(&self, a: &str, existing: bool) -> Result<()> {
         let v = Self::input()?;
         let c = Config::parse(&v)?;
-        self.connect(a, existing, c, &v)
+        self.connect(a, existing, c, &v, false)
     }
     fn input() -> Result<Value> {
         if io::stdin().is_terminal() {
@@ -193,17 +216,28 @@ impl Profile {
             "configure" => self.schedule(a, v),
             "remove" => self.forget(a, true),
             "disconnect" => self.forget(a, false),
-            "reauthorize" => self.connect(a, true, self.account(a)?.ok_or(Error::Missing)?.0, v),
+            "reauthorize" => {
+                self.connect(a, true, self.account(a)?.ok_or(Error::Missing)?.0, v, false)
+            }
+            "enable-edits" => {
+                self.connect(a, true, self.account(a)?.ok_or(Error::Missing)?.0, v, true)
+            }
+            "disable-edits" => {
+                let tx = self.db.unchecked_transaction()?;
+                self.access(a, false)?;
+                tx.commit()?;
+                Ok(())
+            }
             _ => Err(Error::Invalid),
         }
     }
-    fn connect(&self, a: &str, existing: bool, c: Config, v: &Value) -> Result<()> {
+    fn connect(&self, a: &str, existing: bool, c: Config, v: &Value, write: bool) -> Result<()> {
         let old = self.account(a)?;
         if old.is_some() != existing || old.is_some_and(|(old, _, _)| old != c) {
             return Err(Error::Invalid);
         }
-        let secret = c.credentials(v)?;
-        let (_, id) = Session::login(&c, &secret)?;
+        let secret = c.credentials(v, write)?;
+        let (mut session, id) = Session::login(&c, &secret)?;
         if c == Config::Gmail
             && v["email"]
                 .as_str()
@@ -213,9 +247,13 @@ impl Profile {
         }
 
         self.verify(a, &c, &id, existing)?;
+        if write {
+            session.check_access()?;
+        }
         let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO accounts VALUES(?,?,?,'connected') ON CONFLICT(alias) DO UPDATE SET status='connected'",params![a,serde_json::to_string(&c).map_err(invalid)?,id])?;
         tx.execute("UPDATE progress SET retry=0 WHERE a=?", [a])?;
+        self.access(a, write)?;
         self.entry(a)?.set_password(&secret).map_err(storage)?;
         tx.commit()?;
         Ok(())
@@ -371,4 +409,23 @@ fn stale_confirmation_cannot_remove_reused_alias() {
         );
     }
     assert_eq!(p.account("a").unwrap().unwrap().1, "replacement");
+}
+
+#[test]
+fn edit_access_is_explicit_scoped_and_invalidates_old_windows() {
+    let p = sync::fixtures::profile();
+    let old = json!({"generation":p.generation("a").unwrap()});
+    assert!(!p.writable("a").unwrap());
+    p.access("a", true).unwrap();
+    assert!(p.writable("a").unwrap());
+    assert!(!p.writable("b").unwrap());
+    assert_eq!(p.check_generation("a", &old), Err(Error::Stale));
+    let request = json!({"action":"disable-edits","generation":p.generation("a").unwrap()});
+    p.manage("a", &request).unwrap();
+    assert!(!p.writable("a").unwrap());
+    assert_eq!(p.manage("a", &request), Err(Error::Stale));
+    p.access("a", true).unwrap();
+    p.db.execute("UPDATE accounts SET status='revoked'", [])
+        .unwrap();
+    assert!(!p.writable("a").unwrap());
 }

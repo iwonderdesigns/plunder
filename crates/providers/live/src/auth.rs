@@ -61,9 +61,9 @@ impl Config {
             _ => Err(Error::Invalid),
         }
     }
-    pub fn credentials(&self, v: &Value) -> Result<Zeroizing<String>> {
+    pub fn credentials(&self, v: &Value, write: bool) -> Result<Zeroizing<String>> {
         Ok(Zeroizing::new(match self {
-            Self::Gmail => authorize(field(v, "client_id")?, field(v, "client_secret")?)?,
+            Self::Gmail => authorize(field(v, "client_id")?, field(v, "client_secret")?, write)?,
             _ => {
                 let secret = field(v, "secret")?;
                 if secret.chars().any(char::is_control) {
@@ -142,7 +142,14 @@ fn callback(line: &str, state: &str) -> Result<String> {
     }
     get("code")
 }
-fn authorize(id: &str, secret: &str) -> Result<String> {
+fn gmail_scope(write: bool) -> &'static str {
+    if write {
+        "https://www.googleapis.com/auth/gmail.modify"
+    } else {
+        "https://www.googleapis.com/auth/gmail.readonly"
+    }
+}
+fn authorize(id: &str, secret: &str, write: bool) -> Result<String> {
     let server = TcpListener::bind("127.0.0.1:0").map_err(offline)?;
     server.set_nonblocking(true).map_err(offline)?;
     let redirect = format!("http://{}/", server.local_addr().map_err(offline)?);
@@ -152,7 +159,7 @@ fn authorize(id: &str, secret: &str) -> Result<String> {
     url.query_pairs_mut().extend_pairs([
         ("client_id", id),
         ("redirect_uri", &redirect),
-        ("scope", "https://www.googleapis.com/auth/gmail.readonly"),
+        ("scope", gmail_scope(write)),
         ("response_type", "code"),
         ("state", &state),
         ("code_challenge_method", "S256"),
@@ -209,12 +216,16 @@ fn authorize(id: &str, secret: &str) -> Result<String> {
         ("redirect_uri", &redirect),
         ("grant_type", "authorization_code"),
     ])?;
-    if field(&token, "scope")? != "https://www.googleapis.com/auth/gmail.readonly" {
+    if field(&token, "scope")? != gmail_scope(write) {
         return Err(Error::Authorization);
     }
-    Ok(json!({"id":id,"secret":secret,"refresh":field(&token,"refresh_token")?}).to_string())
+    Ok(
+        json!({"id":id,"secret":secret,"refresh":field(&token,"refresh_token")?,"modify":write})
+            .to_string(),
+    )
 }
 pub struct Web {
+    editable: bool,
     token: Zeroizing<String>,
     pub download: String,
 }
@@ -273,6 +284,22 @@ pub enum Session {
     Jmap(Web, String, String),
 }
 impl Session {
+    pub fn check_access(&mut self) -> Result<()> {
+        match self {
+            Self::Gmail(w) | Self::Jmap(w, ..) if w.editable => Ok(()),
+            Self::Imap(client, epoch) => {
+                let selected = client.select("INBOX").map_err(offline)?;
+                if selected.uid_validity != Some(*epoch) {
+                    return Err(Error::Stale);
+                }
+                if selected.is_read_only {
+                    return Err(Error::Authorization);
+                }
+                Ok(())
+            }
+            _ => Err(Error::Authorization),
+        }
+    }
     pub fn login(c: &Config, s: &str) -> Result<(Self, String)> {
         match c {
             Config::Gmail => {
@@ -284,6 +311,8 @@ impl Session {
                     ("grant_type", "refresh_token"),
                 ])?;
                 let w = Web {
+                    editable: v["modify"] == true
+                        && t["scope"].as_str().is_none_or(|s| s == gmail_scope(true)),
                     download: String::new(),
                     token: Zeroizing::new(field(&t, "access_token")?.to_owned()),
                 };
@@ -292,6 +321,7 @@ impl Session {
             }
             Config::Jmap { host } => {
                 let mut w = Web {
+                    editable: false,
                     download: String::new(),
                     token: Zeroizing::new(s.to_owned()),
                 };
@@ -299,6 +329,7 @@ impl Session {
                     Url::parse(&format!("https://{host}/.well-known/jmap")).map_err(invalid)?;
                 let v = w.get(url.as_str())?;
                 let id = field(&v["primaryAccounts"], MAIL)?;
+                w.editable = v["accounts"][id]["isReadOnly"] == false;
                 w.download = field(&v, "downloadUrl")?.to_string();
                 let api = Url::parse(field(&v, "apiUrl")?).map_err(invalid)?;
                 if api.origin() != url.origin()
@@ -375,6 +406,7 @@ impl Web {
 #[test]
 fn refuse_cross_origin_download_and_writes_before_network() {
     let w = Web {
+        editable: false,
         token: Zeroizing::new("test".into()),
         download: "https://other.invalid/{blobId}".into(),
     };
