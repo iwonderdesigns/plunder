@@ -2095,7 +2095,7 @@ else if (command === 'draft') {
         " if test \"$3\" = two; then echo '{\"text\":\"Second account\"}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
         " if test -e delay; then echo 'Fetching requested part' >&2; echo '{\"receivedBytes\":32768}' >&2; touch downloading; exec sleep 10; fi\n"
-        " echo '{\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
+        " echo '{\"files\":[{\"name\":\"Proof.pdf\",\"size\":8192,\"part\":1}],\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
         " *) exit 1 ;;\n"
         "esac\n");
     runner.close();
@@ -2122,6 +2122,9 @@ else if (command === 'draft') {
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(body->property("text").toString().contains("<b>Review</b>"));
     QCOMPARE(body->property("textFormat").toInt(), int(Qt::PlainText));
+    auto *file = visualChild(app.win->contentItem(), "liveFile-1");
+    QVERIFY(file);
+    QTRY_COMPARE(file->height(),46.);
     QVERIFY(app.win->property("connected").toBool());
     QCOMPARE(app.ids(), sample);
     QCOMPARE(notices.size(), 1);

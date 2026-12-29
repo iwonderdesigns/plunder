@@ -62,6 +62,37 @@ Pane {
     property string replyAddress: ""
     property string copies: ""
     property string body: ""
+    property var files: []
+    property bool extracted: false
+    property bool legacy: false
+    property int savingPart: 0
+    property int savedPart: 0
+    property bool picking: false
+    onBodyChanged: if (!body) {
+        files = []
+        extracted = false
+        legacy = false
+        savedPart = 0
+        savingPart = 0
+    }
+    function saveFile(file) {
+        if (!openedId || busy || picking) return
+        const id = openedId, owner = openedAccount, version = openedGeneration
+        picking = true
+        const path = service.exportPath(file.name)
+        picking = false
+        if (!path || !visible || !app.visible || app.locked || openedId !== id ||
+                owner !== openedAccount || version !== openedGeneration) return
+        operation = "save-part"
+        processed = 0
+        problem = ""
+        savingPart = file.part
+        if (!service.savePart(owner, {id, generation: version, path, part: file.part})) {
+            operation = ""
+            savingPart = 0
+            problem = describe("busy")
+        }
+    }
     function respond(kind) {
         if (!openedId || !body || busy || !current || current.id !== openedId ||
                 current.account !== openedAccount || current.generation !== openedGeneration) return
@@ -100,7 +131,7 @@ Pane {
         localEditor = true
         composer.local(sender.account, sender.generation, null)
     }
-    readonly property bool popupOpen: labels.visible
+    readonly property bool popupOpen: labels.visible || picking
     readonly property bool canLabel: !!openedId && !busy && !service?.busy && !!current &&
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     function label(name) {
@@ -279,7 +310,7 @@ Pane {
             if (failed && live.visible) live.editError = qsTr("Some mail couldn’t sync. Check the account and retry.")
         }
         function onProgress(count) {
-            if (live.syncing || (live.operation === "read" && !live.restartRead))
+            if (live.syncing || live.operation === "save-part" || (live.operation === "read" && !live.restartRead))
                 live.processed = count
         }
         function onAccountsLoaded() {
@@ -298,9 +329,16 @@ Pane {
         function onMailReady(action, name, arg, result, error) {
             // Saving can synchronously close the composer and start a new list request.
             if (action === "draft" && arg !== "open" && arg !== "list") return
-            const specific = action === "read" || action === "edit" || action === "local-label" || (action === "draft" && arg === "open")
+            const specific = action === "save-part" || action === "read" || action === "edit" || action === "local-label" || (action === "draft" && arg === "open")
             if (live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation) return
             live.operation = ""
+            if (action === "save-part") {
+                if (arg !== live.openedId) return
+                if (error) live.problem = qsTr("Couldn’t save the attachment. Check the connection and choose a new filename.")
+                else live.savedPart = live.savingPart
+                live.savingPart = 0
+                return
+            }
             if (action === "local-label" && !error) {
                 live.refreshDue = true
                 live.service.refresh()
@@ -351,7 +389,10 @@ Pane {
             } else if (action === "read" && arg === live.openedId) {
                 live.replyAddress = result.reply ?? ""
                 live.copies = result.cc ?? ""
-                live.body = result.text || qsTr("This message is empty.")
+                live.files = result.files ?? []
+                live.extracted = !!result.html
+                live.legacy = !!result.legacy
+                live.body = result.text || qsTr("This message has no readable text.")
             }
         }
     }
@@ -452,7 +493,8 @@ Pane {
                 muted: true
                 objectName: "liveProgress"
                 visible: live.busy
-                text: live.operation === "edit" ? qsTr("Saving…") :
+                text: live.operation === "save-part" ? (live.processed ? qsTr("Saving attachment · %1 KiB").arg(Math.ceil(live.processed / 1024)) : qsTr("Saving attachment…")) :
+                      live.operation === "edit" ? qsTr("Saving…") :
                       live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
                           live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
                       live.syncing ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
@@ -667,11 +709,70 @@ Pane {
                     }
                     Divider {}
                     Ink {
+                        visible: live.extracted
+                        Layout.fillWidth: true
+                        muted: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Showing text from HTML. Remote content is blocked.")
+                    }
+                    Ink {
                         objectName: "liveBody"
                         Layout.fillWidth: true
                         text: live.body
                         wrapMode: Text.Wrap
                         styleName: "reading"
+                    }
+                    Tool {
+                        visible: live.legacy && !live.busy
+                        text: qsTr("Check for attachments…")
+                        onClicked: {
+                            live.problem = ""
+                            live.processed = 0
+                            live.operation = "read"
+                            if (!live.service.mail("refresh-body", live.openedAccount, live.openedId, live.openedGeneration)) {
+                                live.operation = ""
+                                live.problem = live.describe("busy")
+                            }
+                        }
+                    }
+                    Repeater {
+                        model: live.files
+                        Rectangle {
+                            id: fileRow
+                            required property var modelData
+                            objectName: "liveFile-" + modelData.part
+                            Layout.fillWidth: true
+                            implicitHeight: 46
+                            radius: theme.assets.sizes["radius-md"]
+                            color: "transparent"
+                            border.color: theme.colors.divider
+                            RowLayout {
+                                anchors.fill: parent
+                                anchors.leftMargin: 12
+                                anchors.rightMargin: 4
+                                spacing: 10
+                                Glyph { name: "file" }
+                                Ink {
+                                    Layout.fillWidth: true
+                                    styleName: "ui-strong"
+                                    text: fileRow.modelData.name
+                                    elide: Text.ElideMiddle
+                                }
+                                Ink {
+                                    muted: true
+                                    styleName: "small"
+                                    text: live.savedPart === fileRow.modelData.part ? qsTr("Saved") :
+                                        fileRow.modelData.size == null ? "" : Qt.locale().formattedDataSize(fileRow.modelData.size)
+                                }
+                                Tool {
+                                    plain: true
+                                    enabled: !live.busy
+                                    text: qsTr("Save as…")
+                                    Accessible.name: qsTr("Save %1 as…").arg(fileRow.modelData.name)
+                                    onClicked: live.saveFile(fileRow.modelData)
+                                }
+                            }
+                        }
                     }
                     RowLayout {
                         visible: !!live.body && !live.busy

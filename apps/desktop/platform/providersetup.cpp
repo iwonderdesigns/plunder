@@ -1,6 +1,7 @@
 #include "providersetup.h"
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QFileDialog>
 #include <QSaveFile>
 #include <QTime>
 #include <QUuid>
@@ -25,7 +26,7 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
   process.setProcessEnvironment(env);
   connect(&process, &QProcess::readyReadStandardError, this, [this] {
     diagnostics.append(process.readAllStandardError());
-    if (request.value(0) == "read" && !canceled) {
+    if ((request.value(0) == "read" || request.value(0) == "save-part") && !canceled) {
       while (diagnostics.contains('\n')) {
         const auto end = diagnostics.indexOf('\n');
         const auto line = diagnostics.left(end);
@@ -152,6 +153,19 @@ bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   return true;
 }
 
+QString ProviderSetup::exportPath(const QString &name) {
+  return QFileDialog::getSaveFileName(nullptr, tr("Save attachment as a new file"), QFileInfo(name).fileName());
+}
+
+bool ProviderSetup::savePart(const QString &account, const QVariantMap &options) {
+  if (pending || account.isEmpty() || options.value("path").toString().isEmpty())
+    return false;
+  request = {"save-part", account, options.value("id").toString()};
+  start({"provider", "save-part", account},
+        QJsonDocument(QJsonObject::fromVariantMap(options)).toJson(QJsonDocument::Compact));
+  return true;
+}
+
 bool ProviderSetup::browse(const QString &account, const QVariantMap &filters) {
   if (pending || account.isEmpty())
     return false;
@@ -163,6 +177,12 @@ bool ProviderSetup::browse(const QString &account, const QVariantMap &filters) {
 
 bool ProviderSetup::mail(const QString &operation, const QString &account,
                          const QString &argument, const QString &generation) {
+  if (operation == "refresh-body" && !pending && !account.isEmpty()) {
+    request = {"read", account, argument};
+    start({"provider", "desktop-read", account},
+          QJsonDocument(QJsonObject{{"id", argument}, {"generation", generation}, {"refresh", true}}).toJson(QJsonDocument::Compact));
+    return true;
+  }
   if (pending || account.isEmpty() ||
       (operation != "sync" && operation != "headers" && operation != "read"))
     return false;
@@ -201,7 +221,7 @@ void ProviderSetup::manage(const QString &account, const QVariantMap &settings) 
 }
 
 void ProviderSetup::cancel() {
-  if (request.value(0) == "draft" || request.value(0) == "edit" || (request.value(0) == "manage"
+  if (request.value(0) == "save-part" || request.value(0) == "draft" || request.value(0) == "edit" || (request.value(0) == "manage"
       && request.value(2) != "reauthorize" && request.value(2) != "enable-edits"))
     return;
   if (pending && (!adding.isEmpty() || !request.isEmpty())) {
@@ -281,6 +301,8 @@ void ProviderSetup::finish(bool success) {
     } else if (success && completed[0] == "edit") {
       if (result["generation"].toString() != completed[2] || result["updated"].toInt() != 1)
         failure = "invalid";
+    } else if (success && completed[0] == "save-part" && !result["saved"].toBool()) {
+      failure = "invalid";
     } else if (success && completed[0] == "read" && !result["text"].isString()) {
       failure = "invalid";
     }

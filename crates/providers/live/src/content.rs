@@ -27,6 +27,74 @@ pub fn download(mut stream: impl Read, limit: usize) -> Result<Vec<u8>> {
         }
     }
 }
+
+fn file(files: &mut Vec<Value>, name: Option<&str>, size: Option<u64>) {
+    if files.len() >= 128 {
+        return;
+    }
+    let name: String = name
+        .unwrap_or("")
+        .chars()
+        .filter(|c| {
+            !c.is_control() && !matches!(c,'/'|'\\'|'\u{202a}'..='\u{202e}'|'\u{2066}'..='\u{2069}')
+        })
+        .take(180)
+        .collect();
+    let part = files.len() + 1;
+    let name = if name.trim_matches([' ', '.']).is_empty() {
+        format!("attachment-{part}")
+    } else {
+        name
+    };
+    files.push(json!({"part":part,"name":name,"size":size}));
+}
+fn gmail_files(v: &Value, files: &mut Vec<Value>) {
+    if v["filename"].as_str().is_some_and(|n| !n.is_empty()) {
+        file(files, v["filename"].as_str(), v["body"]["size"].as_u64());
+    } else {
+        for sub in v["parts"].as_array().into_iter().flatten() {
+            gmail_files(sub, files);
+        }
+    }
+}
+fn imap_files(b: &BodyStructure, files: &mut Vec<Value>) {
+    let (common, other) = match b {
+        BodyStructure::Multipart { bodies, .. } => {
+            for sub in bodies {
+                imap_files(sub, files);
+            }
+            return;
+        }
+        BodyStructure::Basic { common, other, .. }
+        | BodyStructure::Text { common, other, .. }
+        | BodyStructure::Message { common, other, .. } => (common, other),
+    };
+    if common.ty.ty.eq_ignore_ascii_case("text")
+        && common.ty.subtype.eq_ignore_ascii_case("plain")
+        && common.disposition.is_none()
+    {
+        return;
+    }
+    let name = common
+        .disposition
+        .as_ref()
+        .and_then(|d| d.params.as_ref())
+        .into_iter()
+        .flatten()
+        .chain(common.ty.params.iter().flatten())
+        .find(|(k, _)| k.eq_ignore_ascii_case("filename") || k.eq_ignore_ascii_case("name"))
+        .map(|(_, n)| n.as_ref());
+    file(files, name, Some(other.octets.into()));
+}
+fn gmail_html(v: &Value) -> Option<&Value> {
+    if v["filename"].as_str().is_some_and(|n| !n.is_empty()) {
+        return None;
+    }
+    if v["mimeType"] == "text/html" {
+        return Some(&v["body"]);
+    }
+    v["parts"].as_array()?.iter().find_map(gmail_html)
+}
 fn gmail_part<'a>(v: &'a Value, part: &mut usize, body: bool) -> Option<&'a Value> {
     if v["filename"].as_str().is_some_and(|s| !s.is_empty()) {
         if !body {
@@ -51,12 +119,13 @@ fn imap_part(
     part: &mut usize,
     body: bool,
     path: &mut Vec<u32>,
+    html: bool,
 ) -> Result<Option<(&'static str, usize)>> {
     let (common, other) = match b {
         BodyStructure::Multipart { bodies, .. } => {
             for (i, sub) in bodies.iter().enumerate() {
                 path.push(i as u32 + 1);
-                if let Some(enc) = imap_part(sub, part, body, path)? {
+                if let Some(enc) = imap_part(sub, part, body, path, html)? {
                     return Ok(Some(enc));
                 }
                 path.pop();
@@ -70,7 +139,14 @@ fn imap_part(
     let plain = common.ty.ty.eq_ignore_ascii_case("text")
         && common.ty.subtype.eq_ignore_ascii_case("plain")
         && common.disposition.is_none();
-    if body != plain {
+    if html {
+        if !common.ty.ty.eq_ignore_ascii_case("text")
+            || !common.ty.subtype.eq_ignore_ascii_case("html")
+            || common.disposition.is_some()
+        {
+            return Ok(None);
+        }
+    } else if body != plain {
         return Ok(None);
     }
     if !body {
@@ -95,7 +171,13 @@ fn imap_part(
     )))
 }
 impl Session {
-    fn content(&mut self, id: &str, mut part: usize) -> Result<Vec<u8>> {
+    fn content(
+        &mut self,
+        id: &str,
+        mut part: usize,
+        files: &mut Vec<Value>,
+        html: &mut bool,
+    ) -> Result<Vec<u8>> {
         let body = part == 0;
         match self {
             Self::Gmail(w) => {
@@ -104,7 +186,15 @@ impl Session {
                 if m["id"] != id {
                     return Err(Error::Invalid);
                 }
-                let b = gmail_part(&m["payload"], &mut part, body).ok_or(Error::Missing)?;
+                gmail_files(&m["payload"], files);
+                let b = match gmail_part(&m["payload"], &mut part, body) {
+                    Some(b) => b,
+                    None if body => {
+                        *html = true;
+                        gmail_html(&m["payload"]).ok_or(Error::Missing)?
+                    }
+                    _ => return Err(Error::Missing),
+                };
                 let attachment;
                 let data = if let Some(a) = b["attachmentId"].as_str() {
                     attachment = w.attachment(&format!("{url}/attachments/{}", safe_id(a)?))?;
@@ -123,16 +213,26 @@ impl Session {
                     url,
                     a,
                     "Email/get",
-                    json!({"ids":[id],"properties":["id","textBody","attachments"]}),
+                    json!({"ids":[id],"properties":["id","textBody","htmlBody","attachments"]}),
                 )?;
                 let m = &v["list"][0];
                 if m["id"] != id {
                     return Err(Error::Missing);
                 }
+                for att in m["attachments"].as_array().into_iter().flatten() {
+                    file(files, att["name"].as_str(), att["size"].as_u64());
+                }
                 let p = if body {
                     m["textBody"]
                         .as_array()
                         .and_then(|xs| xs.iter().find(|p| p["type"] == "text/plain"))
+                        .or_else(|| {
+                            *html = true;
+                            m["htmlBody"]
+                                .as_array()?
+                                .iter()
+                                .find(|p| p["type"] == "text/html")
+                        })
                         .ok_or(Error::Missing)?
                 } else {
                     &m["attachments"][part - 1]
@@ -154,8 +254,15 @@ impl Session {
                     .and_then(|f| f.bodystructure())
                     .ok_or(Error::Missing)?;
                 let mut path = vec![];
-                let (encoding, size) =
-                    imap_part(b, &mut part, body, &mut path)?.ok_or(Error::Missing)?;
+                imap_files(b, files);
+                let (encoding, size) = match imap_part(b, &mut part, body, &mut path, false)? {
+                    Some(data) => data,
+                    None if body => {
+                        *html = true;
+                        imap_part(b, &mut part, true, &mut path, true)?.ok_or(Error::Missing)?
+                    }
+                    _ => return Err(Error::Missing),
+                };
                 let number = path
                     .iter()
                     .map(u32::to_string)
@@ -204,33 +311,120 @@ impl Profile {
             )
             .optional()?)
     }
+    fn part_bytes(&self, a: &str, id: &str, part: usize, refresh: bool) -> Result<Vec<u8>> {
+        Ok(
+            match if refresh {
+                None
+            } else {
+                self.cached(a, id, part)?
+            } {
+                Some(d) => d,
+                None => {
+                    if !self.db.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM headers WHERE a=? AND id=?)",
+                        params![a, id],
+                        |r| r.get::<_, bool>(0),
+                    )? {
+                        return Err(Error::Missing);
+                    }
+                    eprintln!("Fetching requested part");
+                    let mut files = vec![];
+                    let mut html = false;
+                    let result = self.online(a, |s| s.content(id, part, &mut files, &mut html));
+                    let d = match result {
+                        Err(Error::Missing) if part == 0 && !files.is_empty() => vec![],
+                        other => other?,
+                    };
+                    let d = if html && !d.is_empty() {
+                        plunder_mail::sheet::readable(&String::from_utf8_lossy(&d))
+                            .ok_or(Error::Invalid)?
+                            .into_bytes()
+                    } else {
+                        d
+                    };
+                    if d.len() > LIMIT {
+                        return Err(Error::Invalid);
+                    }
+                    let tx = self.db.unchecked_transaction()?;
+                    if part == 0 {
+                        tx.execute(
+                            "INSERT OR REPLACE INTO manifests VALUES(?,?,?,?)",
+                            params![a, id, json!(files).to_string(), html],
+                        )?;
+                    }
+                    tx.execute(
+                        "INSERT OR REPLACE INTO parts VALUES(?,?,?,?)",
+                        params![a, id, part, d],
+                    )?;
+                    tx.commit()?;
+                    eprintln!("Cached {} bytes", d.len());
+                    d
+                }
+            },
+        )
+    }
+    fn manifest(&self, a: &str, id: &str) -> Result<(Value, bool)> {
+        let row: Option<(String, bool)> = self
+            .db
+            .query_row(
+                "SELECT files,html FROM manifests WHERE a=? AND id=?",
+                params![a, id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        match row {
+            Some((files, html)) => Ok((serde_json::from_str(&files).map_err(storage)?, html)),
+            None => Ok((json!([]), false)),
+        }
+    }
+    pub(super) fn export_part(&self, a: &str, v: &Value) -> Result<()> {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        self.check_generation(a, v)?;
+        let id = field(v, "id")?;
+        let part = v["part"]
+            .as_u64()
+            .filter(|p| (1..=128).contains(p))
+            .ok_or(Error::Invalid)? as usize;
+        let path = Path::new(field(v, "path")?);
+        if !path.is_absolute() || self.manifest(a, id)?.0[part - 1]["part"] != part {
+            return Err(Error::Invalid);
+        }
+        let data = self.part_bytes(a, id, part, false)?;
+        let mut out = std::fs::OpenOptions::new()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(path)
+            .map_err(storage)?;
+        if out.write_all(&data).and_then(|_| out.sync_all()).is_err() {
+            let _ = std::fs::remove_file(path);
+            return Err(Error::Storage);
+        }
+        Ok(())
+    }
+    pub(super) fn refresh_body(&self, a: &str, id: &str) -> Result<()> {
+        if !self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM manifests WHERE a=? AND id=?)",
+            params![a, id],
+            |r| r.get::<_, bool>(0),
+        )? {
+            self.part_bytes(a, id, 0, true)?;
+        }
+        Ok(())
+    }
     pub fn read(&self, a: &str, id: &str, part: usize) -> Result<()> {
-        let data = match self.cached(a, id, part)? {
-            Some(d) => d,
-            None => {
-                if !self.db.query_row(
-                    "SELECT EXISTS(SELECT 1 FROM headers WHERE a=? AND id=?)",
-                    params![a, id],
-                    |r| r.get::<_, bool>(0),
-                )? {
-                    return Err(Error::Missing);
-                }
-                eprintln!("Fetching requested part");
-                let d = self.online(a, |s| s.content(id, part))?;
-                if d.len() > LIMIT {
-                    return Err(Error::Invalid);
-                }
-                self.db
-                    .execute("INSERT INTO parts VALUES(?,?,?,?)", params![a, id, part, d])?;
-                eprintln!("Cached {} bytes", d.len());
-                d
-            }
-        };
+        let data = self.part_bytes(a, id, part, false)?;
         if part == 0 {
+            let (files, html) = self.manifest(a, id)?;
+            let legacy: bool = self.db.query_row(
+                "SELECT NOT EXISTS(SELECT 1 FROM manifests WHERE a=? AND id=?)",
+                params![a, id],
+                |r| r.get(0),
+            )?;
             let (reply, cc) = self.reply_targets(a, id)?;
             println!(
                 "{}",
-                json!({"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
+                json!({"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
             )
         } else {
             println!(
@@ -254,4 +448,34 @@ fn streamed_parts_obey_the_limit_even_without_content_length() {
     let data = vec![42u8; 65537];
     assert_eq!(download(&data[..], 65537).unwrap(), data);
     assert_eq!(download(&data[..], 65536), Err(Error::Invalid));
+}
+
+#[test]
+fn export_is_scoped_and_never_replaces_an_existing_file() {
+    let p = sync::fixtures::profile();
+    p.pull("a", &mut sync::fixtures::complete("Test")).unwrap();
+    let mut files = vec![];
+    gmail_files(
+        &json!({"parts":[{"filename":"../note.txt","body":{"size":3}}]}),
+        &mut files,
+    );
+    assert_eq!(files[0]["name"], "..note.txt");
+    p.db.execute(
+        "INSERT INTO manifests VALUES('a','same',?,0)",
+        [json!(files).to_string()],
+    )
+    .unwrap();
+    p.db.execute(
+        "INSERT INTO parts VALUES('a','same',1,?)",
+        [b"abc".as_slice()],
+    )
+    .unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("output");
+    let mut v = json!({"generation":"stale","id":"same","part":1,"path":path});
+    assert_eq!(p.export_part("a", &v), Err(Error::Stale));
+    v["generation"] = json!(p.generation("a").unwrap());
+    p.export_part("a", &v).unwrap();
+    assert!(p.export_part("a", &v).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), b"abc");
 }

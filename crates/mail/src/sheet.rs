@@ -105,3 +105,81 @@ mod tests {
         assert!(newsletter(&"x".repeat(65537)).is_none());
     }
 }
+
+/// Generate inert paragraphs for HTML-only messages. Never pass markup,
+/// styles, link targets or resource URLs to a rendering engine.
+pub fn readable(source: &str) -> Option<String> {
+    fn visit(e: ElementRef<'_>, out: &mut String, depth: usize) -> Option<()> {
+        if depth > 64 {
+            return None;
+        }
+        let name = e.value().name();
+        if matches!(
+            name,
+            "script"
+                | "style"
+                | "head"
+                | "template"
+                | "iframe"
+                | "object"
+                | "svg"
+                | "form"
+                | "noscript"
+        ) || e.value().attr("hidden").is_some()
+        {
+            return Some(());
+        }
+        let block = matches!(
+            name,
+            "div"
+                | "p"
+                | "br"
+                | "tr"
+                | "li"
+                | "h1"
+                | "h2"
+                | "h3"
+                | "section"
+                | "blockquote"
+                | "pre"
+        );
+        if block && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if name == "li" {
+            out.push_str("• ");
+        }
+        for child in e.children() {
+            if let Some(node) = ElementRef::wrap(child) {
+                visit(node, out, depth + 1)?;
+            } else if let Node::Text(t) = child.value() {
+                for c in t.chars() {
+                    if !c.is_whitespace() {
+                        out.push(c);
+                    } else if !out.ends_with([' ', '\n']) {
+                        out.push(' ');
+                    }
+                }
+            }
+        }
+        if block && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if name == "td" {
+            out.push(' ');
+        }
+        Some(())
+    }
+    if source.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let doc = Html::parse_document(source);
+    let mut out = String::new();
+    visit(doc.root_element(), &mut out, 0)?;
+    Some(out.trim().to_owned())
+}
+
+#[test]
+fn readable_excludes_active_content_and_remote_resources() {
+    assert_eq!(readable(r#"<style>bad</style><p>Hello <strong>team</strong></p><img src="https://example.invalid/track"><script>bad</script><a href="bad">Details</a>"#).unwrap(),"Hello team\nDetails");
+}

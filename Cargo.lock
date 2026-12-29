@@ -2040,6 +2040,7 @@ dependencies = [
  "keyring",
  "mailparse",
  "native-tls",
+ "plunder-mail",
  "rusqlite",
  "serde",
  "serde_json",

@@ -31,7 +31,7 @@ ApplicationWindow {
         interval: 60000
         running: win.visible && !win.locked && !!win.providers
         repeat: true
-        onTriggered: if (!prefs.visible && !editor.visible) win.providers.poll()
+        onTriggered: if (!prefs.visible && !editor.visible && !live.picking) win.providers.poll()
     }
     LockWindow {
         id: shield

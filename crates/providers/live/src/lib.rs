@@ -118,6 +118,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS stars(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS arrivals(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Self::install_views(&db)?;
         Ok(Self { db, namespace })
@@ -226,6 +227,9 @@ impl Profile {
     }
     fn desktop_read(&self, a: &str, v: &Value) -> Result<()> {
         self.check_generation(a, v)?;
+        if v["refresh"] == true {
+            self.refresh_body(a, field(v, "id")?)?;
+        }
         self.read(a, field(v, "id")?, 0)
     }
     fn manage(&self, a: &str, v: &Value) -> Result<()> {
@@ -300,6 +304,11 @@ impl Profile {
             ["edit", a] if valid(a) => self.edit(a, &Self::input()?),
             ["local-label", a] if valid(a) => {
                 println!("{}", self.local_label(a, &Self::input()?)?);
+                Ok(())
+            }
+            ["save-part", a] if valid(a) => {
+                self.export_part(a, &Self::input()?)?;
+                println!("{{\"saved\":true}}");
                 Ok(())
             }
             ["desktop-read", a] if valid(a) => self.desktop_read(a, &Self::input()?),
