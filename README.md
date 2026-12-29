@@ -323,6 +323,8 @@ For a headless session, run `bin/build` and start `build/plunderd` in the foregr
 
 Run `bin/test -R '^installed$'` to build and stage all four programs in a temporary directory. The test starts outside the checkout, checks the Linux desktop entry or macOS app bundle, runs the process tests against installed binaries and exercises the desktop's offscreen capture and Quit shortcut. It uses isolated sample mailboxes and removes the temporary installation afterward.
 
+On an Apple Silicon development Mac with Homebrew Qt, `qtsvg` and `qtwebengine`, run [`bin/test-mac-reader`](bin/test-mac-reader) in an active desktop session. It stages an ad-hoc signed test bundle under `build/mac-reader.*` and opens synthetic mail in Cocoa windows using the bundled WebEngine helper. The bundle contains test executables and stays available for inspection. Keep it out of release artifacts.
+
 Run `bin/test -R '^(installed|desktop)$'` to include the native keyboard test that confirms Quit stops the service. Both suites also run in CI. On a Mac desktop, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests macMenuBar` after building to exercise the actual AppKit menu bar with an isolated sample service. The offscreen suite covers the F10 menu. This checks the installed layout using the host's Qt libraries and Node for the test harness. Clean-machine package checks are tracked in [M0](MILESTONES.md).
 
 On Omarchy, run the optional launcher check from a live Wayland session with `gtk-launch`, `dbus-run-session` and the desktop portal available.

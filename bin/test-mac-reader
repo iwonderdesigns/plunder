@@ -1,0 +1,57 @@
+#!/bin/bash
+# Developer-only Cocoa smoke test. This bundle includes test tools and is
+# ad-hoc signed. Never use it as a distribution artifact.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+[[ $(uname -s) == Darwin ]]
+bin/build
+stage=$(mktemp -d "$PWD/build/mac-reader.XXXXXX")
+echo "Staging reader test in $stage"
+cmake --install build --prefix "$stage"
+app="$stage/plunder-desktop.app"
+bin="$app/Contents/MacOS"
+frameworks="$app/Contents/Frameworks"
+cp build/plunder_tests build/plunder "$bin/"
+
+# Homebrew splits QtSvg out of qtbase. The SVG plugins search for the
+# framework relative to their former location under plugins/imageformats.
+mkdir -p "$stage/lib"
+ln -s "$(brew --prefix qtsvg)/lib/QtSvg.framework" "$stage/lib/QtSvg.framework"
+macdeployqt "$app" -no-strip -qmldir="$PWD/apps/desktop" -executable="$bin/plunder_tests"
+mv "$stage/lib" "$stage/deploy-inputs"
+
+# macdeployqt can miss absolute Qt dependencies of the nested helper.
+# Its existing @rpath points back to the enclosing Frameworks directory.
+engine="$frameworks/QtWebEngineCore.framework/Versions/A"
+bundle="$engine/Helpers/QtWebEngineProcess.app"
+helper="$bundle/Contents/MacOS/QtWebEngineProcess"
+test -x "$helper"
+changes=()
+while read -r path rest; do
+  case "$path" in
+    /opt/homebrew/*/lib/Qt*.framework/*)
+      relative=${path#*/lib/}
+      test -f "$frameworks/$relative"
+      changes+=(-change "$path" "@rpath/$relative") ;;
+  esac
+done < <(otool -L "$helper")
+if (( ${#changes[@]} )); then
+  install_name_tool "${changes[@]}" "$helper"
+  codesign --force --sign - --preserve-metadata=entitlements "$bundle"
+  codesign --force --sign - "$engine"
+fi
+test -f "$app/Contents/Resources/qt.conf" || printf '[Paths]\n' >"$app/Contents/Resources/qt.conf"
+codesign --force --sign - "$app"
+codesign --verify --deep "$app"
+otool -L "$bin/plunder-desktop" "$bin/plunder_tests" "$helper" >"$stage/links"
+if grep -E '^[[:space:]]+/(opt/homebrew|usr/local)/' "$stage/links"; then
+  echo "Unexpected local dependency in staged reader" >&2
+  exit 1
+fi
+
+mkdir "$stage/empty" "$stage/home"
+cd "$stage/empty"
+env -i HOME="$stage/home" PATH=/usr/bin:/bin TMPDIR=/tmp \
+  QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic \
+  PLUNDER_REQUIRE_WEBENGINE=1 QTWEBENGINEPROCESS_PATH="$helper" \
+  "$bin/plunder_tests" liveMailboxImageIsolation liveMailbox
