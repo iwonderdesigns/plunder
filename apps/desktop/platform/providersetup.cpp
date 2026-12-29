@@ -25,6 +25,19 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
   process.setProcessEnvironment(env);
   connect(&process, &QProcess::readyReadStandardError, this, [this] {
     diagnostics.append(process.readAllStandardError());
+    if (request.value(0) == "read" && !canceled) {
+      while (diagnostics.contains('\n')) {
+        const auto end = diagnostics.indexOf('\n');
+        const auto line = diagnostics.left(end);
+        const auto bytes = QJsonDocument::fromJson(line).object()["receivedBytes"].toInt();
+        if (bytes > 0)
+          emit progress(bytes);
+        else if (line != "Fetching requested part")
+          break;
+        diagnostics.remove(0, end + 1);
+      }
+      return;
+    }
     if (request.value(0) != "sync" && request.value(0) != "tick")
       return;
     while (diagnostics.contains('\n')) {

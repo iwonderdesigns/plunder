@@ -8,6 +8,7 @@ Sheet {
     required property var app
     property var connectedDraft: null
     property bool deleting: false
+    property bool conflict: false
     property bool showCopies: false
     readonly property bool canSave: visible && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
     property bool saving: false
@@ -28,7 +29,7 @@ Sheet {
     Timer {
         interval: 500
         repeat: true
-        running: editor.visible && (editor.connectedDraft ? !editor.app.providers.busy : editor.app.ready) && !editor.saving && !editor.discarding
+        running: editor.visible && (editor.connectedDraft ? !editor.app.providers.busy && !editor.saveFailed : editor.app.ready) && !editor.saving && !editor.discarding
             && !editor.writing && editor.recovery !== editor.wanted
         onTriggered: editor.checkpoint()
     }
@@ -56,6 +57,10 @@ Sheet {
             if (!d || operation !== "draft" || account !== editor.fromId || !editor.visible) return
             if (!editor.writing && !editor.saving) return
             if (!failure) d.revision = result.revision
+            editor.conflict = failure === "stale"
+            // A stale revision no longer owns its checkpoint. Never discard a
+            // newer window’s recovery copy when leaving this editor.
+            if (editor.conflict) editor.recovery = ""
             if (editor.writing) {
                 editor.recoveryResult(!failure)
                 return
@@ -85,6 +90,7 @@ Sheet {
         previousFormat = null
         split = false
         deleting = false
+        conflict = false
         resetRecovery()
         saveFailed = false
         original = draft?.seed ? JSON.stringify(["plain", account, "", "", "", "", ""]) : contents()
@@ -178,6 +184,7 @@ Sheet {
         confirmDiscard.close()
         if (connectedDraft) {
             connectedDraft = null
+            conflict = false
             original = ""
             cc.clear()
             bcc.clear()
@@ -208,6 +215,12 @@ Sheet {
     function save() {
         if (connectedDraft) {
             if (canSave) {
+                if (conflict) {
+                    // Preserve the original account generation. If the alias
+                    // was replaced, even saving a new copy must fail closed.
+                    connectedDraft = {generation: connectedDraft.generation, id: app.providers.draftId(), revision: 0}
+                    conflict = false
+                }
                 saving = writeLocal("save")
                 saveFailed = !saving
             }
@@ -372,6 +385,7 @@ Sheet {
                 muted: true
                 wrapMode: Text.Wrap
                 text: !editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
+                    : editor.conflict ? qsTr("Draft or account changed. Save a copy or keep this window open.")
                     : editor.saveFailed ? qsTr("Couldn’t save. Your draft is still open.")
                     : editor.saving || editor.writing ? qsTr("Saving…")
                     : editor.dirty && editor.recovery === editor.wanted ? qsTr("Recovery copy saved")
@@ -379,7 +393,7 @@ Sheet {
             }
             Tool {
                 objectName: "deleteLocalDraft"
-                visible: !!editor.connectedDraft?.revision && !editor.dirty
+                visible: !!editor.connectedDraft?.revision && !editor.dirty && !editor.writing && !editor.conflict
                 iconOnly: true
                 glyph: "trash-2"
                 text: qsTr("Delete local draft…")

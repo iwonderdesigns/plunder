@@ -188,7 +188,10 @@ Sheet {
     Shortcut { enabled: live.visible && !live.composer.visible; sequence: "Escape"; onActivated: live.back() }
     Connections {
         target: live.service
-        function onProgress(count) { if (live.operation === "sync") live.processed = count }
+        function onProgress(count) {
+            if (live.operation === "sync" || (live.operation === "read" && !live.restartRead))
+                live.processed = count
+        }
         function onPolled() { live.refreshDue = live.visible }
         function onChanged() {
             if (live.restartRead && live.visible && !live.service.busy) {
@@ -316,7 +319,8 @@ Sheet {
                 objectName: "liveProgress"
                 visible: live.busy
                 text: live.operation === "edit" ? qsTr("Saving…") :
-                      live.operation === "read" ? (live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
+                      live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
+                          live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
                       live.operation === "sync" ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
             }
             Tool {

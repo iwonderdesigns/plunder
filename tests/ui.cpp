@@ -1912,7 +1912,14 @@ else if (command === 'draft') {
   if (v.action === 'list') {
     emit({headers:saved ? [{account,id:saved.id,revision:saved.revision,subject:'Draft',sender:'Lab',received:1}] : [], total:saved ? 1 : 0,offset:0})
   } else {
-    if (saved && (saved.id !== v.id || saved.revision !== v.revision)) process.exit(1)
+    if (v.action === 'save' && fs.existsSync('conflict')) {
+      fs.writeFileSync('stale-id',v.id)
+      fs.unlinkSync('conflict')
+      console.error('Stale')
+      process.exit(1)
+    }
+    if (fs.existsSync('stale-id') && fs.readFileSync('stale-id','utf8') === v.id) process.exit(1)
+    if (saved && !fs.existsSync('stale-id') && (saved.id !== v.id || saved.revision !== v.revision)) process.exit(1)
     if (v.action === 'open') emit(saved)
     else if (v.action === 'delete') {
       fs.unlinkSync('draft')
@@ -1960,6 +1967,19 @@ else if (command === 'draft') {
     app.click("discardDraft");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 0);
+    QFile conflict(app.dir.filePath("conflict"));
+    QVERIFY(conflict.open(QIODevice::WriteOnly));
+    conflict.close();
+    app.click("liveCompose");
+    QTRY_VERIFY(body->isVisible());
+    body->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_X);
+    app.click("saveDraft");
+    QTRY_COMPARE(app.item("saveDraft")->property("text").toString(), QString("Save a copy"));
+    QCOMPARE(body->property("text").toString(), QString("x"));
+    app.click("saveDraft");
+    QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
+    QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 1);
     QCOMPARE(app.ids(), sample);
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
@@ -1997,7 +2017,7 @@ else if (command === 'draft') {
         " test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
         " if test \"$3\" = two; then echo '{\"text\":\"Second account\"}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
-        " if test -e delay; then touch downloading; exec sleep 10; fi\n"
+        " if test -e delay; then echo 'Fetching requested part' >&2; echo '{\"receivedBytes\":32768}' >&2; touch downloading; exec sleep 10; fi\n"
         " echo '{\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
         " *) exit 1 ;;\n"
         "esac\n");
@@ -2071,6 +2091,7 @@ else if (command === 'draft') {
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("downloading")));
     QVERIFY(app.item("liveProgress")->isVisible());
+    QTRY_COMPARE(app.item("liveProgress")->property("text").toString(), QString("Downloaded 32 KiB"));
     QCOMPARE(app.item("liveBack")->property("text").toString(), QString("Cancel download"));
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(!app.providers.busy() && list->hasActiveFocus());

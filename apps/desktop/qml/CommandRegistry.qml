@@ -174,7 +174,7 @@ Item {
     readonly property Command save: Command {
         commandId: "draft.save"
         scope: "editor"
-        text: registry.app.disconnected && !registry.editor.connectedDraft ? qsTr("Reconnect") : qsTr("Save draft")
+        text: registry.editor.conflict ? qsTr("Save a copy") : registry.app.disconnected && !registry.editor.connectedDraft ? qsTr("Reconnect") : qsTr("Save draft")
         description: qsTr("Save draft")
         defaultSequence: "Ctrl+S"
         enabled: registry.editor.canSave
