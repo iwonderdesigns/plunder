@@ -409,6 +409,9 @@ impl Profile {
         result: Result<Vec<u8>>,
     ) -> Result<Vec<u8>> {
         let d = result?;
+        let sheet = (part == 0 && html)
+            .then(|| plunder_mail::sheet::newsletter(&String::from_utf8_lossy(&d)))
+            .flatten();
         let d = if html && !d.is_empty() {
             plunder_mail::sheet::readable(&String::from_utf8_lossy(&d))
                 .ok_or(Error::Invalid)?
@@ -422,6 +425,16 @@ impl Profile {
         let tx = self.db.unchecked_transaction()?;
         if part == 0 {
             tx.execute(
+                "DELETE FROM reader_sheets WHERE a=? AND id=?",
+                params![a, id],
+            )?;
+            if let Some(sheet) = sheet {
+                tx.execute(
+                    "INSERT INTO reader_sheets VALUES(?,?,?)",
+                    params![a, id, json!(sheet).to_string()],
+                )?;
+            }
+            tx.execute(
                 "INSERT OR REPLACE INTO manifests VALUES(?,?,?,?)",
                 params![a, id, json!(files).to_string(), html],
             )?;
@@ -433,6 +446,19 @@ impl Profile {
         tx.commit()?;
         eprintln!("Cached {} bytes", d.len());
         Ok(d)
+    }
+    fn reader_sheet(&self, a: &str, id: &str) -> Result<Option<Value>> {
+        let source: Option<String> = self
+            .db
+            .query_row(
+                "SELECT sheet FROM reader_sheets WHERE a=? AND id=?",
+                params![a, id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        source
+            .map(|s| serde_json::from_str(&s).map_err(storage))
+            .transpose()
     }
     fn manifest(&self, a: &str, id: &str) -> Result<(Value, bool)> {
         let row: Option<(String, bool)> = self
@@ -495,7 +521,7 @@ impl Profile {
             let (reply, cc) = self.reply_targets(a, id)?;
             println!(
                 "{}",
-                json!({"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
+                json!({"sheet":self.reader_sheet(a,id)?,"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
             )
         } else {
             println!(
@@ -628,4 +654,23 @@ fn export_is_scoped_and_never_replaces_an_existing_file() {
     p.export_part("a", &v).unwrap();
     assert!(p.export_part("a", &v).is_err());
     assert_eq!(std::fs::read(path).unwrap(), b"abc");
+}
+
+#[test]
+fn newsletter_sheet_is_inert_scoped_and_replaced_with_body() {
+    let p = sync::fixtures::profile();
+    for a in ["a", "b"] {
+        p.pull(a, &mut sync::fixtures::complete("Sample")).unwrap();
+    }
+    let source=br#"<h1>Winter</h1><img src="https://example.invalid/pixel"><p><a href="file:///private">Review</a></p>"#;
+    p.cache_download("a", "same", 0, vec![], true, Ok(source.to_vec()))
+        .unwrap();
+    assert_eq!(
+        p.reader_sheet("a", "same").unwrap().unwrap(),
+        json!({"heading":"Winter","paragraphs":["Review"],"imagesBlocked":true})
+    );
+    assert!(p.reader_sheet("b", "same").unwrap().is_none());
+    p.cache_download("a", "same", 0, vec![], false, Ok(b"text".to_vec()))
+        .unwrap();
+    assert!(p.reader_sheet("a", "same").unwrap().is_none());
 }

@@ -2282,7 +2282,7 @@ two {"action":"archive","generation":"v2","ids":["same"]}
         " touch starred; echo '{\"updated\":1,\"generation\":\"v1\"}' ;;\n"
         " desktop-read) test \"$#\" = 3; data=$(cat)\n"
         " test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
-        " if test \"$3\" = two; then echo '{\"text\":\"Second account\"}'; exit 0; fi\n"
+        " if test \"$3\" = two; then echo '{\"text\":\"Second account\",\"html\":true,\"sheet\":{\"heading\":\"The winter issue is here\",\"paragraphs\":[\"New fiction, poetry and interviews.\"],\"imagesBlocked\":true}}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
         " if test -e delay; then echo 'Fetching requested part' >&2; echo '{\"receivedBytes\":32768}' >&2; touch downloading; exec sleep 10; fi\n"
         " echo '{\"files\":[{\"name\":\"Proof.pdf\",\"size\":8192,\"part\":1}],\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
@@ -2415,6 +2415,15 @@ two {"action":"archive","generation":"v2","ids":["same"]}
     QTRY_VERIFY(app.providers.busy());
     QTest::keyClick(app.win, Qt::Key_J);
     QTRY_COMPARE(body->property("text").toString(), "Second account");
+    auto *news=app.item("connectedNewsletter");
+    QTRY_VERIFY(news->isVisible() && !body->isVisible());
+    app.win->resize(1100,800);
+    capture("Html-Dark");
+    auto *toggle=visualChild(news,"togglePlain");
+    QVERIFY(toggle);
+    toggle->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_VERIFY(body->isVisible());
     QVERIFY(!app.item("liveStar")->isVisible());
     app.call("preferences");
     QTRY_VERIFY(app.item("demoMode")->isVisible() && !app.providers.busy());

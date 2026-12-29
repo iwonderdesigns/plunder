@@ -154,6 +154,7 @@ Pane {
     }
     property string body: ""
     property var files: []
+    property var newsletterData: null
     property bool extracted: false
     property bool legacy: false
     property int savingPart: 0
@@ -161,6 +162,7 @@ Pane {
     property bool picking: false
     onBodyChanged: if (!body) {
         files = []
+        newsletterData = null
         extracted = false
         legacy = false
         savedPart = 0
@@ -503,6 +505,7 @@ Pane {
                 live.replyAddress = result.reply ?? ""
                 live.copies = result.cc ?? ""
                 live.files = result.files ?? []
+                live.newsletterData = result.sheet ?? null
                 live.extracted = !!result.html
                 live.legacy = !!result.legacy
                 live.body = result.text || qsTr("This message has no readable text.")
@@ -914,8 +917,19 @@ Pane {
                             text: qsTr("Waiting for confirmation. Sync %1 to check this change.").arg(live.openedAccount)
                         }
                         Divider {}
+                        Loader {
+                            id: news
+                            objectName: "connectedNewsletter"
+                            Layout.fillWidth: true
+                            active: !!live.newsletterData
+                            visible: active
+                            sourceComponent: Newsletter {
+                                sheet: live.newsletterData
+                                messageSize: live.app.messageSize
+                            }
+                        }
                         Ink {
-                            visible: live.extracted
+                            visible: live.extracted && !news.active
                             Layout.fillWidth: true
                             muted: true
                             wrapMode: Text.Wrap
@@ -923,6 +937,7 @@ Pane {
                         }
                         Ink {
                             objectName: "liveBody"
+                            visible: !news.active || !!news.item?.plain
                             Layout.fillWidth: true
                             Layout.maximumWidth: 640
                             text: live.body

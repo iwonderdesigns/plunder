@@ -159,7 +159,7 @@ delay by account. **Signatures** adds one plain-text signature to new messages.
 Use the paperclip to attach up to 32 files totaling 16 MiB. Plunder copies them
 into encrypted storage. Moving the original does not affect a saved draft.
 
-The reader converts HTML-only messages to inert text. Use **Save as…** on
+For new HTML-only downloads, supported newsletters show a white reading sheet with a plain-text toggle. Other layouts use inert text. Images remain blocked. Use **Save as…** on
 an attachment to export to a new file outside encrypted storage. Plunder
 will not overwrite a file. For older cached messages, check for attachments
 to retrieve the file list. Sidebar labels are local to Plunder. Sent depends
