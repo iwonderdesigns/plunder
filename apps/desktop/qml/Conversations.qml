@@ -112,8 +112,13 @@ FocusScope {
             function showCurrent() {
                 if (pane.app.position < count) positionViewAtIndex(pane.app.position, ListView.Contain)
             }
-            // A new row count resets the view, so keep the selection on screen.
-            onCountChanged: Qt.callLater(showCurrent)
+            // Installing a page sets the selection before resetting the model.
+            // Restore it before viewport tracking can fetch the transient first
+            // page or a delayed reveal can undo the user's next scroll.
+            onCountChanged: {
+                if (pane.app.windowed) showCurrent()
+                else Qt.callLater(showCurrent)
+            }
             Keys.onDownPressed: pane.app.commands.next.trigger()
             Keys.onUpPressed: pane.app.commands.previous.trigger()
             Keys.onReturnPressed: pane.app.commands.open.trigger()
@@ -138,7 +143,7 @@ FocusScope {
             delegate: ConversationRow {
                 app: pane.app
                 objectName: "conversation-" + index
-                onHeightChanged: if (selected) Qt.callLater(rows.showCurrent)
+                onHeightChanged: if (selected && !pane.app.installing) Qt.callLater(rows.showCurrent)
                 required property int index
                 width: rows.width
                 message: pane.app.rowAt(index) ?? ({preview: " "})

@@ -3637,6 +3637,10 @@ esac
     QTRY_VERIFY(first() > 100 && !app.win->property("pendingWindow").toBool());
     QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtBeginning"));
     QTRY_COMPARE(first(), 0);
+    // A transient first page can arrive while a delayed reveal scrolls
+    // back to the end. Verify the viewport as well as the data window.
+    QVERIFY(list->property("atYBeginning").toBool());
+    QVERIFY(!app.win->property("pendingWindow").toBool());
     QCOMPARE(app.current("accountId").toString(), QString("personal"));
     QCOMPARE(app.current("id").toInt(), 227);
     QTest::keyClick(app.win, Qt::Key_K);
