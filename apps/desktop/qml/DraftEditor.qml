@@ -7,6 +7,37 @@ Sheet {
     id: editor
     objectName: "draftEditor"
     property var files: []
+    readonly property string sender: connectedDraft ? app.providers.accounts.find(row =>
+        row.account === fromId && row.generation === connectedDraft.generation)?.sender ?? "" : ""
+    property string submission: ""
+    property string sendProblem: ""
+    property int seconds: 0
+    readonly property bool frozen: !!submission
+    function sendAction(action, immediate = false) {
+        if (!visible || !connectedDraft || writing || saving || discarding || app.locked || !app.visible) return
+        if (action === "queue" && (!canSave || !sender || conflict)) return
+        seconds = 0
+        sendProblem = ""
+        saving = writeLocal(action, "", immediate)
+        if (!saving) sendProblem = qsTr("Account busy. Reopen the draft to review its status.")
+    }
+    Timer {
+        interval: 1000
+        repeat: true
+        running: editor.visible && editor.submission === "queued" && editor.seconds > 0
+        onTriggered: {
+            if (editor.app.locked || !editor.app.visible || editor.app.masked) {
+                editor.seconds = 0
+                return
+            }
+            if (--editor.seconds === 0) editor.sendAction("dispatch")
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Z"
+        enabled: editor.visible && editor.submission === "queued" && !editor.saving
+        onActivated: editor.sendAction("undo-send")
+    }
     property bool attaching: false
     property string fileProblem: ""
     function attach(path) {
@@ -27,7 +58,7 @@ Sheet {
     property bool deleting: false
     property bool conflict: false
     property bool showCopies: false
-    readonly property bool canSave: visible && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
+    readonly property bool canSave: visible && !frozen && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
     property bool saving: false
     property bool saveFailed: false
     property string recovery: ""
@@ -46,7 +77,7 @@ Sheet {
     Timer {
         interval: 500
         repeat: true
-        running: editor.visible && (editor.connectedDraft ? !editor.app.providers.busy && !editor.saveFailed : editor.app.ready) && !editor.saving && !editor.discarding
+        running: editor.visible && !editor.frozen && (editor.connectedDraft ? !editor.app.providers.busy && !editor.saveFailed : editor.app.ready) && !editor.saving && !editor.discarding
             && !editor.writing && editor.recovery !== editor.wanted
         onTriggered: editor.checkpoint()
     }
@@ -62,9 +93,9 @@ Sheet {
             target: null, original: null})
         if (!writing) recoveryResult(false)
     }
-    function writeLocal(action, path = "") {
+    function writeLocal(action, path = "", now = false) {
         const d = connectedDraft
-        return app.providers.draft(fromId, {action, path, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
+        return app.providers.draft(fromId, {action, path, sender, now, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
             content: {format, files, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text}})
     }
     Connections {
@@ -74,6 +105,31 @@ Sheet {
             if (!d || operation !== "draft" || account !== editor.fromId || !editor.visible) return
             if (!editor.writing && !editor.saving) return
             if (!failure) d.revision = result.revision
+            if (["queue", "undo-send", "dispatch", "check-send"].includes(action)) {
+                editor.saving = false
+                editor.seconds = 0
+                if (failure) {
+                    if (action === "queue") {
+                        editor.sendProblem = qsTr("Couldn’t queue. Check recipients, subject, message and account access.")
+                        editor.conflict = failure === "stale"
+                    } else {
+                        editor.submission = "review"
+                        editor.sendProblem = qsTr("Reopen the draft to check its status before trying again.")
+                    }
+                    return
+                }
+                editor.resetRecovery()
+                editor.original = editor.contents()
+                editor.submission = result.submission ?? ""
+                if (editor.submission === "accepted") {
+                    editor.app.notifyAccepted()
+                    editor.close()
+                } else if (action === "queue" && editor.submission === "queued") {
+                    editor.seconds = 10
+                    undoSend.forceActiveFocus(Qt.TabFocusReason)
+                }
+                return
+            }
             editor.conflict = failure === "stale"
             // A stale revision no longer owns its checkpoint. Never discard a
             // newer window’s recovery copy when leaving this editor.
@@ -103,6 +159,9 @@ Sheet {
         }
     }
     function local(account, generation, draft) {
+        seconds = 0
+        sendProblem = ""
+        submission = draft?.submission ?? ""
         choosingAccount = !draft && app.providers.accounts.length > 1
         const value = draft?.content
         files = value?.files ?? []
@@ -194,6 +253,7 @@ Sheet {
     closePolicy: Popup.NoAutoClose
     component HeaderLine: RowLayout {
         id: line
+        enabled: !editor.frozen
         property string label
         Layout.fillWidth: true
         Layout.preferredHeight: 44
@@ -207,6 +267,12 @@ Sheet {
     }
     function cancel(leave = false) {
         leaving = leave
+        if (frozen && !saving) {
+            seconds = 0
+            if (submission === "queued" && !leave) sendAction("undo-send")
+            else close()
+            return
+        }
         if (saving) return
         deleting = false
         if (dirty) confirmDiscard.open()
@@ -214,6 +280,9 @@ Sheet {
     }
     onClosed: {
         confirmDiscard.close()
+        seconds = 0
+        submission = ""
+        sendProblem = ""
         if (connectedDraft) {
             files = []
             fileProblem = ""
@@ -322,7 +391,7 @@ Sheet {
                     editor.local(row.account, row.generation, null)
                 }
             }
-            Ink { visible: !!editor.connectedDraft && !editor.choosingAccount; text: editor.fromId }
+            Ink { visible: !!editor.connectedDraft && !editor.choosingAccount; text: editor.sender || editor.fromId }
             Item { Layout.fillWidth: true }
         }
         Divider {}
@@ -345,12 +414,12 @@ Sheet {
         HeaderLine {
             visible: !!editor.connectedDraft && editor.showCopies
             label: qsTr("Bcc")
-            Field { id: bcc; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Bcc") }
+            Field { id: bcc; objectName: "draftBcc"; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Bcc") }
         }
         Divider {}
         HeaderLine {
             label: qsTr("Subject")
-            Field { id: subject; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Subject") }
+            Field { id: subject; objectName: "draftSubject"; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Subject") }
             Select {
                 objectName: "draftFormat"
                 Accessible.name: qsTr("Message format")
@@ -370,6 +439,7 @@ Sheet {
                 Layout.fillHeight: true
                 TextArea {
                     id: body
+                    readOnly: editor.frozen
                     objectName: "draftBody"
                     padding: 16
                     leftPadding: 16
@@ -446,6 +516,7 @@ Sheet {
             }
         }
         RowLayout {
+            visible: !editor.frozen
             Layout.leftMargin: 12
             Tool {
                 visible: !!editor.connectedDraft
@@ -485,27 +556,68 @@ Sheet {
                 styleName: "small"
                 muted: true
                 wrapMode: Text.Wrap
-                text: editor.fileProblem || (!editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
+                text: editor.sendProblem || (editor.submission === "queued" ?
+                    (editor.seconds ? qsTr("Sending from %1 in %2 s").arg(editor.sender).arg(editor.seconds) : qsTr("Queued. Review before sending."))
+                    : editor.submission === "uncertain" ? qsTr("Acceptance unknown. Check Sent before sending another copy.")
+                    : editor.fileProblem || (!editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
                     : editor.conflict ? qsTr("Draft or account changed. Save a copy or keep this window open.")
                     : editor.saveFailed ? qsTr("Couldn’t save. Your draft is still open.")
                     : editor.saving || editor.writing ? qsTr("Saving…")
                     : editor.dirty && editor.recovery === editor.wanted ? qsTr("Recovery copy saved")
-                    : qsTr("Drafts stay on this device. No mail will be sent."))
+                    : editor.sender ? qsTr("From %1").arg(editor.sender)
+                    : qsTr("Drafts stay on this device. No mail will be sent.")))
             }
             Tool {
                 objectName: "deleteLocalDraft"
-                visible: !!editor.connectedDraft?.revision && !editor.dirty && !editor.writing && !editor.conflict
+                visible: !editor.frozen && !!editor.connectedDraft?.revision && !editor.dirty && !editor.writing && !editor.conflict
                 iconOnly: true
                 glyph: "trash-2"
                 text: qsTr("Delete local draft…")
                 onClicked: { editor.deleting = true; confirmDiscard.open() }
             }
-            Tool { id: cancelButton; framed: true; text: qsTr("Cancel"); onClicked: editor.cancel() }
+            Tool {
+                id: cancelButton
+                framed: true
+                text: editor.frozen ? qsTr("Close") : qsTr("Cancel")
+                onClicked: if (editor.frozen) editor.close(); else editor.cancel()
+            }
+            Tool {
+                id: undoSend
+                objectName: "undoConnectedSend"
+                visible: editor.submission === "queued"
+                text: qsTr("Undo send")
+                framed: true
+                onClicked: editor.sendAction("undo-send")
+            }
+            Tool {
+                objectName: "sendNowConnected"
+                visible: editor.submission === "queued" && !!editor.sender
+                text: qsTr("Send now")
+                primary: true
+                onClicked: editor.sendAction("dispatch", true)
+            }
+            Tool {
+                visible: editor.submission === "uncertain" && !!editor.sender
+                text: qsTr("Check Sent")
+                framed: true
+                onClicked: editor.sendAction("check-send")
+            }
             Tool {
                 objectName: "saveDraft"
-                primary: true
+                visible: !editor.frozen
+                primary: !editor.sender
+                framed: !!editor.sender
                 action: editor.app.commands.save
                 showKeys: false
+            }
+            Tool {
+                objectName: "sendConnected"
+                visible: !!editor.sender && !editor.frozen
+                enabled: editor.canSave && !editor.conflict && !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
+                primary: true
+                glyph: "send"
+                text: qsTr("Send")
+                onClicked: editor.sendAction("queue")
             }
         }
     }

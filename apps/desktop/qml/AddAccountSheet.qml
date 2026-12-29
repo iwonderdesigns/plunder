@@ -233,7 +233,7 @@ Sheet {
                     muted: true
                     wrapMode: Text.Wrap
                     text: access.currentIndex === 1 ? qsTr("Plunder won’t change mail on the server.") :
-                          setup.gmail ? qsTr("Google’s modify permission allows mailbox changes and sending. Plunder won’t send mail.") :
+                          setup.gmail ? qsTr("Google’s modify permission allows mailbox changes and sending. Sending requires separate setup.") :
                           qsTr("Allow read status, stars and moves to Archive or Trash where supported.")
                 }
                 LabelText {

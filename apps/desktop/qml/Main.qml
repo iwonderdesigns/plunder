@@ -498,6 +498,7 @@ ApplicationWindow {
         } else if (action === "undo") toast.hide()
     }
 
+    function notifyAccepted() { toast.show(qsTr("Message accepted by the mail server."), false) }
     function pendingMail(draft = null) { outbox.begin(draft) }
     PendingMail { id: outbox; app: win; service: backend }
     function openProvider(account) {

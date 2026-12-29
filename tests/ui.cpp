@@ -1954,7 +1954,7 @@ if (provider !== 'provider') process.exit(1)
 const emit = v => console.log(JSON.stringify(v))
 if (command === 'status') {
   emit({account:'another',generation:'v2',status:'connected'})
-  emit({account:'lab',generation:'v1',status:'connected'})
+  emit({account:'lab',generation:'v1',status:'connected',sender:'lab@example.invalid'})
 } else if (command === 'browse' && account === '*') {
   const filter = JSON.parse(fs.readFileSync(0,'utf8'))
   if (filter.folder !== 'inbox') process.exit(1)
@@ -1983,6 +1983,18 @@ else if (command === 'draft') {
       emit({id:v.id,revision:0})
     } else {
       const result = {id:v.id,revision:v.revision+1,content:v.content}
+      if (v.action === 'queue') {
+        if (v.sender !== 'lab@example.invalid' || v.content.recipient !== 'to@example.invalid') process.exit(1)
+        result.submission='queued'
+      }
+      if (v.action === 'dispatch') {
+        if (saved.submission !== 'queued' || !v.now) process.exit(1)
+        result.submission='accepted'
+        fs.writeFileSync('accepted','')
+        fs.unlinkSync('draft')
+        emit(result)
+        process.exit(0)
+      }
       if (v.action === 'attach') {
         result.added = {token:'fixture', name:'Notes.txt', size:40}
         result.content.files.push(result.added)
@@ -2048,6 +2060,23 @@ else if (command === 'draft') {
     QTRY_VERIFY(app.item("liveDrafts")->isVisible());
     app.click("liveDrafts");
     QTRY_VERIFY(!app.providers.busy());
+    app.click("liveCompose");
+    QTRY_VERIFY(body->isVisible());
+    app.item("draftTo")->setProperty("text","to@example.invalid");
+    app.item("draftSubject")->setProperty("text","Synthetic");
+    body->setProperty("text","Test only");
+    QTRY_VERIFY(app.item("sendConnected")->isEnabled());
+    app.click("sendConnected");
+    QTRY_VERIFY(app.item("undoConnectedSend")->isVisible());
+    QVERIFY(body->property("readOnly").toBool());
+    QTest::keyClick(app.win,Qt::Key_Z,Qt::ControlModifier);
+    QTRY_VERIFY(app.item("sendConnected")->isVisible() && app.item("sendConnected")->isEnabled());
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
+    app.click("sendConnected");
+    QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
+    app.click("sendNowConnected");
+    QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
+    QVERIFY(QFileInfo::exists(app.dir.filePath("accepted")));
     QFile conflict(app.dir.filePath("conflict"));
     QVERIFY(conflict.open(QIODevice::WriteOnly));
     conflict.close();

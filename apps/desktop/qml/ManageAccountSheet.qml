@@ -9,6 +9,8 @@ Sheet {
     property var account: ({})
     property string action: ""
     property string error: ""
+    readonly property bool sending: action === "sender"
+    readonly property bool smtp: sending && account.provider === "imap" && !account.sender
     readonly property bool configuring: action === "configure"
     readonly property bool enabling: action === "enable-edits"
     readonly property bool disabling: action === "disable-edits"
@@ -28,7 +30,8 @@ Sheet {
     function choose(next) {
         error = ""
         action = next
-        if (configuring) {
+        if (sending && !account.sender) sendAddress.forceActiveFocus(Qt.TabFocusReason)
+        else if (configuring) {
             const policy = account.policy
             mode.currentIndex = mode.keys.indexOf(policy.mode)
             minutes.text = String(policy.minutes)
@@ -41,7 +44,15 @@ Sheet {
     function submit() {
         if (busy) return
         const data = {action, generation: account.generation}
-        if (configuring) {
+        if (sending) {
+            data.disable = !!account.sender
+            data.address = sendAddress.text.trim()
+            if (smtp) {
+                data.host = smtpHost.text.trim()
+                data.login = smtpLogin.text.trim()
+                data.secret = smtpSecret.text
+            }
+        } else if (configuring) {
             if (!minutes.acceptableInput || !Number.isInteger(Number(minutes.text)) ||
                     (!history.currentIndex && (!days.acceptableInput || !Number.isInteger(Number(days.text))))) {
                 error = qsTr("Enter 1–1,440 minutes and 1–36,500 days.")
@@ -62,6 +73,7 @@ Sheet {
         }
         error = ""
         service.manage(account.account, data)
+        smtpSecret.clear()
         credential.clear()
     }
     onOpened: cancel.forceActiveFocus(Qt.TabFocusReason)
@@ -69,6 +81,10 @@ Sheet {
         if (signing && busy) service.cancel()
         credential.clear()
         client.clear()
+        sendAddress.clear()
+        smtpLogin.clear()
+        smtpHost.clear()
+        smtpSecret.clear()
         account = ({})
         action = ""
     }
@@ -88,7 +104,7 @@ Sheet {
             Layout.fillWidth: true
             styleName: "heading"
             wrapMode: Text.Wrap
-            text: (dialog.configuring ? qsTr("Sync settings for %1") : dialog.removing ? qsTr("Remove %1 from this computer?") :
+            text: (dialog.sending ? qsTr("Outgoing mail for %1") : dialog.configuring ? qsTr("Sync settings for %1") : dialog.removing ? qsTr("Remove %1 from this computer?") :
                    dialog.enabling ? qsTr("Allow edits for %1?") :
                    dialog.disabling ? qsTr("Make %1 read-only?") :
                    dialog.signing ? qsTr("Sign in to %1") :
@@ -99,11 +115,13 @@ Sheet {
             Layout.fillWidth: true
             visible: !!dialog.action && !dialog.configuring
             wrapMode: Text.Wrap
-            text: dialog.removing && dialog.account.drafts > 0 ? qsTr("Delete or copy your local drafts before removing this account.") :
+            text: dialog.sending ? (dialog.account.sender ? qsTr("Disable sending from %1?").arg(dialog.account.sender) :
+                      qsTr("Use an approved test identity. Send will submit real mail after a 10-second countdown.")) :
+                  dialog.removing && dialog.account.drafts > 0 ? qsTr("Delete or copy your local drafts before removing this account.") :
                   dialog.removing ? qsTr("Downloaded mail, local settings and credentials for this account will be deleted. Mail on the server won’t change.") :
                   dialog.disabling ? qsTr("This stops edits in Plunder. To revoke provider access, change your provider settings.") :
                   dialog.enabling ? (dialog.account.provider === "gmail" ?
-                      qsTr("Sign in to change read status, stars and labels, archive mail or move it to Trash. Google’s modify permission also allows sending. Plunder won’t send mail.") :
+                      qsTr("Sign in to change read status, stars and labels, archive mail or move it to Trash. Google’s modify permission also allows sending. Sending requires separate setup.") :
                       qsTr("Sign in to change read status and stars, and move messages to Archive or Trash where supported.")) :
                   dialog.signing ? qsTr("Sign in to the same account to resume syncing in read-only mode.") :
                   qsTr("This removes the saved credential and stops sync. You can still read downloaded mail.")
@@ -116,6 +134,13 @@ Sheet {
                 Layout.fillWidth: true
                 text: qsTr("Sync settings…")
                 onClicked: dialog.choose("configure")
+            }
+            Tool {
+                objectName: "outgoingSettings"
+                visible: !!dialog.account.sendSetup && !!dialog.account.writable
+                Layout.fillWidth: true
+                text: dialog.account.sender ? qsTr("Disable sending…") : qsTr("Set up sending…")
+                onClicked: dialog.choose("sender")
             }
             Tool {
                 objectName: "reauthorizeAccount"
@@ -142,6 +167,40 @@ Sheet {
                 text: qsTr("Remove account…")
                 ink: theme.colors["status-danger"]
                 onClicked: dialog.choose("remove")
+            }
+        }
+        ColumnLayout {
+            visible: dialog.sending && !dialog.account.sender
+            enabled: !dialog.busy
+            Field {
+                id: sendAddress
+                objectName: "senderAddress"
+                Layout.fillWidth: true
+                placeholderText: qsTr("From email address")
+                Accessible.name: placeholderText
+            }
+            Field {
+                id: smtpHost
+                visible: dialog.smtp
+                Layout.fillWidth: true
+                placeholderText: qsTr("SMTP server (TLS, port 465)")
+                Accessible.name: placeholderText
+            }
+            Field {
+                id: smtpLogin
+                visible: dialog.smtp
+                Layout.fillWidth: true
+                placeholderText: qsTr("SMTP username")
+                Accessible.name: placeholderText
+            }
+            Field {
+                id: smtpSecret
+                visible: dialog.smtp
+                Layout.fillWidth: true
+                placeholderText: qsTr("SMTP app password")
+                Accessible.name: placeholderText
+                echoMode: TextInput.Password
+                inputMethodHints: Qt.ImhSensitiveData | Qt.ImhNoPredictiveText
             }
         }
         GridLayout {
@@ -236,6 +295,7 @@ Sheet {
                 visible: !!dialog.action
                 text: dialog.busy ? qsTr("Working…") : dialog.removing ? qsTr("Remove account") :
                       dialog.disabling ? qsTr("Make read-only") : dialog.enabling ? qsTr("Sign in and allow edits") :
+                      dialog.sending ? (dialog.account.sender ? qsTr("Disable sending") : qsTr("Enable sending")) :
                       dialog.configuring ? qsTr("Save") : dialog.signing ? qsTr("Sign in") : qsTr("Disconnect")
                 enabled: !dialog.busy && !(dialog.removing && dialog.account.drafts > 0)
                 framed: true
