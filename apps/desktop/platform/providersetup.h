@@ -36,6 +36,7 @@ public:
   Q_INVOKABLE QString draftId() const;
   Q_INVOKABLE bool draft(const QString &account, const QVariantMap &input);
   Q_INVOKABLE bool edit(const QString &account, const QVariantMap &change);
+  Q_INVOKABLE QString pickAttachment();
   Q_INVOKABLE QString exportPath(const QString &name);
   Q_INVOKABLE bool savePart(const QString &account, const QVariantMap &options);
   Q_INVOKABLE bool browse(const QString &account, const QVariantMap &filters);

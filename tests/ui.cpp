@@ -1983,6 +1983,10 @@ else if (command === 'draft') {
       emit({id:v.id,revision:0})
     } else {
       const result = {id:v.id,revision:v.revision+1,content:v.content}
+      if (v.action === 'attach') {
+        result.added = {token:'fixture', name:'Notes.txt', size:40}
+        result.content.files.push(result.added)
+      }
       fs.writeFileSync('draft',JSON.stringify(result))
       if (v.action === 'checkpoint') fs.writeFileSync('checkpoint','')
       emit(result)
@@ -2015,6 +2019,10 @@ else if (command === 'draft') {
     QTest::keyClick(app.win, Qt::Key_J);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checkpoint")));
     QVERIFY(!from->isEnabled());
+    QTRY_VERIFY(app.item("attachFile")->isEnabled());
+    auto *editor = app.win->findChild<QObject *>("draftEditor");
+    QVERIFY(editor && QMetaObject::invokeMethod(editor,"attach",Q_ARG(QVariant,QString("/synthetic/Notes.txt"))));
+    QTRY_COMPARE(app.item("draftFiles")->property("count").toInt(),1);
     QTRY_VERIFY(app.item("saveDraft")->isEnabled());
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
       QTest::qWait(120);
@@ -2029,6 +2037,7 @@ else if (command === 'draft') {
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(body->isVisible());
     QVERIFY(!from->isVisible());
+    QCOMPARE(app.item("draftFiles")->property("count").toInt(),1);
     QCOMPARE(body->property("text").toString(), QString("j"));
     app.click("deleteLocalDraft");
     QTRY_VERIFY(app.item("discardDraft")->isVisible());

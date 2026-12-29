@@ -5,6 +5,20 @@ import "controls"
 
 Sheet {
     id: editor
+    objectName: "draftEditor"
+    property var files: []
+    property bool attaching: false
+    property string fileProblem: ""
+    function attach(path) {
+        if (!connectedDraft || !path || !canSave || app.locked || !app.visible || conflict) return
+        fileProblem = ""
+        attaching = true
+        writing = writeLocal("attach", path)
+        if (!writing) {
+            attaching = false
+            fileProblem = qsTr("Couldn’t add the file. Try again.")
+        }
+    }
     required property var app
     property var connectedDraft: null
     // A checkpoint belongs to exactly one account. Only an untouched new
@@ -48,10 +62,10 @@ Sheet {
             target: null, original: null})
         if (!writing) recoveryResult(false)
     }
-    function writeLocal(action) {
+    function writeLocal(action, path = "") {
         const d = connectedDraft
-        return app.providers.draft(fromId, {action, generation: d.generation, id: d.id, revision: d.revision,
-            content: {format, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text}})
+        return app.providers.draft(fromId, {action, path, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
+            content: {format, files, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text}})
     }
     Connections {
         target: editor.app.providers
@@ -64,6 +78,18 @@ Sheet {
             // A stale revision no longer owns its checkpoint. Never discard a
             // newer window’s recovery copy when leaving this editor.
             if (editor.conflict) editor.recovery = ""
+            if (action === "attach") {
+                editor.attaching = false
+                editor.writing = false
+                if (failure || !result.added) {
+                    editor.fileProblem = qsTr("Couldn’t attach this file. Check for duplicates and the 16 MiB total limit.")
+                } else {
+                    editor.files = editor.files.concat([result.added])
+                    editor.recovery = editor.contents()
+                }
+                if (editor.discarding) editor.discard()
+                return
+            }
             if (editor.writing) {
                 editor.recoveryResult(!failure)
                 return
@@ -79,6 +105,8 @@ Sheet {
     function local(account, generation, draft) {
         choosingAccount = !draft && app.providers.accounts.length > 1
         const value = draft?.content
+        files = value?.files ?? []
+        fileProblem = ""
         connectedDraft = {generation, id: draft?.id ?? app.providers.draftId(), revision: draft?.revision ?? 0}
         saved = null
         draftId = 0
@@ -97,7 +125,7 @@ Sheet {
         conflict = false
         resetRecovery()
         saveFailed = false
-        original = draft?.seed ? JSON.stringify(["plain", account, "", "", "", "", ""]) : contents()
+        original = draft?.seed ? JSON.stringify(["plain", account, "", "", "", "", "", []]) : contents()
         if (draft?.seed) heading = draft.seed
         open()
         if (draft) { body.cursorPosition = 0; body.forceActiveFocus() }
@@ -175,7 +203,7 @@ Sheet {
         Ink { Layout.preferredWidth: 56; muted: true; text: line.label }
     }
     function contents() {
-        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text, cc.text, bcc.text])
+        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text, cc.text, bcc.text, files])
     }
     function cancel(leave = false) {
         leaving = leave
@@ -187,6 +215,8 @@ Sheet {
     onClosed: {
         confirmDiscard.close()
         if (connectedDraft) {
+            files = []
+            fileProblem = ""
             choosingAccount = false
             connectedDraft = null
             conflict = false
@@ -223,7 +253,7 @@ Sheet {
                 if (conflict) {
                     // Preserve the original account generation. If the alias
                     // was replaced, even saving a new copy must fail closed.
-                    connectedDraft = {generation: connectedDraft.generation, id: app.providers.draftId(), revision: 0}
+                    connectedDraft = {copyFrom: connectedDraft.id, generation: connectedDraft.generation, id: app.providers.draftId(), revision: 0}
                     conflict = false
                 }
                 saving = writeLocal("save")
@@ -247,7 +277,7 @@ Sheet {
         }
     }
     contentItem: ColumnLayout {
-        enabled: !editor.saving && !editor.discarding
+        enabled: !editor.attaching && !editor.saving && !editor.discarding
         spacing: 0
         Keys.onEscapePressed: editor.cancel()
         Shortcut {
@@ -374,8 +404,58 @@ Sheet {
                 }
             }
         }
+        ListView {
+            objectName: "draftFiles"
+            visible: !!editor.connectedDraft && count > 0
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.preferredHeight: Math.min(count * 50, editor.height < 550 ? 50 : 100)
+            model: editor.files
+            clip: true
+            ScrollBar.vertical: ScrollBar {}
+            delegate: Rectangle {
+                required property var modelData
+                required property int index
+                id: fileRow
+                width: ListView.view.width
+                height: 46
+                color: "transparent"
+                radius: theme.assets.sizes["radius-md"]
+                border.color: theme.colors.divider
+                RowLayout {
+                    anchors.fill: parent
+                    anchors.leftMargin: 12
+                    anchors.rightMargin: 4
+                    spacing: 10
+                    Glyph { name: "file" }
+                    Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: fileRow.modelData.name; elide: Text.ElideMiddle }
+                    Ink { muted: true; styleName: "small"; text: Qt.locale().formattedDataSize(fileRow.modelData.size) }
+                    Tool {
+                        objectName: "removeFile-" + fileRow.index
+                        text: qsTr("Remove %1").arg(fileRow.modelData.name)
+                        iconOnly: true
+                        glyph: "x"
+                        enabled: editor.canSave
+                        onClicked: {
+                            editor.files = editor.files.filter((f,i) => i !== fileRow.index)
+                            editor.fileProblem = ""
+                        }
+                    }
+                }
+            }
+        }
         RowLayout {
             Layout.leftMargin: 12
+            Tool {
+                visible: !!editor.connectedDraft
+                objectName: "attachFile"
+                glyph: "paperclip"
+                iconOnly: true
+                text: qsTr("Attach file…")
+                enabled: editor.canSave && !editor.conflict
+                onClicked: editor.attach(editor.app.providers.pickAttachment())
+            }
             Tool {
                 visible: !!editor.previousFormat && body.text === editor.previousFormat.result
                 text: qsTr("Undo conversion")
@@ -405,12 +485,12 @@ Sheet {
                 styleName: "small"
                 muted: true
                 wrapMode: Text.Wrap
-                text: !editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
+                text: editor.fileProblem || (!editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
                     : editor.conflict ? qsTr("Draft or account changed. Save a copy or keep this window open.")
                     : editor.saveFailed ? qsTr("Couldn’t save. Your draft is still open.")
                     : editor.saving || editor.writing ? qsTr("Saving…")
                     : editor.dirty && editor.recovery === editor.wanted ? qsTr("Recovery copy saved")
-                    : qsTr("Drafts stay on this device. No mail will be sent.")
+                    : qsTr("Drafts stay on this device. No mail will be sent."))
             }
             Tool {
                 objectName: "deleteLocalDraft"

@@ -14,6 +14,70 @@ struct Text {
     subject: String,
     body: String,
     format: String,
+    #[serde(default)]
+    files: Vec<FileRef>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FileRef {
+    token: String,
+    name: String,
+    size: usize,
+}
+
+const FILE_LIMIT: usize = 16 * 1024 * 1024;
+
+fn attach(tx: &rusqlite::Transaction<'_>, a: &str, id: &str, path: &Path) -> Result<FileRef> {
+    use sha2::{Digest, Sha256};
+    if !path.is_absolute() || !path.symlink_metadata().map_err(storage)?.is_file() {
+        return Err(Error::Invalid);
+    }
+    let name = path
+        .file_name()
+        .and_then(|s| s.to_str())
+        .filter(|s| !s.chars().any(char::is_control))
+        .ok_or(Error::Invalid)?;
+    let mut bytes = vec![];
+    std::fs::File::open(path)
+        .map_err(storage)?
+        .take(FILE_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(storage)?;
+    if bytes.len() > FILE_LIMIT {
+        return Err(Error::Invalid);
+    }
+    let token = auth::encode(&Sha256::digest(&bytes));
+    tx.execute(
+        "INSERT OR IGNORE INTO draft_files VALUES(?,?,?,?,?)",
+        params![a, id, token, name, bytes],
+    )?;
+    Ok(FileRef {
+        token,
+        name: name.to_owned(),
+        size: bytes.len(),
+    })
+}
+
+fn validate_files(
+    tx: &rusqlite::Transaction<'_>,
+    a: &str,
+    id: &str,
+    files: &[FileRef],
+) -> Result<()> {
+    let mut seen = std::collections::HashSet::new();
+    let mut size = 0;
+    if files.len() > 32 {
+        return Err(Error::Invalid);
+    }
+    for file in files {
+        if !seen.insert(&file.token) || !tx.query_row("SELECT EXISTS(SELECT 1 FROM draft_files WHERE a=? AND id=? AND token=? AND name=? AND length(data)=?)",params![a,id,file.token,file.name,file.size],|r|r.get::<_,bool>(0))? {return Err(Error::Invalid);}
+        size += file.size;
+        if size > FILE_LIMIT {
+            return Err(Error::Invalid);
+        }
+    }
+    Ok(())
 }
 
 impl Profile {
@@ -74,6 +138,7 @@ impl Profile {
             return Err(Error::Stale);
         }
         let next = revision.checked_add(1).ok_or(Error::Invalid)?;
+        let mut added = None;
         match action {
             "open" => {
                 let content: Value = serde_json::from_str(
@@ -98,8 +163,9 @@ impl Profile {
                     params![next, a, id],
                 )?;
             }
-            "save" | "checkpoint" => {
-                let text: Text = serde_json::from_value(v["content"].clone()).map_err(invalid)?;
+            "save" | "checkpoint" | "attach" => {
+                let mut text: Text =
+                    serde_json::from_value(v["content"].clone()).map_err(invalid)?;
                 if !matches!(text.format.as_str(), "plain" | "rich" | "markdown")
                     || text
                         .subject
@@ -112,6 +178,19 @@ impl Profile {
                 {
                     return Err(Error::Invalid);
                 }
+                if action == "attach" {
+                    let item = attach(&tx, a, id, Path::new(field(v, "path")?))?;
+                    added = Some(json!(item));
+                    text.files.push(item);
+                }
+                if revision == 0 && action == "save" && !text.files.is_empty() {
+                    if let Some(source) = v["copyFrom"].as_str() {
+                        for file in &text.files {
+                            tx.execute("INSERT INTO draft_files SELECT a,?,token,name,data FROM draft_files WHERE a=? AND id=? AND token=?",params![id,a,source,file.token])?;
+                        }
+                    }
+                }
+                validate_files(&tx, a, id, &text.files)?;
                 let data = serde_json::to_string(&text).map_err(invalid)?;
                 let (saved, recovery) = if action == "save" {
                     (Some(data), None)
@@ -122,8 +201,12 @@ impl Profile {
             }
             _ => return Err(Error::Invalid),
         }
+        // Keep both revisions until the user accepts or discards recovery.
+        tx.execute("DELETE FROM draft_files WHERE a=?1 AND id=?2 AND token NOT IN (
+            SELECT json_extract(value,'$.token') FROM local_drafts,json_each(saved,'$.files') WHERE a=?1 AND local_drafts.id=?2
+            UNION SELECT json_extract(value,'$.token') FROM local_drafts,json_each(recovery,'$.files') WHERE a=?1 AND local_drafts.id=?2)",params![a,id])?;
         tx.commit()?;
-        Ok(json!({"id":id,"revision":next}))
+        Ok(json!({"id":id,"revision":next,"added":added}))
     }
 }
 
@@ -258,4 +341,43 @@ fn combined_drafts_list_preserves_account_and_recovery_ownership() {
         assert_eq!(row["subject"], account);
         assert_eq!(row["recovered"], account == "b");
     }
+}
+
+#[test]
+fn attachment_is_private_and_discard_restores_saved_bytes() {
+    let p = sync::fixtures::profile();
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("notes.txt");
+    std::fs::write(&path, b"draft fixture").unwrap();
+    let mut v = json!({"id":"one","revision":0,"action":"attach","generation":p.generation("a").unwrap(),"path":path,
+        "content":{"recipient":"","subject":"File","body":"","format":"plain"}});
+    let file = p.draft("a", &v).unwrap()["added"].clone();
+    v["revision"] = json!(1);
+    v["content"]["files"] = json!([file]);
+    assert_eq!(p.draft("a", &v), Err(Error::Invalid));
+    std::fs::remove_file(path).unwrap();
+    v["action"] = json!("save");
+    p.draft("a", &v).unwrap();
+    v["content"]["files"] = json!([]);
+    v["revision"] = json!(2);
+    v["action"] = json!("checkpoint");
+    p.draft("a", &v).unwrap();
+    v["revision"] = json!(3);
+    v["action"] = json!("discard");
+    p.draft("a", &v).unwrap();
+    assert_eq!(
+        p.db.query_row("SELECT data FROM draft_files", [], |r| r
+            .get::<_, Vec<u8>>(0))
+            .unwrap(),
+        b"draft fixture"
+    );
+    v["revision"] = json!(4);
+    v["action"] = json!("delete");
+    p.draft("a", &v).unwrap();
+    assert_eq!(
+        p.db.query_row("SELECT count(*) FROM draft_files", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
 }

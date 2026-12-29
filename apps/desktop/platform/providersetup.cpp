@@ -153,6 +153,11 @@ bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   return true;
 }
 
+QString ProviderSetup::pickAttachment() {
+  return QFileDialog::getOpenFileName(nullptr, tr("Attach a file"), {}, {}, nullptr,
+                                      QFileDialog::DontResolveSymlinks);
+}
+
 QString ProviderSetup::exportPath(const QString &name) {
   return QFileDialog::getSaveFileName(nullptr, tr("Save attachment as a new file"), QFileInfo(name).fileName());
 }
