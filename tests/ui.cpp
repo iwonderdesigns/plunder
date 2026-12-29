@@ -167,6 +167,13 @@ static bool hasFixtureImage(QQuickWindow *win) {
   return false;
 }
 
+static bool labHeadersReady(const QSignalSpy &events) {
+  return std::any_of(events.cbegin(), events.cend(), [](const auto &event) {
+    return event.at(0).toString() == "headers" && event.at(1).toString() == "lab"
+        && event.at(4).toString().isEmpty();
+  });
+}
+
 class DesktopTest : public QObject {
   Q_OBJECT
   std::optional<SampleService> service;
@@ -2647,9 +2654,12 @@ esac
     QTRY_COMPARE(list->property("count").toInt(), 2);
     QTRY_VERIFY(list->hasActiveFocus());
     QTest::keyClick(app.win, Qt::Key_Down);
+    // Status can finish one event loop turn before the list reload starts.
+    QSignalSpy refreshed(&app.providers, &ProviderSetup::mailReady);
     QFile finish(app.dir.filePath("finish"));
     QVERIFY(finish.open(QIODevice::WriteOnly));
     finish.close();
+    QTRY_VERIFY(labHeadersReady(refreshed));
     QTRY_VERIFY(!app.providers.busy() && list->hasActiveFocus());
     QCOMPARE(list->property("currentIndex").toInt(), 1);
     QCOMPARE(notices.count(), 0);
@@ -2672,6 +2682,7 @@ esac
     QTRY_COMPARE(progress->property("text").toString(), "Checked 1 header");
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_COMPARE(progress->property("text").toString(), "Downloaded 8 KiB");
+    refreshed.clear();
     app.click("liveStopSync");
     QTRY_VERIFY(!app.providers.syncing() && app.providers.foregroundBusy());
     QCOMPARE(progress->property("text").toString(), "Downloaded 8 KiB");
@@ -2679,6 +2690,7 @@ esac
     QVERIFY(allowBody.open(QIODevice::WriteOnly));
     allowBody.close();
     QTRY_COMPARE(live->property("body").toString(), "Second issue");
+    QTRY_VERIFY(labHeadersReady(refreshed));
     QTRY_VERIFY(!app.providers.busy() && !app.item("liveStopSync")->isVisible());
     QCOMPARE(list->property("count").toInt(), 3);
     QCOMPARE(live->property("openedId").toString(), "mail-2");
@@ -3032,12 +3044,6 @@ esac
     }
     // Both saving a folder and closing a composer refresh accounts before
     // posting the headers request. Busy can be false between the two.
-    const auto labHeadersReady = [](const QSignalSpy &events) {
-      return std::any_of(events.cbegin(), events.cend(), [](const auto &event) {
-        return event.at(0).toString() == "headers" && event.at(1).toString() == "lab"
-            && event.at(4).toString().isEmpty();
-      });
-    };
     QSignalSpy refreshAfterSave(&app.providers, &ProviderSetup::mailReady);
     QTest::keyClick(app.win,Qt::Key_Return);
     QTRY_VERIFY(labHeadersReady(refreshAfterSave));
