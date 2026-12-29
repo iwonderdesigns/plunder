@@ -7,6 +7,26 @@ use base64::{
 use imap_proto::{BodyStructure, ContentEncoding, SectionPath};
 use pages::safe_id;
 const LIMIT: usize = 16 * 1024 * 1024;
+// Only publish byte counts. A failed or over-limit read never reaches the cache.
+pub fn download(mut stream: impl Read, limit: usize) -> Result<Vec<u8>> {
+    let mut chunk = [0; 32768];
+    let mut data = vec![];
+    let mut next = 0;
+    loop {
+        let n = stream.read(&mut chunk).map_err(offline)?;
+        if n == 0 {
+            return Ok(data);
+        }
+        if data.len() + n > limit {
+            return Err(Error::Invalid);
+        }
+        data.extend_from_slice(&chunk[..n]);
+        if data.len() >= next {
+            eprintln!("{}", json!({"receivedBytes":data.len()}));
+            next = data.len() + 256 * 1024;
+        }
+    }
+}
 fn gmail_part<'a>(v: &'a Value, part: &mut usize, body: bool) -> Option<&'a Value> {
     if v["filename"].as_str().is_some_and(|s| !s.is_empty()) {
         if !body {
@@ -31,7 +51,7 @@ fn imap_part(
     part: &mut usize,
     body: bool,
     path: &mut Vec<u32>,
-) -> Result<Option<&'static str>> {
+) -> Result<Option<(&'static str, usize)>> {
     let (common, other) = match b {
         BodyStructure::Multipart { bodies, .. } => {
             for (i, sub) in bodies.iter().enumerate() {
@@ -65,11 +85,14 @@ fn imap_part(
     if path.is_empty() {
         path.push(1)
     }
-    Ok(Some(match other.transfer_encoding {
-        ContentEncoding::Base64 => "base64",
-        ContentEncoding::QuotedPrintable => "quoted-printable",
-        _ => "binary",
-    }))
+    Ok(Some((
+        match other.transfer_encoding {
+            ContentEncoding::Base64 => "base64",
+            ContentEncoding::QuotedPrintable => "quoted-printable",
+            _ => "binary",
+        },
+        other.octets as usize,
+    )))
 }
 impl Session {
     fn content(&mut self, id: &str, mut part: usize) -> Result<Vec<u8>> {
@@ -84,7 +107,7 @@ impl Session {
                 let b = gmail_part(&m["payload"], &mut part, body).ok_or(Error::Missing)?;
                 let attachment;
                 let data = if let Some(a) = b["attachmentId"].as_str() {
-                    attachment = w.get(&format!("{url}/attachments/{}", safe_id(a)?))?;
+                    attachment = w.attachment(&format!("{url}/attachments/{}", safe_id(a)?))?;
                     &attachment
                 } else {
                     b
@@ -131,20 +154,35 @@ impl Session {
                     .and_then(|f| f.bodystructure())
                     .ok_or(Error::Missing)?;
                 let mut path = vec![];
-                let encoding = imap_part(b, &mut part, body, &mut path)?.ok_or(Error::Missing)?;
+                let (encoding, size) =
+                    imap_part(b, &mut part, body, &mut path)?.ok_or(Error::Missing)?;
                 let number = path
                     .iter()
                     .map(u32::to_string)
                     .collect::<Vec<_>>()
                     .join(".");
-                let fetched = c
-                    .uid_fetch(uid.to_string(), format!("(UID BODY.PEEK[{number}])"))
-                    .map_err(offline)?;
-                let bytes = fetched
-                    .iter()
-                    .find(|f| f.uid == Some(uid))
-                    .and_then(|f| f.section(&SectionPath::Part(path, None)))
-                    .ok_or(Error::Missing)?;
+                let mut bytes = Vec::with_capacity(size);
+                let section = SectionPath::Part(path, None);
+                while bytes.len() < size {
+                    let offset = bytes.len();
+                    let count = (size - offset).min(256 * 1024);
+                    let fetched = c
+                        .uid_fetch(
+                            uid.to_string(),
+                            format!("(UID BODY.PEEK[{number}]<{offset}.{count}>)"),
+                        )
+                        .map_err(offline)?;
+                    let chunk = fetched
+                        .iter()
+                        .find(|f| f.uid == Some(uid))
+                        .and_then(|f| f.section(&section))
+                        .ok_or(Error::Missing)?;
+                    if chunk.is_empty() || chunk.len() > count {
+                        return Err(Error::Invalid);
+                    }
+                    bytes.extend_from_slice(chunk);
+                    eprintln!("{}", json!({"receivedBytes":bytes.len(),"totalBytes":size}));
+                }
                 let mut raw = format!("Content-Transfer-Encoding: {encoding}\r\n\r\n").into_bytes();
                 raw.extend(bytes);
                 mailparse::parse_mail(&raw)
@@ -205,4 +243,11 @@ fn body_selection_skips_named_text_attachments() {
     let m = json!({"parts":[{"filename":"file.txt","mimeType":"text/plain","body":{"data":"attachment"}},{"mimeType":"text/plain","body":{"data":"text"}}]});
     assert_eq!(gmail_part(&m, &mut 0, true).unwrap()["data"], "text");
     assert_eq!(gmail_part(&m, &mut 1, false).unwrap()["data"], "attachment");
+}
+
+#[test]
+fn streamed_parts_obey_the_limit_even_without_content_length() {
+    let data = vec![42u8; 65537];
+    assert_eq!(download(&data[..], 65537).unwrap(), data);
+    assert_eq!(download(&data[..], 65536), Err(Error::Invalid));
 }

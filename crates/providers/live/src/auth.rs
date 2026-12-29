@@ -246,6 +246,16 @@ impl Web {
         Ok(r[1].clone())
     }
 
+    pub fn attachment(&self, url: &str) -> Result<Value> {
+        let mut r = agent()
+            .get(url)
+            .header("Authorization", format!("Bearer {}", self.token.as_str()))
+            .call()
+            .map_err(http)?;
+        check(&r)?;
+        let bytes = super::content::download(r.body_mut().as_reader(), 24 * 1024 * 1024)?;
+        serde_json::from_slice(&bytes).map_err(invalid)
+    }
     pub fn get(&self, url: &str) -> Result<Value> {
         response(
             agent()
@@ -358,11 +368,7 @@ impl Web {
             .call()
             .map_err(http)?;
         check(&r)?;
-        r.body_mut()
-            .with_config()
-            .limit(16 * 1024 * 1024)
-            .read_to_vec()
-            .map_err(offline)
+        super::content::download(r.body_mut().as_reader(), 16 * 1024 * 1024)
     }
 }
 

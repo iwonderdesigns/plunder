@@ -23,7 +23,7 @@ impl Profile {
                 Config::Jmap { .. } => "jmap",
             };
             rows.push(
-                json!({"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));

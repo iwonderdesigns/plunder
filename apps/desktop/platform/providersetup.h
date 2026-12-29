@@ -17,6 +17,7 @@ public:
   QVariantList accounts() const { return rows; }
   QString error() const { return failure; }
   Q_INVOKABLE void refresh();
+  Q_INVOKABLE void poll();
   Q_INVOKABLE void add(const QString &alias, const QVariantMap &settings);
   Q_INVOKABLE void cancel();
   Q_INVOKABLE void manage(const QString &account, const QVariantMap &settings);
@@ -25,6 +26,8 @@ public:
 signals:
   void changed();
   void added();
+  void progress(int headers);
+  void polled();
   void mailReady(const QString &operation, const QString &account,
                  const QString &argument, const QVariantMap &result, const QString &error);
 
@@ -33,6 +36,8 @@ private:
   void finish(bool success);
   QString directory, program, failure, adding;
   QStringList request;
+  QByteArray diagnostics;
+  int processed = 0;
   QVariantList rows;
   QProcess process;
   bool pending = false;

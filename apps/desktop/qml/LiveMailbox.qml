@@ -13,6 +13,8 @@ Sheet {
     property int offset: 0
     property int total: 0
     property string operation: ""
+    property int processed: 0
+    property bool refreshDue: false
     property string problem: ""
     property string status: ""
     property string body: ""
@@ -34,6 +36,7 @@ Sheet {
     function request(action, arg) {
         if (busy) return
         problem = ""
+        processed = 0
         operation = action
         if (!service.mail(action, account, arg)) {
             operation = ""
@@ -75,6 +78,7 @@ Sheet {
     }
     onOpened: list.forceActiveFocus(Qt.TabFocusReason)
     onClosed: {
+        refreshDue = false
         if (busy) service.cancel()
         operation = ""
         problem = ""
@@ -90,6 +94,14 @@ Sheet {
     Shortcut { enabled: live.visible; sequence: "Escape"; onActivated: live.back() }
     Connections {
         target: live.service
+        function onProgress(count) { if (live.operation === "sync") live.processed = count }
+        function onPolled() { live.refreshDue = live.visible }
+        function onChanged() {
+            if (live.refreshDue && !live.service.busy && !live.busy && live.visible) {
+                live.refreshDue = false
+                live.request("headers", String(live.offset))
+            }
+        }
         function onMailReady(action, name, arg, result, error) {
             if (!live.visible || name !== live.account || action !== live.operation) return
             live.operation = ""
@@ -142,7 +154,7 @@ Sheet {
             Ink {
                 muted: true
                 visible: live.busy
-                text: live.operation === "sync" ? qsTr("Syncing…") : qsTr("Loading…")
+                text: live.operation === "sync" ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
             }
             Tool {
                 objectName: "liveSync"

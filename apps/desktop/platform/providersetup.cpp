@@ -12,6 +12,20 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
   auto env = QProcessEnvironment::systemEnvironment();
   env.insert("PLUNDER_RUNTIME_DIR", directory);
   process.setProcessEnvironment(env);
+  connect(&process, &QProcess::readyReadStandardError, this, [this] {
+    diagnostics.append(process.readAllStandardError());
+    if (request.value(0) != "sync")
+      return;
+    while (diagnostics.contains('\n')) {
+      auto end = diagnostics.indexOf('\n');
+      const auto row = QJsonDocument::fromJson(diagnostics.left(end)).object();
+      if (!row.contains("headers"))
+        break; // final error category for finish()
+      diagnostics.remove(0, end + 1);
+      processed += row["headers"].toInt();
+      emit progress(processed);
+    }
+  });
   connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
     finish(status == QProcess::NormalExit && code == 0);
   });
@@ -53,6 +67,8 @@ void ProviderSetup::add(const QString &alias, const QVariantMap &settings) {
 }
 
 void ProviderSetup::start(const QStringList &args, QByteArray payload) {
+  diagnostics.clear();
+  processed = 0;
   pending = true;
   canceled = false;
   failure.clear();
@@ -76,6 +92,19 @@ bool ProviderSetup::mail(const QString &operation, const QString &account,
     args.append(argument);
   start(args);
   return true;
+}
+
+void ProviderSetup::poll() {
+  if (pending)
+    return;
+  for (const auto &row : rows) {
+    const auto mode = row.toMap()["policy"].toMap()["mode"].toString();
+    if (mode == "poll" || mode == "realtime") {
+      request = {"tick"};
+      start({"provider", "tick"});
+      return;
+    }
+  }
 }
 
 void ProviderSetup::manage(const QString &account, const QVariantMap &settings) {
@@ -102,7 +131,13 @@ void ProviderSetup::finish(bool success) {
   const auto alias = std::exchange(adding, {});
   const auto completed = std::exchange(request, {});
   const auto out = process.readAllStandardOutput();
-  const auto err = process.readAllStandardError();
+  const auto err = diagnostics + process.readAllStandardError();
+  diagnostics.clear();
+  if (completed.value(0) == "tick") {
+    refresh();
+    emit polled();
+    return;
+  }
   if (canceled) {
     if (!alias.isEmpty())
       refresh();

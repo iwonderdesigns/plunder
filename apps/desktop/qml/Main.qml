@@ -23,6 +23,14 @@ ApplicationWindow {
             else show()
         }
     }
+    // A delayed timer fires once after wake. The service checks persisted
+    // due times, mode, revocation and throttling before contacting providers.
+    Timer {
+        interval: 60000
+        running: win.visible && !win.locked && !!win.providers
+        repeat: true
+        onTriggered: if (!prefs.visible) win.providers.poll()
+    }
     LockWindow {
         id: shield
         guard: win.appLock

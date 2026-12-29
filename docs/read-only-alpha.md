@@ -54,7 +54,7 @@ falling outside a date range alone never authorizes deletion. There is no backgr
 refresh unless a scheduler invokes the alpha.
 
 Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
-one-based part (base64url). Fetch and cache completion are reported on stderr.
+one-based part (base64url). Transfer byte counts and cache completion are reported on stderr.
 The part limit is 16 MiB. Gmail full responses can include inline data.
 Only explicitly requested parts are cached. MIME coverage is partial.
 
@@ -94,7 +94,7 @@ does not purge existing mail. Use provider label or mailbox IDs in
 that is not excluded. These policies are applied locally during import.
 The IMAP adapter supports INBOX only.
 
-Run `tick` from a scheduler at login, wake and regular intervals. It skips
+The unlocked, visible desktop checks the schedule every minute, including after wake. Use `tick` from an external scheduler for background checks. It skips
 manual accounts, paused grants, backoff and polls that are not due.
 `realtime` currently uses the polling fallback. Explicit `sync` works
 independently of the schedule.
