@@ -27,8 +27,8 @@ are silent. Under **Preferences → Notifications**, choose all new mail, starre
 **Preferences → Accounts → View sample mail** switches to the sample
 workspace for this session. Choose **Return to connected mail** to switch back.
 In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is 90 days. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
-During a manual or scheduled sync the main window shows how many headers
-were checked. The first page appears as soon as it is saved. You can open messages,
+Hover over the rotating icon after the mailbox title to see download progress
+or how many headers sync has checked. The first page appears as soon as it is saved. You can open messages,
 switch accounts or folders, search and page through saved mail while sync
 continues. The starting view receives new batches as they arrive. Other
 views load from the cache and refresh when sync ends. An open message stays

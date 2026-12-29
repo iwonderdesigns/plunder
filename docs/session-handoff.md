@@ -18,9 +18,10 @@ Continue with **synthetic mail only**. Do not inspect the user's mailbox or use 
 
 ## What changed
 
+- The connected reader marks displayed mail read in the background. Read-only accounts keep local state. Accounts with edit access use the existing provider edit path. Hover over the activity icon after the title for progress.
 - Connected mail now supports grouped Undo for confirmed reversible edits and explicit, debug-only Gmail and JMAP draft copies. See [connected account scope](read-only-alpha.md#editing-a-connected-mailbox). Two-way draft sync is still open.
 - The [reader](reader-review.md#connected-mail) keeps a plain version for search and replies. **Check for HTML…** requests the formatted part independently. An older cached HTML message may need **Show once** to retrieve image references. The reader shows one transient notice at a time without moving the message list.
-- In connected HTML, **Show once** applies to the current viewing. The shield opens **Privacy and security**. Remote images and tracking pixels are blocked by default. The two settings persist per profile. Image requests can reveal the reader's IP and open time. See [image restrictions](reader-review.md#remote-images-in-connected-mail). Link opening, read receipts and automatic screen-sharing detection remain unavailable.
+- In connected HTML, **Show once** stores approved images for that message in a 64 MiB encrypted cache. The shield opens **Privacy and security**. Remote images and tracking pixels are blocked by default. The two settings persist per profile. Image requests can reveal the reader's IP and open time. See [image restrictions](reader-review.md#remote-images-in-connected-mail). Link opening, read receipts and automatic screen-sharing detection remain unavailable.
 
 ## Verification and local setup
 

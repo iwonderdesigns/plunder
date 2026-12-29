@@ -13,7 +13,6 @@ ColumnLayout {
     property Flickable viewport
     property int imageCount: 0
     property int shown: 0
-    property bool loadingImages: false
     property bool busy: false
     signal showImages()
     signal privacy()
@@ -54,7 +53,6 @@ ColumnLayout {
                 wrapMode: Text.Wrap
                 text: {
                     if (pane.failed) return qsTr("Showing plain text. HTML unavailable.")
-                    if (pane.loadingImages) return qsTr("Loading images…")
                     if (pane.shown > 0) return pane.shown < pane.imageCount ? qsTr("Some images blocked") : qsTr("Images shown")
                     if (pane.imageCount < 0) return qsTr("Remote images blocked")
                     if (pane.imageCount > 0 || pane.sheet?.imagesBlocked) return qsTr("Remote images blocked")

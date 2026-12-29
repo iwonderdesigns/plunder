@@ -810,16 +810,69 @@ Pane {
             }
             Tool {
                 objectName: "liveBack"
-                visible: live.operation === "read" || (live.narrow && !!live.openedId && !live.busy)
-                text: live.operation === "read" ? qsTr("Cancel download") : qsTr("Back to list")
-                plain: true
+                visible: live.narrow && !!live.openedId
+                enabled: live.canNavigate
+                text: qsTr("Back to list")
+                iconOnly: true
                 glyph: "chevron-left"
                 onClicked: live.back()
             }
             Ink {
+                objectName: "liveTitle"
                 Layout.fillWidth: true
+                Layout.maximumWidth: Math.ceil(implicitWidth) + 2
                 styleName: "heading"
                 text: live.selecting ? qsTr("%1 selected").arg(live.picked.length) : live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? live.app.views.find(v => v.key === live.route)?.name ?? "" : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+            }
+            Item {
+                id: activity
+                objectName: "liveProgress"
+                implicitWidth: 36
+                implicitHeight: 36
+                visible: live.busy || live.syncing
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                HoverHandler { id: activityHover }
+                readonly property bool hovered: activityHover.hovered
+                ToolTip.visible: visible && hovered
+                ToolTip.delay: 500
+                ToolTip.text: text
+                Glyph {
+                    anchors.centerIn: parent
+                    name: "refresh-cw"
+                    size: 16
+                    ink: theme.colors["text-muted"]
+                    RotationAnimator on rotation {
+                        running: activity.visible
+                        from: 0
+                        to: 360
+                        duration: 1300
+                        loops: Animation.Infinite
+                    }
+                }
+                readonly property string text: live.editingBatch ? qsTr("Saving %1 of %2…").arg(live.confirmed + live.processed).arg(live.batchSize) :
+                      live.operation === "save-part" ? (live.processed ? qsTr("Saving attachment · %1 KiB").arg(Math.ceil(live.processed / 1024)) : qsTr("Saving attachment…")) :
+                      live.operation === "edit" ? qsTr("Saving…") :
+                      live.loadingImages ? qsTr("Downloading images…") :
+                      live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
+                          live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
+                      live.syncing ? (live.checkedHeaders === 1 ? qsTr("Checked 1 header") : live.checkedHeaders ? qsTr("Checked %1 headers").arg(live.checkedHeaders) : qsTr("Syncing…")) : qsTr("Loading…")
+            }
+            Item { Layout.fillWidth: true }
+            Tool {
+                objectName: "liveCancel"
+                visible: live.operation === "read"
+                iconOnly: true
+                glyph: "x"
+                text: qsTr("Cancel download")
+                onClicked: {
+                    if (!live.loadingImages) live.stopReading()
+                    else {
+                        live.operation = ""
+                        live.loadingImages = false
+                        live.service.cancel()
+                    }
+                }
             }
             RowLayout {
                 visible: live.selecting && !live.busy
@@ -925,17 +978,6 @@ Pane {
                         onTriggered: live.label("")
                     }
                 }
-            }
-            Ink {
-                muted: true
-                objectName: "liveProgress"
-                visible: live.busy || live.syncing
-                text: live.editingBatch ? qsTr("Saving %1 of %2…").arg(live.confirmed + live.processed).arg(live.batchSize) :
-                      live.operation === "save-part" ? (live.processed ? qsTr("Saving attachment · %1 KiB").arg(Math.ceil(live.processed / 1024)) : qsTr("Saving attachment…")) :
-                      live.operation === "edit" ? qsTr("Saving…") :
-                      live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
-                          live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
-                      live.syncing ? (live.checkedHeaders === 1 ? qsTr("Checked 1 header") : live.checkedHeaders ? qsTr("Checked %1 headers").arg(live.checkedHeaders) : qsTr("Syncing…")) : qsTr("Loading…")
             }
             Tool {
                 objectName: "stopBatch"
@@ -1315,7 +1357,6 @@ Pane {
                                 imageCount: live.imageCount
                                 shown: live.shownImages
                                 busy: live.busy
-                                loadingImages: live.loadingImages
                                 onShowImages: live.loadImages(true)
                                 onPrivacy: live.app.readingPrivacy()
                                 messageSize: live.app.messageSize

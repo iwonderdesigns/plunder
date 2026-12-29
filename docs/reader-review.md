@@ -94,6 +94,19 @@ another request and replacing the connection under the same alias also kept
 the new message blocked. Reopening either message made no automatic image request.
 The test reports a skip when sandboxed WebEngine is unavailable.
 
+The return-visit check uses the same ID in two accounts. After approval,
+locking and reopening the first message displays the saved image under a
+fresh URL. The second account stays blocked. Returning to the first shows
+the image again with no additional image request. The Rust tests exercise
+cache eviction, document replacement, pixel protection and connection changes.
+
+On Linux offscreen, the activity icon occupies a 36 px hover area after the
+title in the 56 px toolbar. A delayed image response keeps the title in place.
+Hovering shows **Downloading images…**. The Omarchy Inbox (1440 × 1024)
+and List (800 × 1000) comparisons use Tokyo Night and synthetic sync pages.
+The list shows the viewed row as read while the next arrival stays unread.
+The connected toolbar keeps its own search and sync controls.
+
 The `liveMailbox` regression in `47743a0` holds the account status response
 while the reader opens Privacy and the user changes **Block remote images**.
 The reader queues the reload and uses the current policy when the provider

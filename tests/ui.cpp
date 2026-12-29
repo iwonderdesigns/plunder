@@ -2929,8 +2929,21 @@ esac
     const auto delayApproval = [&] {
       blocked("lab-v1");
       replies.clear();
+      const auto titleX = app.item("liveTitle")->mapToScene(QPointF()).x();
       approve();
       QTRY_VERIFY(waiting.exists() && app.providers.busy());
+      auto *progress = app.item("liveProgress");
+      QTRY_COMPARE(progress->property("text").toString(), "Downloading images…");
+      QCOMPARE(progress->width(), 36);
+      QCOMPARE(app.item("liveTitle")->mapToScene(QPointF()).x(), titleX);
+      QVERIFY(!app.item("liveTitle")->property("truncated").toBool());
+      QTest::mouseMove(app.win, progress->mapToScene(QPointF(18,18)).toPoint());
+      QTRY_VERIFY(progress->property("hovered").toBool());
+      const auto captures = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE");
+      if (!captures.isEmpty()) {
+        QTest::qWait(750);
+        QVERIFY(app.win->grabWindow().save(captures + "/Downloading.png"));
+      }
       QVERIFY(waiting.remove());
     };
     const auto lockReader = [&] {
@@ -3230,7 +3243,7 @@ esac
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("downloading")));
     QVERIFY(app.item("liveProgress")->isVisible());
     QTRY_COMPARE(app.item("liveProgress")->property("text").toString(), QString("Downloaded 32 KiB"));
-    QCOMPARE(app.item("liveBack")->property("text").toString(), QString("Cancel download"));
+    QCOMPARE(app.item("liveCancel")->property("text").toString(), QString("Cancel download"));
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(!app.providers.busy() && list->hasActiveFocus());
     app.win->resize(1440, 1024);
