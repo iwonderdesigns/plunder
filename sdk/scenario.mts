@@ -3,6 +3,7 @@ export type Scope = { plugin: string; account: string }
 export type Approval = Scope & {
   reporting?: boolean; securityFindings?: boolean; aliases?: string[]
   attachments?: boolean; upload?: boolean; ocr?: boolean; decrypted?: boolean
+  draftRead?: boolean; draftWrite?: boolean; mailActions?: string[]
   domains?: string[]
   commands?: { executable: string; args: string[] }[]
   recipients?: string[]

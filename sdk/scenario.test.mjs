@@ -112,3 +112,39 @@ test('OCR needs separate consent, local content and a fresh grant for decrypted 
   expanded.revoke()
   assert.throws(() => ocrPlan(expanded, work, parts), /Scope/)
 })
+
+import { editor, Commands } from './commands.mts'
+test('editor proposals bind the original content, revision, account and command approval', () => {
+  const grant = { ...approval, draftRead: true, draftWrite: true }
+  const host = new Scenario(grant)
+  const draft = { account: 'work', id: '1', revision: 4, body: 'Fixture' }
+  const open = h => editor(h, work, draft, 'fixture-editor', ['--stdin'])
+  assert.throws(() => open(new Scenario(approval)), /Draft access/)
+  const session = open(host)
+  const text = session.text + ' edited'
+  assert.deepEqual(session.apply(draft, text), { ...draft, revision: 5, body: text })
+  for (const patch of [{ account: 'home' }, { id: '2' }, { body: 'replacement' }, { revision: 5 }])
+    assert.throws(() => session.apply({ ...draft, ...patch }, text), /Stale/)
+  host.revoke()
+  assert.throws(() => session.apply(draft, text), /Scope/)
+})
+
+test('macro previews recheck permissions, choose one route and remove commands on disable', () => {
+  const host = new Scenario({ ...approval, mailActions: ['archive', 'markRead'] })
+  const registry = new Commands(host, work)
+  const actions = [{ kind: 'archive' }, { kind: 'markRead' }]
+  const script = { kind: 'script', ...approval.commands[0] }
+  assert.throws(() => registry.register('bad', [{ ...script, args: ['other'] }]), /Command/)
+  assert.throws(() => registry.register('text', [{ kind: 'type', text: 'fixture' }]), /Unsupported/)
+  registry.register('sort', actions)
+  registry.register('custom', [...actions, script])
+  const all = ['archive','markRead','script']
+  assert.equal(registry.preview('sort', 'work', all).route, 'provider')
+  assert.equal(registry.preview('sort', 'work', ['archive']).route, 'local')
+  assert.deepEqual(registry.preview('custom', 'work', all), { route: 'local', steps: all })
+  assert.throws(() => registry.preview('sort', 'home', all), /Scope/)
+  host.revoke()
+  assert.throws(() => registry.preview('custom', 'work', all), /Scope/)
+  registry.disable()
+  assert.throws(() => registry.preview('sort', 'work', all), /Missing/)
+})
