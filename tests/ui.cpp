@@ -1772,13 +1772,18 @@ private slots:
       QVERIFY(app.win->grabWindow().save(path));
     }
     app.item("syncHistory")->setProperty("currentIndex", 1);
-    app.click("cancelManage");
+    // Choosing All time resizes the sheet. Use keyboard activation so
+    // cancellation doesn't depend on a pending layout pass.
+    app.item("cancelManage")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!app.item("cancelManage")->isVisible());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("configured")));
     choose("syncSettings");
     QCOMPARE(app.item("syncHistory")->property("currentIndex").toInt(), 0);
     app.item("syncMode")->setProperty("currentIndex", 1);
     app.item("syncHistory")->setProperty("currentIndex", 1);
-    app.click("confirmManage");
+    app.item("confirmManage")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("configured")));
     choose("disconnectAccount");
     app.click("confirmManage");
