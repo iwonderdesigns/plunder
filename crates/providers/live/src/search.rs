@@ -84,14 +84,16 @@ impl Profile {
             local_only,
             |v| writeln!(io::stdout().lock(), "{v}").map_err(offline),
             |a| self.ticket(a),
+            |t, q| t.login().and_then(|mut s| s.find(q)),
         )
     }
-    fn stream(
+    fn stream<T: Send>(
         &self,
         q: &str,
         local_only: bool,
         mut emit: impl FnMut(Value) -> Result<()>,
-        ticket: impl Fn(&str) -> Result<sync::Ticket>,
+        ticket: impl Fn(&str) -> Result<T>,
+        find: fn(T, &str) -> Result<Matches>,
     ) -> Result<()> {
         let mut merge = Merge::default();
         for mut row in self.hits(q)? {
@@ -122,7 +124,7 @@ impl Profile {
                         Ok(t) => {
                             let tx = tx.clone();
                             scope.spawn(move || {
-                                let result = t.login().and_then(|mut s| s.find(q));
+                                let result = find(t, q);
                                 let _ = tx.send((a, result));
                             });
                         }
@@ -169,8 +171,9 @@ mod tests {
                 },
                 |_| {
                     assert!(!local);
-                    Err(Error::Offline)
+                    Err::<(), _>(Error::Offline)
                 },
+                |_, _| panic!("unexpected provider request"),
             )
             .unwrap();
             assert_eq!(events[0]["account"], "b");
@@ -181,6 +184,63 @@ mod tests {
             }
         }
     }
+    #[test]
+    fn delayed_worker_merges_after_fast_results_and_does_not_leak_across_searches() {
+        use std::time::Duration;
+        let p = profile();
+        p.pull("b", &mut complete("match")).unwrap();
+        for query in ["match", "another"] {
+            // Make A wait until B's completion is visible to the caller.
+            // A timeout converts a buffering regression into a test failure.
+            let (release, wait) = mpsc::channel();
+            let wait = std::cell::RefCell::new(Some(wait));
+            let mut events = vec![];
+            p.stream(
+                query,
+                false,
+                |event| {
+                    if event["account"] == "b" && event["partial"] == false {
+                        release.send(()).unwrap();
+                    }
+                    events.push(event);
+                    Ok(())
+                },
+                |a| {
+                    Ok(if a == "a" {
+                        wait.borrow_mut().take()
+                    } else {
+                        None
+                    })
+                },
+                |gate, query| {
+                    let partial = gate.is_some();
+                    if let Some(rx) = gate {
+                        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+                    }
+                    Ok(Matches {
+                        ids: vec!["same".into(), "same".into(), query.into()],
+                        partial,
+                    })
+                },
+            )
+            .unwrap();
+            assert_eq!(events[0]["source"] == "local", query == "match");
+            assert_eq!(events[usize::from(query == "match")]["uncachedBodies"], 1);
+            for alias in ["a", "b"] {
+                let ids: Vec<_> = events
+                    .iter()
+                    .filter(|e| e["account"] == alias)
+                    .filter_map(|e| e["id"].as_str())
+                    .collect();
+                assert_eq!(ids, ["same", query]);
+            }
+            assert_eq!(
+                events.last().unwrap(),
+                &json!({"account":"a","partial":true})
+            );
+        }
+    }
+
     #[test]
     fn out_of_order_and_duplicate_results_are_scoped() {
         let mut m = Merge::default();

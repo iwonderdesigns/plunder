@@ -137,3 +137,7 @@ the corresponding header before `read` can fetch the body.
 `cargo test --locked -p plunder-live` uses scripted protocol responses and
 isolated in-memory and temporary SQLCipher databases. Live registration, provider interoperability,
 OS credential lifecycle and Linux acceptance still require this run.
+
+### Synthetic verification
+
+The provider suite exercises the same progressive search channel with a delayed worker. It releases that worker only after the other account reports completion, checks duplicate IDs against local results and runs a second query with a fresh result set. The local-only path stops before credential lookup. These checks leave controlled-account and cross-platform acceptance open.
