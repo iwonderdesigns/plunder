@@ -1,0 +1,386 @@
+//! Explicit development-only delivery. A persisted dispatch fence is written
+//! before transport I/O. Losing a reply must never cause automatic replay.
+use super::*;
+use lettre::{
+    Message, SmtpTransport, Transport,
+    address::Envelope,
+    message::{Attachment, Mailbox, Mailboxes, MultiPart, SinglePart, header::ContentType},
+    transport::smtp::authentication::Credentials,
+};
+
+pub(super) fn enabled() -> bool {
+    cfg!(test)
+        || (cfg!(debug_assertions) && std::env::var("PLUNDER_TEST_SEND").as_deref() == Ok("1"))
+}
+
+fn recipients(value: &str) -> Result<Vec<Mailbox>> {
+    if value.trim().is_empty() {
+        return Ok(vec![]);
+    }
+    if value.len() > 8192 || value.chars().any(char::is_control) {
+        return Err(Error::Invalid);
+    }
+    let items = value.parse::<Mailboxes>().map_err(invalid)?;
+    Ok(items.into_iter().collect())
+}
+
+fn smtp(host: &str, user: &str, password: &str) -> Result<SmtpTransport> {
+    if host.is_empty()
+        || !host
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(SmtpTransport::relay(host)
+        .map_err(invalid)?
+        .credentials(Credentials::new(user.into(), password.into()))
+        .timeout(Some(std::time::Duration::from_secs(25)))
+        .build())
+}
+
+impl Profile {
+    pub(super) fn sender(&self, a: &str) -> Result<Option<String>> {
+        if !enabled() || !self.writable(a)? {
+            return Ok(None);
+        }
+        Ok(self
+            .db
+            .query_row("SELECT address FROM senders WHERE a=?", [a], |r| r.get(0))
+            .optional()?)
+    }
+    pub(super) fn clear_sender(&self, a: &str) -> Result<()> {
+        if self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM senders WHERE a=? AND host IS NOT NULL)",
+            [a],
+            |r| r.get::<_, bool>(0),
+        )? {
+            match self.entry(&format!("{a}/smtp"))?.delete_credential() {
+                Ok(()) | Err(keyring::Error::NoEntry) => (),
+                Err(_) => return Err(Error::Storage),
+            }
+        }
+        self.db.execute("DELETE FROM senders WHERE a=?", [a])?;
+        Ok(())
+    }
+    pub(super) fn configure_sender(&self, a: &str, v: &Value) -> Result<()> {
+        if !enabled() || !self.writable(a)? {
+            return Err(Error::Authorization);
+        }
+        if self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM submissions WHERE a=? AND state='queued')",
+            [a],
+            |r| r.get::<_, bool>(0),
+        )? {
+            return Err(Error::Stale);
+        }
+        if v["disable"] == true {
+            return self.clear_sender(a);
+        }
+        let address = field(v, "address")?
+            .parse::<lettre::Address>()
+            .map_err(invalid)?
+            .to_string();
+        let (config, identity, _) = self.account(a)?.ok_or(Error::Missing)?;
+        let mut host = None;
+        let mut login = None;
+        match config {
+            Config::Gmail => {
+                if !identity.eq_ignore_ascii_case(&address) {
+                    return Err(Error::Authorization);
+                }
+            }
+            Config::Jmap { .. } => self.online(a, |s| s.check_sender(&address))?,
+            Config::Imap { .. } => {
+                let h = field(v, "host")?;
+                let user = field(v, "login")?;
+                let password = field(v, "secret")?;
+                if !smtp(h, user, password)?
+                    .test_connection()
+                    .map_err(offline)?
+                {
+                    return Err(Error::Authorization);
+                }
+                self.entry(&format!("{a}/smtp"))?
+                    .set_password(password)
+                    .map_err(storage)?;
+                host = Some(h);
+                login = Some(user);
+            }
+        }
+        self.db.execute(
+            "INSERT OR REPLACE INTO senders VALUES(?,?,?,?)",
+            params![a, address, host, login],
+        )?;
+        Ok(())
+    }
+    pub(super) fn submission_state(&self, a: &str, id: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT state FROM submissions WHERE a=? AND id=?",
+                params![a, id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+    pub(super) fn queue(&self, a: &str, id: &str, revision: i64, v: &Value) -> Result<()> {
+        let sender = self.sender(a)?.ok_or(Error::Authorization)?;
+        if field(v, "sender")? != sender {
+            return Err(Error::Stale);
+        }
+        let gmail = matches!(self.account(a)?.ok_or(Error::Missing)?.0, Config::Gmail);
+        let mid = format!("<{}@plunder.invalid>", auth::random()?);
+        let text = &v["content"];
+        let subject = field(text, "subject")?;
+        let body = field(text, "body")?;
+        let mut builder = Message::builder()
+            .message_id(Some(mid.clone()))
+            .from(sender.parse().map_err(invalid)?)
+            .subject(subject);
+        let mut seen = std::collections::HashSet::new();
+        for key in ["recipient", "cc", "bcc"] {
+            let list = recipients(text[key].as_str().unwrap_or(""))?;
+            if key == "recipient" && list.is_empty() {
+                return Err(Error::Invalid);
+            }
+            for m in list {
+                if !seen.insert(m.email.to_string().to_ascii_lowercase()) || seen.len() > 100 {
+                    return Err(Error::Invalid);
+                }
+                builder = match key {
+                    "recipient" => builder.to(m),
+                    "cc" => builder.cc(m),
+                    _ => builder.bcc(m),
+                };
+            }
+        }
+        if gmail {
+            builder = builder.keep_bcc();
+        }
+        let part = match field(text, "format")? {
+            "plain" => SinglePart::plain(body.to_owned()),
+            "markdown" => SinglePart::builder()
+                .header(ContentType::parse("text/markdown; charset=utf-8").map_err(invalid)?)
+                .body(body.to_owned()),
+            "rich" => SinglePart::html(body.to_owned()),
+            _ => return Err(Error::Invalid),
+        };
+        let files = text["files"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or_default();
+        let msg = if files.is_empty() {
+            builder.singlepart(part)
+        } else {
+            let mut parts = MultiPart::mixed().singlepart(part);
+            for f in files {
+                let (name, bytes): (String, Vec<u8>) = self.db.query_row(
+                    "SELECT name,data FROM draft_files WHERE a=? AND id=? AND token=?",
+                    params![a, id, field(f, "token")?],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )?;
+                parts = parts.singlepart(Attachment::new(name).body(
+                    bytes,
+                    ContentType::parse("application/octet-stream").map_err(invalid)?,
+                ));
+            }
+            builder.multipart(parts)
+        }
+        .map_err(invalid)?;
+        let raw = msg.formatted();
+        let recipients: Vec<_> = msg
+            .envelope()
+            .to()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
+        self.db.execute(
+            "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,unixepoch()+10,'queued')",
+            params![
+                a,
+                id,
+                revision,
+                self.generation(a)?,
+                mid,
+                raw,
+                json!([sender, recipients]).to_string()
+            ],
+        )?;
+        Ok(())
+    }
+    pub(super) fn submission(&self, a: &str, id: &str, v: &Value) -> Result<Value> {
+        let revision = v["revision"].as_i64().ok_or(Error::Invalid)?;
+        let action = field(v, "action")?;
+        let state = self.submission_state(a, id)?.ok_or(Error::Stale)?;
+        if action == "undo-send" {
+            if self.db.execute(
+                "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state='queued'",
+                params![a, id, revision],
+            )? != 1
+            {
+                return Err(Error::Stale);
+            }
+            return Ok(json!({"id":id,"revision":revision}));
+        }
+        if !enabled() {
+            return Err(Error::Authorization);
+        }
+        let (mid,raw,envelope,generation,due):(String,Vec<u8>,String,String,bool)=self.db.query_row(
+            "SELECT mid,raw,recipients,generation,due<=unixepoch() FROM submissions WHERE a=? AND id=? AND revision=?",params![a,id,revision],
+            |r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).optional()?.ok_or(Error::Stale)?;
+        let (from, to): (String, Vec<String>) = serde_json::from_str(&envelope).map_err(storage)?;
+        if self.sender(a)?.as_ref() != Some(&from)
+            || (action != "check-send" && generation != self.generation(a)?)
+        {
+            return Err(Error::Stale);
+        }
+        if action == "check-send" && state == "uncertain" {
+            if let Some(receipt) = self.online(a, |s| s.find_sent(&mid))? {
+                return self.accept(a, id, revision, &receipt);
+            }
+            return Ok(json!({"id":id,"revision":revision,"submission":"uncertain"}));
+        }
+        if action != "dispatch" || state != "queued" || (!due && v["now"] != true) {
+            return Err(Error::Stale);
+        }
+        let envelope = Envelope::new(
+            Some(from.parse().map_err(invalid)?),
+            to.iter()
+                .map(|s| s.parse())
+                .collect::<std::result::Result<Vec<_>, _>>()
+                .map_err(invalid)?,
+        )
+        .map_err(invalid)?;
+        let (host, login): (Option<String>, Option<String>) =
+            self.db
+                .query_row("SELECT host,login FROM senders WHERE a=?", [a], |r| {
+                    Ok((r.get(0)?, r.get(1)?))
+                })?;
+        if let (Some(h), Some(user)) = (host, login) {
+            let secret = Zeroizing::new(
+                self.entry(&format!("{a}/smtp"))?
+                    .get_password()
+                    .map_err(storage)?,
+            );
+            let transport = smtp(&h, &user, &secret)?;
+            self.dispatch_once(a, id, revision, || {
+                let r = transport.send_raw(&envelope, &raw).map_err(offline)?;
+                if !r.is_positive() {
+                    return Err(Error::Invalid);
+                }
+                Ok(mid)
+            })
+        } else {
+            let mut session = self.ticket(a)?.login()?;
+            session.check_sender(&from)?;
+            self.dispatch_once(a, id, revision, || session.submit(&from, &to, &raw))
+        }
+    }
+    fn dispatch_once(
+        &self,
+        a: &str,
+        id: &str,
+        revision: i64,
+        transport: impl FnOnce() -> Result<String>,
+    ) -> Result<Value> {
+        if self.db.execute("UPDATE submissions SET state='uncertain' WHERE a=? AND id=? AND revision=? AND state='queued'",params![a,id,revision])?!=1{return Err(Error::Stale);}
+        match transport() {
+            Ok(receipt) => self.accept(a, id, revision, &receipt),
+            Err(_) => Ok(json!({"id":id,"revision":revision,"submission":"uncertain"})),
+        }
+    }
+    fn accept(&self, a: &str, id: &str, revision: i64, receipt: &str) -> Result<Value> {
+        let tx = self.db.unchecked_transaction()?;
+        if tx.execute("INSERT INTO receipts SELECT a,mid,?,unixepoch(),id FROM submissions WHERE a=? AND id=? AND revision=? AND state='uncertain'",params![receipt,a,id,revision])?!=1{return Err(Error::Stale);}
+        tx.execute("DELETE FROM submissions WHERE a=? AND id=?", params![a, id])?;
+        if tx.execute(
+            "DELETE FROM local_drafts WHERE a=? AND id=? AND revision=?",
+            params![a, id, revision],
+        )? != 1
+        {
+            return Err(Error::Stale);
+        }
+        tx.commit()?;
+        Ok(json!({"id":id,"revision":revision,"submission":"accepted"}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn setup() -> (Profile, Value) {
+        let p = sync::fixtures::profile();
+        p.access("a", true).unwrap();
+        p.db.execute(
+            "UPDATE accounts SET identity='lab@example.invalid' WHERE alias='a'",
+            [],
+        )
+        .unwrap();
+        p.configure_sender("a", &json!({"address":"lab@example.invalid"}))
+            .unwrap();
+        let v = json!({"generation":p.generation("a").unwrap(),"action":"queue","id":"draft","sender":"lab@example.invalid","revision":0,
+            "content":{"format":"plain","recipient":"Test <to@example.invalid>","cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello"}});
+        (p, v)
+    }
+    #[test]
+    fn invalid_recipients_undo_and_lost_acceptance_never_replay() {
+        let (p, mut v) = setup();
+        let mut bad = v.clone();
+        bad["content"]["cc"] = json!("not a mailbox");
+        assert!(p.draft("a", &bad).is_err());
+        assert_eq!(p.draft_count("a").unwrap(), 0);
+        p.draft("a", &v).unwrap();
+        v["revision"] = json!(1);
+        v["action"] = json!("dispatch");
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        v["action"] = json!("undo-send");
+        p.draft("a", &v).unwrap();
+        v["action"] = json!("queue");
+        p.draft("a", &v).unwrap();
+        let raw: Vec<u8> =
+            p.db.query_row("SELECT raw FROM submissions", [], |r| r.get(0))
+                .unwrap();
+        assert!(String::from_utf8_lossy(&raw).contains("Bcc: blind@example.invalid"));
+        let result = p
+            .dispatch_once("a", "draft", 2, || Err(Error::Offline))
+            .unwrap();
+        assert_eq!(result["submission"], "uncertain");
+        assert_eq!(
+            p.dispatch_once("a", "draft", 2, || panic!()),
+            Err(Error::Stale)
+        );
+        v["revision"] = json!(2);
+        v["action"] = json!("delete");
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        p.accept("a", "draft", 2, "accepted").unwrap();
+        assert_eq!(p.draft_count("a").unwrap(), 0);
+        assert_eq!(
+            p.dispatch_once("a", "draft", 2, || panic!()),
+            Err(Error::Stale)
+        );
+    }
+    #[test]
+    fn smtp_envelope_includes_hidden_recipient_without_exposing_header() {
+        let (p, v) = setup();
+        p.db.execute(
+            "UPDATE accounts SET config=? WHERE alias='a'",
+            [
+                json!({"Imap":{"host":"imap.example.invalid","port":993,"user":"test"}})
+                    .to_string(),
+            ],
+        )
+        .unwrap();
+        p.draft("a", &v).unwrap();
+        let (raw, envelope): (Vec<u8>, String) =
+            p.db.query_row("SELECT raw,recipients FROM submissions", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&raw).contains("blind@example.invalid"));
+        assert!(envelope.contains("blind@example.invalid"));
+        p.dispatch_once("a", "draft", 1, || Ok("synthetic".into()))
+            .unwrap();
+        assert_eq!(p.draft_count("a").unwrap(), 0);
+    }
+}

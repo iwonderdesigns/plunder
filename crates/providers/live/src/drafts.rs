@@ -119,7 +119,14 @@ impl Profile {
             return Ok(json!({"headers":list,"total":total,"offset":offset}));
         }
         let id = pages::safe_id(field(v, "id")?)?;
+        if action == "dispatch" || action == "undo-send" || action == "check-send" {
+            return self.submission(a, id, v);
+        }
         let tx = self.db.unchecked_transaction()?;
+        let state = self.submission_state(a, id)?;
+        if action != "open" && state.is_some() {
+            return Err(Error::Stale);
+        }
         let existing = tx
             .query_row(
                 "SELECT revision,saved,recovery FROM local_drafts WHERE a=? AND id=?",
@@ -134,6 +141,15 @@ impl Profile {
             )
             .optional()?;
         let (revision, saved, recovery) = existing.unwrap_or_default();
+        if revision == 0
+            && tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM receipts WHERE a=? AND draft_id=?)",
+                params![a, id],
+                |r| r.get::<_, bool>(0),
+            )?
+        {
+            return Err(Error::Stale);
+        }
         if v["revision"].as_i64() != Some(revision) {
             return Err(Error::Stale);
         }
@@ -146,7 +162,7 @@ impl Profile {
                 )
                 .map_err(storage)?;
                 return Ok(
-                    json!({"id":id,"revision":revision,"content":content,"recovered":recovery.is_some()}),
+                    json!({"id":id,"revision":revision,"content":content,"submission":state,"recovered":recovery.is_some()}),
                 );
             }
             "delete" | "discard" if revision > 0 => {
@@ -163,7 +179,7 @@ impl Profile {
                     params![next, a, id],
                 )?;
             }
-            "save" | "checkpoint" | "attach" => {
+            "save" | "checkpoint" | "attach" | "queue" => {
                 let mut text: Text =
                     serde_json::from_value(v["content"].clone()).map_err(invalid)?;
                 if !matches!(text.format.as_str(), "plain" | "rich" | "markdown")
@@ -183,21 +199,26 @@ impl Profile {
                     added = Some(json!(item));
                     text.files.push(item);
                 }
-                if revision == 0 && action == "save" && !text.files.is_empty() {
-                    if let Some(source) = v["copyFrom"].as_str() {
-                        for file in &text.files {
-                            tx.execute("INSERT INTO draft_files SELECT a,?,token,name,data FROM draft_files WHERE a=? AND id=? AND token=?",params![id,a,source,file.token])?;
-                        }
+                if revision == 0
+                    && action == "save"
+                    && !text.files.is_empty()
+                    && let Some(source) = v["copyFrom"].as_str()
+                {
+                    for file in &text.files {
+                        tx.execute("INSERT INTO draft_files SELECT a,?,token,name,data FROM draft_files WHERE a=? AND id=? AND token=?",params![id,a,source,file.token])?;
                     }
                 }
                 validate_files(&tx, a, id, &text.files)?;
                 let data = serde_json::to_string(&text).map_err(invalid)?;
-                let (saved, recovery) = if action == "save" {
+                let (saved, recovery) = if action == "save" || action == "queue" {
                     (Some(data), None)
                 } else {
                     (saved, Some(data))
                 };
                 tx.execute("INSERT INTO local_drafts VALUES(?,?,?,?,?,unixepoch()) ON CONFLICT(a,id) DO UPDATE SET revision=excluded.revision,saved=excluded.saved,recovery=excluded.recovery,modified=excluded.modified",params![a,id,next,saved,recovery])?;
+                if action == "queue" {
+                    self.queue(a, id, next, v)?;
+                }
             }
             _ => return Err(Error::Invalid),
         }
@@ -206,7 +227,9 @@ impl Profile {
             SELECT json_extract(value,'$.token') FROM local_drafts,json_each(saved,'$.files') WHERE a=?1 AND local_drafts.id=?2
             UNION SELECT json_extract(value,'$.token') FROM local_drafts,json_each(recovery,'$.files') WHERE a=?1 AND local_drafts.id=?2)",params![a,id])?;
         tx.commit()?;
-        Ok(json!({"id":id,"revision":next,"added":added}))
+        Ok(
+            json!({"id":id,"revision":next,"added":added,"submission":if action=="queue"{Some("queued")}else{None}}),
+        )
     }
 }
 

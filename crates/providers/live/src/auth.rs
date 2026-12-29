@@ -12,7 +12,7 @@ use url::Url;
 pub fn encode(b: &[u8]) -> String {
     URL_SAFE_NO_PAD.encode(b)
 }
-fn random() -> Result<String> {
+pub(super) fn random() -> Result<String> {
     let mut b = [0; 32];
     getrandom::fill(&mut b).map_err(storage)?;
     Ok(encode(&b))
@@ -224,7 +224,9 @@ fn authorize(id: &str, secret: &str, write: bool) -> Result<String> {
             .to_string(),
     )
 }
+const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
 pub struct Web {
+    upload: Option<String>,
     editable: bool,
     token: Zeroizing<String>,
     pub download: String,
@@ -267,8 +269,11 @@ impl Web {
 
     fn jmap(&self, url: &str, id: &str, method: &str, mut args: Value) -> Result<Value> {
         args["accountId"] = json!(id);
-        let data =
-            json!({"using":["urn:ietf:params:jmap:core",MAIL],"methodCalls":[[method,args,"p"]]});
+        let mut using = vec!["urn:ietf:params:jmap:core", MAIL];
+        if matches!(method, "Identity/get" | "EmailSubmission/set") {
+            using.push(SUBMISSION);
+        }
+        let data = json!({"using":using,"methodCalls":[[method,args,"p"]]});
         let v = response(
             agent()
                 .post(url)
@@ -345,6 +350,7 @@ impl Session {
                     ("grant_type", "refresh_token"),
                 ])?;
                 let w = Web {
+                    upload: None,
                     editable: v["modify"] == true
                         && t["scope"].as_str().is_none_or(|s| s == gmail_scope(true)),
                     download: String::new(),
@@ -355,6 +361,7 @@ impl Session {
             }
             Config::Jmap { host } => {
                 let mut w = Web {
+                    upload: None,
                     editable: false,
                     download: String::new(),
                     token: Zeroizing::new(s.to_owned()),
@@ -364,6 +371,9 @@ impl Session {
                 let v = w.get(url.as_str())?;
                 let id = field(&v["primaryAccounts"], MAIL)?;
                 w.editable = v["accounts"][id]["isReadOnly"] == false;
+                if !v["accounts"][id]["accountCapabilities"][SUBMISSION].is_null() {
+                    w.upload = v["uploadUrl"].as_str().map(str::to_owned);
+                }
                 w.download = field(&v, "downloadUrl")?.to_string();
                 let api = Url::parse(field(&v, "apiUrl")?).map_err(invalid)?;
                 if api.origin() != url.origin()
@@ -440,6 +450,7 @@ impl Web {
 #[test]
 fn refuse_cross_origin_download_and_writes_before_network() {
     let w = Web {
+        upload: None,
         editable: false,
         token: Zeroizing::new("test".into()),
         download: "https://other.invalid/{blobId}".into(),
@@ -459,4 +470,129 @@ fn refuse_cross_origin_download_and_writes_before_network() {
         .body(ureq::Body::builder().data("private"))
         .unwrap();
     assert_eq!(check(&r), Err(Error::Throttled(240)));
+}
+
+impl Web {
+    fn identity(&self, url: &str, account: &str, from: &str) -> Result<String> {
+        if !self.editable || self.upload.is_none() {
+            return Err(Error::Authorization);
+        }
+        let identities = self.jmap(url, account, "Identity/get", json!({}))?;
+        let row = identities["list"]
+            .as_array()
+            .ok_or(Error::Invalid)?
+            .iter()
+            .find(|r| {
+                r["email"]
+                    .as_str()
+                    .is_some_and(|addr| addr.eq_ignore_ascii_case(from))
+            })
+            .ok_or(Error::Authorization)?;
+        Ok(field(row, "id")?.to_owned())
+    }
+    fn role(&self, url: &str, a: &str, role: &str) -> Result<String> {
+        let data = self.call(
+            url,
+            a,
+            "Mailbox/get",
+            json!({"properties":["id","role","myRights"]}),
+        )?;
+        let folder = data["list"]
+            .as_array()
+            .ok_or(Error::Invalid)?
+            .iter()
+            .find(|r| r["role"] == role && r["myRights"]["mayAddItems"] == true)
+            .ok_or(Error::Authorization)?;
+        Ok(pages::safe_id(field(folder, "id")?)?.to_owned())
+    }
+    fn submit_jmap(
+        &self,
+        url: &str,
+        a: &str,
+        from: &str,
+        to: &[String],
+        raw: &[u8],
+    ) -> Result<String> {
+        let identity = self.identity(url, a, from)?;
+        let drafts = self.role(url, a, "drafts")?;
+        let sent = self.role(url, a, "sent")?;
+        let upload = Url::parse(
+            &self
+                .upload
+                .as_ref()
+                .ok_or(Error::Authorization)?
+                .replace("{accountId}", pages::safe_id(a)?),
+        )
+        .map_err(invalid)?;
+        if upload.origin() != Url::parse(url).map_err(invalid)?.origin() {
+            return Err(Error::Invalid);
+        }
+        let blob = response(
+            agent()
+                .post(upload.as_str())
+                .header("Authorization", format!("Bearer {}", self.token.as_str()))
+                .header("Content-Type", "message/rfc822")
+                .send(raw)
+                .map_err(http)?,
+        )?;
+        if blob["accountId"] != a {
+            return Err(Error::Invalid);
+        }
+        let imported=self.jmap(url,a,"Email/import",json!({"emails":{"mail":{"blobId":field(&blob,"blobId")?,"mailboxIds":{(drafts.clone()):true},"keywords":{"$draft":true,"$seen":true}}}}))?;
+        let id = field(&imported["created"]["mail"], "id")?;
+        let rcpt: Vec<Value> = to.iter().map(|addr| json!({"email":addr})).collect();
+        let submitted=self.jmap(url,a,"EmailSubmission/set",json!({
+            "create":{"send":{"identityId":identity,"emailId":id,"envelope":{"mailFrom":{"email":from},"rcptTo":rcpt}}},
+            "onSuccessUpdateEmail":{"#send":{(format!("mailboxIds/{drafts}")):null,(format!("mailboxIds/{sent}")):true,"keywords/$draft":null}}
+        }))?;
+        Ok(field(&submitted["created"]["send"], "id")?.into())
+    }
+}
+impl Session {
+    pub(super) fn check_sender(&mut self, from: &str) -> Result<()> {
+        match self {
+            Self::Gmail(w) if w.editable => Ok(()),
+            Self::Jmap(w, url, a) => w.identity(url, a, from).map(|_| ()),
+            _ => Err(Error::Authorization),
+        }
+    }
+    pub(super) fn submit(&self, from: &str, to: &[String], raw: &[u8]) -> Result<String> {
+        match self {
+            Self::Gmail(w) if w.editable => {
+                let sent = response(
+                    agent()
+                        .post(format!("{GMAIL}/messages/send"))
+                        .header("Authorization", format!("Bearer {}", w.token.as_str()))
+                        .send_json(json!({"raw":encode(raw)}))
+                        .map_err(http)?,
+                )?;
+                Ok(field(&sent, "id")?.to_string())
+            }
+            Self::Jmap(w, url, a) => w.submit_jmap(url, a, from, to, raw),
+            _ => Err(Error::Authorization),
+        }
+    }
+    pub(super) fn find_sent(&self, mid: &str) -> Result<Option<String>> {
+        let mid = mid.trim_matches(['<', '>']);
+        match self {
+            Self::Gmail(w) => {
+                let mut url = Url::parse(&format!("{GMAIL}/messages")).map_err(invalid)?;
+                url.query_pairs_mut()
+                    .append_pair("q", &format!("in:sent rfc822msgid:{mid}"));
+                let result = w.get(url.as_str())?;
+                Ok(result["messages"][0]["id"].as_str().map(str::to_owned))
+            }
+            Self::Jmap(w, url, a) => {
+                let sent = w.role(url, a, "sent")?;
+                let result = w.call(
+                    url,
+                    a,
+                    "Email/query",
+                    json!({"filter":{"inMailbox":sent,"header":["Message-ID",mid]}}),
+                )?;
+                Ok(result["ids"][0].as_str().map(str::to_owned))
+            }
+            Self::Imap(..) => Ok(None),
+        }
+    }
 }

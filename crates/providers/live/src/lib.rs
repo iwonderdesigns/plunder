@@ -9,6 +9,7 @@ mod mailbox;
 mod pages;
 mod policy;
 mod search;
+mod submission;
 mod sync;
 use auth::{Config, Session};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -114,6 +115,9 @@ impl Profile {
  CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
  CREATE TABLE IF NOT EXISTS reply_headers(a TEXT,id TEXT,reply_to TEXT,recipients TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS local_drafts(a TEXT REFERENCES accounts ON DELETE RESTRICT,id TEXT,revision INTEGER NOT NULL,saved TEXT,recovery TEXT,modified INTEGER NOT NULL,PRIMARY KEY(a,id));
+ CREATE TABLE IF NOT EXISTS senders(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,address TEXT NOT NULL,host TEXT,login TEXT);
+ CREATE TABLE IF NOT EXISTS submissions(a TEXT,id TEXT,revision INTEGER,generation TEXT,mid TEXT UNIQUE,raw BLOB,recipients TEXT,due INTEGER,state TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE RESTRICT);
+ CREATE TABLE IF NOT EXISTS receipts(a TEXT REFERENCES accounts ON DELETE CASCADE,mid TEXT,provider_id TEXT,accepted INTEGER,draft_id TEXT,UNIQUE(a,draft_id),PRIMARY KEY(a,mid));
  CREATE TABLE IF NOT EXISTS draft_files(a TEXT,id TEXT,token TEXT,name TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(a,id,token),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED);
  CREATE TABLE IF NOT EXISTS pending_edits(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS stars(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
@@ -156,6 +160,7 @@ impl Profile {
         {
             return Err(Error::Missing);
         }
+        self.clear_sender(a)?;
         self.db.execute("DELETE FROM edit_grants WHERE a=?", [a])?;
         if write {
             self.db.execute("INSERT INTO edit_grants VALUES(?)", [a])?;
@@ -164,6 +169,9 @@ impl Profile {
     }
     fn forget(&self, a: &str, remove: bool) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
+        if remove && self.draft_count(a)? == 0 {
+            self.clear_sender(a)?;
+        }
         if tx.execute(
             if remove {
                 "DELETE FROM accounts WHERE alias=?"
@@ -237,6 +245,7 @@ impl Profile {
         self.check_generation(a, v)?;
         match field(v, "action")? {
             "configure" => self.schedule(a, v),
+            "sender" => self.configure_sender(a, v),
             "remove" => self.forget(a, true),
             "disconnect" => self.forget(a, false),
             "reauthorize" => {
