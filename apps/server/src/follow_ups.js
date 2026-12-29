@@ -22,9 +22,13 @@
   // The reviewed fixture uses synchronous hooks.
   let result
   if (edit) {
-    const row = items.find(r => r.account === 'work' && r.thread === '1')
-    if (!row) throw Error('Missing reminder')
-    const actions = ui.sidebar.views.today.actions
+    // Locate the public row in its actual view without inspecting private storage.
+    const now = Date.now()
+    const match = Object.values(ui.sidebar.views).flatMap(view =>
+      view.rows(now).filter(r => r.account === 'work' && r.thread === '1')
+        .map(row => ({ row, actions: view.actions })))
+    if (match.length !== 1) throw Error('Ambiguous or missing reminder')
+    const { row, actions } = match[0]
     result = edit.time === null ? actions.complete(row.id) : actions.reschedule(row.id, edit.time)
   } else {
     if (sent) {
