@@ -130,8 +130,8 @@ Item {
     }
     readonly property Command label: Command {
         commandId: "message.label"
-        text: qsTr("Label")
-        enabled: !registry.app.connected && registry.selected && !registry.draft
+        text: registry.app.connected ? qsTr("Local label") : qsTr("Label")
+        enabled: registry.app.connected ? registry.app.connectedMail.canLabel : registry.selected && !registry.draft
         onTriggered: source => registry.app.perform("label", {label: source.modelData.name})
     }
     readonly property Command removeLabel: Command {

@@ -1,5 +1,58 @@
 use super::*;
 impl Profile {
+    pub(super) fn install_views(db: &Connection) -> Result<()> {
+        db.execute_batch("CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
+            PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TEMP VIEW mail_view AS SELECT h.id,received,sender,subject,unread,
+             EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a AS owner,c.generation,
+             EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) OR
+             ((SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AND EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='STARRED')) AS starred,
+             EXISTS(SELECT 1 FROM edit_grants g JOIN accounts ON g.a=alias WHERE g.a=h.a AND status NOT IN ('disconnected','revoked')),
+             (SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AS gmail,
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.inbox'),json_extract(d.roles,'$.inbox'),'INBOX')) AS inbox,
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.trash'),json_extract(d.roles,'$.trash'),'TRASH')) AS trash,
+             EXISTS(SELECT 1 FROM pending_edits e WHERE e.a=h.a AND e.id=h.id),
+             json_extract(d.roles,'$.archive') IS NOT NULL AND json_extract(d.roles,'$.inbox') IS NOT NULL AND EXISTS(
+                 SELECT 1 FROM json_each(h.labels) WHERE value IN (json_extract(d.roles,'$.archive'),json_extract(d.roles,'$.inbox'))),
+             json_extract(d.roles,'$.trash') IS NOT NULL AND json_extract(d.roles,'$.inbox') IS NOT NULL AND EXISTS(
+                 SELECT 1 FROM json_each(h.labels) WHERE value IN (json_extract(d.roles,'$.trash'),json_extract(d.roles,'$.inbox'))),
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.archive'),json_extract(d.roles,'$.archive'))) AS archived,
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value IN ('SPAM','DRAFT','SENT')) AS special,
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.sent'),json_extract(d.roles,'$.sent'),'SENT')) AS sent,
+             coalesce(l.name,'') AS local_label
+             FROM headers h LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
+        Ok(())
+    }
+    pub(super) fn local_label(&self, account: &str, v: &Value) -> Result<Value> {
+        self.check_generation(account, v)?;
+        let id = field(v, "id")?;
+        match v["label"].as_str() {
+            Some("") => self.db.execute(
+                "DELETE FROM local_labels WHERE a=? AND id=?",
+                params![account, id],
+            )?,
+            Some(label @ ("Studio" | "Travel" | "Receipts")) => self.db.execute(
+                "INSERT OR REPLACE INTO local_labels SELECT a,id,? FROM headers WHERE a=? AND id=?",
+                params![label, account, id],
+            )?,
+            _ => return Err(Error::Invalid),
+        };
+        Ok(json!({"id":id,"generation":v["generation"]}))
+    }
+    fn badges(&self, account: &str) -> Result<Value> {
+        Ok(self.db.query_row("SELECT count(*) FILTER(WHERE inbox AND NOT trash),
+            count(*) FILTER(WHERE starred AND NOT trash),count(*) FILTER(WHERE sent AND NOT trash),
+            count(*) FILTER(WHERE NOT trash AND (archived OR (gmail AND NOT inbox AND NOT special))),
+            count(*) FILTER(WHERE trash), count(*) FILTER(WHERE NOT trash AND local_label='Studio'),
+            count(*) FILTER(WHERE NOT trash AND local_label='Travel'),
+            count(*) FILTER(WHERE NOT trash AND local_label='Receipts')
+            FROM mail_view WHERE owner=? AND unread", [account], |r| {
+            Ok(json!({"inbox":r.get::<_,i64>(0)?,"stars":r.get::<_,i64>(1)?,
+                "sent":r.get::<_,i64>(2)?,"archive":r.get::<_,i64>(3)?,"trash":r.get::<_,i64>(4)?,
+                "label:Studio":r.get::<_,i64>(5)?,"label:Travel":r.get::<_,i64>(6)?,"label:Receipts":r.get::<_,i64>(7)?}))
+        })?)
+    }
+
     fn counts(&self) -> Result<Vec<Value>> {
         let mut st=self.db.prepare("SELECT alias,status,count(id),coalesce(sum(unread),0),min(received) FROM accounts LEFT JOIN headers ON a=alias GROUP BY alias ORDER BY alias")?;
         let mut rows = Vec::new();
@@ -22,9 +75,9 @@ impl Profile {
                 Config::Imap { .. } => "imap",
                 Config::Jmap { .. } => "jmap",
             };
-            let inbox_unread:i64=self.db.query_row("SELECT count(*) FROM headers h LEFT JOIN mailbox_roles m ON m.a=h.a LEFT JOIN destinations d ON d.a=h.a WHERE h.a=? AND h.unread AND EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.inbox'),json_extract(d.roles,'$.inbox'),'INBOX')) AND NOT EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.trash'),json_extract(d.roles,'$.trash'),'TRASH'))",[&account],|r|r.get(0))?;
+            let badges = self.badges(&account)?;
             rows.push(
-                json!({"inboxUnread":inbox_unread,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));
@@ -64,29 +117,18 @@ impl Profile {
         let filter = match folder {
             "all" => "1",
             "inbox" => "inbox AND NOT trash",
+            "sent" => "sent AND NOT trash",
+            "label:Studio" => "local_label='Studio' AND NOT trash",
+            "label:Travel" => "local_label='Travel' AND NOT trash",
+            "label:Receipts" => "local_label='Receipts' AND NOT trash",
             "stars" => "starred AND NOT trash",
             "archive" => "NOT trash AND (archived OR (gmail AND NOT inbox AND NOT special))",
             "trash" => "trash",
             _ => return Err(Error::Invalid),
         };
-        let source = "SELECT id,received,substr(sender,1,512),substr(subject,1,1024),unread,
-             EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a AS owner,c.generation,
-             EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) OR
-             ((SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AND EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='STARRED')) AS starred,
-             EXISTS(SELECT 1 FROM edit_grants g JOIN accounts ON g.a=alias WHERE g.a=h.a AND status NOT IN ('disconnected','revoked')),
-             (SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AS gmail,
-             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.inbox'),json_extract(d.roles,'$.inbox'),'INBOX')) AS inbox,
-             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.trash'),json_extract(d.roles,'$.trash'),'TRASH')) AS trash,
-             EXISTS(SELECT 1 FROM pending_edits e WHERE e.a=h.a AND e.id=h.id),
-             json_extract(d.roles,'$.archive') IS NOT NULL AND json_extract(d.roles,'$.inbox') IS NOT NULL AND EXISTS(
-                 SELECT 1 FROM json_each(h.labels) WHERE value IN (json_extract(d.roles,'$.archive'),json_extract(d.roles,'$.inbox'))),
-             json_extract(d.roles,'$.trash') IS NOT NULL AND json_extract(d.roles,'$.inbox') IS NOT NULL AND EXISTS(
-                 SELECT 1 FROM json_each(h.labels) WHERE value IN (json_extract(d.roles,'$.trash'),json_extract(d.roles,'$.inbox'))),
-             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.archive'),json_extract(d.roles,'$.archive'))) AS archived,
-             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value IN ('SPAM','DRAFT','SENT')) AS special
-             FROM headers h JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a WHERE (?1='*' OR h.a=?1) AND (NOT ?2 OR unread)
+        let source = "SELECT * FROM mail_view h WHERE (?1='*' OR h.owner=?1) AND (NOT ?2 OR unread)
              AND (?3='' OR instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0
-             OR EXISTS(SELECT 1 FROM parts b WHERE b.a=h.a AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0))";
+             OR EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0))";
         let (total, unread): (i64, i64) = self.db.query_row(
             &format!("SELECT count(*),coalesce(sum(unread),0) FROM ({source}) WHERE {filter}"),
             params![account, unread_only, query],
@@ -99,7 +141,8 @@ impl Profile {
             .query_map(params![account, unread_only, query, SIZE, offset], |r| {
                 Ok(json!({
                     "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,"received":r.get::<_,i64>(1)?,
-                    "sender":r.get::<_,String>(2)?, "subject":r.get::<_,String>(3)?,
+                    "sender":r.get::<_,String>(2)?.chars().take(512).collect::<String>(), "subject":r.get::<_,String>(3)?.chars().take(1024).collect::<String>(),
+                    "label":r.get::<_,String>(19)?,
                     "canArchive":r.get::<_,bool>(14)?,"canTrash":r.get::<_,bool>(15)?,
                     "pending":r.get::<_,bool>(13)?,"starred":r.get::<_,bool>(8)?,"writable":r.get::<_,bool>(9)?,"gmail":r.get::<_,bool>(10)?,
                     "inbox":r.get::<_,bool>(11)?,"trash":r.get::<_,bool>(12)?,
@@ -285,4 +328,28 @@ fn connected_views_share_a_scoped_filter_before_paging() {
         0
     );
     assert!(p.browse("*", 0, "invalid", "", false).is_err());
+}
+
+#[test]
+fn labels_and_badges_are_local_and_scoped() {
+    let p = sync::fixtures::profile();
+    for a in ["a", "b"] {
+        p.pull(a, &mut sync::fixtures::complete("Test")).unwrap();
+    }
+    let mut v = json!({"id":"same","label":"Travel","generation":p.generation("a").unwrap()});
+    assert_eq!(p.local_label("b", &v), Err(Error::Stale));
+    p.local_label("a", &v).unwrap();
+    let page = p.browse("*", 0, "label:Travel", "", false).unwrap();
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["headers"][0]["label"], "Travel");
+    assert_eq!(p.badges("a").unwrap()["label:Travel"], 1);
+    p.db.execute(
+        "UPDATE headers SET labels=json_array('SENT') WHERE a='a'",
+        [],
+    )
+    .unwrap();
+    assert_eq!(p.browse("*", 0, "sent", "", false).unwrap()["total"], 1);
+    v["label"] = json!("");
+    p.local_label("a", &v).unwrap();
+    assert_eq!(p.badges("a").unwrap()["label:Travel"], 0);
 }

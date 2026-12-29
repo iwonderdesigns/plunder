@@ -2078,12 +2078,15 @@ else if (command === 'draft') {
         "{\"account\":\"lab\",\"generation\":\"v1\",\"id\":\"remote-1\",\"subject\":\"One\",\"sender\":\"Lab\",\"received\":1},"
         "{\"account\":\"two\",\"generation\":\"v1\",\"id\":\"remote-1\",\"subject\":\"Two\",\"sender\":\"Two\",\"received\":1}]}' ; exit 0; fi\n"
         " test \"$3\" = lab; test \"$2\" = browse || test \"$4\" = 0\n"
+        " label=; test ! -e tagged || label=Studio\n"
         " star=false; test ! -e starred || star=true\n"
         " if test -e synced; then\n"
         " echo '{\"account\":\"lab\",\"generation\":\"v1\",\"writable\":true,\"status\":\"connected\",\"offset\":0,\"total\":1,\"unread\":1,"
         "\"headers\":[{\"generation\":\"v1\",\"id\":\"remote-1\",\"account\":\"lab\",\"sender\":\"Maya Chen\","
-        "\"starred\":'\"$star\"',\"writable\":true,\"gmail\":true,\"inbox\":true,\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
+        "\"label\":\"'\"$label\"'\",\"starred\":'\"$star\"',\"writable\":true,\"gmail\":true,\"inbox\":true,\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
         " else echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":0,\"headers\":[]}' ; fi ;;\n"
+        " local-label) test \"$3\" = lab; test \"$(cat)\" = '{\"generation\":\"v1\",\"id\":\"remote-1\",\"label\":\"Studio\"}'\n"
+        " touch tagged; echo '{\"generation\":\"v1\"}' ;;\n"
         " edit) test \"$3\" = lab; data=$(cat)\n"
         " test \"$data\" = '{\"action\":\"star\",\"generation\":\"v1\",\"ids\":[\"remote-1\"]}'\n"
         " touch starred; echo '{\"updated\":1,\"generation\":\"v1\"}' ;;\n"
@@ -2134,6 +2137,10 @@ else if (command === 'draft') {
     QTRY_VERIFY(app.item("liveStar")->property("current").toBool());
     QVERIFY(QFileInfo::exists(app.dir.filePath("starred")));
     QCOMPARE(app.ids(), sample);
+    app.click("liveLabel");
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(app.item("liveChip")->isVisible());
+    QCOMPARE(app.item("liveChip")->property("name").toString(),QString("Studio"));
     capture("Main");
     auto *field = app.item("liveSearch");
     field->forceActiveFocus(Qt::TabFocusReason);

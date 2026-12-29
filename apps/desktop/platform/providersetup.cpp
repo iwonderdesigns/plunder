@@ -145,8 +145,9 @@ bool ProviderSetup::draft(const QString &account, const QVariantMap &input) {
 bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   if (pending || account.isEmpty() || account == "*")
     return false;
-  request = {"edit", account, change.value("generation").toString()};
-  start({"provider", "edit", account},
+  const QString operation = change.contains("label") ? "local-label" : "edit";
+  request = {operation, account, change.value("generation").toString()};
+  start({"provider", operation, account},
         QJsonDocument(QJsonObject::fromVariantMap(change)).toJson(QJsonDocument::Compact));
   return true;
 }
@@ -274,6 +275,9 @@ void ProviderSetup::finish(bool success) {
                  || (completed[2] == "open" && !result["content"].isObject())) {
         failure = "invalid";
       }
+    } else if (success && completed[0] == "local-label") {
+      if (result["generation"].toString() != completed[2])
+        failure = "invalid";
     } else if (success && completed[0] == "edit") {
       if (result["generation"].toString() != completed[2] || result["updated"].toInt() != 1)
         failure = "invalid";

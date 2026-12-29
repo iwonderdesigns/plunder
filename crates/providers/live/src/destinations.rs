@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Debug, Default, PartialEq)]
 pub(super) struct Roles {
     pub inbox: Option<String>,
+    #[serde(default)]
+    pub sent: Option<String>,
     pub archive: Option<String>,
     pub trash: Option<String>,
 }
@@ -32,6 +34,7 @@ fn jmap_roles(v: &Value, writable: bool) -> Result<Roles> {
     };
     Ok(Roles {
         inbox: find("inbox"),
+        sent: find("sent"),
         archive: find("archive"),
         trash: find("trash"),
     })
@@ -80,6 +83,7 @@ impl Session {
                 };
                 Ok(Roles {
                     inbox: Some("INBOX".into()),
+                    sent: None,
                     archive: find(NameAttribute::Archive),
                     trash: find(NameAttribute::Trash),
                 })

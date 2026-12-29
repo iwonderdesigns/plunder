@@ -259,12 +259,15 @@ ApplicationWindow {
         {key: "provider:*", name: qsTr("Unified inbox"), icon: "inbox"},
         {key: "live:stars", name: qsTr("Starred"), icon: "star"},
         {key: "live:drafts", name: qsTr("Drafts"), icon: "file"},
+        {key: "live:sent", name: qsTr("Sent"), icon: "send"},
         {key: "live:archive", name: qsTr("Archive"), icon: "archive"},
         {key: "live:trash", name: qsTr("Trash"), icon: "trash-2"},
         ...providers.accounts.map((row, i) => ({
             key: "provider:" + row.account, name: row.account, icon: "mail", hue: "blue",
             section: i === 0 ? qsTr("Accounts") : ""
-        }))
+        })),
+        ...labels.map((row, i) => ({key: "live:label:" + row.name, name: row.name,
+            icon: row.icon, hue: row.hue, section: i === 0 ? qsTr("Local labels") : ""}))
     ] : [
         {key: "inbox", name: qsTr("Unified inbox"), icon: "inbox"},
         {key: "stars", name: qsTr("Starred"), icon: "star"},
@@ -298,7 +301,12 @@ ApplicationWindow {
             const row = providers.accounts.find(a => a.account === key.slice(9))
             return row?.unread ? String(row.unread) : ""
         }
-        if (key.startsWith("live:")) return ""
+        if (key.startsWith("live:")) {
+            const folder = key.slice(5)
+            const total = providers.accounts.reduce((sum, row) => sum +
+                (folder === "drafts" ? row.drafts ?? 0 : row.badges?.[folder] ?? 0), 0)
+            return total ? String(total) : ""
+        }
         if (agendaViews.some(v => v.key === key)) return reminderView === key ? "1" : ""
         if (windowed) return state.counts?.[key] ? String(state.counts[key]) : ""
         const count = state.messages.filter(m => matches(m, key) && (key === "drafts" || m.unread)).length
@@ -607,7 +615,8 @@ ApplicationWindow {
     }
     function perform(action, args = {}) {
         if (connected) {
-            live.perform(action)
+            if (action === "label") live.label(args.label)
+            else live.perform(action)
             return
         }
         if (!current && action !== "undo") return
@@ -788,7 +797,7 @@ ApplicationWindow {
             }
         }
     }
-    readonly property bool mailActive: !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
+    readonly property bool mailActive: !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 

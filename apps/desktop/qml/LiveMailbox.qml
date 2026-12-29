@@ -16,7 +16,10 @@ Pane {
         function onClosed() {
             if (!live.localEditor) return
             live.localEditor = false
-            if (live.visible) live.request("headers", String(live.offset))
+            if (live.visible) {
+                live.refreshDue = true
+                live.service.refresh()
+            }
         }
     }
     function showDrafts(enabled) {
@@ -96,6 +99,17 @@ Pane {
         if (!canCompose) return
         localEditor = true
         composer.local(sender.account, sender.generation, null)
+    }
+    readonly property bool popupOpen: labels.visible
+    readonly property bool canLabel: !!openedId && !busy && !service?.busy && !!current &&
+        openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
+    function label(name) {
+        if (!canLabel) return
+        operation = "local-label"
+        if (!service.edit(openedAccount, {id: openedId, generation: openedGeneration, label: name})) {
+            operation = ""
+            problem = describe("busy")
+        }
     }
     function perform(action) {
         if (!canEdit) return
@@ -284,9 +298,14 @@ Pane {
         function onMailReady(action, name, arg, result, error) {
             // Saving can synchronously close the composer and start a new list request.
             if (action === "draft" && arg !== "open" && arg !== "list") return
-            const specific = action === "read" || action === "edit" || (action === "draft" && arg === "open")
+            const specific = action === "read" || action === "edit" || action === "local-label" || (action === "draft" && arg === "open")
             if (live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation) return
             live.operation = ""
+            if (action === "local-label" && !error) {
+                live.refreshDue = true
+                live.service.refresh()
+                return
+            }
             if (action === "edit") {
                 if (arg !== live.openedGeneration) return
                 live.editError = error ? qsTr("Change not confirmed. Sync the account to check the result.") : ""
@@ -400,6 +419,33 @@ Pane {
                     filled: current
                     text: current ? qsTr("Remove star") : qsTr("Star")
                     onClicked: live.edit(current ? "unstar" : "star")
+                }
+            }
+            Tool {
+                objectName: "liveLabel"
+                visible: live.canLabel
+                iconOnly: true
+                text: qsTr("Local label")
+                glyph: "tag"
+                onClicked: labels.open()
+                ActionMenu {
+                    id: labels
+                    Repeater {
+                        model: live.app.labels
+                        ActionItem {
+                            required property var modelData
+                            text: modelData.name
+                            glyph: "tag"
+                            glyphInk: theme.colors["hue-" + modelData.hue]
+                            chosen: live.current?.label === modelData.name
+                            onTriggered: live.label(modelData.name)
+                        }
+                    }
+                    ActionItem {
+                        text: qsTr("Remove local label")
+                        enabled: !!live.current?.label
+                        onTriggered: live.label("")
+                    }
                 }
             }
             Ink {
@@ -584,12 +630,24 @@ Pane {
                     y: 24
                     width: article.availableWidth - 48
                     spacing: 16
-                    Ink {
+                    RowLayout {
                         Layout.fillWidth: true
-                        styleName: "title"
-                        text: live.current?.subject || qsTr("No subject")
-                        wrapMode: Text.Wrap
-                        Accessible.role: Accessible.Heading
+                        spacing: 12
+                        Ink {
+                            Layout.maximumWidth: textColumn.width - (chip.visible ? chip.implicitWidth + 12 : 0)
+                            styleName: "title"
+                            text: live.current?.subject || qsTr("No subject")
+                            wrapMode: Text.Wrap
+                            Accessible.role: Accessible.Heading
+                        }
+                        LabelChip {
+                            id: chip
+                            objectName: "liveChip"
+                            visible: !!name
+                            name: live.current?.label ?? ""
+                            hue: live.app.hueOf(name)
+                        }
+                        Item { Layout.fillWidth: true }
                     }
                     RowLayout {
                         spacing: 12

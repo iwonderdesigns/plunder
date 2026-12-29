@@ -119,6 +119,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS arrivals(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
+        Self::install_views(&db)?;
         Ok(Self { db, namespace })
     }
     fn account(&self, a: &str) -> Result<Option<(Config, String, String)>> {
@@ -297,6 +298,10 @@ impl Profile {
                 Ok(())
             }
             ["edit", a] if valid(a) => self.edit(a, &Self::input()?),
+            ["local-label", a] if valid(a) => {
+                println!("{}", self.local_label(a, &Self::input()?)?);
+                Ok(())
+            }
             ["desktop-read", a] if valid(a) => self.desktop_read(a, &Self::input()?),
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
