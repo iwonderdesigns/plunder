@@ -461,3 +461,20 @@ test('disposable profiles refuse provider commands before opening the keyring', 
   assert.throws(() => execFileSync(server, ['provider', 'connect', 'test'], options), /persistent profile/)
   assert.ok(!readdirSync(options.env.PLUNDER_RUNTIME_DIR).includes('readonly.sqlite'))
 })
+
+test('plugin safe mode blocks activation and leaves sample mail available', async t => {
+  const options = profile(t)
+  options.env.PLUNDER_SAFE_MODE = '1'
+  const child = spawn(server, [], options)
+  t.after(() => child.kill())
+  const done = once(child, 'exit')
+  await once(child.stdout, 'data')
+  const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
+  assert.equal(call('follow-ups').paused, true)
+  assert.throws(() => call('follow-ups', 'enable', 'work'), /safe mode/)
+  assert.equal(call('list').length, 11)
+  call('shutdown')
+  await done
+  for (const input of ['{', 'x'.repeat(131073)])
+    assert.throws(() => execFileSync(server, ['--follow-ups-worker'], { ...options, input }))
+})

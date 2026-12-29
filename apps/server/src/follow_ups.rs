@@ -22,12 +22,16 @@ fn valid_time(time: i64) -> bool {
     (1_798_454_700_001..253_402_300_800_000).contains(&time)
 }
 
+fn safe_mode() -> bool {
+    std::env::var_os("PLUNDER_SAFE_MODE").is_some()
+}
+
 impl Service {
     pub fn watch_update(&self) -> io::Result<Value> {
         let store = self.mailbox()?;
         let mut update = store.latest().clone();
         let mut prefs = store.follow_up_preferences()?;
-        let paused = store.follow_ups_paused()?;
+        let paused = safe_mode() || store.follow_ups_paused()?;
         prefs["paused"] = json!(paused);
         if !paused && prefs["enabled"] == true {
             update["followUpsEnabled"] = prefs["options"]["action"].clone();
@@ -41,6 +45,9 @@ impl Service {
 
     pub fn follow_ups(&self, action: FollowUps) -> io::Result<Reply> {
         let mut store = self.mailbox()?;
+        if safe_mode() && !matches!(action, FollowUps::Status | FollowUps::DisableWork) {
+            return Ok(Err("Plugins disabled in safe mode".into()));
+        }
         match action {
             FollowUps::Status => (),
             FollowUps::Configure {
@@ -99,11 +106,14 @@ impl Service {
             }
         }
         let mut status = store.follow_up_status()?;
-        status["paused"] = json!(store.follow_ups_paused()?);
+        status["paused"] = json!(safe_mode() || store.follow_ups_paused()?);
         Ok(Ok(status))
     }
 
     pub async fn run_follow_ups(self: Arc<Self>) {
+        if safe_mode() {
+            return;
+        }
         loop {
             match self.next_follow_up().await {
                 Ok(false) => self.worker.wake.notified().await,
@@ -120,9 +130,15 @@ impl Service {
         let id = job.id;
         // No store lock while the callback runs. Both outcomes refer only to
         // this event, even if a grant was revoked while the worker was busy.
-        let result = tokio::task::spawn_blocking(move || execute(job)).await;
+        #[cfg(test)]
+        let result = execute(job);
+        #[cfg(not(test))]
+        let result = tokio::time::timeout(Duration::from_secs(2), dispatch(job))
+            .await
+            .ok()
+            .flatten();
         let mut store = self.mailbox()?;
-        if let Ok(Some(items)) = result
+        if let Some(items) = result
             && store.finish_follow_up(id, &items).is_ok()
         {
             self.changes.send_replace(());
@@ -142,7 +158,49 @@ const SOURCE: &str = concat!(
     include_str!("follow_ups.js"),
 );
 
+const LIMIT: usize = 131072;
+
+#[cfg(not(test))]
+async fn dispatch(job: FollowUpJob) -> Option<Value> {
+    use std::process::Stdio;
+    use tokio::io::AsyncWriteExt;
+    let input = request(job)?;
+    let mut worker = tokio::process::Command::new(std::env::current_exe().ok()?)
+        .arg("--follow-ups-worker")
+        .env_clear()
+        .current_dir("/")
+        .kill_on_drop(true)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut pipe = worker.stdin.take()?;
+    pipe.write_all(input.as_bytes()).await.ok()?;
+    drop(pipe);
+    let output = worker.wait_with_output().await.ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    validate(std::str::from_utf8(&output.stdout).ok()?)
+}
+
+pub fn child() -> io::Result<()> {
+    use std::io::{Read, Write};
+    let mut input = String::new();
+    io::stdin()
+        .take(LIMIT as u64 + 1)
+        .read_to_string(&mut input)?;
+    let output = evaluate(input).ok_or_else(|| io::Error::other("Plugin callback failed"))?;
+    io::stdout().write_all(output.as_bytes())
+}
+
+#[cfg(test)]
 fn execute(job: FollowUpJob) -> Option<Value> {
+    validate(&evaluate(request(job)?)?)
+}
+
+fn request(job: FollowUpJob) -> Option<String> {
     if job.header["account"] != "work" || !job.items.is_array() {
         return None;
     }
@@ -152,6 +210,13 @@ fn execute(job: FollowUpJob) -> Option<Value> {
         let mail = plunder_fake::follow_up_headers(&job.header)?;
         json!({"mail":mail,"items":job.items,"received":job.received,"sent":job.header["sent"].is_string(),"reminder":job.header["reminder"],"settings":job.header["settings"]})
     }.to_string();
+    (input.len() <= LIMIT).then_some(input)
+}
+
+fn evaluate(input: String) -> Option<String> {
+    if input.len() > LIMIT {
+        return None;
+    }
     let runtime = Runtime::new().ok()?;
     runtime.set_memory_limit(64 * 1024 * 1024);
     runtime.set_max_stack_size(512 * 1024);
@@ -164,10 +229,14 @@ fn execute(job: FollowUpJob) -> Option<Value> {
             run.call::<_, String>((input,))
         })
         .ok()?;
+    (output.len() <= 65536).then_some(output)
+}
+
+fn validate(output: &str) -> Option<Value> {
     if output.len() > 65536 {
         return None;
     }
-    let items: Value = serde_json::from_str(&output).ok()?;
+    let items: Value = serde_json::from_str(output).ok()?;
     if items
         .as_array()?
         .iter()

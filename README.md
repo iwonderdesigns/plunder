@@ -277,6 +277,8 @@ With a tray, expect one live subscription while the window is closed. Without a 
 
 ### Follow-ups while locked
 
+Start the stopped service with `PLUNDER_SAFE_MODE=1 build/plunderd` to pause plugin execution while preserving pending work. Restart without the variable to resume. Each reviewed Follow-ups callback runs in a [bounded child process](crates/plugin-worker/README.md). Third-party packages cannot run in the service.
+
 The bundled Follow-ups worker is off by default. Open **Preferences → Follow-ups**, turn on **Enabled** and review the Work grant. The gear in the agenda opens the same pane. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The CLI and desktop currently support one fixture conversation.
 
 Choose a default time in half-hour steps for Tomorrow, Next Monday and the CLI. The cancellation switch applies to new reminders. Changing these defaults keeps existing reminders unchanged. With **Remind me after sending** on, a [simulated Work submission](#simulate-an-outgoing-message) schedules a reminder when acceptance is confirmed. An uncertain attempt waits for a matching receipt. The CLI counts these reminders in `build/plunder follow-ups`. The desktop agenda still shows only **Winter field notes**. Personal submissions and submissions accepted before the grant create no reminders. Hide the sidebar or message action independently while the worker continues running. **Remove stored reminders** clears queued and saved reminders while retaining the grant. Disabling Follow-ups revokes access and deletes those reminders. Both actions require confirmation in the desktop.
