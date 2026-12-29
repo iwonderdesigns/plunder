@@ -8,6 +8,6 @@
     "./simulator": "./simulator.mts"
   },
   "scripts": {
-    "test": "node --test simulator.test.mjs manifest.test.mjs"
+    "test": "node --test plugin.test.mjs"
   }
 }

@@ -2,3 +2,4 @@
 import './simulator.test.mjs'
 import '../plugins/follow-ups/test.mjs'
 import './manifest.test.mjs'
+import './broker.test.mjs'
