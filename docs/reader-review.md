@@ -326,3 +326,83 @@ explicitly and no sandbox override. The earlier manual stage also passed
 with automatic helper discovery. The test bundle includes QtTest and the
 fixture executables. Verify a distributable app separately on a clean Mac
 without Homebrew, including helper discovery, signing and notarization.
+
+## Keeping the open message across pages
+
+In the synthetic regression, 50 newer headers pushed the open message from
+the first page to the second. Before `ea88930`, an intermediate sync page
+cleared the approved HTML without any reader input. Now the reader keeps
+its page during displacement. The final refresh resolves the account,
+generation and message ID in the filtered mailbox and counts the rows ahead
+of it using the same date, account and ID ordering as the list. Explicit
+paging and filtering still use the requested offset. A missing, replaced
+or filtered-out message cannot direct the refresh to a different page.
+
+The Qt test checks that the WebEngine view, private URL and approved image
+survive displacement and the final refresh without a second image request.
+Removing the message while another account retains the same ID revokes both
+the document and image URLs. This reproduces one cause of disappearing
+images. Verify other reports separately if the message stays on its page.
+
+On macOS 27.2.1 arm64 and Fedora 45 aarch64, Qt 6.12.1 offscreen tests passed
+with WebEngine required and sandboxing enabled. The Fedora run used a
+non-root user in Podman, a temporary home and CMake-installed programs with
+the test executable beside them. Both reader tests, progressive sync and
+automatic tray sync passed. The container lacked a system bus and GPU context.
+A native Cocoa retry could not activate the test windows.
+
+Compared [Html-Dark](../design/wireframes/Html-Dark.html) at 1100 × 800 in
+Mac dark on both systems. The connected view retains the 360 px list,
+external notice and white sheet with 24 px padding. It shows a solid image
+and partial approval where the full-width reference shows a landscape.
+Fedora used a fallback font for the heading. On the Mac, the Tokyo Night
+[Omarchy-List](../design/wireframes/Omarchy-List.html) comparison at 800 × 1000
+showed focus on the same message after Escape during sync. The connected
+toolbar has a separate search row and header-only rows omit previews.
+
+## Unified inbox refresh timing
+
+The [release probe](../crates/providers/live/src/latency.rs) opens a disposable
+encrypted profile with 100,000 headers and one message in a second account.
+It requests an open message on the second page from an initial offset of
+zero. It verifies the returned row and page on each request. Run with
+
+```sh
+cargo test --locked --release -p plunder-live latency::unified_refresh -- --ignored --show-output
+```
+
+On macOS 27.2.1 arm64, ten reads per condition gave the following Rust
+timings. Each sync batch inserted 50 synthetic headers. The probe allowed
+25 ms between requests. The new index in `d3f2c15` follows the unified
+date, account and ID ordering. Reopening the older profile created the
+index and grew its database file by 2,019,328 bytes.
+
+| Refresh | Original median / p95 | Indexed median / p95 |
+| --- | ---: | ---: |
+| Idle | 289.6 / 291.3 ms | 47.9 / 48.2 ms |
+| During sync | 366.7 / 403.6 ms | 48.4 / 54.1 ms |
+
+Both runs used the cursor-based fixture after `14f80c9`. Gmail and JMAP
+skip the prior scan of all local flags. IMAP still needs those flags to
+identify changed messages. These measurements exclude Qt rendering, keyring
+access and network requests. The p95 here is the slowest of ten samples.
+
+## Encrypted reader frames on Fedora ARM64
+
+The [same 100,000-header probe](#encrypted-reader-frames-on-macos) ran on
+Fedora 45 aarch64 in Podman with six virtual CPUs and 6 GiB of memory.
+Qt 6.12.1 used the offscreen platform at 1440 × 1024 and 1× scale, the
+software backend and the basic render loop. The writer committed 16 pages.
+
+| Cached plain text | First feedback | Body frame |
+| --- | ---: | ---: |
+| First open after loading headers | 3.7 ms | 19.4 ms |
+| Warm, idle (20 reads, median / p95) | 15.9 / 17.8 ms | 16.2 / 19.0 ms |
+| Warm, syncing (20 reads, median / p95) | 16.9 / 17.8 ms | 16.9 / 17.8 ms |
+| First after one minute idle | 38.3 ms | 90.5 ms |
+| First after another minute idle, syncing | 14.3 ms | 65.1 ms |
+
+Both idle timeouts retired the worker. Each restart row is a single
+observation. The next read after the first restart took 46.1 ms to submit
+the body frame. These virtualized software timings exclude Wayland
+presentation, physical display latency, keyring access and network misses.
