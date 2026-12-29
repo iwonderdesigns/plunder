@@ -2566,6 +2566,9 @@ commit_page() {
 case "$2" in
   status) echo '{"account":"lab","generation":"v1","status":"connected","policy":{"mode":"poll"}}' ;;
   headers) page ;;
+  browse)
+    cat >/dev/null
+    echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"other","sender":"Studio","subject":"Starred","received":1798479000}]}' ;;
   sync)
     test "$3" = lab && test "$4" = --desktop
     test "$(cat)" = '{"account":"lab","folder":"all","offset":0,"query":"","unread":false}'
@@ -2578,7 +2581,17 @@ case "$2" in
     cat >/dev/null
     commit_page 3
     exec sleep 15 ;;
-  desktop-read) touch fetched; echo '{"text":"First issue"}' ;;
+  desktop-read)
+    touch fetched
+    case "$(cat)" in
+      *mail-1*) echo '{"text":"First issue"}' ;;
+      *other*) echo '{"text":"Starred issue"}' ;;
+      *mail-2*)
+        echo '{"receivedBytes":8192}' >&2
+        while test ! -e allow-body; do sleep 0.05; done
+        echo '{"text":"Second issue"}' ;;
+      *) exit 1 ;;
+    esac ;;
   *) exit 1 ;;
 esac
 )SH");
@@ -2605,15 +2618,34 @@ esac
       }
     };
     capture("Sync-First");
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("fetched")));
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(live->property("body").toString(), "First issue");
+    QVERIFY(app.providers.syncing());
+    capture("Sync-Reading");
     QFile next(app.dir.filePath("next"));
     QVERIFY(next.open(QIODevice::WriteOnly));
     next.close();
     QTRY_COMPARE(list->property("count").toInt(), 2);
     QCOMPARE(list->property("currentIndex").toInt(), 1);
-    QVERIFY(app.providers.syncing() && !QFileInfo::exists(app.dir.filePath("fetched")));
+    QVERIFY(app.providers.syncing());
+    QCOMPARE(live->property("body").toString(), "First issue");
     app.win->resize(800, 1000);
-    QTRY_VERIFY(list->width() > 700);
+    QTRY_VERIFY(!list->isVisible());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(list->isVisible() && list->width() > 700);
     capture("Sync-List");
+    app.call("navigate", "live:stars");
+    QTRY_COMPARE(list->property("count").toInt(), 1);
+    QTRY_VERIFY(list->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(live->property("body").toString(), "Starred issue");
+    QVERIFY(app.providers.syncing());
+    app.call("navigate", "provider:lab");
+    QTRY_COMPARE(list->property("count").toInt(), 2);
+    QTRY_VERIFY(list->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Down);
     QFile finish(app.dir.filePath("finish"));
     QVERIFY(finish.open(QIODevice::WriteOnly));
     finish.close();
@@ -2630,10 +2662,25 @@ esac
     QVERIFY(app.providers.syncing());
     QCOMPARE(list->property("currentIndex").toInt(), 2);
     QCOMPARE(live->property("body").toString(), "First issue");
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Up);
+    auto *progress = app.item("liveProgress");
+    QTRY_COMPARE(progress->property("text").toString(), "Downloaded 8 KiB");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.providers.foregroundBusy() && app.providers.syncing());
+    QTRY_COMPARE(progress->property("text").toString(), "Checked 1 header");
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(progress->property("text").toString(), "Downloaded 8 KiB");
     app.click("liveStopSync");
+    QTRY_VERIFY(!app.providers.syncing() && app.providers.foregroundBusy());
+    QCOMPARE(progress->property("text").toString(), "Downloaded 8 KiB");
+    QFile allowBody(app.dir.filePath("allow-body"));
+    QVERIFY(allowBody.open(QIODevice::WriteOnly));
+    allowBody.close();
+    QTRY_COMPARE(live->property("body").toString(), "Second issue");
     QTRY_VERIFY(!app.providers.busy() && !app.item("liveStopSync")->isVisible());
     QCOMPARE(list->property("count").toInt(), 3);
-    QCOMPARE(live->property("openedId").toString(), "mail-1");
+    QCOMPARE(live->property("openedId").toString(), "mail-2");
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 

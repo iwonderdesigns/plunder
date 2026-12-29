@@ -14,6 +14,8 @@ class ProviderSetup final : public QObject {
   Q_PROPERTY(bool alertError READ alertError NOTIFY alertsChanged)
   Q_PROPERTY(bool awaitingAccounts READ awaitingAccounts NOTIFY changed)
   Q_PROPERTY(bool syncing READ syncing NOTIFY changed)
+  Q_PROPERTY(bool foregroundBusy READ foregroundBusy NOTIFY changed)
+  Q_PROPERTY(int checkedHeaders READ checkedHeaders NOTIFY syncProgress)
   Q_PROPERTY(bool busy READ busy NOTIFY changed)
   Q_PROPERTY(QVariantList accounts READ accounts NOTIFY changed)
   Q_PROPERTY(QString error READ error NOTIFY changed)
@@ -34,10 +36,10 @@ public:
   bool notifyAt(int hour) const;
   Q_INVOKABLE void setAlerts(bool enabled, bool quiet);
   bool awaitingAccounts() const { return unresolved; }
-  bool syncing() const {
-    return pending && (request.value(0) == "tick" || request.value(0) == "sync");
-  }
-  bool busy() const { return pending; }
+  bool syncing() const { return syncPending; }
+  int checkedHeaders() const { return processed; }
+  bool foregroundBusy() const { return pending; }
+  bool busy() const { return pending || syncPending; }
   QVariantList accounts() const { return rows; }
   QString error() const { return failure; }
   Q_INVOKABLE void refresh();
@@ -45,6 +47,7 @@ public:
   Q_INVOKABLE bool sync(const QString &account, const QVariantMap &view);
   Q_INVOKABLE void add(const QString &alias, const QVariantMap &settings);
   Q_INVOKABLE void cancel();
+  Q_INVOKABLE void stopSync();
   Q_INVOKABLE void manage(const QString &account, const QVariantMap &settings);
   Q_INVOKABLE QString draftId() const;
   Q_INVOKABLE bool draft(const QString &account, const QVariantMap &input);
@@ -62,6 +65,7 @@ signals:
   void added();
   void accountsLoaded();
   void progress(int headers);
+  void syncProgress();
   void syncPage(const QVariantMap &page);
   void syncStopped(bool failed);
   void newMail();
@@ -73,6 +77,12 @@ private:
   class MailRenderer *renderer = nullptr;
   void start(const QStringList &args, QByteArray payload = {});
   void finish(bool success);
+  void startSync(const QStringList &args, const QVariantMap &view);
+  void finishSync(bool success);
+  QProcess syncProcess;
+  bool syncPending = false;
+  bool syncCanceled = false;
+  bool refreshAfterSync = false;
   QString directory, program, failure, adding;
   QStringList request;
   QByteArray diagnostics;

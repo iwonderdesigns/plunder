@@ -24,7 +24,7 @@ Pane {
         }
     }
     function showDrafts(enabled) {
-        if (busy) return
+        if (busy || syncing) return
         picked = []
         field.clear()
         onlyUnread = false
@@ -127,7 +127,7 @@ Pane {
     }
     function isPicked(row) { return picked.some(m => matches(m, row)) }
     function selectRow(index, modifiers) {
-        if (busy || drafts || !headers[index]) return
+        if (busy || syncing || drafts || !headers[index]) return
         const target = headers[index]
         const range = modifiers & Qt.ShiftModifier
         const origin = anchorIndex < 0 ? Math.max(0, list.currentIndex) : anchorIndex
@@ -150,7 +150,7 @@ Pane {
             operation = "selection"
     }
     function selectPage() {
-        if (busy || drafts) return
+        if (busy || syncing || drafts) return
         openedId = ""
         body = ""
         problem = ""
@@ -305,7 +305,7 @@ Pane {
         }
     }
     function respond(kind) {
-        if (!openedId || !body || busy || !current || current.id !== openedId ||
+        if (!openedId || !body || busy || syncing || !current || current.id !== openedId ||
                 current.account !== openedAccount || current.generation !== openedGeneration) return
         const forward = kind === "forward"
         const subject = current.subject ?? ""
@@ -323,12 +323,12 @@ Pane {
     readonly property var current: headers[list.currentIndex] ?? null
     readonly property bool narrow: app.narrow
     readonly property bool syncing: !!service?.syncing
-    readonly property bool busy: !!operation || syncing
-    property bool followSync: false
-    onSyncingChanged: {
-        processed = 0
-        followSync = syncing && visible && !drafts && !selecting
-    }
+    readonly property bool busy: !!operation
+    readonly property int checkedHeaders: service?.checkedHeaders ?? 0
+    // The background worker keeps the view from the start of this sync.
+    // Ignore its pages while browsing another account, folder, filter or offset.
+    property string syncViewKey: ""
+    onSyncingChanged: syncViewKey = syncing ? JSON.stringify(syncView()) : ""
     function syncView() {
         if (!visible || !account || drafts || selecting) return {}
         return {account, folder, query, unread: onlyUnread, offset}
@@ -353,7 +353,7 @@ Pane {
     readonly property bool canArchive: canEdit && (!!current.gmail || !!current.canArchive) && !current.trash
     readonly property bool canTrash: canEdit && (!!current.gmail || !!current.canTrash) && !current.trash
     readonly property var sender: unified ? (current ?? service?.accounts[0]) : {account, generation}
-    readonly property bool canCompose: !selecting && !!sender?.generation && !busy
+    readonly property bool canCompose: !syncing && !selecting && !!sender?.generation && !busy
     function newDraft() {
         if (!canCompose) return
         localEditor = true
@@ -413,7 +413,7 @@ Pane {
         request("headers", "0")
     }
     function ensure() {
-        if (!visible || !app.visible || app.settingsOpen || !service || service.busy || busy || localEditor) return
+        if (!visible || !app.visible || app.settingsOpen || !service || service.foregroundBusy || (drafts && syncing) || busy || localEditor) return
         if (!account && service.accounts.length && app.restoreConnectedTabs()) return
         if (!account || (!unified && !service.accounts.some(a => a.account === account))) {
             if (service.accounts.length) begin(service.accounts.length === 1 ? service.accounts[0].account : "*")
@@ -423,7 +423,7 @@ Pane {
         }
     }
     function begin(name, view = name === "*" ? "inbox" : "all") {
-        clear()
+        clear(true)
         account = name
         folder = view
         drafts = view === "drafts" || view === "pending"
@@ -433,16 +433,23 @@ Pane {
     }
     function request(action, arg) {
         if (busy) return
-        if (action === "headers") { picked = []; anchorIndex = -1 }
+        if (action === "headers") {
+            picked = []
+            anchorIndex = -1
+        }
         problem = ""
         processed = 0
         if (drafts && action === "headers") {
             localRequest("list", {offset: Number(arg), pending: folder === "pending"})
             return
         }
+        if (action === "sync") {
+            if (!service.sync(account, syncView())) problem = describe("busy")
+            return
+        }
         operation = action
         const filtered = action === "headers" && (folder !== "all" || query || onlyUnread)
-        const started = action === "sync" ? service.sync(account, syncView()) : filtered
+        const started = filtered
             ? service.browse(account, {folder, query, unread: onlyUnread, offset: Number(arg)})
             : service.mail(action, action === "read" ? openedAccount : account, arg, openedGeneration)
         if (!started) {
@@ -451,7 +458,7 @@ Pane {
         }
     }
     function edit(action) {
-        if (busy || !current?.writable || current.pending || !openedId ||
+        if (busy || syncing || !current?.writable || current.pending || !openedId ||
                 current.account !== openedAccount || current.id !== openedId || current.generation !== openedGeneration) return
         problem = ""
         operation = "edit"
@@ -465,6 +472,7 @@ Pane {
         if (selecting) { selectRow(index, 0); return }
         list.currentIndex = index
         if (drafts) {
+            if (syncing) return
             openedAccount = current.account
             openedGeneration = current.generation ?? generation
             localRequest("open", {id: current.id, revision: current.revision})
@@ -482,7 +490,7 @@ Pane {
         if (operation === "read") {
             restartRead = true
             service.cancel()
-        } else if (service.busy) {
+        } else if (service.foregroundBusy) {
             // Opening Preferences refreshes accounts. Keep the scoped read
             // queued until onChanged can start it, including policy reloads.
             operation = "read"
@@ -535,8 +543,8 @@ Pane {
         if (visible) Qt.callLater(ensure)
         else clear()
     }
-    function clear() {
-        followSync = false
+    function clear(keepSyncView = false) {
+        if (!keepSyncView) syncViewKey = ""
         pendingNotice = ""
         bulkToast.hide()
         feedback.reset()
@@ -578,8 +586,11 @@ Pane {
         // Backfill often changes only the total. Keep the delegates and
         // scroll position intact when the visible page has not changed.
         if (partial && JSON.stringify(headers) === JSON.stringify(result.headers)) return
+        const index = previous ? result.headers.findIndex(m => matches(m, previous)) : -1
+        // A full page of newer arrivals can displace the row being opened.
+        // Let the download finish before the final cache refresh reconciles it.
+        if (partial && index < 0 && operation === "read") return
         headers = result.headers
-        const index = previous ? headers.findIndex(m => matches(m, previous)) : -1
         if (index < 0) {
             body = ""
             openedId = ""
@@ -597,15 +608,14 @@ Pane {
             if (index >= 0) live.read(index)
         }
         function onSyncPage(page) {
-            if (live.followSync && live.visible && !live.app.locked && page.account === live.account)
-                live.applyHeaders(page, true)
+            if (!live.visible || live.app.locked || live.operation === "headers" || page.account !== live.account) return
+            if (live.syncViewKey === JSON.stringify(live.syncView())) live.applyHeaders(page, true)
         }
         function onSyncStopped(failed) {
-            if (live.operation === "sync") live.operation = ""
             if (failed && live.visible) live.editError = qsTr("Some mail couldn’t sync. Check the account and retry.")
         }
         function onProgress(count) {
-            if (live.editingBatch || live.syncing || live.operation === "save-part" || (live.operation === "read" && !live.restartRead))
+            if (live.editingBatch || live.operation === "save-part" || (live.operation === "read" && !live.restartRead))
                 live.processed = count
         }
         function onAccountsLoaded() {
@@ -614,13 +624,13 @@ Pane {
             Qt.callLater(live.ensure)
         }
         function onChanged() {
-            if (live.restartRead && live.visible && !live.service.busy) {
+            if (live.restartRead && live.visible && !live.service.foregroundBusy) {
                 live.restartRead = false
                 live.operation = ""
                 live.request("read", live.openedId)
                 return
             }
-            if (!live.service.busy && live.refreshDue) Qt.callLater(live.ensure)
+            if (!live.service.foregroundBusy && live.refreshDue) Qt.callLater(live.ensure)
         }
         function onMailReady(action, name, arg, result, error) {
             // Saving can synchronously close the composer and start a new list request.
@@ -714,9 +724,6 @@ Pane {
                 live.offset = result.offset
                 list.currentIndex = 0
                 list.forceActiveFocus(Qt.TabFocusReason)
-            } else if (action === "sync") {
-                live.refreshDue = true
-                live.service.refresh()
             } else if (action === "headers") {
                 live.problem = live.editError
                 live.editError = ""
@@ -880,13 +887,13 @@ Pane {
             Ink {
                 muted: true
                 objectName: "liveProgress"
-                visible: live.busy
+                visible: live.busy || live.syncing
                 text: live.editingBatch ? qsTr("Saving %1 of %2…").arg(live.confirmed + live.processed).arg(live.batchSize) :
                       live.operation === "save-part" ? (live.processed ? qsTr("Saving attachment · %1 KiB").arg(Math.ceil(live.processed / 1024)) : qsTr("Saving attachment…")) :
                       live.operation === "edit" ? qsTr("Saving…") :
                       live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
                           live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
-                      live.syncing ? (live.processed === 1 ? qsTr("Checked 1 header") : live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
+                      live.syncing ? (live.checkedHeaders === 1 ? qsTr("Checked 1 header") : live.checkedHeaders ? qsTr("Checked %1 headers").arg(live.checkedHeaders) : qsTr("Syncing…")) : qsTr("Loading…")
             }
             Tool {
                 objectName: "stopBatch"
@@ -900,7 +907,7 @@ Pane {
                 visible: live.syncing
                 framed: true
                 text: qsTr("Stop sync")
-                onClicked: live.service.cancel()
+                onClicked: live.service.stopSync()
             }
             Tool {
                 objectName: "liveCompose"
@@ -912,7 +919,7 @@ Pane {
             }
             Tool {
                 objectName: "liveDrafts"
-                visible: !live.selecting && !!live.generation && !live.busy
+                visible: !live.selecting && !!live.generation && !live.busy && !live.syncing
                 iconOnly: true
                 current: live.drafts
                 glyph: live.drafts ? "inbox" : "file"
@@ -984,7 +991,7 @@ Pane {
                     Tool {
                         objectName: "liveSelectPage"
                         visible: list.count > 0
-                        enabled: !live.busy
+                        enabled: !live.busy && !live.syncing
                         iconOnly: true
                         glyph: "check"
                         current: live.selecting && live.headers.every(m => live.isPicked(m))
@@ -1089,10 +1096,10 @@ Pane {
                     EmptyState {
                         anchors.centerIn: parent
                         width: parent.width - 32
-                        visible: !list.count && !live.busy
+                        visible: !list.count && !live.busy && (!live.syncing || live.syncViewKey !== JSON.stringify(live.syncView()))
                         glyph: "inbox"
                         title: live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") : qsTr("No downloaded messages.")
-                        actionText: !live.drafts && !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
+                        actionText: !live.syncing && !live.drafts && !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
                         onAction: live.request("sync", "")
                     }
                 }
@@ -1339,7 +1346,7 @@ Pane {
                 }
                 RowLayout {
                     visible: !!live.body
-                    enabled: !live.busy
+                    enabled: !live.busy && !live.syncing
                     Layout.fillWidth: true
                     Layout.margins: 24
                     Layout.topMargin: 8

@@ -389,6 +389,45 @@ impl Profile {
     }
 }
 
+// A foreground reader and a sync can share an existing encrypted database.
+// Hold the original lock exclusively for setup, edits, drafts and other
+// mutations. Separate locks still serialize readers and serialize syncs.
+fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<std::fs::File>)> {
+    let open = |name: &str| {
+        std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(name))
+    };
+    let busy = |_| io::Error::other("Plunder service already running");
+    let lock = open("readonly.lock")?;
+    let worker = match args {
+        ["sync", _] | ["sync", _, "--desktop"] | ["tick"] | ["tick", "--desktop"] => {
+            Some("readonly-sync.lock")
+        }
+        ["headers", _, _]
+        | [
+            "browse" | "desktop-read" | "desktop-images" | "save-part",
+            _,
+        ]
+        | ["status", "--desktop"] => Some("readonly-reader.lock"),
+        _ => None,
+    };
+    if let Some(name) = worker
+        && dir.join("readonly.sqlite").try_exists()?
+    {
+        lock.try_lock_shared().map_err(busy)?;
+        let slot = open(name)?;
+        slot.try_lock().map_err(busy)?;
+        Ok((lock, Some(slot)))
+    } else {
+        lock.try_lock().map_err(busy)?;
+        Ok((lock, None))
+    }
+}
+
 pub fn run(dir: &Path, args: &[std::path::PathBuf]) -> io::Result<()> {
     if std::env::var_os("PLUNDER_RUNTIME_DIR").is_none()
         || dir.join("password.salt").try_exists()?
@@ -401,6 +440,7 @@ pub fn run(dir: &Path, args: &[std::path::PathBuf]) -> io::Result<()> {
         .iter()
         .map(|v| v.to_str().unwrap_or_default())
         .collect();
+    let _locks = lock_profile(dir, &args)?;
     Profile::open(dir)
         .and_then(|p| p.command(&args))
         .map_err(|e| io::Error::other(format!("read-only provider: {e:?}")))
@@ -439,6 +479,47 @@ fn provider_commands_reject_mutations() {
     ] {
         assert_eq!(p.command(&[command, "a", "same"]), Err(Error::Invalid));
     }
+}
+
+#[test]
+fn sync_allows_one_reader_but_excludes_writes_and_duplicate_syncs() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let create = lock_profile(dir, &["sync", "a"]).unwrap();
+    assert!(lock_profile(dir, &["headers", "a", "0"]).is_err());
+    drop(create);
+    let path = dir.join("readonly.sqlite");
+    let writer = Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
+    writer
+        .db
+        .execute(
+            "INSERT INTO accounts VALUES('a','\"Gmail\"','a','connected')",
+            [],
+        )
+        .unwrap();
+    writer
+        .db
+        .execute(
+            "INSERT INTO progress(a,state) VALUES('a','{\"since\":10}')",
+            [],
+        )
+        .unwrap();
+    let sync = lock_profile(dir, &["sync", "a", "--desktop"]).unwrap();
+    let read = lock_profile(dir, &["desktop-read", "a"]).unwrap();
+    assert!(lock_profile(dir, &["tick", "--desktop"]).is_err());
+    assert!(lock_profile(dir, &["browse", "*"]).is_err());
+    let reader = Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
+    writer
+        .pull("a", &mut sync::fixtures::complete("First page"))
+        .unwrap();
+    assert_eq!(
+        reader.headers("a", 0).unwrap()["headers"][0]["subject"],
+        "First page"
+    );
+    drop(sync);
+    assert!(lock_profile(dir, &["remove", "a"]).is_err());
+    drop(read);
+    assert!(lock_profile(dir, &["remove", "a"]).is_ok());
 }
 
 #[test]

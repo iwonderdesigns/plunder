@@ -28,22 +28,25 @@ are silent. Under **Preferences → Notifications**, choose all new mail, starre
 workspace for this session. Choose **Return to connected mail** to switch back.
 In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is 90 days. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
 During a manual or scheduled sync the main window shows how many headers
-were checked. The first page appears as soon as it is saved. As more batches
-arrive, the active list updates using its folder, search and unread filters.
-An open message stays readable while it remains on that page. Wait for sync
-to finish or stop it before opening another message. Populating the list
-does not download bodies or attachments.
+were checked. The first page appears as soon as it is saved. You can open messages,
+switch accounts or folders, search and page through saved mail while sync
+continues. The starting view receives new batches as they arrive. Other
+views load from the cache and refresh when sync ends. An open message stays
+readable while it remains on that page. Bodies and attachments download
+on demand. Edits, drafts and account changes wait until sync ends.
 
 **Stop sync** ends the current run, including any remaining
 accounts in a scheduled run. Committed pages stay on disk. The next sync
-resumes from the saved cursor. Stopping a run leaves the schedule unchanged.
+resumes from the saved cursor. Stopping a run leaves the schedule unchanged
+and lets an active download finish. Canceling a download leaves sync running.
 
 In Preferences, open the account’s More menu to disconnect, sign in again or remove it. Disconnect keeps downloaded mail. Removal requires confirmation and only deletes local data for that connection. Use service commands for attachments. With the
 ordinary desktop profile, run
 `PLUNDER_RUNTIME_DIR="$HOME/.plunder/preview" build/plunderd provider status`
 to see the same account list. For other profiles use their absolute private
-directory. Provider commands share a separate lock and can run alongside
-the desktop mailbox service.
+directory. The provider profile allows one sync and one desktop
+reader at a time. Setup and changes to mail or accounts require exclusive
+access. Provider commands can run alongside the desktop mailbox service.
 
 The desktop passes the selected message ID and connection generation over standard input. The service rejects a stale selection even if a new account reuses both the alias and message ID. The CLI form of `read` still takes a message ID on the command line.
 

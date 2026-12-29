@@ -131,14 +131,20 @@ impl Profile {
             Err(Error::Missing) | Ok(_) => ("connected", 0),
             _ => ("failed", 0),
         };
-        self.db.execute(
-            "UPDATE accounts SET status=? WHERE alias=?",
-            params![status, a],
+        // A read and a sync may finish in either order. A late success
+        // must not lift a newer retry deadline or reauthorize an account.
+        let until = Utc::now().timestamp() + wait;
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE accounts SET status=?1 WHERE alias=?2 AND status NOT IN ('revoked','disconnected')
+             AND (?1='revoked' OR NOT EXISTS(SELECT 1 FROM progress WHERE a=?2 AND retry>?3))",
+            params![status, a, until],
         )?;
-        self.db.execute(
-            "UPDATE progress SET retry=? WHERE a=?",
-            params![Utc::now().timestamp() + wait, a],
+        tx.execute(
+            "UPDATE progress SET retry=max(retry,?) WHERE a=?",
+            params![until, a],
         )?;
+        tx.commit()?;
         Ok(())
     }
     pub fn sync(&self, a: &str, view: Option<&View>) -> Result<()> {
@@ -204,7 +210,12 @@ impl Profile {
                 }
                 r => r?,
             };
-            let tx = self.db.unchecked_transaction()?;
+            // Reserve the writer before reading alert rules, so a concurrent
+            // body cache write cannot deadlock a deferred lock upgrade.
+            let tx = rusqlite::Transaction::new_unchecked(
+                &self.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
             for id in page.deleted {
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             }
@@ -342,6 +353,18 @@ pub(crate) mod fixtures {
             .into(),
         )
     }
+    #[test]
+    fn overlapping_reads_cannot_clear_throttling_or_revocation() {
+        let p = profile();
+        p.record::<()>("a", &Err(Error::Throttled(600))).unwrap();
+        p.record("a", &Ok(())).unwrap();
+        assert_eq!(p.account("a").unwrap().unwrap().2, "throttled");
+        assert!(matches!(p.ticket("a"), Err(Error::Throttled(_))));
+        p.record::<()>("a", &Err(Error::Authorization)).unwrap();
+        p.record("a", &Ok(())).unwrap();
+        assert!(matches!(p.ticket("a"), Err(Error::Authorization)));
+    }
+
     #[test]
     fn committed_pages_are_visible_before_a_later_failure() {
         let p = profile();

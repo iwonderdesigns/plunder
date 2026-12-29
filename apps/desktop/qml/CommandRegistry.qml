@@ -171,7 +171,7 @@ Item {
         text: registry.draft ? qsTr("Edit draft") : qsTr("Reply")
         description: qsTr("Reply or edit draft")
         defaultSequence: "Ctrl+R"
-        enabled: registry.app.connected ? !!registry.app.connectedMail.body && !registry.app.connectedMail.busy : registry.selected
+        enabled: registry.app.connected ? !!registry.app.connectedMail.body && !registry.app.connectedMail.busy && !registry.app.connectedMail.syncing : registry.selected
         onTriggered: registry.app.compose(true)
     }
     readonly property Command save: Command {

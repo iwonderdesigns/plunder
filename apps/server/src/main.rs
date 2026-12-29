@@ -383,21 +383,19 @@ async fn main() -> io::Result<()> {
     }
     let path = ipc::socket_path()?;
     let provider = args.first().is_some_and(|a| a.as_os_str() == "provider");
-    // The read-only database has its own keyring entries and no sample IPC.
-    let lock_path = if provider {
-        path.with_file_name("readonly.lock")
-    } else {
-        path.with_extension("lock")
-    };
-    // Hold the lock until after the socket is removed. A stale socket can then
-    // be reclaimed after a crash without unlinking a running service.
-    let lock = fs::File::options()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(lock_path)?;
-    lock.try_lock()
-        .map_err(|_| io::Error::other("Plunder service already running"))?;
+    let lock;
+    if !provider {
+        let lock_path = path.with_extension("lock");
+        // Hold the lock until after the socket is removed. A stale socket can then
+        // be reclaimed after a crash without unlinking a running service.
+        lock = fs::File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(lock_path)?;
+        lock.try_lock()
+            .map_err(|_| io::Error::other("Plunder service already running"))?;
+    }
     let dir = path.parent().expect("absolute socket path");
     if (!args.is_empty() || schedule.is_some() || sync.is_some())
         && std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1")

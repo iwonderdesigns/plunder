@@ -19,7 +19,7 @@ Item {
          "live:label:Studio", "live:label:Travel", "live:label:Receipts"] : ["inbox", "drafts", "stars", "archive", "sent", "trash",
         "account:work", "account:personal", "Studio", "Travel", "Receipts"]
     readonly property bool available: app.connected === connectedTabs && app.navigating && !restoring &&
-        (connectedTabs ? !app.awaitingAccounts && !app.connectedMail.busy && !app.providers.busy : app.ready && !app.inAgenda)
+        (connectedTabs ? !app.awaitingAccounts && !app.connectedMail.busy && !app.providers.foregroundBusy : app.ready && !app.inAgenda)
     visible: app.connected === connectedTabs && pages.length > 1 && !app.locked
     height: 40
     Loader {

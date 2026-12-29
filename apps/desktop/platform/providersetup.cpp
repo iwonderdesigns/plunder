@@ -32,12 +32,13 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
   auto env = QProcessEnvironment::systemEnvironment();
   env.insert("PLUNDER_RUNTIME_DIR", directory);
   process.setProcessEnvironment(env);
-  connect(&process, &QProcess::readyReadStandardOutput, this, [this] {
+  syncProcess.setProcessEnvironment(env);
+  connect(&syncProcess, &QProcess::readyReadStandardOutput, this, [this] {
     if (!syncing()) return;
     // QProcess may split a line or deliver multiple committed pages together.
-    while (process.canReadLine()) {
-      const auto page = QJsonDocument::fromJson(process.readLine()).object();
-      if (!canceled && page["headers"].isArray() && page["headers"].toArray().size() <= 50)
+    while (syncProcess.canReadLine()) {
+      const auto page = QJsonDocument::fromJson(syncProcess.readLine()).object();
+      if (!syncCanceled && page["headers"].isArray() && page["headers"].toArray().size() <= 50)
         emit syncPage(page.toVariantMap());
     }
   });
@@ -56,23 +57,31 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
       }
       return;
     }
-    if (request.value(0) != "sync" && request.value(0) != "tick")
-      return;
-    while (diagnostics.contains('\n')) {
-      auto end = diagnostics.indexOf('\n');
-      const auto row = QJsonDocument::fromJson(diagnostics.left(end)).object();
-      if (!row.contains("headers"))
-        break; // final error category for finish()
-      diagnostics.remove(0, end + 1);
-      if (!notified && !canceled && row["alerts"].toInt(row["arrivals"].toInt()) > 0) {
+  });
+  connect(&syncProcess, &QProcess::readyReadStandardError, this, [this] {
+    syncProcess.setReadChannel(QProcess::StandardError);
+    while (syncProcess.canReadLine()) {
+      const auto row = QJsonDocument::fromJson(syncProcess.readLine()).object();
+      if (syncCanceled || !row.contains("headers")) continue;
+      if (!notified && row["alerts"].toInt(row["arrivals"].toInt()) > 0) {
         notified = true;
         if (notifyAt(QTime::currentTime().hour()))
           emit newMail();
       }
       processed += row["headers"].toInt();
-      emit progress(processed);
+      emit syncProgress();
     }
+    syncProcess.setReadChannel(QProcess::StandardOutput);
   });
+  connect(&syncProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+    finishSync(status == QProcess::NormalExit && code == 0);
+  });
+  connect(&syncProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) finishSync(false);
+  });
+  connect(this, &ProviderSetup::changed, this, [this] {
+    if (refreshAfterSync && !pending) refresh();
+  }, Qt::QueuedConnection);
   connect(&process, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
     finish(status == QProcess::NormalExit && code == 0);
   });
@@ -83,6 +92,8 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
 }
 
 ProviderSetup::~ProviderSetup() {
+  syncProcess.disconnect(this);
+  stopSync();
   process.disconnect(this);
   cancel();
 }
@@ -126,6 +137,7 @@ bool ProviderSetup::requestImages(const QString &account, const QString &id, con
 void ProviderSetup::refresh() {
   if (pending)
     return;
+  refreshAfterSync = false;
   if (!QFileInfo::exists(directory + "/readonly.sqlite")) {
     unresolved = false;
     rows.clear();
@@ -139,7 +151,7 @@ void ProviderSetup::refresh() {
 }
 
 void ProviderSetup::add(const QString &alias, const QVariantMap &settings) {
-  if (pending)
+  if (busy())
     return;
   static const QRegularExpression valid("^[A-Za-z0-9-]{1,40}$");
   if (!valid.match(alias).hasMatch()) {
@@ -154,8 +166,6 @@ void ProviderSetup::add(const QString &alias, const QVariantMap &settings) {
 
 void ProviderSetup::start(const QStringList &args, QByteArray payload) {
   diagnostics.clear();
-  processed = 0;
-  notified = false;
   pending = true;
   canceled = false;
   failure.clear();
@@ -173,7 +183,7 @@ QString ProviderSetup::draftId() const {
 }
 
 bool ProviderSetup::draft(const QString &account, const QVariantMap &input) {
-  if (pending || account.isEmpty() || (account == "*" && input.value("action").toString() != "list"))
+  if (busy() || account.isEmpty() || (account == "*" && input.value("action").toString() != "list"))
     return false;
   request = {"draft", account, input.value("action").toString(), input.value("id").toString()};
   start({"provider", "draft", account},
@@ -182,7 +192,7 @@ bool ProviderSetup::draft(const QString &account, const QVariantMap &input) {
 }
 
 bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
-  if (pending || account.isEmpty() || account == "*")
+  if (busy() || account.isEmpty() || account == "*")
     return false;
   const QString operation = change.contains("label") ? "local-label" : "edit";
   const int count = change.contains("ids") ? change.value("ids").toList().size() : 1;
@@ -242,33 +252,61 @@ bool ProviderSetup::mail(const QString &operation, const QString &account,
   return true;
 }
 
+void ProviderSetup::startSync(const QStringList &args, const QVariantMap &view) {
+  syncCanceled = false;
+  syncPending = true;
+  processed = 0;
+  notified = false;
+  emit syncProgress();
+  emit changed();
+  syncProcess.start(program, args);
+  if (!view.isEmpty())
+    syncProcess.write(QJsonDocument::fromVariant(view).toJson(QJsonDocument::Compact));
+  syncProcess.closeWriteChannel();
+}
+
 bool ProviderSetup::sync(const QString &account, const QVariantMap &view) {
-  if (pending || account.isEmpty()) return false;
-  request = {"sync", account};
-  start({"provider", "sync", account, "--desktop"},
-        QJsonDocument::fromVariant(view).toJson(QJsonDocument::Compact));
+  if (busy() || account.isEmpty()) return false;
+  startSync({"provider", "sync", account, "--desktop"}, view);
   return true;
 }
 
 void ProviderSetup::poll(const QVariantMap &view) {
-  if (pending)
+  if (syncPending || (pending && request.value(0) != "read" && request.value(0) != "headers"))
     return;
   for (const auto &row : rows) {
     const auto mode = row.toMap()["policy"].toMap()["mode"].toString();
     if (mode == "poll" || mode == "realtime" || row.toMap()["scheduled"].toBool()) {
-      request = {"tick"};
-      if (view.isEmpty())
-        start({"provider", "tick"});
-      else
-        start({"provider", "tick", "--desktop"},
-              QJsonDocument::fromVariant(view).toJson(QJsonDocument::Compact));
+      QStringList args{"provider", "tick"};
+      if (!view.isEmpty()) args.append("--desktop");
+      startSync(args, view);
       return;
     }
   }
 }
 
+void ProviderSetup::stopSync() {
+  if (syncPending) {
+    syncCanceled = true;
+    syncProcess.kill();
+  }
+}
+
+void ProviderSetup::finishSync(bool success) {
+  if (!syncPending) return;
+  syncPending = false;
+  emit syncStopped(!success && !syncCanceled);
+  // Finish a foreground download before refreshing account counts.
+  if (pending) {
+    refreshAfterSync = true;
+    emit changed();
+  } else {
+    refresh();
+  }
+}
+
 void ProviderSetup::manage(const QString &account, const QVariantMap &settings) {
-  if (pending)
+  if (busy())
     return;
   request = {"manage", account, settings.value("action").toString()};
   start({"provider", "manage", account},
@@ -294,11 +332,6 @@ void ProviderSetup::finish(bool success) {
   const auto out = process.readAllStandardOutput();
   const auto err = diagnostics + process.readAllStandardError();
   diagnostics.clear();
-  if (completed.value(0) == "tick" || (canceled && completed.value(0) == "sync")) {
-    emit syncStopped(!success && !canceled);
-    refresh();
-    return;
-  }
   if (canceled) {
     if (!alias.isEmpty())
       refresh();
