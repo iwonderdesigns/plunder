@@ -61,6 +61,8 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - [x] **M4.9** · `7faec4f` and `11bf873` cover explicit [provider draft copies](crates/providers/live/src/draft_copy.rs) and interrupted uploads in the controlled workflow.
 - [x] **M4.11** · `8d11867` adds [bounded feedback](apps/desktop/qml/controls/FeedbackToast.qml) with duplicate counts, error priority and a stable reader layout.
 - [x] **M4.5** · On Omarchy x86-64, `78ccfb8` checks [image isolation](docs/reader-review.md#image-isolation-on-linux) across accounts, canceled responses, lock, reopen and a replaced connection. `8caa46c` waits for refreshed headers before reopening smart folders in the connected reader test.
+- [ ] **M4.5 · Show once images disappear.** The user sometimes sees approved images briefly before they vanish. Reproduce with synthetic mail and trace document reloads during background refresh and sync. Verify images stay visible throughout the same viewing without a second request. Keep approval scoped to that viewing and revoke it on message change or lock.
+- [ ] **M4.5 · Trackpad momentum in HTML mail.** The user reports needing repeated swipes. Check how [Newsletter.qml](apps/desktop/qml/Newsletter.qml) cancels flicks and sets the scroll position directly. Test short and long HTML on physical Mac and Wayland trackpads. A flick should coast smoothly across the transition between the reader and WebEngine, stop on touch and leave mouse-wheel scrolling usable.
 - [ ] **M4.5** · Check the packaged WebEngine helper on all three targets. Trusted sender rules, link confirmation, receipts and warning attribution remain open.
 - [ ] **M4.9 / M4.11** · Complete two-way draft conflict handling and activity history. Keep automatic provider writes gated.
 
