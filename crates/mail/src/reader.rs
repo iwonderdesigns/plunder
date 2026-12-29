@@ -77,6 +77,19 @@ impl Output {
             let Some(el) = ElementRef::wrap(child) else {
                 continue;
             };
+            // Preheaders often contain a second, hidden copy of the subject.
+            if el.attr("hidden").is_some()
+                || el.attr("style").is_some_and(|style| {
+                    style.split(';').any(|decl| {
+                        decl.split_once(':').is_some_and(|(key, value)| {
+                            key.trim().eq_ignore_ascii_case("display")
+                                && value.trim().eq_ignore_ascii_case("none")
+                        })
+                    })
+                })
+            {
+                continue;
+            }
             let name = el.value().name();
             match name {
                 "script" | "style" | "form" | "template" | "iframe" | "object" | "embed"
@@ -137,7 +150,7 @@ mod tests {
     use super::*;
     #[test]
     fn keeps_layout_without_active_content() {
-        let source = r#"<base href="https://invalid"><meta http-equiv=refresh content="0;url=x"><script>alert(1)</script><form>private</form><svg><text>bad</text></svg><table background="file:x"><tr><td style="color:#abc;background:url(x);text-align:center;position:fixed" onclick="x"><a href="javascript:x"><b>A &amp; B</b></a><img src="cid:x" alt="&lt;img&gt;"></td></tr></table>"#;
+        let source = r#"<base href="https://invalid"><meta http-equiv=refresh content="0;url=x"><script>alert(1)</script><form>private</form><div hidden>secret</div><p style="display: none">preview</p><svg><text>bad</text></svg><table background="file:x"><tr><td style="color:#abc;background:url(x);text-align:center;position:fixed" onclick="x"><a href="javascript:x"><b>A &amp; B</b></a><img src="cid:x" alt="&lt;img&gt;"></td></tr></table>"#;
         assert_eq!(
             sanitize(source).unwrap(),
             r#"<table><tbody><tr><td style="color:#abc;text-align:center;"><b>A &amp; B</b>&lt;img&gt;</td></tr></tbody></table>"#
