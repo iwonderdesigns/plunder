@@ -282,7 +282,17 @@ mod tests {
 #[test]
 fn provider_commands_reject_mutations() {
     let p = sync::fixtures::profile();
-    for command in ["send", "trash", "archive", "star", "mark-read", "label"] {
+    for command in [
+        "send",
+        "trash",
+        "archive",
+        "star",
+        "mark-read",
+        "label",
+        "bulk",
+        "unstar",
+        "restore",
+    ] {
         assert_eq!(p.command(&[command, "a", "same"]), Err(Error::Invalid));
     }
 }

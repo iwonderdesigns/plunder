@@ -94,6 +94,8 @@ test('the service owns one mailbox and rejects a second instance', async t => {
   assert.throws(() => bulk('star', 'work:9999'), /unknown message ID/)
   assert.deepEqual(bulk('archive'), { changed: 2, revision: base + 1 })
   assert.deepEqual(bulk('archive'), { changed: 0, revision: base + 1 })
+  assert.throws(() => bulk('--revision', String(base), 'trash'), /mailbox changed/)
+  assert.equal(call('show', 'work:3').folder, 'archive')
   assert.equal(call('list').some(m => m.id === 3), false)
   bulk('label', 'Travel')
   bulk('star')

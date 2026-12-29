@@ -29,7 +29,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   show ID                Read one sample message
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
-  bulk archive|trash|star|unstar|read|unread|unlabel ACCOUNT:ID ...
+  bulk [--revision N] archive|trash|star|unstar|read|unread|unlabel ACCOUNT:ID ...
   bulk label Studio|Travel|Receipts ACCOUNT:ID ...
   undo                   Undo the last move or group of moves
   shutdown               Stop the service and keep saved mail
@@ -273,7 +273,19 @@ async fn run() -> io::Result<()> {
         ["show", number] => Operation::Detail {
             target: target(number).await?,
         },
-        ["bulk", name, rest @ ..] => {
+        ["bulk", args @ ..] => {
+            let (expected, name, rest) = match args {
+                ["--revision", n, name, rest @ ..] => (
+                    Some(
+                        n.parse::<u32>()
+                            .map_err(|_| io::Error::other("invalid revision"))?,
+                    ),
+                    name,
+                    rest,
+                ),
+                [name, rest @ ..] => (None, name, rest),
+                _ => return Err(io::Error::other(USAGE)),
+            };
             use plunder_domain::BulkAction::*;
             let (action, ids) = match (*name, rest) {
                 ("archive", ids) => (Archive, ids),
@@ -296,7 +308,7 @@ async fn run() -> io::Result<()> {
                 return Err(io::Error::other("bulk requires an updated sample service"));
             }
             Operation::Bulk {
-                base: serde_json::from_value(status["revision"].clone())?,
+                base: expected.unwrap_or(serde_json::from_value(status["revision"].clone())?),
                 targets,
                 action,
             }
