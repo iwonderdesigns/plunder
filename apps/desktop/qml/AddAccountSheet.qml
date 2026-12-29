@@ -76,7 +76,7 @@ Sheet {
             return
         }
         if (gmail && !client.text.trim()) {
-            problem = qsTr("Enter the desktop OAuth client ID for this test.")
+            problem = qsTr("Enter the desktop OAuth client ID.")
             client.forceActiveFocus()
             return
         }
@@ -85,7 +85,7 @@ Sheet {
             secret.forceActiveFocus()
             return
         }
-        const data = {provider: provider}
+        const data = {provider: provider, access: access.currentIndex === 0 ? "edit" : "read-only"}
         if (gmail) {
             data.client_id = client.text.trim()
             data.client_secret = secret.text
@@ -103,7 +103,7 @@ Sheet {
         secret.clear()
     }
 
-    onOpened: email.forceActiveFocus(Qt.TabFocusReason)
+    onOpened: { access.currentIndex = 0; email.forceActiveFocus(Qt.TabFocusReason) }
     onClosed: {
         service?.cancel()
         for (const input of [email, nickname, host, username, client, secret]) input.clear()
@@ -170,8 +170,8 @@ Sheet {
                     Layout.bottomMargin: 14
                     muted: true
                     wrapMode: Text.Wrap
-                    text: !setup.manual ? qsTr("Accounts start read-only. You can allow edits in Manage.") :
-                          setup.gmail ? qsTr("Use your test registration for the Gmail API. Your browser will open for sign-in.") :
+                    text: !setup.manual ? qsTr("Choose your provider and mailbox access on the next step.") :
+                          setup.gmail ? qsTr("Use your desktop registration for the Gmail API. Your browser will open for sign-in.") :
                           qsTr("Use your provider’s server settings. Credentials are saved in your system credential store.")
                 }
                 LabelText { visible: !setup.manual; text: qsTr("Email address") }
@@ -213,6 +213,29 @@ Sheet {
                 }
                 LabelText { visible: setup.imap; text: qsTr("Username") }
                 Input { id: username; objectName: "setupUser"; visible: setup.imap; Accessible.name: qsTr("Username") }
+                RowLayout {
+                    visible: setup.manual
+                    Layout.fillWidth: true
+                    spacing: 12
+                    LabelText { text: qsTr("Mailbox access") }
+                    Select {
+                        id: access
+                        objectName: "setupAccess"
+                        Layout.fillWidth: true
+                        model: [qsTr("Read and edit"), qsTr("Read-only")]
+                        Accessible.name: qsTr("Mailbox access")
+                        onActiveFocusChanged: if (activeFocus) scroll.contentItem.contentY = Math.max(0, scroll.contentHeight - scroll.availableHeight)
+                    }
+                }
+                Ink {
+                    visible: setup.manual
+                    Layout.fillWidth: true
+                    muted: true
+                    wrapMode: Text.Wrap
+                    text: access.currentIndex === 1 ? qsTr("Plunder won’t change mail on the server.") :
+                          setup.gmail ? qsTr("Google’s modify permission allows mailbox changes and sending. Plunder won’t send mail.") :
+                          qsTr("Allow read status, stars and moves to Archive or Trash where supported.")
+                }
                 LabelText {
                     id: credentialLabel
                     visible: setup.manual
@@ -249,7 +272,7 @@ Sheet {
             spacing: 8
             Ink { Layout.fillWidth: true; muted: true; text: setup.busy ? qsTr("Signing in…") : "" }
             Tool { id: backButton; KeyNavigation.tab: nextButton; KeyNavigation.backtab: setup.manual ? secret : jmapButton; objectName: "setupBack"; framed: true; text: setup.manual && !setup.busy ? qsTr("Back") : qsTr("Cancel"); onClicked: setup.back() }
-            Tool { id: nextButton; KeyNavigation.tab: setup.manual ? nickname : email; objectName: "setupNext"; primary: true; enabled: !setup.busy; text: setup.manual ? qsTr("Sign in") : qsTr("Continue"); onClicked: setup.advance() }
+            Tool { id: nextButton; KeyNavigation.tab: setup.manual ? nickname : email; objectName: "setupNext"; primary: true; enabled: !setup.busy; text: setup.manual ? (access.currentIndex === 0 ? qsTr("Sign in and allow edits") : qsTr("Sign in read-only")) : qsTr("Continue"); onClicked: setup.advance() }
         }
     }
 }

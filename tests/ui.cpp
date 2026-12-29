@@ -1721,7 +1721,7 @@ private slots:
         "fi\n"
         "test \"$#\" = 3 && test \"$2\" = connect && test \"$3\" = lab || exit 1\n"
         "case \"$(cat)\" in\n"
-        "  *'\"provider\":\"imap\"'*'\"secret\":\"synthetic\"'*'\"user\":\"lab@example.invalid\"'*)\n"
+        "  *'\"access\":\"read-only\"'*'\"provider\":\"imap\"'*'\"secret\":\"synthetic\"'*'\"user\":\"lab@example.invalid\"'*)\n"
         "    touch \"$PLUNDER_RUNTIME_DIR/readonly.sqlite\" ;;\n"
         "  *) echo Authorization >&2; exit 1 ;;\n"
         "esac\n");
@@ -1752,6 +1752,7 @@ private slots:
     capture("Start-Email");
     app.click("chooseGmail");
     QTRY_VERIFY(app.item("setupClient")->isVisible());
+    QCOMPARE(app.item("setupAccess")->property("currentIndex").toInt(), 0);
     app.click("setupBack");
     app.click("chooseJmap");
     QTRY_VERIFY(app.item("setupHost")->isVisible());
@@ -1772,6 +1773,7 @@ private slots:
     QTest::qWait(60);
     QTRY_VERIFY(secret->mapToScene(QPointF(0, secret->height())).y() <= 408);
     capture("small");
+    app.item("setupAccess")->setProperty("currentIndex", 1);
     secret->setProperty("text", "synthetic");
     secret->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_Return);

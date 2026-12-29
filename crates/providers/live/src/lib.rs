@@ -184,7 +184,12 @@ impl Profile {
     fn setup(&self, a: &str, existing: bool) -> Result<()> {
         let v = Self::input()?;
         let c = Config::parse(&v)?;
-        self.connect(a, existing, c, &v, false)
+        let write = match v.get("access").map(Value::as_str) {
+            None | Some(Some("read-only")) => false,
+            Some(Some("edit")) if !existing => true,
+            _ => return Err(Error::Invalid),
+        };
+        self.connect(a, existing, c, &v, write)
     }
     fn input() -> Result<Value> {
         Self::bounded_input(16384)
