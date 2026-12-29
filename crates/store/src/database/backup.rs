@@ -111,7 +111,6 @@ pub(super) fn snapshot(
     now: SampleTime,
     limit: usize,
 ) -> io::Result<()> {
-    let (parent, target) = destination(archive)?;
     let mut db = Database::with_key(dir, |fresh| {
         if fresh {
             return Err(io::Error::other("no saved mailbox to back up"));
@@ -138,6 +137,11 @@ pub(super) fn snapshot(
         limit,
     )?;
     tx.rollback().map_err(storage_error)?;
+    archive_files(dir, archive, key)
+}
+
+pub(super) fn archive_files(dir: &Path, archive: &Path, key: &[u8]) -> io::Result<()> {
+    let (parent, target) = destination(archive)?;
     publish(&parent, &target, |out| {
         let mut mac = authenticator(key);
         out.write_all(MAGIC)?;
@@ -170,6 +174,18 @@ pub(super) fn restore(
     key: &[u8],
     now: SampleTime,
     limit: usize,
+    register: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<()> {
+    restore_with_salt(archive, target, key, now, limit, None, register)
+}
+
+pub(super) fn restore_with_salt(
+    archive: &Path,
+    target: &Path,
+    key: &[u8],
+    now: SampleTime,
+    limit: usize,
+    salt: Option<&[u8]>,
     register: impl FnOnce(&Path) -> io::Result<()>,
 ) -> io::Result<()> {
     let (parent, target) = destination(target)?;
@@ -225,6 +241,15 @@ pub(super) fn restore(
             .map_err(storage_error)?;
     }
     drop(store);
+    if let Some(bytes) = salt {
+        let mut file = File::options()
+            .create_new(true)
+            .write(true)
+            .mode(0o600)
+            .open(stage.path().join("password.salt"))?;
+        file.write_all(bytes)?;
+        file.sync_all()?;
+    }
     File::open(stage.path())?.sync_all()?;
     register(&target)?;
     renameat_with(CWD, stage.path(), CWD, &target, RenameFlags::NOREPLACE)?;

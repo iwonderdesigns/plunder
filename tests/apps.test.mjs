@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { connect, createServer } from 'node:net'
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync } from 'node:fs'
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -353,4 +353,32 @@ test('password startup gates the service and preserves pinned bodies on restart'
     refused.stdin.end('different synthetic test\n')
     assert.notEqual((await exit)[0], 0)
   }
+})
+
+test('scheduled draft backups and portable settings work across fresh profiles', async t => {
+  const options = profile(t)
+  delete options.env.PLUNDER_DISPOSABLE_SAMPLE
+  const input = 'synthetic test only\n'
+  const file = join(options.cwd, 'preferences.toml')
+  const child = spawn(server, ['--password-stdin', '--backup-every', '60', options.cwd, 'drafts', '--sync-settings', file], options)
+  t.after(() => child.kill())
+  const ready = once(child.stdout, 'data')
+  const done = once(child, 'exit')
+  child.stdin.end(input)
+  await ready
+  for (let i = 0; i < 100 && !readdirSync(options.cwd).some(x => x.endsWith('.backup')); i++) await sleep(30)
+  execFileSync(cli, ['shutdown'], options)
+  assert.equal((await done)[0], 0)
+  const plain = readFileSync(file, 'utf8')
+  assert.doesNotMatch(plain, /synthetic|@|credential|token|work|enabled|mail.sqlite/)
+  writeFileSync(file, plain.replace('09:00', '12:30'))
+  const run = (...args) => execFileSync(server, ['--password-stdin', ...args], { ...options, input })
+  assert.match(run('settings', 'sync', file), /imported/)
+  assert.match(run('settings', 'diff', file), /unchanged/)
+  const copy = join(options.cwd, 'copy')
+  const archive = readdirSync(options.cwd).find(x => x.endsWith('.backup'))
+  run('restore', archive, copy)
+  options.env.PLUNDER_RUNTIME_DIR = copy
+  assert.match(run('settings', 'import', file), /imported/)
+  assert.match(run('backup', 'prefs.backup', 'settings'), /saved/)
 })

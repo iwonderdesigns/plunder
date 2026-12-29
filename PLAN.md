@@ -606,7 +606,7 @@ Depends on M1 models. Storage implementation can begin after M0.
 - [x] M2.3 Add optimistic mutations, undo, draft autosave, an outbox state machine and a [fake transport](README.md#simulate-an-outgoing-message) that can simulate uncertain delivery.
 - [x] M2.4 Persist plugin state and event acknowledgments. Test startup reconciliation and [simulated power loss during an encrypted save](crates/store/src/database/tests/plugin_recovery.rs).
 - [x] M2.5 Verify retention modes, overlapping offline pins, startup unlock and app locking with the service running.
-- [ ] M2.6 Test selective and scheduled encrypted backups, cross-platform settings import and opt-in settings sync. Inspect portable files for sensitive fields.
+- [x] M2.6 Test selective and scheduled encrypted backups, cross-platform settings import and opt-in settings sync. Inspect portable files for sensitive fields.
 - [ ] M2.7 Test local query parsing, private history, parameterized smart folders and background extraction across restarts and cache eviction.
 
 **Exit** Restart at every storage and transport boundary. Demonstrate no silent loss of a confirmed draft, no automatic repeat of an ambiguous send and no duplicated reminder. Publish measured performance baselines.

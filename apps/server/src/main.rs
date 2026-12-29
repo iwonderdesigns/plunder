@@ -267,7 +267,7 @@ async fn send(stream: &mut UnixStream, reply: Reply) -> io::Result<()> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd backup FILE | plunderd restore FILE NEW_PROFILE";
+    const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
     let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     let password_mode = args
         .first()
@@ -275,6 +275,37 @@ async fn main() -> io::Result<()> {
     if password_mode {
         args.remove(0);
     }
+    let sync = if args.len() >= 2 && args[args.len() - 2].as_os_str() == "--sync-settings" {
+        let path = args.pop();
+        args.pop();
+        path
+    } else {
+        None
+    };
+    let schedule = if let [flag, minutes, folder, groups] = args.as_slice()
+        && flag.as_os_str() == "--backup-every"
+    {
+        let minutes = minutes
+            .to_str()
+            .and_then(|s| s.parse::<u32>().ok())
+            .filter(|n| *n > 0)
+            .ok_or_else(|| io::Error::other(USAGE))?;
+        if !folder.is_absolute() || !folder.is_dir() {
+            return Err(io::Error::other("expected absolute backup directory"));
+        }
+        let config = (
+            minutes,
+            folder.clone(),
+            groups
+                .to_str()
+                .ok_or_else(|| io::Error::other(USAGE))?
+                .to_string(),
+        );
+        args.clear();
+        Some(config)
+    } else {
+        None
+    };
     match args.as_slice() {
         [arg] if matches!(arg.to_str(), Some("--help" | "-h")) => {
             println!(
@@ -284,7 +315,7 @@ async fn main() -> io::Result<()> {
         }
         [] => {}
         [cmd, _] if cmd.as_os_str() == "backup" => {}
-        [cmd, _, _] if cmd.as_os_str() == "restore" => {}
+        [cmd, _, _] if matches!(cmd.to_str(), Some("restore" | "backup" | "settings")) => {}
         _ => return Err(io::Error::other(USAGE)),
     }
     let path = ipc::socket_path()?;
@@ -298,32 +329,14 @@ async fn main() -> io::Result<()> {
     lock.try_lock()
         .map_err(|_| io::Error::other("Plunder service already running"))?;
     let dir = path.parent().expect("absolute socket path");
-    if password_mode && !args.is_empty() {
-        return Err(io::Error::other(USAGE));
+    if (!args.is_empty() || schedule.is_some() || sync.is_some())
+        && std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1")
+    {
+        return Err(io::Error::other(
+            "backup and restore require a persistent profile",
+        ));
     }
-    if !args.is_empty() {
-        if std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1") {
-            return Err(io::Error::other(
-                "backup and restore require a persistent profile",
-            ));
-        }
-        if let [_, file, dest] = args.as_slice() {
-            Store::restore_backup(dir, file, dest, plunder_fake::NOW, ipc::MAX_PAYLOAD)?;
-            println!("Restored a new profile. Enable Follow-ups again to resume saved reminders.");
-        } else {
-            Store::backup(dir, &args[1], plunder_fake::NOW, ipc::MAX_PAYLOAD)?;
-            println!("Encrypted backup saved. Keep the original profile key.");
-        }
-        return Ok(());
-    }
-    if let Ok(meta) = fs::symlink_metadata(&path) {
-        if !meta.file_type().is_socket() {
-            return Err(io::Error::other("refusing to replace a non-socket"));
-        }
-        fs::remove_file(&path)?;
-    }
-    let messages = plunder_fake::messages();
-    let mailbox = if password_mode {
+    let secret = if password_mode {
         use std::io::{BufRead, IsTerminal, Read};
         if io::stdin().is_terminal() {
             return Err(io::Error::other(
@@ -341,7 +354,56 @@ async fn main() -> io::Result<()> {
         if secret.last() == Some(&b'\n') {
             secret.pop();
         }
-        Store::unlock(dir, &secret, messages, plunder_fake::NOW, ipc::MAX_PAYLOAD)?
+        Some(secret)
+    } else {
+        None
+    };
+    let password = secret.as_ref().map(|s| s.as_slice());
+    if !args.is_empty() && args[0].as_os_str() != "settings" {
+        if args[0].as_os_str() == "restore" {
+            if let Some(password) = password {
+                Store::restore_password(
+                    dir,
+                    &args[1],
+                    &args[2],
+                    password,
+                    plunder_fake::NOW,
+                    ipc::MAX_PAYLOAD,
+                )?;
+            } else {
+                Store::restore_backup(
+                    dir,
+                    &args[1],
+                    &args[2],
+                    plunder_fake::NOW,
+                    ipc::MAX_PAYLOAD,
+                )?;
+            }
+            println!("Restored a new profile. Enable Follow-ups again to resume saved reminders.");
+        } else {
+            let scope = if args.len() == 3 {
+                args[2].to_str().ok_or_else(|| io::Error::other(USAGE))?
+            } else {
+                "all"
+            };
+            plunder_store::ArchivePlan::new(dir, password, scope)?.save(
+                &args[1],
+                plunder_fake::NOW,
+                ipc::MAX_PAYLOAD,
+            )?;
+            println!("Encrypted backup saved. Keep the original profile key.");
+        }
+        return Ok(());
+    }
+    if let Ok(meta) = fs::symlink_metadata(&path) {
+        if !meta.file_type().is_socket() {
+            return Err(io::Error::other("refusing to replace a non-socket"));
+        }
+        fs::remove_file(&path)?;
+    }
+    let messages = plunder_fake::messages();
+    let mailbox = if let Some(password) = password {
+        Store::unlock(dir, password, messages, plunder_fake::NOW, ipc::MAX_PAYLOAD)?
     } else if std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1")
         && std::env::var_os("PLUNDER_RUNTIME_DIR").is_some()
         && !dir.join("mail.sqlite").try_exists()?
@@ -354,6 +416,24 @@ async fn main() -> io::Result<()> {
     } else {
         Store::open(dir, messages, plunder_fake::NOW, ipc::MAX_PAYLOAD)?
     };
+    if let [_, action, file] = args.as_slice() {
+        println!(
+            "{}",
+            mailbox.portable(
+                dir,
+                action.to_str().ok_or_else(|| io::Error::other(USAGE))?,
+                file
+            )?
+        );
+        return Ok(());
+    }
+    let schedule = schedule
+        .map(|(interval, folder, scope)| {
+            plunder_store::ArchivePlan::new(dir, password, &scope)
+                .map(|plan| (plan, interval, folder))
+        })
+        .transpose()?;
+    drop(secret);
     let listener = UnixListener::bind(&path)?;
     let _cleanup = Socket(path.clone());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
@@ -377,6 +457,19 @@ async fn main() -> io::Result<()> {
             _ = tokio::signal::ctrl_c() => break,
             _ = service.stop.notified() => break,
             _ = maintenance.tick() => {
+                if let Some(file)=&sync {
+                    match service.mailbox()?.portable(dir,"sync",file) {
+                        Ok("imported")=>{service.changes.send_replace(());}
+                        Err(error)=>eprintln!("Settings sync stopped. {error}"),
+                        _=>()
+                    }
+                }
+                if let Some((plan,interval,folder))=&schedule {
+                    let store=service.mailbox()?;
+                    if plan.scheduled(&store,folder,*interval,millis(),plunder_fake::NOW).is_err(){
+                        eprintln!("Scheduled backup failed");
+                    }
+                }
                 if service.maintain().is_err(){eprintln!("Could not refresh offline bodies");}
             }
             _ = dispatch.tick() => {

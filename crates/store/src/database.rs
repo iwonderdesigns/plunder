@@ -7,6 +7,7 @@ mod offline;
 mod password;
 mod records;
 mod search;
+pub(crate) mod selection;
 use plunder_core::Mailbox;
 use plunder_mail::SampleTime;
 use rusqlite::Connection;

@@ -35,6 +35,26 @@ impl Mailbox {
         }
     }
 
+    /// Start a fresh backup without retaining an Undo reference to excluded mail.
+    pub fn selected_backup(&self, mail: bool, drafts: bool, settings: bool) -> Self {
+        let mut subset = Self::new(Vec::new(), self.now);
+        if settings {
+            subset.accounts = self.accounts.clone();
+            subset.default_sender = self.default_sender;
+        }
+        for row in &self.messages {
+            let local = row.origin.unwrap_or(row.folder) == Folder::Drafts;
+            if (local && drafts) || (!local && mail) {
+                let mut item = row.clone();
+                item.account = subset.accounts[subset.account_index(item.key.account_id)]
+                    .name
+                    .clone();
+                subset.messages.push(item);
+            }
+        }
+        subset
+    }
+
     /// The profile stores only account settings and undo state. Message data
     /// is persisted independently by account.
     pub fn metadata(&self) -> Self {

@@ -139,3 +139,81 @@ fn platform_backup_restore() {
     }
     assert_eq!(result.unwrap().detail(TARGET).unwrap()["body"], BODY);
 }
+
+#[test]
+fn scheduled_selection_preserves_pending_drafts_and_excludes_mail() {
+    use crate::ArchivePlan;
+    use plunder_domain::{Outbox, Simulation};
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("source");
+    fs::create_dir(&dir).unwrap();
+    let now = SampleTime::default();
+    let password = b"synthetic password";
+    let mut store = Store::unlock(&dir, password, vec![], now, 65536).unwrap();
+    let mut cmd = save();
+    if let Command::Save { recipient, .. } = &mut cmd {
+        *recipient = "fixture@example.invalid".into();
+    }
+    store.apply(cmd).unwrap();
+    store.enable_follow_ups(true).unwrap();
+    store
+        .receive(Message {
+            key: PART.message,
+            provider_id: Some("fake".into()),
+            body: "excluded inbox".into(),
+            ..Default::default()
+        })
+        .unwrap();
+    store
+        .outbox(
+            Outbox::Queue {
+                target: TARGET,
+                revision: 1,
+                simulation: Simulation::Accept,
+            },
+            0,
+        )
+        .unwrap();
+    store.checkpoint(4, Some(save())).unwrap();
+    let plan = ArchivePlan::new(&dir, Some(password), "drafts").unwrap();
+    assert!(plan.scheduled(&store, root.path(), 5, 0, now).unwrap());
+    assert!(!plan.scheduled(&store, root.path(), 5, 299999, now).unwrap());
+    assert!(plan.scheduled(&store, root.path(), 5, 300000, now).unwrap());
+    assert!(store.database.read(4).unwrap().is_some());
+    let archive = root
+        .path()
+        .read_dir()
+        .unwrap()
+        .flatten()
+        .find(|f| f.file_name().to_string_lossy().ends_with("-5-0.backup"))
+        .unwrap()
+        .path();
+    let target = root.path().join("restored");
+    Store::restore_password(&dir, &archive, &target, password, now, 65536).unwrap();
+    let mut restored = Store::unlock(&target, password, vec![], now, 65536).unwrap();
+    assert_eq!(restored.mailbox.messages().len(), 2);
+    assert!(restored.detail(PART.message).is_err());
+    assert_eq!(restored.detail(TARGET).unwrap()["body"], BODY);
+    assert_eq!(
+        restored.outbox(Outbox::List, 0).unwrap()[0]["state"],
+        "held"
+    );
+    assert_eq!(restored.follow_up_status().unwrap()["enabled"], false);
+    drop(store);
+    let selected = root.path().join("partial");
+    ArchivePlan::new(&dir, Some(password), "mail,plugins")
+        .unwrap()
+        .save(&selected, now, 65536)
+        .unwrap();
+    let second = root.path().join("other");
+    Store::restore_password(&dir, &selected, &second, password, now, 65536).unwrap();
+    let mut other = Store::unlock(&second, password, vec![], now, 65536).unwrap();
+    assert_eq!(other.mailbox.messages().len(), 1);
+    assert_eq!(
+        other.detail(PART.message).unwrap()["body"],
+        "excluded inbox"
+    );
+    assert!(other.follow_up_job().unwrap().is_none());
+    other.enable_follow_ups(true).unwrap();
+    assert!(other.follow_up_job().unwrap().is_some());
+}

@@ -155,7 +155,24 @@ For a custom source profile, set `PLUNDER_RUNTIME_DIR` to its original absolute 
 
 **Keep the original Keychain or Secret Service entry.** The archive requires that key even if the source files are gone. Restore registers the same key for the new profile. The original mailbox stays in place. The [archive](docs/decisions/0001-local-service.md#offline-mailbox-backups) includes account settings, messages, saved drafts, confirmed recovery copies, cached attachments and Follow-ups data. Check the recovered mailbox before enabling Follow-ups again. Queued work resumes only after you grant access.
 
-This is a manual snapshot of the sample databases, limited to 256 MiB each. It excludes desktop preferences, OS credentials and older migration copies. Selective and scheduled backups remain open.
+Each database has a 256 MiB archive limit. The default `all` snapshot excludes OS credentials, desktop platform settings and older migration copies. For password profiles, use `--password-stdin` before the command, with the original profile directory and its `password.salt` available. The restored profile uses that same password.
+
+For a selective snapshot, append a comma-separated group list to `backup FILE`. The service builds a new encrypted database containing just those groups. Restore to a new directory and inspect it before use. A partial archive is not a complete recovery point.
+
+| Group | Includes |
+| --- | --- |
+| `mail` | Non-draft messages, cached attachments and body access records |
+| `drafts` | Drafts, recovery copies and unresolved submission state |
+| `settings` | Account and retention settings and Follow-ups preferences |
+| `plugins` | Follow-ups reminders, pending events and acknowledgments, held until a fresh grant |
+
+To schedule backups, start the service with `build/plunderd --backup-every 60 /absolute/backup/directory all`. Choose an existing directory and a positive interval in minutes. The service checks once per minute and writes once per time slot while running. It leaves older archives in place. Large snapshots can delay service requests while the mailbox is locked.
+
+### Transfer portable settings
+
+With the service stopped, use `build/plunderd settings export /path/preferences.toml`. The file contains only five Follow-ups choices for time, cancellation, automatic scheduling, reader action and sidebar visibility. No account names, grants, lock settings, credentials or message content travel in that file. Importing never enables a disabled plugin. Use `settings diff` to check for differences and `settings import` to apply a file.
+
+Sync is off by default. Choose a local path outside the profile, optionally in a folder synchronized by your storage provider. Use `settings sync FILE` for a single pass or append `--sync-settings FILE` when starting the service for minute-by-minute sync. A first sync creates a missing file. If existing choices differ on both sides, sync stops until you explicitly import or export. Files with unknown fields or invalid values are rejected. Use a dedicated file because exports rewrite the TOML.
 
 ### Start at login
 
