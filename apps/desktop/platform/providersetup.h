@@ -28,6 +28,7 @@ signals:
   void added();
   void progress(int headers);
   void polled();
+  void newMail();
   void mailReady(const QString &operation, const QString &account,
                  const QString &argument, const QVariantMap &result, const QString &error);
 
@@ -40,6 +41,7 @@ private:
   int processed = 0;
   QVariantList rows;
   QProcess process;
+  bool notified = false;
   bool pending = false;
   bool canceled = false;
 };

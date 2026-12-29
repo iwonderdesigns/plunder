@@ -14,7 +14,7 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
   process.setProcessEnvironment(env);
   connect(&process, &QProcess::readyReadStandardError, this, [this] {
     diagnostics.append(process.readAllStandardError());
-    if (request.value(0) != "sync")
+    if (request.value(0) != "sync" && request.value(0) != "tick")
       return;
     while (diagnostics.contains('\n')) {
       auto end = diagnostics.indexOf('\n');
@@ -22,6 +22,10 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
       if (!row.contains("headers"))
         break; // final error category for finish()
       diagnostics.remove(0, end + 1);
+      if (!notified && !canceled && row["arrivals"].toInt() > 0) {
+        notified = true;
+        emit newMail();
+      }
       processed += row["headers"].toInt();
       emit progress(processed);
     }
@@ -69,6 +73,7 @@ void ProviderSetup::add(const QString &alias, const QVariantMap &settings) {
 void ProviderSetup::start(const QStringList &args, QByteArray payload) {
   diagnostics.clear();
   processed = 0;
+  notified = false;
   pending = true;
   canceled = false;
   failure.clear();

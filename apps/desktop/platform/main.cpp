@@ -99,6 +99,7 @@ int main(int argc, char *argv[]) {
   if (launch) {
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     if (window && tray.emplace(window, theme).publish()) {
+      QObject::connect(&providers, &ProviderSetup::newMail, &*tray, &StatusTray::newMail);
       QObject::connect(&*launch, &TrayLaunch::requested, &*tray, &StatusTray::open);
       app.setQuitOnLastWindowClosed(false);
     } else {

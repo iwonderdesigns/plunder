@@ -35,15 +35,21 @@ impl Profile {
         }
         Ok(())
     }
-    // The desktop pages one account at a time. Never load a body for a list
+    // Page a single account or the unified list. Never load a body for a list
     // preview, including when it is already available in the encrypted cache.
     pub fn headers(&self, account: &str, offset: i64) -> Result<Value> {
         if offset < 0 {
             return Err(Error::Invalid);
         }
-        let (_, _, status) = self.account(account)?.ok_or(Error::Missing)?;
+        // "*" cannot be an account alias. The combined view is cache-only
+        // until the user explicitly selects a message to read.
+        let status = if account == "*" {
+            "local".into()
+        } else {
+            self.account(account)?.ok_or(Error::Missing)?.2
+        };
         let (total, unread): (i64, i64) = self.db.query_row(
-            "SELECT count(*),coalesce(sum(unread),0) FROM headers WHERE a=?",
+            "SELECT count(*),coalesce(sum(unread),0) FROM headers WHERE (?1='*' OR a=?1)",
             [account],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
@@ -51,13 +57,14 @@ impl Profile {
         let offset = offset.min((total - 1).max(0) / SIZE * SIZE);
         let mut statement = self.db.prepare(
             "SELECT id,received,substr(sender,1,512),substr(subject,1,1024),unread,
-             EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0)
-             FROM headers h WHERE a=? ORDER BY received DESC,id LIMIT ? OFFSET ?",
+             EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a,c.generation
+             FROM headers h JOIN connections c ON c.a=h.a WHERE (?1='*' OR h.a=?1)
+             ORDER BY received DESC,h.a,id LIMIT ?2 OFFSET ?3",
         )?;
         let rows = statement
             .query_map(params![account, SIZE, offset], |r| {
                 Ok(json!({
-                    "id":r.get::<_,String>(0)?, "account":account,"received":r.get::<_,i64>(1)?,
+                    "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,"received":r.get::<_,i64>(1)?,
                     "sender":r.get::<_,String>(2)?, "subject":r.get::<_,String>(3)?,
                     "unread":r.get::<_,bool>(4)?, "cached":r.get::<_,bool>(5)?
                 }))
@@ -194,6 +201,14 @@ fn desktop_pages_are_scoped_and_never_include_cached_bodies() {
     assert_eq!(last["headers"][0]["subject"], "b");
     assert_eq!(last["headers"][0]["id"], "1");
     assert_eq!(p.headers("b", 0).unwrap()["headers"][0]["cached"], false);
+    let all = p.headers("*", 0).unwrap();
+    assert_eq!(all["unread"], 102);
+    let first = &all["headers"][0];
+    let second = &all["headers"][1];
+    assert_eq!(first["id"], second["id"]);
+    assert_ne!(first["generation"], second["generation"]);
+    assert_eq!(first["account"], "a");
+    assert_eq!(second["account"], "b");
     assert!(p.headers("missing", 0).is_err());
     assert!(p.headers("a", -1).is_err());
 }

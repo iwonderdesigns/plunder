@@ -1799,14 +1799,20 @@ private slots:
         "test \"$1\" = provider\n"
         "case \"$2\" in\n"
         " status) echo '{\"account\":\"lab\",\"status\":\"connected\"}' ;;\n"
-        " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced ;;\n"
-        " headers) test \"$3\" = lab; test \"$4\" = 0\n"
+        " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced\n"
+        " for page in 1 2; do echo '{\"headers\":1,\"arrivals\":1}' >&2; done ;;\n"
+        " headers) if test \"$3\" = '*'; then\n"
+        " echo '{\"account\":\"*\",\"status\":\"local\",\"offset\":0,\"total\":2,\"headers\":["
+        "{\"account\":\"lab\",\"id\":\"remote-1\",\"subject\":\"One\",\"sender\":\"Lab\",\"received\":1},"
+        "{\"account\":\"two\",\"id\":\"remote-1\",\"subject\":\"Two\",\"sender\":\"Two\",\"received\":1}]}' ; exit 0; fi\n"
+        " test \"$3\" = lab; test \"$4\" = 0\n"
         " if test -e synced; then\n"
         " echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":1,\"unread\":1,"
         "\"headers\":[{\"id\":\"remote-1\",\"account\":\"lab\",\"sender\":\"Maya Chen\","
         "\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
         " else echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":0,\"headers\":[]}' ; fi ;;\n"
-        " read) test \"$3\" = lab; test \"$4\" = remote-1; touch fetched\n"
+        " read) if test \"$3\" = two; then echo '{\"text\":\"Second account\"}'; exit 0; fi\n"
+        " test \"$3\" = lab; test \"$4\" = remote-1; touch fetched\n"
         " echo '{\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
         " *) exit 1 ;;\n"
         "esac\n");
@@ -1828,6 +1834,7 @@ private slots:
     auto *body = app.item("liveBody");
     QTRY_VERIFY(list && list->hasActiveFocus() && !app.providers.busy());
     QCOMPARE(list->property("count").toInt(), 0);
+    QSignalSpy notices(&app.providers, &ProviderSetup::newMail);
     app.click("liveSync");
     QTRY_COMPARE(list->property("count").toInt(), 1);
     QVERIFY(!QFileInfo::exists(app.dir.filePath("fetched")));
@@ -1836,6 +1843,7 @@ private slots:
     QCOMPARE(body->property("textFormat").toInt(), int(Qt::PlainText));
     QTest::keyClick(app.win, Qt::Key_E);
     QCOMPARE(app.ids(), sample);
+    QCOMPARE(notices.size(), 1);
     capture("Main");
     app.click("liveSync");
     QTRY_VERIFY(app.item("liveProblem")->isVisible());
@@ -1852,8 +1860,13 @@ private slots:
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(list->hasActiveFocus());
     capture("Omarchy-List");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!list->isVisible());
+    app.call("navigate", "provider:*");
+    QTRY_COMPARE(list->property("count").toInt(), 2);
+    QTest::keyClick(app.win, Qt::Key_Down);
     QTest::keyClick(app.win, Qt::Key_Return);
-    QTRY_VERIFY(!body->property("text").toString().isEmpty());
+    QTRY_COMPARE(body->property("text").toString(), "Second account");
     app.win->hide();
     QTRY_VERIFY(body->property("text").toString().isEmpty());
     QCOMPARE(list->property("count").toInt(), 0);

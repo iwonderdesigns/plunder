@@ -32,6 +32,7 @@ public:
   StatusTray(QQuickWindow *window, const Theme &theme);
   bool publish();
   void open();
+  void newMail() { icon.showMessage(tr("Plunder"), tr("New mail received")); }
   QMenu &menu() { return actions; }
 
 private slots:

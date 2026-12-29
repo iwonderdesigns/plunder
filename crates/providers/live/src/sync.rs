@@ -137,6 +137,7 @@ impl Profile {
             for id in page.deleted {
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             }
+            let mut arrivals = 0;
             for h in &page.rows {
                 tx.execute("DELETE FROM reconcile WHERE a=? AND id=?", params![a, h.id])?;
                 if h.received < state.since || !rules.allows(&h.labels) {
@@ -152,7 +153,7 @@ impl Profile {
                     )?;
                 tx.execute("INSERT INTO headers VALUES(?,?,?,?,?,?,?) ON CONFLICT(a,id) DO UPDATE SET sender=excluded.sender,subject=excluded.subject,unread=excluded.unread,labels=excluded.labels",params![a,h.id,h.received,h.sender,h.subject,h.unread,json!(h.labels).to_string()])?;
                 if notify {
-                    tx.execute(
+                    arrivals += tx.execute(
                         "INSERT OR IGNORE INTO arrivals VALUES(?,?)",
                         params![a, h.id],
                     )?;
@@ -194,7 +195,7 @@ impl Profile {
             }
             eprintln!(
                 "{}",
-                json!({"account":a,"headers":page.rows.len(),"complete":page.done})
+                json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"complete":page.done})
             );
             if page.done {
                 return Ok(());

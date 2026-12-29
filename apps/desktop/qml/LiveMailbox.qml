@@ -9,6 +9,9 @@ Sheet {
     required property var app
     readonly property var service: app.providers
     property string account: ""
+    readonly property bool unified: account === "*"
+    property string openedAccount: ""
+    property string openedGeneration: ""
     property var headers: []
     property int offset: 0
     property int total: 0
@@ -38,7 +41,7 @@ Sheet {
         problem = ""
         processed = 0
         operation = action
-        if (!service.mail(action, account, arg)) {
+        if (!service.mail(action, action === "read" ? openedAccount : account, arg)) {
             operation = ""
             problem = qsTr("Another account operation is running. Try again shortly.")
         }
@@ -46,6 +49,8 @@ Sheet {
     function read(index) {
         if (busy || index < 0 || index >= headers.length) return
         list.currentIndex = index
+        openedAccount = current.account
+        openedGeneration = current.generation ?? ""
         openedId = current.id
         body = ""
         article.contentItem.contentY = 0
@@ -83,6 +88,8 @@ Sheet {
         operation = ""
         problem = ""
         account = ""
+        openedAccount = ""
+        openedGeneration = ""
         body = ""
         openedId = ""
         status = ""
@@ -103,7 +110,7 @@ Sheet {
             }
         }
         function onMailReady(action, name, arg, result, error) {
-            if (!live.visible || name !== live.account || action !== live.operation) return
+            if (!live.visible || name !== (action === "read" ? live.openedAccount : live.account) || action !== live.operation) return
             live.operation = ""
             if (error) {
                 live.problem = live.describe(error)
@@ -117,7 +124,7 @@ Sheet {
                 live.total = result.total
                 live.offset = result.offset
                 live.headers = result.headers
-                const index = live.headers.findIndex(m => m.id === previous)
+                const index = live.headers.findIndex(m => m.id === previous && m.account === live.openedAccount && (m.generation ?? "") === live.openedGeneration)
                 if (index < 0) {
                     live.body = ""
                     live.openedId = ""
@@ -149,7 +156,7 @@ Sheet {
             Ink {
                 Layout.fillWidth: true
                 styleName: "heading"
-                text: qsTr("%1 · Read-only").arg(live.account)
+                text: live.unified ? qsTr("All read-only mail") : qsTr("%1 · Read-only").arg(live.account)
             }
             Ink {
                 muted: true
@@ -159,6 +166,7 @@ Sheet {
             Tool {
                 objectName: "liveSync"
                 glyph: "refresh-cw"
+                visible: !live.unified
                 text: qsTr("Sync")
                 framed: true
                 enabled: !live.busy && !["disconnected", "revoked"].includes(live.status)
@@ -213,7 +221,7 @@ Sheet {
                         width: list.width
                         message: Object.assign({}, modelData, {
                             time: Qt.formatDateTime(new Date(modelData.received * 1000), "MMM d"),
-                            preview: ""
+                            preview: live.unified ? modelData.account : ""
                         })
                         accountHue: "blue"
                         selected: list.currentIndex === index
@@ -229,7 +237,7 @@ Sheet {
                         visible: !list.count && !live.busy
                         glyph: "inbox"
                         title: qsTr("No downloaded messages.")
-                        actionText: !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
+                        actionText: !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
                         onAction: live.request("sync", "")
                     }
                 }
@@ -294,7 +302,7 @@ Sheet {
                         ColumnLayout {
                             spacing: 0
                             Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: live.current?.sender ?? "" }
-                            Ink { Layout.fillWidth: true; styleName: "small"; muted: true; text: live.account }
+                            Ink { Layout.fillWidth: true; styleName: "small"; muted: true; text: live.openedAccount }
                         }
                         Ink { muted: true; text: live.current ? Qt.formatDateTime(new Date(live.current.received * 1000), "MMM d, hh:mm") : "" }
                     }

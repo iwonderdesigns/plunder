@@ -14,6 +14,8 @@ the local cache. Select a message or press Return to read it. Escape returns
 to the list in narrow windows, then to sample mail. An unsuccessful sync
 leaves the current list and open message available.
 
+With two or more connections, **All read-only mail** combines cached headers and unread counts. Open an individual account to sync it. A tray-enabled desktop requests one generic notification per sync run with new unread arrivals. Initial imports are silent.
+
 Live accounts stay separate from the sample unified inbox and sender selector.
 In Preferences, open the account’s More menu to disconnect, sign in again or remove it. Disconnect keeps downloaded mail. Removal requires confirmation and only deletes local data for that connection. Use service commands for search and attachments. With the
 ordinary desktop profile, run

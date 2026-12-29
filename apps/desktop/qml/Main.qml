@@ -237,6 +237,7 @@ ApplicationWindow {
         {name: "Travel", icon: "tag", hue: "orange"},
         {name: "Receipts", icon: "tag", hue: "purple"}
     ]
+    readonly property int providerUnread: (providers?.accounts ?? []).reduce((n, row) => n + (row.unread ?? 0), 0)
     readonly property var views: [
         {key: "inbox", name: qsTr("Unified inbox"), icon: "inbox"},
         {key: "stars", name: qsTr("Starred"), icon: "star"},
@@ -245,9 +246,10 @@ ApplicationWindow {
         {key: "archive", name: qsTr("Archive"), icon: "archive"},
         {key: "trash", name: qsTr("Trash"), icon: "trash-2"},
         ...section(accounts, qsTr("Accounts")),
+        ...(providers?.accounts?.length > 1 ? [{key: "provider:*", name: qsTr("All read-only mail"), icon: "inbox", section: qsTr("Read-only accounts")}] : []),
         ...(providers?.accounts ?? []).map((row,i) => ({
             key: "provider:" + row.account, name: row.account, icon: "mail", hue: "blue",
-            section: i === 0 ? qsTr("Read-only accounts") : ""
+            section: i === 0 && providers.accounts.length === 1 ? qsTr("Read-only accounts") : ""
         })),
         ...section(labels, qsTr("Labels")),
         ...(agenda ? agendaViews : [])
@@ -268,6 +270,7 @@ ApplicationWindow {
         return m.folder === key || (m.folder !== "trash" && m.label === key)
     }
     function countFor(key) {
+        if (key === "provider:*") return providerUnread ? String(providerUnread) : ""
         if (key.startsWith("provider:")) {
             const row = providers.accounts.find(a => a.account === key.slice(9))
             return row?.unread ? String(row.unread) : ""
