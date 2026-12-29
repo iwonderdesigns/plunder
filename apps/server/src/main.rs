@@ -327,13 +327,20 @@ async fn main() -> io::Result<()> {
         _ => return Err(io::Error::other(USAGE)),
     }
     let path = ipc::socket_path()?;
+    let provider = args.first().is_some_and(|a| a.as_os_str() == "provider");
+    // The read-only database has its own keyring entries and no sample IPC.
+    let lock_path = if provider {
+        path.with_file_name("readonly.lock")
+    } else {
+        path.with_extension("lock")
+    };
     // Hold the lock until after the socket is removed. A stale socket can then
     // be reclaimed after a crash without unlinking a running service.
     let lock = fs::File::options()
         .write(true)
         .create(true)
         .truncate(false)
-        .open(path.with_extension("lock"))?;
+        .open(lock_path)?;
     lock.try_lock()
         .map_err(|_| io::Error::other("Plunder service already running"))?;
     let dir = path.parent().expect("absolute socket path");
@@ -344,7 +351,7 @@ async fn main() -> io::Result<()> {
             "this operation requires a persistent profile",
         ));
     }
-    if args.first().is_some_and(|a| a.as_os_str() == "provider") {
+    if provider {
         return plunder_live::run(dir, &args[1..]);
     }
     let secret = if password_mode {

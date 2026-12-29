@@ -15,6 +15,7 @@ ScrollView {
         rows.itemAt(selected)?.forceActiveFocus(Qt.TabFocusReason)
     }
     function reset() {
+        app.providers?.refresh()
         selected = 0
         sheet.failed = false
         contentItem.contentY = 0
@@ -23,6 +24,21 @@ ScrollView {
         sheet.failed = !app.ready || !app.sendCommand({action: "account", account: id, change: value})
     }
 
+    readonly property bool settingUp: setup.visible
+    function cancelSetup() { setup.close() }
+    AddAccountSheet {
+        id: setup
+        service: pane.app.providers
+        onClosed: {
+            addAccount.forceActiveFocus(Qt.TabFocusReason)
+            if (service?.error) service.refresh()
+        }
+    }
+    Connections {
+        target: pane.app
+        function onLockedChanged() { if (pane.app.locked) setup.close() }
+        function onVisibleChanged() { if (!pane.app.visible) setup.close() }
+    }
     component PreviewChoice: Select {
         Layout.preferredWidth: 380
         enabled: false
@@ -49,6 +65,19 @@ ScrollView {
                 focusPolicy: Qt.StrongFocus
                 objectName: "preferences-" + modelData.accountId
                 text: modelData.name
+                Keys.onTabPressed: event => {
+                    if (event.modifiers & Qt.ShiftModifier) {
+                        if (index > 0) rows.itemAt(index - 1).forceActiveFocus(Qt.BacktabFocusReason)
+                        else event.accepted = false
+                        return
+                    }
+                    const next = rows.itemAt(index + 1) ?? addAccount
+                    next.forceActiveFocus(Qt.TabFocusReason)
+                }
+                Keys.onBacktabPressed: event => {
+                    if (index > 0) rows.itemAt(index - 1).forceActiveFocus(Qt.BacktabFocusReason)
+                    else event.accepted = false
+                }
                 Accessible.selected: pane.selected === index
                 Accessible.description: address.text
                 onClicked: pane.selected = index
@@ -83,11 +112,48 @@ ScrollView {
                 }
             }
         }
+        Repeater {
+            model: pane.app.providers?.accounts ?? []
+            RowLayout {
+                required property var modelData
+                Layout.fillWidth: true
+                Layout.preferredHeight: 50
+                Layout.leftMargin: 12
+                Layout.rightMargin: 12
+                spacing: 12
+                Avatar { Layout.preferredWidth: 32; Layout.preferredHeight: 32; name: parent.modelData.account; color: theme.colors["chip-blue"] }
+                Ink { Layout.fillWidth: true; text: parent.modelData.account; styleName: "ui-strong" }
+                Ink {
+                    muted: true
+                    styleName: "small"
+                    text: parent.modelData.status === "connected" ? qsTr("Connected · Read-only") :
+                          parent.modelData.status === "revoked" ? qsTr("Sign in needed") :
+                          parent.modelData.status === "disconnected" ? qsTr("Disconnected") : qsTr("Check connection")
+                }
+            }
+        }
+        Ink {
+            visible: !setup.visible && !!pane.app.providers?.error && !pane.app.providers?.busy
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+            text: qsTr("Couldn’t check connected accounts. Reopen Preferences to retry.")
+            color: theme.colors["status-danger"]
+        }
         RowLayout {
             Layout.topMargin: 8
             Layout.bottomMargin: 12
             spacing: 8
-            Tool { enabled: false; framed: true; glyph: "plus"; glyphSize: 16; text: qsTr("Add account") }
+            Tool {
+                id: addAccount
+                objectName: "addAccount"
+                enabled: !!pane.app.providers && !pane.app.providers.busy
+                framed: true
+                glyph: "plus"
+                glyphSize: 16
+                text: qsTr("Add account")
+                Keys.onBacktabPressed: rows.itemAt(rows.count - 1)?.forceActiveFocus(Qt.BacktabFocusReason)
+                onClicked: setup.open()
+            }
             Select {
                 id: sender
                 objectName: "defaultSender"

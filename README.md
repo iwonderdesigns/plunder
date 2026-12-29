@@ -2,7 +2,7 @@
 
 Plunder is an open-source desktop email client in development for macOS and Linux, with a focus on Omarchy. The design pairs a keyboard-driven inbox with a TypeScript plugin SDK.
 
-This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. The preview uses fictional mail.
+This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. The inbox uses fictional mail. **Preferences → Accounts → Add account** connects [controlled read-only test accounts](docs/read-only-alpha.md). Live mail is available through the service commands.
 
 - [Implementation milestones](MILESTONES.md) · [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release review](REVIEW.md) · [Design guide](DESIGN.md)
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
@@ -305,7 +305,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
-- Desktop account setup and live mail, automatic discovery, push sync and native live-account notifications
+- Desktop live mail and account management beyond adding accounts, automatic discovery, push sync and native live-account notifications
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and desktop live attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, desktop outbox controls, live sending, reopening editor sessions and provider draft sync (section 6, Composer)

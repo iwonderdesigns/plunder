@@ -1,0 +1,35 @@
+#pragma once
+
+#include <QProcess>
+#include <QVariantList>
+
+// Only the bundled service handles provider connections and keyring access.
+class ProviderSetup final : public QObject {
+  Q_OBJECT
+  Q_PROPERTY(bool busy READ busy NOTIFY changed)
+  Q_PROPERTY(QVariantList accounts READ accounts NOTIFY changed)
+  Q_PROPERTY(QString error READ error NOTIFY changed)
+
+public:
+  explicit ProviderSetup(QString profile, QString executable = {});
+  ~ProviderSetup() override;
+  bool busy() const { return pending; }
+  QVariantList accounts() const { return rows; }
+  QString error() const { return failure; }
+  Q_INVOKABLE void refresh();
+  Q_INVOKABLE void add(const QString &alias, const QVariantMap &settings);
+  Q_INVOKABLE void cancel();
+
+signals:
+  void changed();
+  void added();
+
+private:
+  void start(const QStringList &args, QByteArray payload = {});
+  void finish(bool success);
+  QString directory, program, failure, adding;
+  QVariantList rows;
+  QProcess process;
+  bool pending = false;
+  bool canceled = false;
+};

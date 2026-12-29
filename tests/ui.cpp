@@ -1,5 +1,6 @@
 #include "autolock.h"
 #include "applock.h"
+#include "providersetup.h"
 #include "login.h"
 #include "offlinenetwork.h"
 #include "sampleservice.h"
@@ -31,6 +32,7 @@ bool invokeMacMenuItem(const QString &title, const QString &key);
 struct Desktop {
   QTemporaryDir dir;
   Theme theme{dir.path()};
+  ProviderSetup providers{dir.path(),dir.filePath("provider-test")};
   QStringList errors;
   OfflineNetwork network;
   QQmlApplicationEngine engine;
@@ -45,7 +47,8 @@ struct Desktop {
                          errors.append(warning.toString());
                      });
     engine.rootContext()->setContextProperty("theme", &theme);
-    engine.setInitialProperties({{"cocoa", cocoa}, {"startHidden", background},
+    engine.setInitialProperties({{"providers", QVariant::fromValue(&providers)},
+                               {"cocoa", cocoa}, {"startHidden", background},
                                  {"appLock", QVariant::fromValue(lock)},
                                  {"autoLock", QVariant::fromValue(policy)},
                                  {"login", QVariant::fromValue(login)}});
@@ -1632,6 +1635,87 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void addAccount() {
+    Desktop app;
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write("#!/bin/sh\n"
+        "set -eu\n"
+        "test \"$1\" = provider\n"
+        "if test \"$2\" = status; then\n"
+        "  echo '{\"account\":\"lab\",\"status\":\"connected\"}'\n"
+        "  exit 0\n"
+        "fi\n"
+        "test \"$#\" = 3 && test \"$2\" = connect && test \"$3\" = lab || exit 1\n"
+        "case \"$(cat)\" in\n"
+        "  *'\"provider\":\"imap\"'*'\"secret\":\"synthetic\"'*'\"user\":\"lab@example.invalid\"'*)\n"
+        "    touch \"$PLUNDER_RUNTIME_DIR/readonly.sqlite\" ;;\n"
+        "  *) echo Authorization >&2; exit 1 ;;\n"
+        "esac\n");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    auto capture = [&](const QString &name) {
+      auto path = qEnvironmentVariable("PLUNDER_SETUP_CAPTURE");
+      if (!path.isEmpty()) {
+        QTest::qWait(200);
+        QVERIFY(app.win->grabWindow().save(path + "/" + name + ".png"));
+      }
+    };
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    auto *add = app.item("addAccount");
+    QTRY_VERIFY(add && add->isVisible() && add->isEnabled());
+    capture("Prefs-Accounts-Mac");
+    app.win->resize(900, 680);
+    QTest::qWait(50);
+    app.click("addAccount");
+    auto *email = app.item("setupEmail");
+    QTRY_VERIFY(email && email->hasActiveFocus());
+    QCOMPARE(email->height(), 36.);
+    QTRY_COMPARE(email->width(), 520.);
+    email->setProperty("text", "lab@example.invalid");
+    capture("Start-Email");
+    app.click("chooseGmail");
+    QTRY_VERIFY(app.item("setupClient")->isVisible());
+    app.click("setupBack");
+    app.click("chooseJmap");
+    QTRY_VERIFY(app.item("setupHost")->isVisible());
+    QVERIFY(!app.item("setupPort")->isVisible());
+    app.click("setupBack");
+    app.click("chooseImap");
+    QTRY_VERIFY(app.item("setupAlias")->hasActiveFocus());
+    QCOMPARE(app.item("setupUser")->property("text").toString(), QString("lab@example.invalid"));
+    QCOMPARE(app.item("setupPort")->property("text").toString(), QString("993"));
+    app.item("setupHost")->setProperty("text", "imap.example.invalid");
+    capture("Start-Manual");
+    auto *secret = app.item("setupSecret");
+    secret->setProperty("text", "denied");
+    app.click("setupNext");
+    QTRY_VERIFY(app.item("setupProblem")->isVisible());
+    QCOMPARE(secret->property("text").toString(), QString());
+    app.win->resize(640, 480);
+    QTest::qWait(60);
+    QTRY_VERIFY(secret->mapToScene(QPointF(0, secret->height())).y() <= 408);
+    capture("small");
+    secret->setProperty("text", "synthetic");
+    secret->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(app.providers.accounts().size(), 1);
+    QTRY_VERIFY(add->hasActiveFocus());
+    QVERIFY(!secret->isVisible());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    app.call("preferences");
+    QTRY_VERIFY(!app.providers.busy());
+    QCOMPARE(app.providers.accounts().first().toMap()["account"].toString(), QString("lab"));
+    app.click("addAccount");
+    QTRY_VERIFY(email->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(add->hasActiveFocus());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void accountPreferences() {
     Desktop other, app;
     QVERIFY(other.open());
@@ -1649,6 +1733,7 @@ private slots:
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_COMPARE(name->property("text").toString(), QString("Personal"));
     QTest::keyClick(app.win, Qt::Key_Tab, Qt::ShiftModifier);
+    QTRY_VERIFY(app.win->activeFocusItem() && app.win->activeFocusItem()->objectName() == "preferences-work");
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_COMPARE(name->property("text").toString(), QString("Work"));
     name->forceActiveFocus();

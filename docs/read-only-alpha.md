@@ -1,10 +1,22 @@
 # Controlled read-only alpha
 
-Run `build/plunderd provider COMMAND` with a dedicated absolute private
-`PLUNDER_RUNTIME_DIR` while the desktop service is stopped. Only use synthetic
-accounts under your control. The alpha has an independent SQLCipher database
-and OS keyring entries. It does not enter the sample IPC, plugins, backups or
-desktop. Password profiles and disposable mode do not supply provider credentials.
+In **Preferences → Accounts → Add account**, choose Gmail, IMAP or JMAP.
+Use a unique short account name (letters, digits and hyphens). For Gmail,
+use a desktop test client and complete sign-in in your browser. For IMAP,
+confirm the TLS host, port and username. For JMAP use a same-origin server
+and dedicated access token. Only use controlled test accounts.
+
+The account appears in Preferences after the service confirms sign-in.
+The inbox and sender selector still use sample mail. Use the commands below
+for live reads. With the ordinary desktop profile, run
+`PLUNDER_RUNTIME_DIR="$HOME/.plunder/preview" build/plunderd provider status`
+to see the same account list. For other profiles use their absolute private
+directory. Provider commands share a separate lock and can run alongside
+the desktop mailbox service.
+
+The alpha has an independent SQLCipher database and OS keyring entries.
+Provider mail stays out of sample IPC, plugins and backups. Password profiles
+and disposable mode do not support provider sign-in.
 
 Pipe one JSON object from a secret manager into `connect ALIAS`. Use a short
 opaque alphanumeric alias. Never place secrets in arguments, files in Git or logs.

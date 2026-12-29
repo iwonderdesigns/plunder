@@ -16,6 +16,7 @@ Sheet {
     padding: 0
     background: Rectangle { color: theme.colors["surface-window"] }
     onOpened: if (page === 0) accounts.focusSelected()
+    onAboutToHide: accounts.cancelSetup()
     onClosed: app.restoreMailFocus()
     onAboutToShow: {
         page = 0
@@ -25,7 +26,7 @@ Sheet {
 
     Shortcut {
         sequence: "Ctrl+Tab"
-        enabled: sheet.visible && !shortcuts.recording
+        enabled: sheet.visible && !shortcuts.recording && !accounts.settingUp
         onActivated: {
             search.clear()
             sheet.page = (sheet.page + 1) % sheet.panes.length

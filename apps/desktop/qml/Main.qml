@@ -10,6 +10,7 @@ ApplicationWindow {
     height: 1024
     minimumWidth: 640
     minimumHeight: 480
+    property var providers: null
     property var appLock: null
     property var autoLock: null
     property bool startHidden: false

@@ -165,8 +165,15 @@ impl Profile {
             return Err(Error::Invalid);
         }
         let secret = c.credentials(&v)?;
-        drop(v);
         let (_, id) = Session::login(&c, &secret)?;
+        if c == Config::Gmail
+            && v["email"]
+                .as_str()
+                .is_some_and(|email| !email.eq_ignore_ascii_case(&id))
+        {
+            return Err(Error::Authorization);
+        }
+        drop(v);
         self.verify(a, &c, &id, existing)?;
         let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO accounts VALUES(?,?,?,'connected') ON CONFLICT(alias) DO UPDATE SET status='connected'",params![a,serde_json::to_string(&c).map_err(invalid)?,id])?;

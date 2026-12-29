@@ -34,6 +34,7 @@ test('the service owns one mailbox and rejects a second instance', async t => {
   assert.equal(statSync(options.env.PLUNDER_RUNTIME_DIR).mode & 0o777, 0o700)
   assert.throws(() => execFileSync(server, [], options), /already running/)
   assert.throws(() => execFileSync(server, ['backup', 'test.backup'], options), /already running/)
+  assert.throws(() => execFileSync(server, ['provider', 'status'], options), /persistent profile/)
   assert.equal(call('status').mode, 'sample')
   assert.equal(call('status').version, 5)
   const inbox = call('list')
