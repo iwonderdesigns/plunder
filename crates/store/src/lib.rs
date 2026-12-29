@@ -115,6 +115,7 @@ impl Store {
     fn metadata(&self) -> Value {
         json!({"revision": self.revision, "unread": self.unified_unread(), "moveRevision": self.mailbox.move_revision(),
             "undo": self.mailbox.can_undo(), "accounts": self.mailbox.accounts(),
+            "draftFormats": self.mailbox.accounts().iter().map(|a|(a.account_id.as_str().to_owned(),json!(self.mailbox.sending(a.account_id).format))).collect::<serde_json::Map<_,_>>(),
             "supportsEdits": true, "windowed": self.mailbox.messages().len() > window::LIMIT,
             "defaultSender": self.mailbox.default_sender()})
     }

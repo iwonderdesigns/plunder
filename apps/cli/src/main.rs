@@ -14,7 +14,8 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   offline ACCOUNT [forever|days N|bytes N]
   offline ACCOUNT pin|unpin account|message:ID|folder:NAME|label:NAME
   outbox                 List pending simulations (never sends real mail)
-  outbox queue ACCOUNT:ID accept|offline|guard-hold|reject|lost-reply|unknown
+  sending work|personal   Replace sample sending preferences from JSON on stdin
+  outbox queue ACCOUNT:ID accept|offline|guard-hold|reject|lost-reply|unknown [--at UNIX_MS] [--allow-missing]
                          Simulate submission in 10 seconds
   outbox cancel|now|check OPERATION
                          Cancel, simulate now or check for a receipt
@@ -195,7 +196,16 @@ async fn run() -> io::Result<()> {
             }
             let action = match rest {
                 [] => Outbox::List,
-                ["queue", key, scenario] => {
+                ["queue", key, scenario, flags @ ..] => {
+                    let allow_missing = flags.last() == Some(&"--allow-missing");
+                    let scheduled = match flags.strip_suffix(&["--allow-missing"]).unwrap_or(flags)
+                    {
+                        [] => None,
+                        ["--at", when] => {
+                            Some(when.parse::<i64>().map_err(|_| io::Error::other(USAGE))?)
+                        }
+                        _ => return Err(io::Error::other(USAGE)),
+                    };
                     let (account, id) = parse_target(key)?;
                     let target = MessageKey {
                         account_id: account.ok_or_else(|| io::Error::other("use account:id"))?,
@@ -213,6 +223,8 @@ async fn run() -> io::Result<()> {
                     let detail = call(Operation::Detail { target }).await?;
                     let revision = serde_json::from_value(detail["contentRevision"].clone())?;
                     Outbox::Queue {
+                        scheduled,
+                        allow_missing,
                         target,
                         revision,
                         simulation,
@@ -297,6 +309,27 @@ async fn run() -> io::Result<()> {
             Operation::Organize(target(key).await?, action)
         }
         ["list"] => return list(ipc::headers(None).await?, json),
+        ["sending", account] => {
+            use std::io::Read;
+            let account = match *account {
+                "work" => AccountId::Work,
+                "personal" => AccountId::Personal,
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            let mut data = Vec::new();
+            io::stdin().take(65537).read_to_end(&mut data)?;
+            if data.len() > 65536 {
+                return Err(io::Error::other("sending settings too large"));
+            }
+            let settings = serde_json::from_slice(&data)
+                .map_err(|_| io::Error::other("invalid sending settings"))?;
+            Operation::Apply {
+                command: Command::Account {
+                    account,
+                    change: plunder_domain::AccountChange::Sending(settings),
+                },
+            }
+        }
         ["compose", name, files @ ..] => {
             use std::io::Read;
             let account = match *name {
@@ -312,6 +345,8 @@ async fn run() -> io::Result<()> {
             }
             let mut draft: plunder_domain::Composition = serde_json::from_slice(&data)
                 .map_err(|_| io::Error::other("invalid draft JSON"))?;
+            let input: Value = serde_json::from_slice(&data)?;
+            draft.use_defaults = input["envelope"]["format"].is_null();
             let mut remaining = 1_048_576;
             for file in files {
                 let path = std::path::Path::new(file);
@@ -450,8 +485,21 @@ async fn run() -> io::Result<()> {
                 println!("No pending simulations");
             }
             for item in entries {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(io::Error::other)?
+                    .as_millis() as i64;
+                let remaining = item["dueMs"]
+                    .as_i64()
+                    .unwrap_or(now)
+                    .saturating_sub(now)
+                    .max(0);
+                let queued = format!(
+                    "Queued · simulating in {} seconds · cancel or simulate now",
+                    remaining.saturating_add(999) / 1000
+                );
                 let state = match item["state"].as_str() {
-                    Some("queued") => "Queued · cancel or simulate now",
+                    Some("queued") => queued.as_str(),
                     Some("held") if item["guardHeld"] == true => {
                         "Not sent · sample plugin guard blocked submission"
                     }

@@ -167,6 +167,8 @@ fn scheduled_selection_preserves_pending_drafts_and_excludes_mail() {
     store
         .outbox(
             Outbox::Queue {
+                scheduled: None,
+                allow_missing: false,
                 target: TARGET,
                 revision: 1,
                 simulation: Simulation::Accept,

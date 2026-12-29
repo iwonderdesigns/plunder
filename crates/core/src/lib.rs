@@ -6,6 +6,8 @@ use plunder_mail::{Message, SampleTime};
 pub struct Mailbox {
     accounts: [Account; 2],
     default_sender: AccountId,
+    #[serde(default)]
+    sending: [plunder_domain::Sending; 2],
     messages: Vec<Message>,
     undo: Option<(MessageKey, Folder)>,
     #[serde(default)]
@@ -30,6 +32,7 @@ impl Mailbox {
                 unified: true,
             }),
             default_sender: AccountId::Work,
+            sending: Default::default(),
             messages,
             now,
             undo: None,
@@ -44,6 +47,7 @@ impl Mailbox {
         if settings {
             subset.accounts = self.accounts.clone();
             subset.default_sender = self.default_sender;
+            subset.sending = self.sending.clone();
         }
         for row in &self.messages {
             let local = row.origin.unwrap_or(row.folder) == Folder::Drafts;
@@ -64,6 +68,7 @@ impl Mailbox {
         Self {
             accounts: self.accounts.clone(),
             default_sender: self.default_sender,
+            sending: self.sending.clone(),
             messages: Vec::new(),
             undo: self.undo,
             undo_group: self.undo_group.clone(),
@@ -134,6 +139,9 @@ impl Mailbox {
         &self.accounts
     }
 
+    pub fn sending(&self, account: AccountId) -> &plunder_domain::Sending {
+        &self.sending[self.account_index(account)]
+    }
     pub fn default_sender(&self) -> AccountId {
         self.default_sender
     }
@@ -197,6 +205,16 @@ impl Mailbox {
     fn configure(&mut self, id: AccountId, change: AccountChange) -> Result<(), &'static str> {
         let index = self.account_index(id);
         match change {
+            AccountChange::Sending(policy) => {
+                if policy.undo_seconds > 300
+                    || policy.signature.len() > 8192
+                    || policy.template.len() > 32768
+                    || policy.signature_domain.len() > 253
+                {
+                    return Err("invalid sending settings");
+                }
+                self.sending[index] = *policy;
+            }
             AccountChange::DefaultSender => self.default_sender = id,
             AccountChange::Unified(value) => self.accounts[index].unified = value,
             AccountChange::Hue(value) => self.accounts[index].hue = value,
@@ -371,6 +389,42 @@ impl Mailbox {
                 > 1024 * 1024
         {
             return Err("sample attachments exceed limit");
+        }
+        if request.to.is_empty()
+            && let Some(key) = request.reply_all
+        {
+            request.to.clone_from(&self.message(key)?.address);
+        }
+        let settings = self.sending(account);
+        if request.use_defaults {
+            request.envelope.format = settings.format;
+        }
+        if request.use_template {
+            let (before, after) = settings
+                .template
+                .split_once("{{body}}")
+                .ok_or("template needs a body placeholder")?;
+            if after.contains("{{body}}") || request.to.len() > 320 {
+                return Err("invalid template or recipient");
+            }
+            request.body = format!(
+                "{}{}{}",
+                before.replace("{{recipient}}", &request.to),
+                request.body,
+                after.replace("{{recipient}}", &request.to)
+            );
+        }
+        if request.to.len() > 320 {
+            return Err("recipient too long");
+        }
+        if request.signature.is_empty()
+            && (settings.signature_domain.is_empty()
+                || request
+                    .to
+                    .rsplit_once('@')
+                    .is_some_and(|(_, host)| host.eq_ignore_ascii_case(&settings.signature_domain)))
+        {
+            request.signature = settings.signature.replace("{{recipient}}", &request.to);
         }
         if !request.signature.is_empty() {
             request.body.push_str("\n\n-- \n");

@@ -175,7 +175,9 @@ build/plunder outbox now OPERATION
 build/plunder outbox check OPERATION
 ```
 
-The service queues a copy for 10 seconds. During that window, `outbox cancel OPERATION` unlocks the draft and `outbox now OPERATION` skips the delay. If the deadline has passed, go straight to `check`. The service processes overdue operations after restart. Queued items restored from backup stay on hold. Cancel a held item to edit or queue it again.
+The default delay is 10 seconds. To replace one account’s settings, pass JSON such as `{"undoSeconds":30,"format":"markdown","template":"Hello {{recipient}}, {{body}}","signature":"Alex","signatureDomain":"example.invalid"}` to `build/plunder sending work` on standard input. The delay accepts 0–300 seconds. New CLI compositions can request `"useTemplate":true`. An explicit signature overrides the domain rule. Templates and signatures apply when creating the CLI draft. Review the actual saved body if the recipient changes.
+
+Append `--at UNIX_MS` to a queue command to use a future local deadline. The service must run to process it. A missing attachment warning blocks queueing until the draft is corrected or you append `--allow-missing`. The CLI shows remaining seconds when queried. During that window, `outbox cancel OPERATION` unlocks the draft and `outbox now OPERATION` skips the delay. If the deadline has passed, go straight to `check`. The service processes overdue operations after restart. Queued items restored from backup stay on hold. Cancel a held item to edit or queue it again.
 
 | Simulation | Result |
 | --- | --- |

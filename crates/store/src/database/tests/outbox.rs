@@ -17,6 +17,8 @@ fn seed(dir: &Path) -> Store {
 
 fn queue(simulation: Simulation) -> Outbox {
     Outbox::Queue {
+        scheduled: None,
+        allow_missing: false,
         target: TARGET,
         revision: 0,
         simulation,
@@ -224,6 +226,8 @@ fn guard_hold_and_invalid_cc_never_reach_the_transport() {
         store
             .outbox(
                 Outbox::Queue {
+                    scheduled: None,
+                    allow_missing: false,
                     target,
                     revision: 1,
                     simulation: Simulation::Accept
@@ -335,6 +339,8 @@ fn external_draft_roundtrip_rejects_late_edits_and_trashed_or_sent_targets() {
     let id = store
         .outbox(
             Outbox::Queue {
+                scheduled: None,
+                allow_missing: false,
                 target: TARGET,
                 revision: 1,
                 simulation: Simulation::Accept,
@@ -354,4 +360,75 @@ fn external_draft_roundtrip_rejects_late_edits_and_trashed_or_sent_targets() {
     assert!(store.import_draft(final_version, "Late".into()).is_err());
     assert_eq!(store.detail(TARGET).unwrap()["folder"], "sent");
     assert_eq!(store.detail(TARGET).unwrap()["body"], "Edited offline");
+}
+
+#[test]
+fn scheduled_send_and_identity_rules_are_frozen_at_queue_time() {
+    use plunder_domain::{AccountChange, Composition, Sending};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seed(dir.path());
+    let settings = Sending {
+        undo_seconds: 30,
+        signature: "Alex".into(),
+        signature_domain: "example.invalid".into(),
+        template: "Hello {{recipient}}, {{body}}".into(),
+        ..Default::default()
+    };
+    store
+        .apply(Command::Account {
+            account: AccountId::Personal,
+            change: AccountChange::Sending(Box::new(settings)),
+        })
+        .unwrap();
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    assert_eq!(store.mailbox.sending(AccountId::Work).undo_seconds, 10);
+    let key = store
+        .compose(
+            AccountId::Personal,
+            Composition {
+                use_template: true,
+                to: "b@example.invalid".into(),
+                body: "attached".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    assert_eq!(
+        store.detail(key).unwrap()["body"],
+        "Hello b@example.invalid, attached\n\n-- \nAlex"
+    );
+    let submit = |scheduled, allow_missing| Outbox::Queue {
+        target: key,
+        revision: 1,
+        simulation: Simulation::Accept,
+        scheduled,
+        allow_missing,
+    };
+    assert!(store.outbox(submit(None, false), 1).is_err());
+    let first = store.outbox(submit(None, true), 1).unwrap();
+    assert_eq!(first["dueMs"], 30001);
+    store
+        .outbox(
+            Outbox::Cancel(first["operation"].as_str().unwrap().into()),
+            100,
+        )
+        .unwrap();
+    store.dispatch_due(31000).unwrap();
+    assert_eq!(store.detail(key).unwrap()["folder"], "drafts");
+    let scheduled = store.outbox(submit(Some(90000), true), 32000).unwrap();
+    store.dispatch_due(89999).unwrap();
+    assert_eq!(store.detail(key).unwrap()["folder"], "drafts");
+    let id = scheduled["operation"].as_str().unwrap().to_string();
+    assert_eq!(
+        store.outbox(Outbox::Now(id), 89999).unwrap()["state"],
+        "accepted"
+    );
+    store.dispatch_due(90001).unwrap();
+    let count: i64 = store
+        .database
+        .connection
+        .query_row("SELECT COUNT(*) FROM after_send", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
 }

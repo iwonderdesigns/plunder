@@ -99,6 +99,8 @@ impl Store {
                     .collect();
             }
             Outbox::Queue {
+                scheduled,
+                allow_missing,
                 target,
                 revision,
                 simulation,
@@ -110,6 +112,28 @@ impl Store {
                     .find(|m| m.key == target && m.content_revision == revision)
                     .ok_or("draft changed")?;
                 validate(draft)?;
+                let needs_file = draft
+                    .body
+                    .lines()
+                    .filter(|line| !line.starts_with('>'))
+                    .any(|line| {
+                        line.split(|c: char| !c.is_alphabetic()).any(|word| {
+                            matches!(
+                                word.to_ascii_lowercase().as_str(),
+                                "attached" | "attachment" | "enclosed"
+                            )
+                        })
+                    });
+                if needs_file && draft.attachment.is_empty() && !allow_missing {
+                    return Err(
+                        "attachment mentioned but missing, review the draft or pass --allow-missing",
+                    );
+                }
+                let delay = i64::from(self.mailbox.sending(target.account_id).undo_seconds) * 1000;
+                if scheduled.is_some_and(|due| due <= now) {
+                    return Err("schedule must be in the future");
+                }
+                let due = scheduled.unwrap_or(now.saturating_add(delay));
                 db.query_row(
                     "INSERT INTO outbox(account,draft,revision,snapshot,simulation,due,state,recipient)
                      VALUES(?1,?2,?3,?4,?5,?6,'queued',?7) ON CONFLICT DO NOTHING RETURNING id",
@@ -119,7 +143,7 @@ impl Store {
                         revision,
                         serde_json::to_vec(draft).map_err(|_| FAILED)?,
                         serde_json::to_string(&simulation).map_err(|_| FAILED)?,
-                        now.saturating_add(10_000),
+                        due,
                         &draft.address,
                     ),
                     |r| r.get::<_, String>(0),
@@ -166,6 +190,8 @@ impl Store {
                 id
             }
             Outbox::RequeueWithDuplicateRisk(id) => {
+                let account = self.snapshot(&id)?.key.account_id;
+                let delay = i64::from(self.mailbox.sending(account).undo_seconds) * 1000;
                 // A new operation has a fresh Undo window and message ID.
                 // Retain the first attempt's history without claiming it failed.
                 let tx = self.database.connection.transaction().map_err(|_| FAILED)?;
@@ -185,7 +211,7 @@ impl Store {
                      SELECT account,draft,revision,snapshot,?2,?3,'queued',recipient
                      FROM outbox WHERE id=?1 RETURNING id",
                     (&id, serde_json::to_string(&Simulation::Accept).map_err(|_| FAILED)?,
-                     now.saturating_add(10_000)),
+                     now.saturating_add(delay)),
                     |r| r.get::<_,String>(0),
                 ).map_err(|_| FAILED)?;
                 tx.execute("UPDATE outbox SET snapshot=NULL WHERE id=?1", [&id])

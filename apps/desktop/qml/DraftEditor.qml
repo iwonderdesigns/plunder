@@ -124,7 +124,7 @@ Sheet {
         fromId = m?.accountId ?? account
         recipient.text = m?.address ?? ""
         subject.text = !m ? "" : draftId || /^re:/i.test(m.subject) ? m.subject : "Re: " + m.subject
-        format = draftId ? (m.envelope?.format ?? "plain") : "rich"
+        format = draftId ? (m.envelope?.format ?? "plain") : (app.state.draftFormats?.[fromId] ?? "rich")
         previousFormat = null
         split = false
         body.text = draftId ? m.body : ""

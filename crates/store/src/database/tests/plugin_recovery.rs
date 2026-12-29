@@ -179,6 +179,8 @@ fn only_granted_work_acceptance_queues_one_frozen_header() {
         let result = store
             .outbox(
                 Outbox::Queue {
+                    scheduled: None,
+                    allow_missing: false,
                     target: MessageKey { account_id, id: 1 },
                     revision: 0,
                     simulation: Simulation::LostReply,

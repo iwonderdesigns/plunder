@@ -345,6 +345,8 @@ mod tests {
         let worker = tokio::spawn(service.clone().run_follow_ups());
         tokio::task::yield_now().await;
         let queued = run(Outbox::Queue {
+            scheduled: None,
+            allow_missing: false,
             target,
             revision: 0,
             simulation: serde_json::from_value(json!("lost_reply")).unwrap(),

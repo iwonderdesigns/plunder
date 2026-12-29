@@ -71,6 +71,7 @@ pub enum AccountChange {
     Hue(Hue),
     Unified(bool),
     DefaultSender,
+    Sending(Box<Sending>),
 }
 
 #[derive(Deserialize, Serialize)]
@@ -182,6 +183,10 @@ pub enum Simulation {
 pub enum Outbox {
     List,
     Queue {
+        #[serde(default)]
+        scheduled: Option<i64>,
+        #[serde(default)]
+        allow_missing: bool,
         target: MessageKey,
         revision: u32,
         simulation: Simulation,
@@ -274,6 +279,8 @@ pub struct Composition {
     pub subject: String,
     pub body: String,
     pub signature: String,
+    pub use_template: bool,
+    pub use_defaults: bool,
     pub reply_all: Option<MessageKey>,
     pub forward: Option<MessageKey>,
     pub envelope: Envelope,
@@ -285,4 +292,25 @@ pub enum Organize {
     Snooze(Option<i64>),
     Thread(String),
     Category(String),
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields, rename_all = "camelCase")]
+pub struct Sending {
+    pub undo_seconds: u32,
+    pub signature: String,
+    pub signature_domain: String,
+    pub template: String,
+    pub format: Format,
+}
+impl Default for Sending {
+    fn default() -> Self {
+        Self {
+            undo_seconds: 10,
+            signature: String::new(),
+            signature_domain: String::new(),
+            template: String::new(),
+            format: Format::Rich,
+        }
+    }
 }
