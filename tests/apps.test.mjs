@@ -238,3 +238,64 @@ test('developer CLI scaffolds, refuses overwrites and runs the plugin smoke test
   assert.throws(() => run('create', 'example.subject-check'), /EEXIST/)
   assert.match(run('test', 'plugins/subject-check'), /starts and stops cleanly/)
 })
+
+test('sample outbox protects pending revisions and reconciles a lost reply once', async t => {
+  const options = profile(t)
+  const child = spawn(server, [], options)
+  const done = once(child, 'exit')
+  t.after(() => child.kill())
+  await once(child.stdout, 'data')
+  const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
+  const outbox = (...args) => call('outbox', ...args)
+  assert.deepEqual(outbox(), [])
+  assert.throws(() => outbox('queue', 'work:1', 'accept'), /plain draft/)
+  const work = outbox('queue', 'work:12', 'lost-reply')
+  assert.equal(work.state, 'queued')
+  assert.equal(work.attempts, 0)
+  assert.ok(!('body' in work))
+  assert.throws(() => outbox('queue', 'work:12', 'accept'), /already pending/)
+  assert.throws(() => call('trash', 'work:12'), /could not save mailbox/)
+  const other = outbox('queue', 'personal:12', 'accept')
+  assert.equal(outbox().length, 2)
+  assert.equal(outbox('cancel', other.operation).state, 'canceled')
+  assert.throws(() => outbox('now', other.operation), /unavailable/)
+  const uncertain = outbox('now', work.operation)
+  assert.equal(uncertain.state, 'uncertain')
+  assert.equal(uncertain.messageId, work.messageId)
+  assert.throws(() => outbox('now', work.operation), /unavailable/)
+  assert.equal(call('show', 'work:12').folder, 'drafts')
+  const before = call('status').revision
+  for (let i = 0; i < 2; i++) {
+    const result = outbox('check', work.operation)
+    assert.equal(result.state, 'accepted')
+    assert.equal(result.attempts, 1)
+  }
+  assert.equal(call('status').revision, before + 1)
+  assert.equal(call('show', 'work:12').folder, 'sent')
+  assert.equal(call('show', 'personal:12').folder, 'drafts')
+  assert.deepEqual(outbox(), [])
+  for (const [scenario, state, attempts] of [['offline', 'held', 0], ['reject', 'rejected', 1], ['unknown', 'uncertain', 1]]) {
+    const { operation } = outbox('queue', 'personal:12', scenario)
+    const result = outbox('now', operation)
+    assert.equal(result.state, state)
+    assert.equal(result.attempts, attempts)
+    if (state === 'uncertain') {
+      assert.throws(() => outbox('requeue', operation), /two copies/)
+      assert.throws(() => outbox('requeue', operation, '--accept-duplicate-risk'), /check unresolved/)
+    }
+    assert.deepEqual(outbox('check', operation), result)
+    if (state === 'uncertain') {
+      assert.match(execFileSync(cli, ['outbox'], options), /May have been sent/)
+      assert.throws(() => outbox('cancel', operation), /unavailable/)
+      const replacement = outbox('requeue', operation, '--accept-duplicate-risk')
+      assert.notEqual(replacement.messageId, result.messageId)
+      assert.equal(replacement.state, 'queued')
+      assert.equal(outbox('now', replacement.operation).state, 'accepted')
+      assert.equal(outbox('check', operation).state, 'superseded')
+    } else {
+      assert.equal(outbox('cancel', operation).state, 'canceled')
+    }
+  }
+  call('shutdown')
+  await done
+})

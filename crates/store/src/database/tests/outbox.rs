@@ -1,0 +1,202 @@
+use super::*;
+use plunder_domain::{DraftOriginal, Folder, Outbox, Simulation};
+use plunder_mail::Message;
+
+fn seed(dir: &Path) -> Store {
+    paging::seeded(
+        dir,
+        vec![Message {
+            key: TARGET,
+            folder: Folder::Drafts,
+            address: "fixture@example.invalid".into(),
+            body: BODY.into(),
+            ..Default::default()
+        }],
+    )
+}
+
+fn queue(simulation: Simulation) -> Outbox {
+    Outbox::Queue {
+        target: TARGET,
+        revision: 0,
+        simulation,
+    }
+}
+
+fn start(store: &mut Store, simulation: Simulation) -> String {
+    let result = store.outbox(queue(simulation), 0).unwrap();
+    assert_eq!(result["dueMs"], 10000);
+    assert!(!result.to_string().contains(BODY));
+    result["operation"].as_str().unwrap().into()
+}
+
+#[test]
+fn restart_before_dispatch_locks_revision_until_cancel() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seed(dir.path());
+    let id = start(&mut store, Simulation::Accept);
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    store.dispatch_due(9999).unwrap();
+    assert!(store.outbox(queue(Simulation::Accept), 0).is_err());
+    let edit = || Command::Save {
+        target: Some(TARGET),
+        account: TARGET.account_id,
+        original: Some(DraftOriginal {
+            address: "fixture@example.invalid".into(),
+            subject: String::new(),
+            body: BODY.into(),
+        }),
+        recipient: "new@example.invalid".into(),
+        subject: String::new(),
+        body: "new".into(),
+    };
+    store.checkpoint(17, Some(save())).unwrap();
+    assert!(store.apply_for(edit(), Some(17)).is_err());
+    assert!(store.database.read(17).unwrap().is_some());
+    assert!(store.apply(Command::Trash { target: TARGET }).is_err());
+    assert_eq!(
+        store.outbox(Outbox::Cancel(id.clone()), 9999).unwrap()["attempts"],
+        0
+    );
+    store.dispatch_due(12000).unwrap();
+    assert!(store.outbox(Outbox::Now(id), 12000).is_err());
+    store.apply_for(edit(), Some(17)).unwrap();
+    assert!(store.outbox(queue(Simulation::Accept), 0).is_err());
+    assert_eq!(store.detail(TARGET).unwrap()["body"], "new");
+}
+
+#[test]
+fn lost_reply_and_failed_acceptance_reconcile_exactly_once() {
+    for simulation in [Simulation::LostReply, Simulation::Accept] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = seed(dir.path());
+        let id = start(&mut store, simulation);
+        store.database.connection.execute_batch(
+            "CREATE TEMP TRIGGER fail BEFORE UPDATE ON personal.headers BEGIN SELECT RAISE(ABORT,'test'); END;"
+        ).unwrap();
+        assert_eq!(
+            store.dispatch_due(10000).is_err(),
+            matches!(simulation, Simulation::Accept)
+        );
+        assert_eq!(store.revision, 0);
+        assert_eq!(
+            store.outbox(Outbox::List, 0).unwrap()[0]["state"],
+            "uncertain"
+        );
+        drop(store);
+        let mut store = open(dir.path(), 7).unwrap();
+        store.dispatch_due(99999).unwrap();
+        assert!(store.outbox(Outbox::Now(id.clone()), 0).is_err());
+        assert!(store.outbox(Outbox::Cancel(id.clone()), 0).is_err());
+        for _ in 0..2 {
+            let status = store.outbox(Outbox::Check(id.clone()), 0).unwrap();
+            assert_eq!(status["attempts"], 1);
+            assert_eq!(status["state"], "accepted");
+        }
+        drop(store);
+        let mut store = open(dir.path(), 7).unwrap();
+        assert_eq!(store.revision, 1);
+        assert_eq!(store.detail(TARGET).unwrap()["folder"], "sent");
+        assert_eq!(
+            store
+                .database
+                .connection
+                .query_row("SELECT count(*) FROM after_send", [], |r| r
+                    .get::<_, u32>(0))
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            store.outbox(Outbox::List, 0).unwrap(),
+            serde_json::json!([])
+        );
+    }
+}
+
+#[test]
+fn interrupted_dispatch_without_receipt_never_retries() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seed(dir.path());
+    let id = start(&mut store, Simulation::Accept);
+    store
+        .database
+        .connection
+        .execute("UPDATE outbox SET state='dispatching',attempts=1", [])
+        .unwrap();
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    store.dispatch_due(99999).unwrap();
+    let status = store.outbox(Outbox::Check(id.clone()), 0).unwrap();
+    assert_eq!(status["state"], "uncertain");
+    assert_eq!(status["attempts"], 1);
+    assert!(store.outbox(Outbox::Now(id), 0).is_err());
+    assert!(store.outbox(queue(Simulation::Accept), 0).is_err());
+}
+
+#[test]
+fn restored_queue_requires_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seed(dir.path());
+    let id = start(&mut store, Simulation::Accept);
+    drop(store);
+    let file = dir.path().join("backup");
+    let target = dir.path().join("restored");
+    backup::snapshot(dir.path(), &file, &[7; 32], SampleTime::default(), 65536).unwrap();
+    let bytes = std::fs::read(&file).unwrap();
+    for text in [id.as_str(), BODY, "fixture@example.invalid"] {
+        assert!(!bytes.windows(text.len()).any(|w| w == text.as_bytes()));
+    }
+    backup::restore(
+        &file,
+        &target,
+        &[7; 32],
+        SampleTime::default(),
+        65536,
+        |_| Ok(()),
+    )
+    .unwrap();
+    let mut store = open(&target, 7).unwrap();
+    store.dispatch_due(99999).unwrap();
+    let status = store.outbox(Outbox::Check(id.clone()), 0).unwrap();
+    assert_eq!(status["state"], "held");
+    assert_eq!(status["attempts"], 0);
+    assert!(store.outbox(Outbox::Now(id), 0).is_err());
+}
+
+#[test]
+fn interrupted_v6_upgrade_rolls_back_and_missing_queue_fails_closed() {
+    let dir = tempfile::tempdir().unwrap();
+    let store = seed(dir.path());
+    store
+        .database
+        .connection
+        .execute_batch(
+            "DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send;
+         PRAGMA user_version=6; CREATE TABLE after_send(conflict);",
+        )
+        .unwrap();
+    drop(store);
+    assert!(open(dir.path(), 7).is_err());
+    let db = Database::with_key(dir.path(), |_| Ok(Zeroizing::new(vec![7; 32]))).unwrap();
+    assert_eq!(
+        db.connection
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        6
+    );
+    db.connection
+        .execute_batch("DROP TABLE after_send")
+        .unwrap();
+    drop(db);
+    let mut store = open(dir.path(), 7).unwrap();
+    assert_eq!(store.detail(TARGET).unwrap()["body"], BODY);
+    start(&mut store, Simulation::Accept);
+    store
+        .database
+        .connection
+        .execute_batch("DROP TABLE outbox")
+        .unwrap();
+    drop(store);
+    assert!(open(dir.path(), 7).is_err());
+}

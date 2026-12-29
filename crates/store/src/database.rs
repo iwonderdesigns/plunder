@@ -174,6 +174,11 @@ impl Database {
         max_bytes: usize,
     ) -> io::Result<(u32, Mailbox)> {
         migrations::upgrade(tx, fresh, initial)?;
+        tx.execute(
+            "UPDATE outbox SET state='uncertain' WHERE state='dispatching'",
+            [],
+        )
+        .map_err(storage_error)?;
         let (previous, bytes, count): (u32, Vec<u8>, usize) = tx
             .query_row(
                 "SELECT revision, data, record_count FROM mailbox WHERE id=1",
@@ -259,6 +264,7 @@ impl Database {
         mailbox: &Mailbox,
         session: Option<i64>,
         changed: Option<MessageChange>,
+        accepted: Option<&str>,
     ) -> io::Result<()> {
         let tx = self.connection.transaction().map_err(unavailable)?;
         let count = tx
@@ -277,6 +283,7 @@ impl Database {
         }
         if let Some(change) = changed {
             let row = &mailbox.messages()[change.index];
+            super::outbox::guard_write(&tx, row, accepted)?;
             records::write(&tx, row, change.insert, change.index == 0, revision)?;
             if change.arrival {
                 super::follow_ups::enqueue(&tx, row, true, None)?;
@@ -295,6 +302,7 @@ mod tests {
     mod attachments;
     mod backups;
     mod edits;
+    mod outbox;
     mod paging;
     mod search;
     mod upgrades;

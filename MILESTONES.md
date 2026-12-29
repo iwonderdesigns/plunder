@@ -1,12 +1,12 @@
 # Plunder implementation milestones
 
-**Next change · M2.3** — Persist an outbox and simulate uncertain delivery with a fake transport. Continue M0 packaging and provider registration in parallel.
+**Next change · M2.4** — Reconcile plugin state and event acknowledgments after interrupted saves and service restarts. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
 ## Early M2 work · encrypted preview storage
 
-Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commits the fictional mailbox and draft recovery copies to SQLCipher. Tests on macOS arm64 cover a temporary Keychain credential, abrupt exit, missing or incorrect keys, failed writes, editor loss and a second window. The initial preview used a single snapshot. Linux Secret Service verification, live attachment downloads, outbox and scheduled backup remain open.
+Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commits the fictional mailbox and draft recovery copies to SQLCipher. Tests on macOS arm64 cover a temporary Keychain credential, abrupt exit, missing or incorrect keys, failed writes, editor loss and a second window. The initial preview used a single snapshot. Linux Secret Service verification, live attachment downloads, provider submission and scheduled backup remain open.
 
 - [x] **M2.1 · Versioned preview migrations and recovery.** Commit `b2c3c00` introduced [schema 2](crates/store/src/database/migrations.rs) to upgrade the three version 1 layouts and recover startup drafts in one transaction. [Encrypted profile tests](crates/store/src/database/tests/upgrades.rs) on macOS arm64 cover interruption, disk exhaustion, rejected profiles, retained Follow-ups state and retry. The isolated Keychain test also passed.
 - [x] **M2.1 · Account-scoped message storage.** Commit `4eebba4` introduced [schema 3](crates/store/src/database/records.rs) to split Work and Personal into separate SQLCipher files. Verified overlapping local and provider IDs, unified order, recovery of drafts from both accounts, isolated edits, stale files and interrupted migration on macOS arm64.
@@ -15,8 +15,9 @@ Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commi
 - [x] **M2.2 · Large mailbox paging.** Commit `5659d3c` added account-scoped header pages in schema 5. [Release measurements](docs/paging-review.md) cover 100,000 Work and 32 Personal messages on macOS arm64. Store and Qt tests cover overlapping IDs and selection across updates.
 - [x] **M2.2 · Full-text search.** Commit `f5c346f` introduced encrypted account indexes and merged pages of 50 matching keys in schema 6. [Tests](crates/store/src/database/tests/search.rs) cover duplicate IDs, revision changes, draft edits, literal search terms, missing indexes and [release latency](docs/paging-review.md#encrypted-search) on macOS arm64.
 - [x] **M2.2 · Windowed navigation.** Commit `657bce8` added [bounded desktop windows](docs/paging-review.md#desktop-navigation) that keep the selected account and message across scrolling, updates and search. Tested on macOS arm64 with 267 inbox conversations in Qt and 100,032 messages in the store.
-- [x] **M2.3 · Optimistic mutations.** The desktop reconciles read, star, label and move actions with service revisions. [Store tests](crates/store/src/database/tests/edits.rs) cover failed writes and restart. [Desktop tests](tests/ui.cpp) exercise concurrent CLI edits and Undo before confirmation.
-- [ ] **M2.3 · Durable outbox.** Persist delivery state across restart and exercise uncertain outcomes with a fake transport.
+- [x] **M2.3 · Optimistic mutations.** Commit `691b2ed` reconciles read, star, label and move actions with service revisions. [Store tests](crates/store/src/database/tests/edits.rs) cover failed writes and restart. [Desktop tests](tests/ui.cpp) exercise concurrent CLI edits and Undo before confirmation.
+- [x] **M2.3 · Durable outbox.** Schema 7 adds [encrypted pending simulations](README.md#simulate-an-outgoing-message). [Store tests](crates/store/src/database/tests/outbox.rs) and [CLI checks](tests/apps.test.mjs) on macOS arm64 cover restarts, delayed submission, cancellation, rejection, lost replies, failed local acceptance and backup holds. Live submission and desktop sending remain open.
+- [ ] **M2.4 · Plugin recovery.** Persist and reconcile event acknowledgments. Exercise interrupted writes, process loss and restart without replaying completed effects.
 
 ## Starting point
 

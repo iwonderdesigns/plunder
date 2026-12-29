@@ -151,3 +151,29 @@ pub enum EditChange {
     Label { from: String, to: String },
     Move { from: Folder, to: Folder },
 }
+
+/// Outcomes of a local simulation. No transport here can contact a recipient.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Simulation {
+    Accept,
+    Reject,
+    Offline,
+    LostReply,
+    Unknown,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Outbox {
+    List,
+    Queue {
+        target: MessageKey,
+        revision: u32,
+        simulation: Simulation,
+    },
+    Cancel(String),
+    Now(String),
+    Check(String),
+    RequeueWithDuplicateRisk(String),
+}

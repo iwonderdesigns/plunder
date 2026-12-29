@@ -60,6 +60,23 @@ impl Service {
             .map_err(|_| io::Error::other("mailbox unavailable"))
     }
 
+    fn outbox(&self, action: Option<ipc::Outbox>) -> Reply {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| "system clock unavailable")?
+            .as_millis() as i64;
+        let mut store = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
+        let revision = store.latest()["revision"].clone();
+        let result = match action {
+            Some(command) => store.outbox(command, now),
+            None => store.dispatch_due(now).map(|_| serde_json::Value::Null),
+        };
+        if store.latest()["revision"] != revision {
+            self.changes.send_replace(());
+        }
+        result.map_err(String::from)
+    }
+
     fn edit(&self, edit: ipc::MailEdit) -> Reply {
         let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
         if state.edit(edit)? {
@@ -125,11 +142,12 @@ impl Service {
             Operation::Status => {
                 let state = self.mailbox()?;
                 Ok(
-                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,"supportsAttachments":true,
+                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,
                     "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
                     "revision": state.latest()["revision"], "unread": state.unified_unread()}),
                 )
             }
+            Operation::Outbox(action) => self.outbox(Some(action)),
             Operation::Attachment { target, action } => self.attachment(target, action),
             Operation::FollowUps(action) => self.follow_ups(action)?,
             Operation::ReceiveSample => self.receive_sample(),
@@ -274,12 +292,19 @@ async fn main() -> io::Result<()> {
     let worker = tokio::spawn(service.clone().run_follow_ups());
     let slots = Arc::new(Semaphore::new(32));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut dispatch = tokio::time::interval(Duration::from_secs(1));
+    dispatch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     println!("Plunder sample service ready");
     loop {
         tokio::select! {
             _ = term.recv() => break,
             _ = tokio::signal::ctrl_c() => break,
             _ = service.stop.notified() => break,
+            _ = dispatch.tick() => {
+                if service.outbox(None).is_err() {
+                    eprintln!("Could not process sample outbox");
+                }
+            }
             connection = listener.accept() => {
                 let stream = match connection {
                     Ok((stream, _)) => stream,

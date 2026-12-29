@@ -205,6 +205,11 @@ pub(super) fn restore(
 
     let db = Database::with_key(stage.path(), |_| Ok(Zeroizing::new(key.to_vec())))?;
     let store = Store::load(db, vec![], now, limit)?;
+    store
+        .database
+        .connection
+        .execute("UPDATE outbox SET state='held' WHERE state='queued'", [])
+        .map_err(storage_error)?;
     if store.follow_up_preferences()?["enabled"] == true {
         // Worker jobs and new events both require a live grant row.
         store

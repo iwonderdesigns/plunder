@@ -1,4 +1,4 @@
-use plunder_domain::{AccountId, MessageKey};
+use plunder_domain::{AccountId, MessageKey, Outbox, Simulation};
 use plunder_ipc::{self as ipc, Command, FollowUps, Operation};
 use plunder_mail::Message;
 use serde_json::Value;
@@ -7,6 +7,13 @@ use std::{env, io, process::ExitCode};
 const USAGE: &str = "Usage: plunder [--json] COMMAND
   status                 Check the local service
   list                   List inbox conversations
+  outbox                 List pending simulations (never sends real mail)
+  outbox queue ACCOUNT:ID accept|offline|reject|lost-reply|unknown
+                         Simulate submission in 10 seconds
+  outbox cancel|now|check OPERATION
+                         Cancel, simulate now or check for a receipt
+  outbox requeue OPERATION --accept-duplicate-risk
+                         Simulate again after checking. Two copies are possible.
   follow-ups             Show Work reminder and delivery counts
   follow-ups enable work Grant headers and storage to bundled Follow-ups
   follow-ups remind work:1  Schedule a reminder for the sample conversation
@@ -86,6 +93,51 @@ async fn run() -> io::Result<()> {
             return Ok(());
         }
         ["status"] => Operation::Status,
+        ["outbox", rest @ ..] => {
+            if call(Operation::Status).await?["supportsOutbox"] != true {
+                return Err(io::Error::other(
+                    "restart the service with an outbox-capable build",
+                ));
+            }
+            let action = match rest {
+                [] => Outbox::List,
+                ["queue", key, scenario] => {
+                    let (account, id) = parse_target(key)?;
+                    let target = MessageKey {
+                        account_id: account.ok_or_else(|| io::Error::other("use account:id"))?,
+                        id,
+                    };
+                    let simulation = match *scenario {
+                        "accept" => Simulation::Accept,
+                        "offline" => Simulation::Offline,
+                        "reject" => Simulation::Reject,
+                        "lost-reply" => Simulation::LostReply,
+                        "unknown" => Simulation::Unknown,
+                        _ => return Err(io::Error::other(USAGE)),
+                    };
+                    let detail = call(Operation::Detail { target }).await?;
+                    let revision = serde_json::from_value(detail["contentRevision"].clone())?;
+                    Outbox::Queue {
+                        target,
+                        revision,
+                        simulation,
+                    }
+                }
+                ["cancel", id] => Outbox::Cancel(id.to_string()),
+                ["now", id] => Outbox::Now(id.to_string()),
+                ["check", id] => Outbox::Check(id.to_string()),
+                ["requeue", id, "--accept-duplicate-risk"] => {
+                    Outbox::RequeueWithDuplicateRisk(id.to_string())
+                }
+                ["requeue", ..] => {
+                    return Err(io::Error::other(
+                        "The recipient could receive two copies. Check first, then use --accept-duplicate-risk to simulate again.",
+                    ));
+                }
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            Operation::Outbox(action)
+        }
         ["attachment", verb, number] => {
             let action = match *verb {
                 "status" => ipc::AttachmentAction::Status,
@@ -158,6 +210,33 @@ async fn run() -> io::Result<()> {
             println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);
         }
         _ if json => println!("{reply}"),
+        ["outbox", ..] => {
+            let entries = reply
+                .as_array()
+                .map(Vec::as_slice)
+                .unwrap_or(std::slice::from_ref(&reply));
+            if entries.is_empty() {
+                println!("No pending simulations");
+            }
+            for item in entries {
+                let state = match item["state"].as_str() {
+                    Some("queued") => "Queued · cancel or simulate now",
+                    Some("held") => "Not sent · held for review, cancel to edit",
+                    Some("rejected") => "Not sent · rejected, cancel to edit",
+                    Some("accepted") => "Accepted by fake provider",
+                    Some("canceled") => "Canceled",
+                    Some("superseded") => "May have been sent · queued again separately",
+                    _ => "May have been sent · check again before taking action",
+                };
+                println!(
+                    "Simulation {} · {}:{} · {} · {state}",
+                    item["operation"].as_str().unwrap_or_default(),
+                    item["accountId"].as_str().unwrap_or_default(),
+                    item["draft"],
+                    item["recipient"]
+                );
+            }
+        }
         ["attachment", ..] if reply["cached"] == true => {
             println!("Cached ({} bytes)", reply["bytes"])
         }

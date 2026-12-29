@@ -3,6 +3,7 @@ mod attachments;
 mod database;
 mod edits;
 mod follow_ups;
+mod outbox;
 mod window;
 use database::Database;
 pub use follow_ups::FollowUpJob;
@@ -207,7 +208,7 @@ impl Store {
         // readers, subscribers and the next command on the previous revision.
         let mut next = self.mailbox.clone();
         let target = next.apply(command)?;
-        self.publish(next, target, session, false)
+        self.publish(next, target, session, false, None)
     }
 
     pub fn unified_unread(&self) -> usize {
@@ -219,7 +220,7 @@ impl Store {
         let Some(target) = next.receive(message)? else {
             return Ok(false);
         };
-        self.publish(next, Some(target), None, true)?;
+        self.publish(next, Some(target), None, true, None)?;
         Ok(true)
     }
 
@@ -229,6 +230,7 @@ impl Store {
         target: Option<MessageKey>,
         session: Option<i64>,
         arrival: bool,
+        accepted: Option<&str>,
     ) -> Result<(), &'static str> {
         let changed = if let Some(key) = target {
             let index = next
@@ -251,7 +253,7 @@ impl Store {
         };
         let revision = self.revision.checked_add(1).ok_or("revision exhausted")?;
         self.database
-            .commit(revision, &next, session, changed)
+            .commit(revision, &next, session, changed, accepted)
             .map_err(|_| "could not save mailbox")?;
         self.navigation = None;
         self.mailbox = next;

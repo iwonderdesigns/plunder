@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 6;
+pub(super) const CURRENT: u32 = 7;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -25,7 +25,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
         }
     }
     // The derived index can be recreated from authoritative local mail.
-    if version == 6 {
+    if version >= 6 {
         super::search::create(tx, true)?;
     }
     while version < CURRENT {
@@ -36,6 +36,21 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
             3 => super::records::add_attachment_cache(tx)?,
             4 => super::headers::create(tx)?,
             5 => super::search::create(tx, false)?,
+            6 => tx
+                .execute_batch(
+                    "CREATE TABLE outbox(
+                   id TEXT PRIMARY KEY NOT NULL DEFAULT (lower(hex(randomblob(16)))),
+                   account TEXT NOT NULL, draft INTEGER NOT NULL, revision INTEGER NOT NULL,
+                   recipient TEXT NOT NULL, snapshot BLOB, checked INTEGER NOT NULL DEFAULT 0,
+                   simulation TEXT NOT NULL, due INTEGER NOT NULL,
+                   state TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0);
+                 CREATE UNIQUE INDEX pending_draft ON outbox(account,draft)
+                   WHERE state NOT IN ('accepted','canceled','superseded');
+                 CREATE INDEX due_outbox ON outbox(due) WHERE state='queued';
+                 CREATE TABLE fake_receipts(id TEXT PRIMARY KEY, remote TEXT NOT NULL);
+                 CREATE TABLE after_send(id TEXT PRIMARY KEY, remote TEXT NOT NULL);",
+                )
+                .map_err(storage_error)?,
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;
@@ -47,6 +62,9 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
         "SELECT id, items, delivered FROM follow_up_work LIMIT 0",
         "SELECT id, received, header FROM follow_up_events LIMIT 0",
         "SELECT session, draft FROM recovery LIMIT 0",
+        "SELECT id,account,draft,revision,recipient,snapshot,checked,simulation,due,state,attempts FROM outbox LIMIT 0",
+        "SELECT id,remote FROM fake_receipts LIMIT 0",
+        "SELECT id,remote FROM after_send LIMIT 0",
     ] {
         tx.prepare(query).map_err(storage_error)?;
     }

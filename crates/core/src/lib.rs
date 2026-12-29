@@ -77,6 +77,23 @@ impl Mailbox {
     pub fn move_revision(&self) -> u32 {
         self.move_revision
     }
+
+    /// Acceptance is a submission result. It cannot be reversed by mailbox Undo.
+    pub fn accept_draft(&mut self, target: MessageKey, revision: u32) -> Result<(), &'static str> {
+        let row = self.message(target)?;
+        if row.folder != Folder::Drafts || row.content_revision != revision {
+            return Err("draft changed");
+        }
+        row.folder = Folder::Sent;
+        row.origin = None;
+        row.unread = false;
+        if self.undo.is_some_and(|(key, _)| key == target) {
+            self.undo = None;
+            self.move_revision += 1;
+        }
+        Ok(())
+    }
+
     pub fn can_undo(&self) -> bool {
         self.undo.is_some()
     }
@@ -447,6 +464,27 @@ mod tests {
         mailbox.apply(Command::Undo { revision: None }).unwrap();
         assert_eq!(mailbox.message(target).unwrap().folder, Folder::Inbox);
         assert_eq!(mailbox.message(work(3)).unwrap().origin, None);
+    }
+
+    #[test]
+    fn accepted_draft_cannot_be_moved_back_by_stale_undo() {
+        let mut mailbox = Mailbox::new(plunder_fake::messages(), plunder_fake::NOW);
+        let target = work(12);
+        mailbox.apply(Command::Trash { target }).unwrap();
+        mailbox.apply(Command::Restore { target }).unwrap();
+        let revision = mailbox.move_revision();
+        assert!(mailbox.accept_draft(target, 1).is_err());
+        mailbox.accept_draft(target, 0).unwrap();
+        assert!(!mailbox.can_undo());
+        assert!(
+            mailbox
+                .apply(Command::Undo {
+                    revision: Some(revision)
+                })
+                .is_err()
+        );
+        assert_eq!(mailbox.message(target).unwrap().folder, Folder::Sent);
+        assert!(mailbox.accept_draft(target, 0).is_err());
     }
 
     #[test]

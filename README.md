@@ -39,7 +39,7 @@ The desktop starts [the local service](docs/decisions/0001-local-service.md) aut
 
 The service keeps the fictional mailbox in `~/.plunder/preview/`. SQLCipher encrypts the registry (`mail.sqlite`) and the two message databases (`work.sqlite` and `personal.sqlite`) with the profile key. Unlock macOS Keychain or Linux Secret Service to access it. Keep the complete directory, including journals, together. Moving it changes the credential lookup. The service refuses to reset a missing or inconsistent upgraded database.
 
-**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 6](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds attachment caches. Version 5 builds header tables and version 6 indexes local text in both encrypted account databases. Upgrades from versions 3 through 5 do not make a new backup. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
+**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 7](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds attachment caches. Version 5 builds header tables and version 6 indexes local text in both encrypted account databases. Version 7 adds the encrypted sample outbox. Upgrades from versions 3 through 6 do not make a new backup. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
 
 While connected, the editor requests a local recovery copy every 500 ms while edits are pending. **Recovery copy saved** confirms that the current text reached the store. An unexpected disconnect or restart restores that copy as a separate draft. **Save draft** commits the draft and clears the recovery copy together. **Discard changes** clears the connected editor’s copy. Edits since the last confirmation can still be lost if the app crashes. Keep the editor open on save failure or while disconnected.
 
@@ -100,6 +100,31 @@ Read, star, label and move changes appear immediately in the desktop. The servic
 To exercise a longer list after building, run `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests windowedNavigation`. This test uses an isolated disposable service with 267 inbox conversations.
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
+
+### Simulate an outgoing message
+
+The CLI can simulate submission of a saved plain draft with one recipient and no attachment. No email leaves the computer. These commands change the sample mailbox. The desktop Send button remains disabled.
+
+On a fresh profile, try the Work draft with ID 12. Replace `OPERATION` with the identifier printed by the queue command.
+
+```sh
+build/plunder outbox queue work:12 lost-reply
+build/plunder outbox
+build/plunder outbox now OPERATION
+build/plunder outbox check OPERATION
+```
+
+The service queues a copy for 10 seconds. During that window, `outbox cancel OPERATION` unlocks the draft and `outbox now OPERATION` skips the delay. If the deadline has passed, go straight to `check`. The service processes overdue operations after restart. Queued items restored from backup stay on hold. Cancel a held item to edit or queue it again.
+
+| Simulation | Result |
+| --- | --- |
+| `accept` | The fake provider accepts the message and the draft moves to Sent. |
+| `offline` | The draft stays on hold with zero attempts. |
+| `reject` | The provider refuses the attempt. Cancel to unlock the draft. |
+| `lost-reply` | The response is lost. Checking finds the receipt and moves the draft to Sent once. |
+| `unknown` | Checking finds no receipt. The operation stays uncertain across restarts. |
+
+An uncertain submission never retries automatically. **Sending again could produce two copies.** After checking an unresolved operation, `build/plunder outbox requeue OPERATION --accept-duplicate-risk` starts a separate `accept` simulation with a new identifier and cancellation window. Use `--json` for the operation ID, scheduled time in Unix milliseconds, draft revision and attempt count.
 
 ### Back up and restore the sample mailbox
 
@@ -220,7 +245,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Follow-ups for additional conversations, automatic scheduling after sending and timed alerts (section 10)
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
-- Inline replies, separate compose windows, sending, reopening editor sessions and provider draft sync (section 6, Composer)
+- Inline replies, separate compose windows, desktop outbox controls, live sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)
