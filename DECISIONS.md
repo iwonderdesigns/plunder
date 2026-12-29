@@ -20,6 +20,7 @@ This log records product choices for the [implementation plan](PLAN.md). Confirm
 | ID | Decision | Implication |
 | --- | --- | --- |
 | P09 | Show messages as they arrive during sync, especially the first sync. | Display the newest inbox page as soon as it is stored. Update the list as more headers arrive while sync continues. Bodies and attachments remain on demand under P03. |
+| P10 | Keep everyday interactions fast, even during first sync and other background work. | Show useful local results immediately. Reuse encrypted cached data within disk and retention limits (P03, S01–S03). Run routine updates at low priority and yield to user actions. |
 
 ## Round 1 · Background behavior
 

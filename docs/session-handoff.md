@@ -4,6 +4,8 @@ The [milestone tracker](../MILESTONES.md) separates implemented work from releas
 
 ## Resume here
 
+**Standing priority for all work** · [P10](../DECISIONS.md#confirmed-by-the-owner--29-december-2026) makes responsiveness a requirement. Follow the [performance guidance](../PLAN.md#responsiveness-during-background-work) when implementing and reviewing changes. Compare interactions with and without background load.
+
 **Progressive sync (P09)** landed in `0505294`. The desktop requests the active page over stdin and receives filtered header snapshots after commits during manual and scheduled sync. The [M3.2 checks](../MILESTONES.md#m3--private-read-only-provider-alpha) use synthetic mail. In `8e99f7e`, one foreground reader can browse and download messages during sync. The starting view receives committed pages. Switching folders loads saved headers and the current view refreshes after sync. Canceling a download and stopping sync are independent. Edits and draft operations still need exclusive access.
 
 Two [M4.5 reader reports](../MILESTONES.md#latest-m4-checks--synthetic-mail-on-macos-arm64-unless-noted) remain open. **Show once** images sometimes disappear shortly after appearing, and HTML scrolling lacks trackpad momentum. Neither cause has been confirmed.

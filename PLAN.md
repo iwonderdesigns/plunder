@@ -544,6 +544,14 @@ Use a platform-specific confinement proof for the worker on Linux and macOS. A J
 
 Use deterministic screenshots with fixed clock, locale, font, scale and seed. Draw actual runtime controls. Compare with reviewed platform-specific baselines after the first design review. Treat the PNG references as visual direction. Check contrast, selected and disabled states, hidden overflow, keyboard focus, large fonts, long translations, RTL layout and reduced motion. Test the installed app under a real compositor in addition to headless checks.
 
+### Responsiveness during background work
+
+Apply P10 across the app. When someone switches folders, opens a message or changes a search, respond to the input immediately. Show available local data first and refresh it in place. Preserve focus, selection and scroll position as updates arrive. If data is missing, show progress promptly and let the user move on without waiting for the request.
+
+- Give explicit user requests first use of CPU, disk and network capacity. Run routine sync, indexing and cache cleanup at low priority. Use short batches, yield between them and avoid holding database locks across network requests. Discard stale results when the user changes views.
+- Reuse recent views and previously requested content within bounded memory and encrypted disk caches. Respect per-account retention and offline pins. Under disk pressure, reclaim eligible, refetchable entries least recently used first. Pause optional cache writes before they crowd out drafts or queued changes. Keep on-demand downloads and remote image privacy rules intact.
+- Compare the same navigation, scrolling and reading actions with the app idle and during first sync or indexing. Record time to first visible feedback separately from time to usable content. Check cold and warm paths. For cache changes, measure disk growth across repeated use and exercise eviction with a small budget. Verify pinned mail and unsaved work survive.
+
 ### Initial engineering budgets
 
 Record hardware, OS, display scale and build type. Use a release build with a seeded 100,000-message account and a second small account. Keep a separate 1,000,000-message stress run. These figures are proposed goals, not measurements.
