@@ -3,6 +3,7 @@
 #include <QFileInfo>
 #include <QSaveFile>
 #include <QTime>
+#include <QUuid>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
@@ -112,6 +113,19 @@ void ProviderSetup::start(const QStringList &args, QByteArray payload) {
   process.closeWriteChannel();
 }
 
+QString ProviderSetup::draftId() const {
+  return QUuid::createUuid().toString(QUuid::WithoutBraces);
+}
+
+bool ProviderSetup::draft(const QString &account, const QVariantMap &input) {
+  if (pending || account.isEmpty() || account == "*")
+    return false;
+  request = {"draft", account, input.value("action").toString(), input.value("id").toString()};
+  start({"provider", "draft", account},
+        QJsonDocument(QJsonObject::fromVariantMap(input)).toJson(QJsonDocument::Compact));
+  return true;
+}
+
 bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   if (pending || account.isEmpty() || account == "*")
     return false;
@@ -161,7 +175,7 @@ void ProviderSetup::manage(const QString &account, const QVariantMap &settings) 
 }
 
 void ProviderSetup::cancel() {
-  if (request.value(0) == "edit" || (request.value(0) == "manage"
+  if (request.value(0) == "draft" || request.value(0) == "edit" || (request.value(0) == "manage"
       && request.value(2) != "reauthorize" && request.value(2) != "enable-edits"))
     return;
   if (pending && (!adding.isEmpty() || !request.isEmpty())) {
@@ -226,6 +240,14 @@ void ProviderSetup::finish(bool success) {
             row = counts;
           }
         }
+      }
+    } else if (success && completed[0] == "draft") {
+      if (completed[2] == "list") {
+        if (!result["headers"].isArray())
+          failure = "invalid";
+      } else if (result["id"].toString() != completed[3] || !result["revision"].isDouble()
+                 || (completed[2] == "open" && !result["content"].isObject())) {
+        failure = "invalid";
       }
     } else if (success && completed[0] == "edit") {
       if (result["generation"].toString() != completed[2] || result["updated"].toInt() != 1)

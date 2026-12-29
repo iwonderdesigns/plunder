@@ -6,7 +6,9 @@ import "controls"
 Sheet {
     id: editor
     required property var app
-    readonly property bool canSave: visible && !saving && !confirmDiscard.visible && (app.ready || app.disconnected)
+    property var connectedDraft: null
+    property bool deleting: false
+    readonly property bool canSave: visible && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
     property bool saving: false
     property bool saveFailed: false
     property string recovery: ""
@@ -25,16 +27,66 @@ Sheet {
     Timer {
         interval: 500
         repeat: true
-        running: editor.visible && editor.app.ready && !editor.saving && !editor.discarding
+        running: editor.visible && (editor.connectedDraft ? !editor.app.providers.busy : editor.app.ready) && !editor.saving && !editor.discarding
             && !editor.writing && editor.recovery !== editor.wanted
         onTriggered: editor.checkpoint()
     }
     function checkpoint() {
         pending = discarding ? "" : wanted
+        if (connectedDraft) {
+            writing = writeLocal(pending === "" ? "discard" : "checkpoint")
+            if (!writing) recoveryResult(false)
+            return
+        }
         writing = app.checkpoint(pending === "" ? null : {action: "save", format: format, account: fromId,
             recipient: recipient.text, subject: subject.text, body: body.text,
             target: null, original: null})
         if (!writing) recoveryResult(false)
+    }
+    function writeLocal(action) {
+        const d = connectedDraft
+        return app.providers.draft(fromId, {action, generation: d.generation, id: d.id, revision: d.revision,
+            content: {format, recipient: recipient.text, subject: subject.text, body: body.text}})
+    }
+    Connections {
+        target: editor.app.providers
+        function onMailReady(operation, account, action, result, failure) {
+            const d = editor.connectedDraft
+            if (!d || operation !== "draft" || account !== editor.fromId || !editor.visible) return
+            if (!editor.writing && !editor.saving) return
+            if (!failure) d.revision = result.revision
+            if (editor.writing) {
+                editor.recoveryResult(!failure)
+                return
+            }
+            editor.saving = false
+            editor.saveFailed = !!failure
+            if (!failure) {
+                editor.resetRecovery()
+                editor.close()
+            }
+        }
+    }
+    function local(account, generation, draft) {
+        const value = draft?.content
+        connectedDraft = {generation, id: draft?.id ?? app.providers.draftId(), revision: draft?.revision ?? 0}
+        saved = null
+        draftId = 0
+        fromId = account
+        heading = draft?.recovered ? qsTr("Recovered local draft") : draft ? qsTr("Edit local draft") : qsTr("New local draft")
+        recipient.text = value?.recipient ?? ""
+        subject.text = value?.subject ?? ""
+        format = value?.format ?? "plain"
+        body.text = value?.body ?? ""
+        previousFormat = null
+        split = false
+        deleting = false
+        resetRecovery()
+        saveFailed = false
+        original = contents()
+        open()
+        if (draft) body.forceActiveFocus()
+        else recipient.forceActiveFocus()
     }
     function recoveryResult(ok) {
         writing = false
@@ -112,10 +164,22 @@ Sheet {
     }
     function cancel(leave = false) {
         leaving = leave
+        if (saving) return
+        deleting = false
         if (dirty) confirmDiscard.open()
         else discard()
     }
-    onClosed: confirmDiscard.close()
+    onClosed: {
+        confirmDiscard.close()
+        if (connectedDraft) {
+            connectedDraft = null
+            original = ""
+            recipient.clear()
+            subject.clear()
+            body.clear()
+            previousFormat = null
+        }
+    }
     // Edits a saved draft, replies to any other message, or starts empty.
     function edit(m, account) {
         draftId = m?.folder === "drafts" ? m.id : 0
@@ -135,6 +199,13 @@ Sheet {
         else recipient.forceActiveFocus()
     }
     function save() {
+        if (connectedDraft) {
+            if (canSave) {
+                saving = writeLocal("save")
+                saveFailed = !saving
+            }
+            return
+        }
         if (app.disconnected) {
             app.reconnect()
             return
@@ -171,6 +242,7 @@ Sheet {
             label: qsTr("From")
             Select {
                 id: identity
+                visible: !editor.connectedDraft
                 objectName: "draftAccount"
                 model: editor.app.accounts
                 textRole: "name"
@@ -179,6 +251,7 @@ Sheet {
                 hue: editor.app.accounts[currentIndex]?.hue ?? ""
                 Accessible.name: qsTr("From")
             }
+            Ink { visible: !!editor.connectedDraft; text: editor.fromId }
             Item { Layout.fillWidth: true }
         }
         Divider {}
@@ -274,11 +347,19 @@ Sheet {
                 styleName: "small"
                 muted: true
                 wrapMode: Text.Wrap
-                text: editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
+                text: !editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
                     : editor.saveFailed ? qsTr("Couldn’t save. Your draft is still open.")
                     : editor.saving || editor.writing ? qsTr("Saving…")
                     : editor.dirty && editor.recovery === editor.wanted ? qsTr("Recovery copy saved")
                     : qsTr("Drafts stay on this device. No mail will be sent.")
+            }
+            Tool {
+                objectName: "deleteLocalDraft"
+                visible: !!editor.connectedDraft?.revision && !editor.dirty
+                iconOnly: true
+                glyph: "trash-2"
+                text: qsTr("Delete local draft…")
+                onClicked: { editor.deleting = true; confirmDiscard.open() }
             }
             Tool { id: cancelButton; framed: true; text: qsTr("Cancel"); onClicked: editor.cancel() }
             Tool {
@@ -296,7 +377,7 @@ Sheet {
         onClosed: editor.leaving = false
         contentItem: ColumnLayout {
             spacing: 16
-            Ink { Layout.fillWidth: true; text: qsTr("Discard changes to this draft?"); styleName: "heading" }
+            Ink { Layout.fillWidth: true; text: editor.deleting ? qsTr("Delete this local draft?") : qsTr("Discard changes to this draft?"); styleName: "heading" }
             RowLayout {
                 Layout.alignment: Qt.AlignRight
                 spacing: 8
@@ -304,9 +385,16 @@ Sheet {
                     objectName: "discardDraft"
                     framed: true
                     ink: theme.colors["status-danger"]
-                    text: qsTr("Discard changes")
+                    text: editor.deleting ? qsTr("Delete draft") : qsTr("Discard changes")
                     enabled: !editor.discarding
-                    onClicked: editor.discard()
+                    onClicked: {
+                        if (!editor.deleting) editor.discard()
+                        else {
+                            confirmDiscard.close()
+                            editor.saving = editor.writeLocal("delete")
+                            editor.saveFailed = !editor.saving
+                        }
+                    }
                 }
                 Tool { id: keep; enabled: !editor.discarding; primary: true; text: qsTr("Keep editing"); onClicked: confirmDiscard.close() }
             }

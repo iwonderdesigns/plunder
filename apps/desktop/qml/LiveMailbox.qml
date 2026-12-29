@@ -7,6 +7,34 @@ import "controls"
 Sheet {
     id: live
     required property var app
+    required property var composer
+    property string generation: ""
+    property bool drafts: false
+    property bool localEditor: false
+    Connections {
+        target: live.composer
+        function onClosed() {
+            if (!live.localEditor) return
+            live.localEditor = false
+            if (live.visible) live.request("headers", String(live.offset))
+        }
+    }
+    function showDrafts(enabled) {
+        if (busy) return
+        drafts = enabled
+        headers = []
+        openedId = ""
+        body = ""
+        request("headers", "0")
+    }
+    function localRequest(action, value) {
+        operation = "draft"
+        problem = ""
+        if (!service.draft(account, Object.assign({action, generation}, value))) {
+            operation = ""
+            problem = describe("busy")
+        }
+    }
     readonly property var service: app.providers
     property string account: ""
     readonly property bool unified: account === "*"
@@ -43,6 +71,10 @@ Sheet {
         if (busy) return
         problem = ""
         processed = 0
+        if (drafts && action === "headers") {
+            localRequest("list", {offset: Number(arg)})
+            return
+        }
         operation = action
         if (!service.mail(action, action === "read" ? openedAccount : account, arg, openedGeneration)) {
             operation = ""
@@ -62,6 +94,10 @@ Sheet {
     function read(index) {
         if ((busy && operation !== "read") || index < 0 || index >= headers.length) return
         list.currentIndex = index
+        if (drafts) {
+            localRequest("open", {id: current.id, revision: current.revision})
+            return
+        }
         openedAccount = current.account
         openedGeneration = current.generation ?? ""
         openedId = current.id
@@ -121,13 +157,15 @@ Sheet {
         openedId = ""
         status = ""
         writable = false
+        drafts = false
+        generation = ""
         editError = ""
         headers = []
         total = 0
         offset = 0
         if (app.visible && !app.locked) app.restoreMailFocus()
     }
-    Shortcut { enabled: live.visible; sequence: "Escape"; onActivated: live.back() }
+    Shortcut { enabled: live.visible && !live.composer.visible; sequence: "Escape"; onActivated: live.back() }
     Connections {
         target: live.service
         function onProgress(count) { if (live.operation === "sync") live.processed = count }
@@ -139,12 +177,14 @@ Sheet {
                 live.request("read", live.openedId)
                 return
             }
-            if (live.refreshDue && !live.service.busy && !live.busy && live.visible) {
+            if (!live.localEditor && live.refreshDue && !live.service.busy && !live.busy && live.visible) {
                 live.refreshDue = false
                 live.request("headers", String(live.offset))
             }
         }
         function onMailReady(action, name, arg, result, error) {
+            // Saving can synchronously close the composer and start a new list request.
+            if (action === "draft" && arg !== "open" && arg !== "list") return
             if (live.restartRead || !live.visible || name !== (action === "read" || action === "edit" ? live.openedAccount : live.account) || action !== live.operation) return
             live.operation = ""
             if (action === "edit") {
@@ -157,10 +197,20 @@ Sheet {
                 live.problem = live.describe(error)
                 return
             }
-            if (action === "sync") {
+            if (action === "draft" && arg === "open") {
+                live.localEditor = true
+                live.composer.local(live.account, live.generation, result)
+            } else if (action === "draft" && arg === "list") {
+                live.headers = result.headers
+                live.total = result.total
+                live.offset = result.offset
+                list.currentIndex = 0
+                list.forceActiveFocus(Qt.TabFocusReason)
+            } else if (action === "sync") {
                 live.request("headers", "0")
             } else if (action === "headers") {
                 const previous = live.openedId
+                live.generation = result.generation ?? ""
                 live.writable = !!result.writable
                 live.problem = live.editError
                 live.editError = ""
@@ -200,7 +250,7 @@ Sheet {
             Ink {
                 Layout.fillWidth: true
                 styleName: "heading"
-                text: live.unified ? qsTr("All connected mail") : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+                text: live.drafts ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? qsTr("All connected mail") : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
             }
             RowLayout {
                 visible: !!live.openedId && !!live.current?.writable && !live.busy && !live.current?.pending
@@ -248,9 +298,29 @@ Sheet {
                       live.operation === "sync" ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
             }
             Tool {
+                objectName: "liveCompose"
+                visible: !!live.generation && !live.busy
+                glyph: "square-pen"
+                iconOnly: true
+                text: qsTr("New local draft")
+                onClicked: {
+                    live.localEditor = true
+                    live.composer.local(live.account, live.generation, null)
+                }
+            }
+            Tool {
+                objectName: "liveDrafts"
+                visible: !!live.generation && !live.busy
+                iconOnly: true
+                current: live.drafts
+                glyph: live.drafts ? "inbox" : "file"
+                text: live.drafts ? qsTr("Back to messages") : qsTr("Local drafts")
+                onClicked: live.showDrafts(!live.drafts)
+            }
+            Tool {
                 objectName: "liveSync"
                 glyph: "refresh-cw"
-                visible: !live.unified
+                visible: !live.unified && !live.drafts
                 text: qsTr("Sync")
                 framed: true
                 enabled: !live.busy && !["disconnected", "revoked"].includes(live.status)
@@ -305,7 +375,7 @@ Sheet {
                         width: list.width
                         message: Object.assign({}, modelData, {
                             time: Qt.formatDateTime(new Date(modelData.received * 1000), "MMM d"),
-                            preview: live.unified ? modelData.account : ""
+                            preview: modelData.recovered ? qsTr("Recovery copy") : live.unified ? modelData.account : ""
                         })
                         accountHue: "blue"
                         selected: list.currentIndex === index
@@ -320,8 +390,8 @@ Sheet {
                         width: parent.width - 32
                         visible: !list.count && !live.busy
                         glyph: "inbox"
-                        title: qsTr("No downloaded messages.")
-                        actionText: !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
+                        title: live.drafts ? qsTr("No local drafts.") : qsTr("No downloaded messages.")
+                        actionText: !live.drafts && !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
                         onAction: live.request("sync", "")
                     }
                 }
@@ -356,7 +426,7 @@ Sheet {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
                 visible: !live.narrow && !live.openedId
-                title: qsTr("Select a message to read it.")
+                title: live.drafts ? qsTr("Select a draft to edit it.") : qsTr("Select a message to read it.")
                 glyph: "mail"
             }
             ScrollView {

@@ -1889,6 +1889,81 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void connectedDrafts() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"JS(#!/usr/bin/env node
+const fs = require('node:fs')
+process.chdir(process.env.PLUNDER_RUNTIME_DIR)
+const [, , provider, command, account] = process.argv
+if (provider !== 'provider') process.exit(1)
+const emit = v => console.log(JSON.stringify(v))
+if (command === 'status') emit({account:'lab',status:'connected'})
+else if (account !== 'lab') process.exit(1)
+else if (command === 'headers') emit({account, generation:'v1', status:'connected', total:0, offset:0, headers:[]})
+else if (command === 'draft') {
+  const v = JSON.parse(fs.readFileSync(0,'utf8'))
+  const saved = fs.existsSync('draft') && JSON.parse(fs.readFileSync('draft','utf8'))
+  if (v.generation !== 'v1') process.exit(1)
+  if (v.action === 'list') {
+    emit({headers:saved ? [{account,id:saved.id,revision:saved.revision,subject:'Draft',sender:'Lab',received:1}] : [], total:saved ? 1 : 0,offset:0})
+  } else {
+    if (saved && (saved.id !== v.id || saved.revision !== v.revision)) process.exit(1)
+    if (v.action === 'open') emit(saved)
+    else if (v.action === 'delete') {
+      fs.unlinkSync('draft')
+      emit({id:v.id,revision:0})
+    } else {
+      const result = {id:v.id,revision:v.revision+1,content:v.content}
+      fs.writeFileSync('draft',JSON.stringify(result))
+      if (v.action === 'checkpoint') fs.writeFileSync('checkpoint','')
+      emit(result)
+    }
+  }
+} else process.exit(1)
+)JS");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    const auto sample = app.ids();
+    QTRY_COMPARE(app.providers.accounts().size(), 1);
+    app.call("navigate", "provider:lab");
+    QTRY_VERIFY(app.item("liveCompose")->isVisible());
+    app.click("liveCompose");
+    auto *body = app.item("draftBody");
+    QTRY_VERIFY(body->isVisible());
+    QVERIFY(!app.item("draftAccount")->isVisible());
+    body->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_J);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checkpoint")));
+    QTRY_VERIFY(app.item("saveDraft")->isEnabled());
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      const auto center = app.win->contentItem()->boundingRect().center().toPoint();
+      QVERIFY(app.win->grabWindow().copy(QRect(center - QPoint(400,340), QSize(800,680))).save(dir + "/Compose.png"));
+    }
+    app.click("saveDraft");
+    QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
+    QCOMPARE(app.ids(), sample);
+    app.click("liveDrafts");
+    QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 1);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(body->isVisible());
+    QCOMPARE(body->property("text").toString(), QString("j"));
+    app.click("deleteLocalDraft");
+    QTRY_VERIFY(app.item("discardDraft")->isVisible());
+    app.click("discardDraft");
+    QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
+    QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 0);
+    QCOMPARE(app.ids(), sample);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void liveMailbox() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));

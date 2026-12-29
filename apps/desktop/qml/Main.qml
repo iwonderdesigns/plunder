@@ -31,7 +31,7 @@ ApplicationWindow {
         interval: 60000
         running: win.visible && !win.locked && !!win.providers
         repeat: true
-        onTriggered: if (!prefs.visible) win.providers.poll()
+        onTriggered: if (!prefs.visible && !editor.visible) win.providers.poll()
     }
     LockWindow {
         id: shield
@@ -405,8 +405,10 @@ ApplicationWindow {
         onDisconnectedChanged: {
             if (disconnected) {
                 win.reading = false
-                editor.resetRecovery()
-                editor.saving = false
+                if (!editor.connectedDraft) {
+                    editor.resetRecovery()
+                    editor.saving = false
+                }
                 ++win.windowToken
                 win.pendingWindow = false
                 win.changingView = false
@@ -845,7 +847,7 @@ ApplicationWindow {
         }
         onOpened: drawerSidebar.reveal()
     }
-    LiveMailbox { id: live; app: win }
+    LiveMailbox { id: live; app: win; composer: editor }
     SearchSheet { id: find; objectName: "searchSheet"; app: win }
     PreferencesSheet { id: prefs; app: win; objectName: "preferencesSheet" }
     ShortcutsSheet { id: help; objectName: "shortcutsSheet"; commands: registry.shortcuts }

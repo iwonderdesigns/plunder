@@ -99,7 +99,8 @@ Sheet {
             Layout.fillWidth: true
             visible: !!dialog.action && !dialog.configuring
             wrapMode: Text.Wrap
-            text: dialog.removing ? qsTr("Downloaded mail, local settings and credentials for this account will be deleted. Mail on the server won’t change.") :
+            text: dialog.removing && dialog.account.drafts > 0 ? qsTr("Delete or copy your local drafts before removing this account.") :
+                  dialog.removing ? qsTr("Downloaded mail, local settings and credentials for this account will be deleted. Mail on the server won’t change.") :
                   dialog.disabling ? qsTr("This stops edits in Plunder. To revoke provider access, change your provider settings.") :
                   dialog.enabling ? (dialog.account.provider === "gmail" ?
                       qsTr("Sign in to change read status, stars and labels, archive mail or move it to Trash. Google’s modify permission also allows sending. Plunder won’t send mail.") :
@@ -236,7 +237,7 @@ Sheet {
                 text: dialog.busy ? qsTr("Working…") : dialog.removing ? qsTr("Remove account") :
                       dialog.disabling ? qsTr("Make read-only") : dialog.enabling ? qsTr("Sign in and allow edits") :
                       dialog.configuring ? qsTr("Save") : dialog.signing ? qsTr("Sign in") : qsTr("Disconnect")
-                enabled: !dialog.busy
+                enabled: !dialog.busy && !(dialog.removing && dialog.account.drafts > 0)
                 framed: true
                 ink: dialog.removing ? theme.colors["status-danger"] : theme.colors["accent-text"]
                 onClicked: dialog.submit()
