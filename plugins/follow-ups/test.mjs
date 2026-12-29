@@ -47,3 +47,19 @@ test('a failed transport never schedules a reminder', async () => {
   assert.equal(app.trace.includes('afterSend'), false)
   assert.deepEqual(app.ui.sidebar.views.upcoming.rows(now), [])
 })
+
+test('explicit Waiting for choices survive automatic tracking and replay', async () => {
+  const app = simulate(plugin, { automatic: true })
+  await app.start()
+  const due = now + 60000
+  await app.ui.messageActions.remind.run(mail, { time: due, checked: false })
+  const sent = { ...mail, to: [mail.from, mail.from] }
+  await app.send(sent)
+  await app.send(sent)
+  await app.receive({ ...mail, id: 'reply', timestamp: now + 1 })
+  const { today, upcoming, completed } = app.ui.sidebar.views
+  assert.deepEqual(today.rows(now).map(r => r.time), [due])
+  assert.deepEqual(upcoming.rows(now), [])
+  assert.deepEqual(completed.rows(now), [])
+  await app.shutdown()
+})

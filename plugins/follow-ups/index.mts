@@ -16,9 +16,11 @@ export default definePlugin({
   activate({ settings, storage }) {
     const read = () => storage.get<Reminder[]>('items') ?? []
     const save = (rows: Reminder[]) => storage.set('items', rows)
-    function schedule(mail: Headers, contact: string, time: number, cancel = settings.cancel) {
+    function schedule(mail: Headers, contact: string, time: number, cancel = settings.cancel, automatic = false) {
       const id = JSON.stringify([mail.account, mail.thread, contact])
-      save([...read().filter(r => r.id !== id), {
+      const rows = read()
+      if (automatic && rows.some(r => r.id === id && (!r.done || r.since >= mail.timestamp))) return
+      save([...rows.filter(r => r.id !== id), {
         id, title: mail.subject, subtitle: contact, account: mail.account, thread: mail.thread,
         contact, since: mail.timestamp, time, cancel, done: false
       }])
@@ -57,7 +59,7 @@ export default definePlugin({
           if (!settings.automatic) return
           const [hour, minute] = settings.time.split(':').map(Number)
           const due = new Date(mail.timestamp).setHours(24 + hour, minute, 0, 0)
-          for (const contact of mail.to) schedule(mail, contact, due)
+          for (const contact of mail.to) schedule(mail, contact, due, settings.cancel, true)
         },
         afterReceive(mail) {
           save(read().map(r => r.cancel && r.account === mail.account && r.thread === mail.thread &&

@@ -29,6 +29,22 @@ export function advance(profiles: Profile[], schedule: Switch[], previous: Check
 
 export function notify(profile: Profile, account: string, sender: string) {
   if (!profile.alerts || !profile.accounts.includes(account)) return false
+  const focus = profile.plugins.focus
+  if (focus?.enabled && ((focus.settings.account && focus.settings.account !== account) ||
+      (focus.settings.contact && focus.settings.contact !== sender))) return false
   const rule = profile.plugins.automation
   return !rule?.enabled || rule.settings.mutedSender !== sender
+}
+
+export type Condition = { plugin: string; field: string; value: string }
+export function evaluate(profile: Profile, condition: Condition, fields: Record<string, string>) {
+  if (!Object.hasOwn(profile.plugins, condition.plugin) || !profile.plugins[condition.plugin].enabled ||
+      !Object.hasOwn(fields, condition.field)) return 'unavailable'
+  return fields[condition.field] === condition.value ? 'match' : 'miss'
+}
+
+// Outgoing quotes are projections. Never serialize the whole annotation record.
+export function quote(kind: 'reply' | 'forward', source: { subject: string; body: string; privateNote?: string }) {
+  return { subject: (kind === 'reply' ? 'Re: ' : 'Fwd: ') + source.subject,
+    body: source.body.split('\n').map(line => '> ' + line).join('\n') }
 }

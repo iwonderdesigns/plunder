@@ -31,3 +31,24 @@ test('scheduled switches keep preferences and plugin settings separate across wa
   disabled[0].plugins.automation.enabled = false
   assert.equal(advance(disabled, schedule, start, 150).current.id, 'office')
 })
+
+import { evaluate, quote } from './automation.mts'
+test('Focus restores the prior rule, unavailable conditions persist and notes stay private', () => {
+  const p = structuredClone(profiles[0])
+  p.plugins.focus = { enabled: true, settings: { contact: 'friend@example.invalid' } }
+  assert.equal(notify(p, 'work', 'other@example.invalid'), false)
+  assert.equal(notify(p, 'work', 'friend@example.invalid'), true)
+  const saved = Object.freeze({ plugin: 'focus', field: 'group', value: 'team' })
+  const fields = { group: 'team' }
+  assert.equal(evaluate(p, saved, fields), 'match')
+  p.plugins.focus.enabled = false
+  assert.equal(evaluate(p, saved, fields), 'unavailable')
+  assert.equal(notify(p, 'work', 'other@example.invalid'), true)
+  assert.equal(notify(p, 'work', 'robot@example.invalid'), false)
+  p.plugins.focus.enabled = true
+  assert.equal(evaluate(p, saved, fields), 'match')
+  for (const kind of ['reply','forward']) {
+    const source = { subject: 'Sample', body: 'Original' }
+    assert.deepEqual(quote(kind, { ...source, privateNote: 'private' }), quote(kind, source))
+  }
+})
