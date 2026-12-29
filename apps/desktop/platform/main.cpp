@@ -13,6 +13,7 @@
 
 #include "applock.h"
 #include "providersetup.h"
+#include "profiles.h"
 #include "draftformats.h"
 #include "autolock.h"
 #include "login.h"
@@ -77,6 +78,7 @@ int main(int argc, char *argv[]) {
   }
   DraftFormats formats;
   ProviderSetup providers(profile);
+  Profiles profiles(profile,qEnvironmentVariable("PLUNDER_PROFILE_BASE"));
   auto login = LoginStartup::current();
   Theme theme;
 
@@ -88,6 +90,7 @@ int main(int argc, char *argv[]) {
   engine.rootContext()->setContextProperty("translator", &translator);
   engine.rootContext()->setContextProperty("theme", &theme);
   engine.setInitialProperties({{"layoutFile", QUrl::fromLocalFile(profile + "/mail-layout.ini")},
+                               {"profiles", QVariant::fromValue(&profiles)},
                                {"formats", QVariant::fromValue(&formats)},
                                {"providers", QVariant::fromValue(&providers)},
                                {"cocoa", app.platformName() == "cocoa"},

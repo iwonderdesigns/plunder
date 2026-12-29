@@ -282,3 +282,7 @@ OS credential lifecycle and Linux acceptance still require this run.
 ### Synthetic verification
 
 The provider suite exercises the same progressive search channel with a delayed worker. It releases that worker only after the other account reports completion, checks duplicate IDs against local results and runs a second query with a fresh result set. The local-only path stops before credential lookup. These checks leave controlled-account and cross-platform acceptance open.
+
+## Switching profiles
+
+Choose **Preferences → Profiles** to create a named profile and choose **Switch** to open it. The original window and pending drafts stay in their own profile. New profiles start with separate accounts and settings. Switch back to **Default** for the original directory. Profile names are visible in directory names under the private runtime directory, so avoid personal information. Use a short runtime path to leave room for local socket names.

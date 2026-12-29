@@ -8,8 +8,8 @@ Sheet {
     required property var app
     property bool failed: false
     readonly property var panes: ["inbox", "paintbrush", "keyboard", "settings", "shield", "clock", "bell",
-        ...(app.connected && app.hasConnections ? ["square-pen", "signature"] : [])]
-    readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts"), qsTr("General"), qsTr("Privacy and security"), qsTr("Follow-ups"), qsTr("Notifications"), qsTr("Composing"), qsTr("Signatures")].slice(0, panes.length)
+        ...(app.connected && app.hasConnections ? ["square-pen", "signature"] : []), ...(app.profiles ? ["users"] : [])]
+    readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts"), qsTr("General"), qsTr("Privacy and security"), qsTr("Follow-ups"), qsTr("Notifications"), ...(app.connected && app.hasConnections ? [qsTr("Composing"), qsTr("Signatures")] : []), ...(app.profiles ? [qsTr("Profiles")] : [])]
     property int page: 0
     readonly property bool compact: width < 940
     width: Math.min(1100, parent.width)
@@ -135,10 +135,16 @@ Sheet {
                 }
             }
             Divider {}
+            ProfilesPane {
+                profiles: sheet.app.profiles
+                visible: sheet.panes[sheet.page] === "users"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
             WritingPane {
                 service: sheet.app.providers
                 signatures: sheet.page === 8
-                visible: sheet.page === 7 || sheet.page === 8
+                visible: sheet.panes[sheet.page] === "square-pen" || sheet.panes[sheet.page] === "signature"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
             }

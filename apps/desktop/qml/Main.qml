@@ -12,6 +12,7 @@ ApplicationWindow {
     minimumHeight: 480
     property url layoutFile
     property var formats: null
+    property var profiles: null
     property var providers: null
     property var appLock: null
     property var autoLock: null
@@ -64,7 +65,7 @@ ApplicationWindow {
     readonly property bool settingsOpen: prefs.visible
     onSettingsOpenChanged: if (!settingsOpen && connected) Qt.callLater(live.ensure)
     onHasConnectionsChanged: if (!hasConnections) demoMode = false
-    title: connected ? qsTr("Plunder · Mail") : qsTr("Plunder · Sample inbox")
+    title: (connected ? qsTr("Plunder · Mail") : qsTr("Plunder · Sample inbox")) + (profiles && profiles.current !== "default" ? " · " + profiles.current : "")
     color: theme.colors["surface-window"]
     // Popups and the toast inherit this along with the panes.
     LayoutMirroring.enabled: Qt.locale().textDirection === Qt.RightToLeft

@@ -1,3 +1,4 @@
+#include "profiles.h"
 #include "autolock.h"
 #include "applock.h"
 #include "providersetup.h"
@@ -51,7 +52,7 @@ struct Desktop {
   QQuickWindow *win = nullptr;
 
   bool open(bool cocoa = false, LoginStartup *login = nullptr,
-            bool background = false, AppLock *lock = nullptr, AutoLock *policy = nullptr) {
+            bool background = false, AppLock *lock = nullptr, AutoLock *policy = nullptr, Profiles *profiles = nullptr) {
     engine.setNetworkAccessManagerFactory(&network);
     QObject::connect(&engine, &QQmlEngine::warnings, &engine,
                      [this](const QList<QQmlError> &warnings) {
@@ -60,6 +61,7 @@ struct Desktop {
                      });
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.setInitialProperties({{"layoutFile", QUrl::fromLocalFile(layoutPath)},
+                               {"profiles", QVariant::fromValue(profiles)},
                                {"formats", QVariant::fromValue(&formats)},
                                {"providers", QVariant::fromValue(&providers)},
                                {"cocoa", cocoa}, {"startHidden", background},
@@ -1937,6 +1939,53 @@ esac
     QTRY_VERIFY(!check->isVisible() && app.item("liveList")->hasActiveFocus());
     QCOMPARE(app.win->property("activeView").toString(), QString("provider:lab"));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void profileWindows() {
+    QTemporaryDir root("/tmp/plunder-p-XXXXXX");
+    QVERIFY(root.isValid());
+    QString opened, base;
+    auto launch = [&](const QString &dir, const QString &parent) {
+      opened = dir;
+      base = parent;
+      return true;
+    };
+    Profiles profiles(root.path(), {}, launch);
+    QVERIFY(!profiles.create("../unsafe"));
+    QVERIFY(!profiles.create("default"));
+    Desktop app;
+    QVERIFY(app.open(false,nullptr,false,nullptr,nullptr,&profiles));
+    app.win->resize(1100,800);
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    app.win->findChild<QObject *>("preferencesSheet")->setProperty("page",7);
+    auto *field = app.item("profileName");
+    QTRY_VERIFY(field && field->isVisible());
+    QTRY_VERIFY(field->width() > 250);
+    field->forceActiveFocus();
+    field->setProperty("text","studio");
+    QTest::keyClick(app.win,Qt::Key_Return);
+    QTRY_VERIFY(profiles.names().contains("studio"));
+    QVERIFY(!profiles.create("studio"));
+    QVERIFY(QFile::link(root.path(),root.path()+"/p/link"));
+    QVERIFY(!profiles.openProfile("link"));
+    auto *button = visualChild(app.win->contentItem(),"switch-studio");
+    QVERIFY(button);
+    button->forceActiveFocus();
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_COMPARE(opened,root.path()+"/p/studio");
+    QCOMPARE(base,root.path());
+    Profiles child(opened,base,launch);
+    QCOMPARE(child.current(),"studio");
+    QVERIFY(child.openProfile("default"));
+    QCOMPARE(opened,root.path());
+    if (const auto dir=qEnvironmentVariable("PLUNDER_LIVE_CAPTURE");!dir.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(dir+"/Prefs-Profiles.png"));
+    }
+    app.win->resize(780,650);
+    QTRY_VERIFY(field->width() > 200 && field->width() <= field->parentItem()->width());
+    QVERIFY2(app.errors.isEmpty(),qPrintable(app.errors.join("\n")));
   }
 
   void connectedDrafts() {
