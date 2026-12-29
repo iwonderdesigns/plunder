@@ -57,3 +57,24 @@ configuration. Credentials stay in the OS keyring between invocations.
 Errors use fixed categories and progress reports counts and aliases.
 Treat stdout, terminal scrollback and command-line search terms as sensitive.
 The app password or externally issued token may itself allow broader access.
+
+## Sync settings
+
+The default is manual with an initial 90-day range. Before the first sync,
+or to restart a scan, supply a complete configuration, for example
+
+```sh
+build/plunderd provider configure lab '{"days":90,"mode":"poll","minutes":15,"exclude":["quiet"]}'
+build/plunderd provider tick
+```
+
+Use JSON null for all history. Narrowing the range or changing inclusion
+does not purge existing mail. Use provider label or mailbox IDs in
+`include` and `exclude`. A message qualifies through any included membership
+that is not excluded. These policies are applied locally during import.
+The IMAP adapter supports INBOX only.
+
+Run `tick` from a scheduler at login, wake and regular intervals. It skips
+manual accounts, paused grants, backoff and polls that are not due.
+`realtime` currently uses the polling fallback. Explicit `sync` works
+independently of the schedule.

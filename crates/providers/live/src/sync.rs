@@ -82,8 +82,9 @@ impl Profile {
             .db
             .query_row("SELECT state FROM progress WHERE a=?", [a], |r| r.get(0))?;
         let mut state: State = serde_json::from_str(&raw).map_err(storage)?;
+        let rules = self.policy(a)?;
         if state.since == 0 {
-            state.since = Utc::now().timestamp() - 90 * 86400;
+            state.since = rules.since(Utc::now().timestamp());
         }
         if state.started == 0 {
             state.started = Utc::now().timestamp();
@@ -112,7 +113,7 @@ impl Profile {
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             }
             for h in &page.rows {
-                if h.received < state.since {
+                if h.received < state.since || !rules.allows(&h.labels) {
                     continue;
                 }
                 let notify = state.ready

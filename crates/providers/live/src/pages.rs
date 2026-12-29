@@ -65,7 +65,7 @@ fn gmail(w: &Web, s: &mut State) -> Result<Page> {
     if s.incremental {
         url.query_pairs_mut()
             .append_pair("startHistoryId", &s.cursor);
-    } else {
+    } else if s.since != i64::MIN {
         url.query_pairs_mut()
             .append_pair("q", &format!("after:{}", s.since - 1));
     }
@@ -153,10 +153,15 @@ fn jmap(w: &Web, url: &str, account: &str, s: &mut State) -> Result<Page> {
             .into()
         }
         let position = s.page.parse::<usize>().unwrap_or(0);
-        let date = DateTime::from_timestamp(s.since, 0).ok_or(Error::Invalid)?;
+        let filter = if s.since == i64::MIN {
+            Value::Null
+        } else {
+            let date = DateTime::from_timestamp(s.since, 0).ok_or(Error::Invalid)?;
+            json!({"after":date.format("%FT%TZ").to_string()})
+        };
         let v = call(
             "Email/query",
-            json!({"filter":{"after":date.format("%FT%TZ").to_string()},"sort":[{"property":"receivedAt","isAscending":false}],"limit":40,"position":position}),
+            json!({"filter":filter,"sort":[{"property":"receivedAt","isAscending":false}],"limit":40,"position":position}),
         )?;
         let ids = strings(&v["ids"])?;
         s.page = (position + ids.len()).to_string();
@@ -203,10 +208,21 @@ fn imap_page(
     known: &mut HashMap<String, bool>,
 ) -> Result<Page> {
     let mut page = Page::default();
-    let date = DateTime::from_timestamp(s.since.saturating_sub(86400), 0).ok_or(Error::Invalid)?;
-    let ids = client
-        .uid_search(format!("SINCE {}", date.format("%d-%b-%Y")))
-        .map_err(offline)?;
+    let query = if s.since == i64::MIN {
+        "ALL".into()
+    } else {
+        let date =
+            DateTime::from_timestamp(s.since.saturating_sub(86400), 0).ok_or(Error::Invalid)?;
+        format!("SINCE {}", date.format("%d-%b-%Y"))
+    };
+    let ids = client.uid_search(query).map_err(offline)?;
+    // Absence from a narrower import window is never a tombstone.
+    let all = if s.since != i64::MIN && !known.is_empty() {
+        Some(client.uid_search("ALL").map_err(offline)?)
+    } else {
+        None
+    };
+    let membership = all.as_ref().unwrap_or(&ids);
     let unseen = client.uid_search("UNSEEN").map_err(offline)?;
     let key = |uid: u32| format!("{epoch}-{uid}");
     let mut pending = ids
@@ -217,7 +233,7 @@ fn imap_page(
     pending.sort_unstable_by(|a, b| b.cmp(a));
     for k in known.keys() {
         let (prefix, uid) = k.split_once('-').ok_or(Error::Invalid)?;
-        if prefix != epoch.to_string() || !ids.contains(&uid.parse().map_err(invalid)?) {
+        if prefix != epoch.to_string() || !membership.contains(&uid.parse().map_err(invalid)?) {
             page.deleted.push(k.clone())
         }
     }

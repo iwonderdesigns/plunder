@@ -4,6 +4,7 @@ mod auth;
 mod content;
 mod mailbox;
 mod pages;
+mod policy;
 mod sync;
 use auth::{Config, Session};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -94,6 +95,7 @@ impl Profile {
     fn init(db: Connection, namespace: String) -> Result<Self> {
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA temp_store=MEMORY;
  CREATE TABLE IF NOT EXISTS accounts(alias TEXT PRIMARY KEY, config TEXT NOT NULL, identity TEXT NOT NULL, status TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS policies(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,rules TEXT,due INTEGER);
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
  CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
@@ -171,6 +173,8 @@ impl Profile {
         match args {
             ["connect" | "reauthorize", a] if valid(a) => self.setup(a, args[0] == "reauthorize"),
             ["disconnect" | "remove", a] if valid(a) => self.forget(a, args[0] == "remove"),
+            ["configure", a, rules] => self.configure(a, rules),
+            ["tick"] => self.tick(),
             ["sync", a] => self.sync(a),
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
