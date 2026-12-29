@@ -104,7 +104,7 @@ Sheet {
                   dialog.disabling ? qsTr("This stops edits in Plunder. To revoke provider access, change your provider settings.") :
                   dialog.enabling ? (dialog.account.provider === "gmail" ?
                       qsTr("Sign in to change read status, stars and labels, archive mail or move it to Trash. Google’s modify permission also allows sending. Plunder won’t send mail.") :
-                      qsTr("Sign in with write access to change read status and stars on the server.")) :
+                      qsTr("Sign in to change read status and stars, and move messages to Archive or Trash where supported.")) :
                   dialog.signing ? qsTr("Sign in to the same account to resume syncing in read-only mode.") :
                   qsTr("This removes the saved credential and stops sync. You can still read downloaded mail.")
         }

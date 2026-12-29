@@ -240,7 +240,7 @@ impl Web {
         self.jmap(url, id, method, args)
     }
 
-    pub fn set_keywords(&self, url: &str, account: &str, args: Value) -> Result<Value> {
+    pub fn set_email(&self, url: &str, account: &str, args: Value) -> Result<Value> {
         if !self.editable {
             return Err(Error::Authorization);
         }

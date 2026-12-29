@@ -10,6 +10,7 @@ pub(super) enum Action {
     Inbox(bool),
     Trash(bool),
     Label(String, bool),
+    Move { from: String, to: String },
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -45,6 +46,7 @@ impl Action {
             Self::Inbox(b) => ("INBOX", *b),
             Self::Trash(b) => return (if *b { "trash" } else { "untrash" }, Value::Null),
             Self::Label(l, b) => (l.as_str(), *b),
+            Self::Move { .. } => return ("invalid", Value::Null),
         };
         let key = if add { "addLabelIds" } else { "removeLabelIds" };
         ("modify", json!({key:[label]}))
@@ -57,6 +59,7 @@ impl Action {
             Self::Inbox(b) => has("INBOX") == *b,
             Self::Trash(b) => has("TRASH") == *b,
             Self::Label(l, b) => has(l) == *b,
+            Self::Move { from, to } => has(to) && !has(from),
         }
     }
     fn flag(&self) -> Result<(&str, &str, bool)> {
@@ -67,6 +70,11 @@ impl Action {
         }
     }
     fn jmap(&self, id: &str, state: &str) -> Result<Value> {
+        if let Self::Move { from, to } = self {
+            let source = format!("mailboxIds/{}", safe_id(from)?);
+            let target = format!("mailboxIds/{}", safe_id(to)?);
+            return Ok(json!({"ifInState":state,"update":{id:{source:null,target:true}}}));
+        }
         let (keyword, _, set) = self.flag()?;
         let path = format!("keywords/{keyword}");
         Ok(json!({"ifInState":state,"update":{id:{path:set.then_some(true)}}}))
@@ -110,7 +118,7 @@ impl MailEdits for Session {
                     url,
                     account,
                     "Email/get",
-                    json!({"ids":[id],"properties":["id","keywords"]}),
+                    json!({"ids":[id],"properties":["id","keywords","mailboxIds"]}),
                 )?;
                 let m = &v["list"][0];
                 if m["id"] != id || !m["keywords"].is_object() {
@@ -120,7 +128,12 @@ impl MailEdits for Session {
                     unread: m["keywords"]["$seen"] != true,
                     starred: m["keywords"]["$flagged"] == true,
                     state: field(&v, "state")?.into(),
-                    ..Flags::default()
+                    labels: m["mailboxIds"]
+                        .as_object()
+                        .ok_or(Error::Invalid)?
+                        .keys()
+                        .cloned()
+                        .collect(),
                 })
             }
             Session::Imap(c, epoch) => {
@@ -131,6 +144,7 @@ impl MailEdits for Session {
                     .find(|r| r.uid == Some(n))
                     .ok_or(Error::Missing)?;
                 Ok(Flags {
+                    labels: vec!["INBOX".into()],
                     unread: !row.flags().contains(&Flag::Seen),
                     starred: row.flags().contains(&Flag::Flagged),
                     ..Flags::default()
@@ -147,12 +161,17 @@ impl MailEdits for Session {
                 }
             }
             Session::Jmap(w, url, account) => {
-                let v = w.set_keywords(url, account, action.jmap(id, &before.state)?)?;
+                let v = w.set_email(url, account, action.jmap(id, &before.state)?)?;
                 if v["updated"].get(id).is_none() {
                     return Err(Error::Stale);
                 }
             }
             Session::Imap(c, epoch) => {
+                if let Action::Move { to, .. } = action {
+                    c.uid_mv(uid(id, *epoch)?.to_string(), to)
+                        .map_err(offline)?;
+                    return Ok(());
+                }
                 let (_, flag, add) = action.flag()?;
                 let op = if add { "+" } else { "-" };
                 c.uid_store(
@@ -167,11 +186,11 @@ impl MailEdits for Session {
 }
 
 impl Profile {
-    fn save_flags(&self, a: &str, id: &str, f: &Flags, gmail: bool) -> Result<()> {
+    fn save_flags(&self, a: &str, id: &str, f: &Flags) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         if tx.execute(
-            "UPDATE headers SET unread=?,labels=coalesce(?,labels) WHERE a=? AND id=?",
-            params![f.unread, gmail.then(|| json!(f.labels).to_string()), a, id],
+            "UPDATE headers SET unread=?,labels=? WHERE a=? AND id=?",
+            params![f.unread, json!(f.labels).to_string(), a, id],
         )? != 1
         {
             return Err(Error::Missing);
@@ -188,7 +207,6 @@ impl Profile {
         Ok(())
     }
     pub(super) fn reconcile_edits(&self, a: &str, s: &mut impl MailEdits) -> Result<()> {
-        let gmail = self.account(a)?.ok_or(Error::Missing)?.0 == Config::Gmail;
         let ids = self
             .db
             .prepare("SELECT id FROM pending_edits WHERE a=?")?
@@ -196,7 +214,7 @@ impl Profile {
             .collect::<rusqlite::Result<Vec<String>>>()?;
         for id in ids {
             match s.flags(&id) {
-                Ok(f) => self.save_flags(a, &id, &f, gmail)?,
+                Ok(f) => self.save_flags(a, &id, &f)?,
                 Err(Error::Missing) => {
                     self.db
                         .execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
@@ -211,12 +229,43 @@ impl Profile {
         if !self.writable(a)? {
             return Err(Error::Authorization);
         }
-        let gmail = self.account(a)?.ok_or(Error::Missing)?.0 == Config::Gmail;
         let ids = v["ids"]
             .as_array()
             .filter(|ids| (1..=100).contains(&ids.len()))
             .ok_or(Error::Invalid)?;
-        let action = Action::parse(v, gmail)?;
+        let config = self.account(a)?.ok_or(Error::Missing)?.0;
+        let action = match (field(v, "action")?, &config) {
+            (
+                "archive" | "trash" | "inbox" | "untrash",
+                Config::Jmap { .. } | Config::Imap { .. },
+            ) => {
+                let roles = self.destinations(a)?;
+                let inbox = roles.inbox.ok_or(Error::Invalid)?;
+                let other = if v["action"] == "archive" || v["action"] == "inbox" {
+                    roles.archive
+                } else {
+                    roles.trash
+                }
+                .ok_or(Error::Invalid)?;
+                if other == inbox {
+                    return Err(Error::Invalid);
+                }
+                if v["action"] == "archive" || v["action"] == "trash" {
+                    Action::Move {
+                        from: inbox,
+                        to: other,
+                    }
+                } else if matches!(config, Config::Jmap { .. }) {
+                    Action::Move {
+                        from: other,
+                        to: inbox,
+                    }
+                } else {
+                    return Err(Error::Invalid);
+                }
+            }
+            _ => Action::parse(v, config == Config::Gmail)?,
+        };
         let mut seen = std::collections::HashSet::new();
         let mut plan = vec![];
         for item in ids {
@@ -233,16 +282,34 @@ impl Profile {
         Ok(plan)
     }
     fn apply_edit(&self, a: &str, s: &mut impl MailEdits, id: &str, action: &Action) -> Result<()> {
-        let gmail = self.account(a)?.ok_or(Error::Missing)?.0 == Config::Gmail;
         let before = s.flags(id)?;
         if action.matches(&before) {
-            return self.save_flags(a, id, &before, gmail);
+            return self.save_flags(a, id, &before);
+        }
+        if let Action::Move { from, .. } = action
+            && !before.labels.contains(from)
+        {
+            self.save_flags(a, id, &before)?;
+            return Err(Error::Stale);
         }
         self.db
             .execute("INSERT INTO pending_edits VALUES(?,?)", params![a, id])?;
         s.change(id, action, &before)?;
-        let after = s.flags(id)?;
-        self.save_flags(a, id, &after, gmail)?;
+        let after = match s.flags(id) {
+            Err(Error::Missing)
+                if matches!(action, Action::Move { .. })
+                    && matches!(
+                        self.account(a)?.ok_or(Error::Missing)?.0,
+                        Config::Imap { .. }
+                    ) =>
+            {
+                self.db
+                    .execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
+                return Ok(());
+            }
+            result => result?,
+        };
+        self.save_flags(a, id, &after)?;
         if !action.matches(&after) {
             return Err(Error::Stale);
         }
@@ -252,6 +319,11 @@ impl Profile {
         let plan = self.plan(a, v)?;
         self.online(a, |s| {
             s.check_access()?;
+            if matches!(plan[0].1, Action::Move { .. })
+                && self.destinations(a)? != s.destinations()?
+            {
+                return Err(Error::Stale);
+            }
             for (id, action) in &plan {
                 self.apply_edit(a, s, id, action)?;
             }
@@ -378,4 +450,46 @@ mod tests {
             assert!(uid(id, 3).is_err())
         }
     }
+}
+
+#[test]
+fn jmap_moves_patch_only_the_two_confirmed_memberships() {
+    use crate::sync::fixtures::*;
+    let p = profile();
+    p.pull("a", &mut complete("fixture")).unwrap();
+    p.db.execute(
+        "UPDATE accounts SET config=? WHERE alias='a'",
+        [json!(Config::Jmap {
+            host: "example.invalid".into()
+        })
+        .to_string()],
+    )
+    .unwrap();
+    p.db.execute(
+        "UPDATE headers SET labels=? WHERE a='a'",
+        [json!(["i", "work"]).to_string()],
+    )
+    .unwrap();
+    p.access("a", true).unwrap();
+    let v = json!({"generation":p.generation("a").unwrap(),"ids":["same"],"action":"archive"});
+    assert!(p.plan("a", &v).is_err());
+    p.db.execute(
+        "INSERT INTO destinations VALUES('a',?)",
+        [json!({"inbox":"i","archive":"ar","trash":null}).to_string()],
+    )
+    .unwrap();
+    let row = p.headers("*", 0).unwrap()["headers"][0].clone();
+    assert_eq!(row["canArchive"], true);
+    assert_eq!(row["canTrash"], false);
+    assert_eq!(row["inbox"], true);
+    let plan = p.plan("a", &v).unwrap();
+    assert_eq!(
+        plan[0].1.jmap("same", "old").unwrap(),
+        json!({"ifInState":"old","update":{"same":{"mailboxIds/i":null,"mailboxIds/ar":true}}})
+    );
+    p.access("a", false).unwrap();
+    assert_eq!(
+        p.headers("a", 0).unwrap()["headers"][0]["canArchive"],
+        false
+    );
 }

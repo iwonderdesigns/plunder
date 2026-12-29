@@ -62,10 +62,14 @@ impl Profile {
              ((SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AND EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='STARRED')),
              EXISTS(SELECT 1 FROM edit_grants g JOIN accounts ON g.a=alias WHERE g.a=h.a AND status NOT IN ('disconnected','revoked')),
              (SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a),
-             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='INBOX'),
-             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='TRASH'),
-             EXISTS(SELECT 1 FROM pending_edits e WHERE e.a=h.a AND e.id=h.id)
-             FROM headers h JOIN connections c ON c.a=h.a WHERE (?1='*' OR h.a=?1)
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(d.roles,'$.inbox'),'INBOX')),
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(d.roles,'$.trash'),'TRASH')),
+             EXISTS(SELECT 1 FROM pending_edits e WHERE e.a=h.a AND e.id=h.id),
+             json_extract(d.roles,'$.archive') IS NOT NULL AND json_extract(d.roles,'$.inbox') IS NOT NULL AND EXISTS(
+                 SELECT 1 FROM json_each(h.labels) WHERE value IN (json_extract(d.roles,'$.archive'),json_extract(d.roles,'$.inbox'))),
+             json_extract(d.roles,'$.trash') IS NOT NULL AND json_extract(d.roles,'$.inbox') IS NOT NULL AND EXISTS(
+                 SELECT 1 FROM json_each(h.labels) WHERE value IN (json_extract(d.roles,'$.trash'),json_extract(d.roles,'$.inbox')))
+             FROM headers h JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a WHERE (?1='*' OR h.a=?1)
              ORDER BY received DESC,h.a,id LIMIT ?2 OFFSET ?3",
         )?;
         let rows = statement
@@ -73,6 +77,7 @@ impl Profile {
                 Ok(json!({
                     "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,"received":r.get::<_,i64>(1)?,
                     "sender":r.get::<_,String>(2)?, "subject":r.get::<_,String>(3)?,
+                    "canArchive":r.get::<_,bool>(14)?,"canTrash":r.get::<_,bool>(15)?,
                     "pending":r.get::<_,bool>(13)?,"starred":r.get::<_,bool>(8)?,"writable":r.get::<_,bool>(9)?,"gmail":r.get::<_,bool>(10)?,
                     "inbox":r.get::<_,bool>(11)?,"trash":r.get::<_,bool>(12)?,
                     "unread":r.get::<_,bool>(4)?, "cached":r.get::<_,bool>(5)?

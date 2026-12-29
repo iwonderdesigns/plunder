@@ -280,7 +280,7 @@ Sheet {
                 spacing: 4
                 Tool {
                     objectName: "liveArchive"
-                    visible: !!live.current?.gmail && !live.current?.trash
+                    visible: (!!live.current?.gmail || !!live.current?.canArchive) && !live.current?.trash
                     iconOnly: true
                     glyph: live.current?.inbox ? "archive" : "inbox"
                     text: live.current?.inbox ? qsTr("Archive") : qsTr("Move to Inbox")
@@ -288,7 +288,7 @@ Sheet {
                 }
                 Tool {
                     objectName: "liveTrash"
-                    visible: !!live.current?.gmail
+                    visible: !!live.current?.gmail || !!live.current?.canTrash
                     iconOnly: true
                     glyph: live.current?.trash ? "undo-2" : "trash-2"
                     text: live.current?.trash ? qsTr("Remove from Trash") : qsTr("Move to Trash")
