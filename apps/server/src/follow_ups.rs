@@ -7,10 +7,7 @@ use rquickjs::{Context, Function, Runtime};
 use serde_json::{Value, json};
 use std::{
     io,
-    sync::{
-        Arc,
-        atomic::{AtomicBool, Ordering},
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 use tokio::sync::Notify;
@@ -18,7 +15,6 @@ use tokio::sync::Notify;
 #[derive(Default)]
 pub struct Worker {
     pub wake: Notify,
-    paused: AtomicBool,
 }
 
 fn valid_time(time: i64) -> bool {
@@ -31,7 +27,7 @@ impl Service {
         let store = self.mailbox()?;
         let mut update = store.latest().clone();
         let mut prefs = store.follow_up_preferences()?;
-        let paused = self.worker.paused.load(Ordering::Relaxed);
+        let paused = store.follow_ups_paused()?;
         prefs["paused"] = json!(paused);
         if !paused && prefs["enabled"] == true {
             update["followUpsEnabled"] = prefs["options"]["action"].clone();
@@ -56,13 +52,12 @@ impl Service {
                     return Ok(Err("Follow-ups settings changed or unavailable".into()));
                 }
                 if key == "enabled" || key == "clear" {
-                    self.worker.paused.store(false, Ordering::Relaxed);
                     self.worker.wake.notify_one();
                 }
                 self.changes.send_replace(());
             }
             FollowUps::Edit { version, time } => {
-                if self.worker.paused.load(Ordering::Relaxed)
+                if store.follow_ups_paused()?
                     || time.is_some_and(|t| !valid_time(t))
                     || !store.edit_reminder(&version, time)?
                 {
@@ -72,7 +67,6 @@ impl Service {
             }
             FollowUps::EnableWork | FollowUps::DisableWork => {
                 store.enable_follow_ups(matches!(action, FollowUps::EnableWork))?;
-                self.worker.paused.store(false, Ordering::Relaxed);
                 self.changes.send_replace(());
                 self.worker.wake.notify_one();
             }
@@ -86,7 +80,7 @@ impl Service {
                     }
                     _ => None,
                 };
-                if self.worker.paused.load(Ordering::Relaxed) {
+                if store.follow_ups_paused()? {
                     return Ok(Err(
                         "Follow-ups paused. Run follow-ups enable work to retry".into(),
                     ));
@@ -105,31 +99,16 @@ impl Service {
             }
         }
         let mut status = store.follow_up_status()?;
-        status["paused"] = json!(self.worker.paused.load(Ordering::Relaxed));
+        status["paused"] = json!(store.follow_ups_paused()?);
         Ok(Ok(status))
     }
 
     pub async fn run_follow_ups(self: Arc<Self>) {
-        let mut failures = 0;
         loop {
-            if self.worker.paused.load(Ordering::Relaxed) {
-                self.worker.wake.notified().await;
-                continue;
-            }
             match self.next_follow_up().await {
                 Ok(false) => self.worker.wake.notified().await,
-                Ok(true) => failures = 0,
-                Err(_) => {
-                    failures += 1;
-                    if failures >= 3 {
-                        self.worker.paused.store(true, Ordering::Relaxed);
-                        self.changes.send_replace(());
-                        failures = 0;
-                        eprintln!("Follow-ups paused after three failures");
-                    } else {
-                        tokio::time::sleep(Duration::from_millis(100)).await;
-                    }
-                }
+                Ok(true) => (),
+                Err(_) => tokio::time::sleep(Duration::from_millis(100)).await,
             }
         }
     }
@@ -139,15 +118,21 @@ impl Service {
             return Ok(false);
         };
         let id = job.id;
-        // Release the store before running any plugin code. Never wait for the
-        // worker in receive_sample, subscription handling or desktop shutdown.
-        let items = tokio::task::spawn_blocking(move || execute(job))
-            .await
-            .map_err(|_| io::Error::other("worker unavailable"))?
-            .ok_or_else(|| io::Error::other("invalid worker result"))?;
-        self.mailbox()?.finish_follow_up(id, &items)?;
-        self.changes.send_replace(());
-        Ok(true)
+        // No store lock while the callback runs. Both outcomes refer only to
+        // this event, even if a grant was revoked while the worker was busy.
+        let result = tokio::task::spawn_blocking(move || execute(job)).await;
+        let mut store = self.mailbox()?;
+        if let Ok(Some(items)) = result
+            && store.finish_follow_up(id, &items).is_ok()
+        {
+            self.changes.send_replace(());
+            return Ok(true);
+        }
+        if store.fail_follow_up(id)? {
+            self.changes.send_replace(());
+            eprintln!("Follow-ups paused after three failures");
+        }
+        Err(io::Error::other("Follow-ups delivery failed"))
     }
 }
 
@@ -158,14 +143,14 @@ const SOURCE: &str = concat!(
 );
 
 fn execute(job: FollowUpJob) -> Option<Value> {
-    if job.header["account"] != "work" {
+    if job.header["account"] != "work" || !job.items.is_array() {
         return None;
     }
     let input = if let Some(edit) = job.header.get("edit") {
         json!({"items":job.items,"edit":edit,"settings":job.header["settings"]})
     } else {
         let mail = plunder_fake::follow_up_headers(&job.header)?;
-        json!({"mail":mail,"items":job.items,"received":job.received,"reminder":job.header["reminder"],"settings":job.header["settings"]})
+        json!({"mail":mail,"items":job.items,"received":job.received,"sent":job.header["sent"].is_string(),"reminder":job.header["reminder"],"settings":job.header["settings"]})
     }.to_string();
     let runtime = Runtime::new().ok()?;
     runtime.set_memory_limit(64 * 1024 * 1024);
@@ -327,6 +312,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reconciled_send_wakes_worker_once_without_displacing_the_reader_agenda() {
+        use plunder_ipc::Outbox;
+        let messages = plunder_fake::messages();
+        let key = |id| {
+            messages
+                .iter()
+                .find(|m| m.key.id == id && m.key.account_id.as_str() == "work")
+                .unwrap()
+                .key
+        };
+        let original = key(1);
+        let target = key(12);
+        let store =
+            plunder_store::Store::disposable(messages, plunder_fake::NOW, plunder_ipc::MAX_PAYLOAD)
+                .unwrap();
+        let service = Arc::new(Service {
+            mailbox: std::sync::Mutex::new(store),
+            changes: tokio::sync::watch::channel(()).0,
+            stop: Notify::new(),
+            new_mail: Box::new(|| panic!("unexpected new mail notification")),
+            worker: Worker::default(),
+        });
+        let plugin = |action| service.follow_ups(action).unwrap().unwrap();
+        let run = |action| service.outbox(Some(action)).unwrap();
+        plugin(FollowUps::EnableWork);
+        plugin(FollowUps::Configure {
+            version: 1,
+            key: "automatic".into(),
+            value: json!(true),
+        });
+        let worker = tokio::spawn(service.clone().run_follow_ups());
+        tokio::task::yield_now().await;
+        let queued = run(Outbox::Queue {
+            target,
+            revision: 0,
+            simulation: serde_json::from_value(json!("lost_reply")).unwrap(),
+        });
+        let op = queued["operation"].as_str().unwrap();
+        assert_eq!(run(Outbox::Now(op.into()))["state"], "uncertain");
+        assert_eq!(plugin(FollowUps::Status)["pending"], 0);
+        for _ in 0..2 {
+            assert_eq!(run(Outbox::Check(op.into()))["attempts"], 1);
+        }
+        assert_eq!(plugin(FollowUps::Status)["pending"], 1);
+        let drained = || async {
+            tokio::time::timeout(Duration::from_secs(3), async {
+                while plugin(FollowUps::Status)["pending"] != 0 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+        };
+        drained().await;
+        assert_eq!(plugin(FollowUps::Status)["active"], 1);
+        assert!(service.watch_update().unwrap()["agenda"]["row"].is_null());
+        plugin(FollowUps::Remind(original));
+        drained().await;
+        assert_eq!(plugin(FollowUps::Status)["active"], 2);
+        assert_eq!(
+            service.watch_update().unwrap()["agenda"]["row"]["done"],
+            false
+        );
+        worker.abort();
+    }
+
+    #[tokio::test]
     async fn pending_work_resumes_and_bad_input_pauses_only_the_plugin() {
         let mut store = plunder_store::Store::disposable(
             plunder_fake::messages(),
@@ -347,7 +399,7 @@ mod tests {
         });
         let task = tokio::spawn(service.clone().run_follow_ups());
         tokio::time::timeout(Duration::from_secs(3), async {
-            while !service.worker.paused.load(Ordering::Relaxed) {
+            while !service.mailbox().unwrap().follow_ups_paused().unwrap() {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
         })
@@ -363,6 +415,13 @@ mod tests {
         assert_eq!(clean["pending"], 0);
         assert_eq!(clean["paused"], false);
         task.abort();
+    }
+
+    #[test]
+    fn invalid_storage_never_becomes_a_new_empty_plugin_state() {
+        let mut job = event(false);
+        job.items = Value::Null;
+        assert!(execute(job).is_none());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 # Plunder implementation milestones
 
-**Next change · M2.4** — Reconcile plugin state and event acknowledgments after interrupted saves and service restarts. Continue M0 packaging and provider registration in parallel.
+**Next change · M2.5** — Verify retention modes, overlapping offline pins, startup unlock and app locking while the service runs. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
@@ -16,8 +16,9 @@ Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commi
 - [x] **M2.2 · Full-text search.** Commit `f5c346f` introduced encrypted account indexes and merged pages of 50 matching keys in schema 6. [Tests](crates/store/src/database/tests/search.rs) cover duplicate IDs, revision changes, draft edits, literal search terms, missing indexes and [release latency](docs/paging-review.md#encrypted-search) on macOS arm64.
 - [x] **M2.2 · Windowed navigation.** Commit `657bce8` added [bounded desktop windows](docs/paging-review.md#desktop-navigation) that keep the selected account and message across scrolling, updates and search. Tested on macOS arm64 with 267 inbox conversations in Qt and 100,032 messages in the store.
 - [x] **M2.3 · Optimistic mutations.** Commit `691b2ed` reconciles read, star, label and move actions with service revisions. [Store tests](crates/store/src/database/tests/edits.rs) cover failed writes and restart. [Desktop tests](tests/ui.cpp) exercise concurrent CLI edits and Undo before confirmation.
-- [x] **M2.3 · Durable outbox.** Schema 7 adds [encrypted pending simulations](README.md#simulate-an-outgoing-message). [Store tests](crates/store/src/database/tests/outbox.rs) and [CLI checks](tests/apps.test.mjs) on macOS arm64 cover restarts, delayed submission, cancellation, rejection, lost replies, failed local acceptance and backup holds. Live submission and desktop sending remain open.
-- [ ] **M2.4 · Plugin recovery.** Persist and reconcile event acknowledgments. Exercise interrupted writes, process loss and restart without replaying completed effects.
+- [x] **M2.3 · Durable outbox.** Commit `2ff2e03` introduced schema 7 and [encrypted pending simulations](README.md#simulate-an-outgoing-message). [Store tests](crates/store/src/database/tests/outbox.rs) and [CLI checks](tests/apps.test.mjs) on macOS arm64 cover restarts, delayed submission, cancellation, rejection, lost replies, failed local acceptance and backup holds. Live submission and desktop sending remain open.
+- [x] **M2.4 · Plugin recovery.** Schema 8 records the bundled Work plugin’s last acknowledgment and retry state. [Encrypted recovery tests](crates/store/src/database/tests/plugin_recovery.rs) on macOS arm64 interrupt writes before and after commit, reopen a hot journal and check for duplicate effects. [Service tests](tests/apps.test.mjs) exercise the simulated send and receive hooks.
+- [ ] **M2.5 · Retention and offline access.** Test overlapping pins and retention choices alongside startup unlock and locking with the service running.
 
 ## Starting point
 

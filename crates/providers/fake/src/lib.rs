@@ -25,6 +25,13 @@ pub fn detail_delay(key: MessageKey) -> Duration {
 pub fn follow_up_headers(row: &serde_json::Value) -> Option<serde_json::Value> {
     const ORIGINAL_MS: i64 = 1_798_454_520_000;
     let id = row["id"].as_str()?;
+    if let Some(operation) = row["sent"].as_str() {
+        return Some(serde_json::json!({
+            "account": "work", "thread": format!("sent:{id}"), "id": operation,
+            "from": "work@example.invalid", "to": [row["to"].as_str()?],
+            "subject": row["subject"].as_str()?, "timestamp": 1_798_454_700_000_i64
+        }));
+    }
     let timestamp = match (id, row["providerId"].as_str()) {
         ("1", None) => ORIGINAL_MS,
         (_, Some("sample-winter-proofs-reply")) => ORIGINAL_MS + 180_000,

@@ -72,6 +72,7 @@ impl Service {
             None => store.dispatch_due(now).map(|_| serde_json::Value::Null),
         };
         if store.latest()["revision"] != revision {
+            self.worker.wake.notify_one();
             self.changes.send_replace(());
         }
         result.map_err(String::from)

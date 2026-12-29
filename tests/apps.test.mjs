@@ -141,6 +141,28 @@ test('the bundled Work action and receive hook run once without a desktop', asyn
     delivered: 1, completed: 1, paused: false })
   assert.equal(call('status').revision, before.revision + 1)
   assert.equal(call('status').pid, before.pid)
+
+  // Use the same settings request as the desktop, then close the connection.
+  const socket = connect(join(options.env.PLUNDER_RUNTIME_DIR, `mail-v${before.version}.sock`))
+  const request = Buffer.from(JSON.stringify({ version: before.version, operation: {
+    follow_ups: { configure: { version: 1, key: 'automatic', value: true } }
+  } }))
+  const prefix = Buffer.alloc(4)
+  prefix.writeUInt32BE(request.length)
+  socket.write(Buffer.concat([prefix, request]))
+  const chunks = []
+  for await (const chunk of socket) chunks.push(chunk)
+  const response = Buffer.concat(chunks)
+  assert.equal(response.readUInt32BE(), response.length - 4)
+  assert.equal(JSON.parse(response.subarray(4)).Ok.enabled, true)
+
+  const { operation } = call('outbox', 'queue', 'work:12', 'lost-reply')
+  assert.equal(call('outbox', 'now', operation).state, 'uncertain')
+  assert.deepEqual(plugin(), summary)
+  for (let i = 0; i < 2; i++) assert.equal(call('outbox', 'check', operation).attempts, 1)
+  for (let i = 0; i < 100 && plugin().pending; ++i) await sleep(20)
+  assert.deepEqual(plugin(), { ...summary, active: 1 })
+  assert.equal(call('status').revision, before.revision + 2)
   assert.equal(plugin('disable', 'work').enabled, false)
   assert.equal(plugin('enable', 'work').completed, 0)
   assert.equal(call('receive-sample').received, false)

@@ -285,6 +285,9 @@ impl Database {
             let row = &mailbox.messages()[change.index];
             super::outbox::guard_write(&tx, row, accepted)?;
             records::write(&tx, row, change.insert, change.index == 0, revision)?;
+            if let Some(operation) = accepted {
+                super::follow_ups::enqueue_sent(&tx, row, operation)?;
+            }
             if change.arrival {
                 super::follow_ups::enqueue(&tx, row, true, None)?;
             }
@@ -304,6 +307,7 @@ mod tests {
     mod edits;
     mod outbox;
     mod paging;
+    mod plugin_recovery;
     mod search;
     mod upgrades;
     use super::*;

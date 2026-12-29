@@ -34,6 +34,50 @@ pub(super) fn preferences(db: &Connection) -> io::Result<Value> {
     Ok(json!({"version":version,"options":options,"enabled":enabled}))
 }
 
+// One ordered consumer for the bundled plugin and Work grant. The sequence
+// survives revocation, so old completions cannot address a new grant.
+pub(super) fn reconcile(tx: &rusqlite::Transaction<'_>) -> io::Result<()> {
+    let (ack, failing, sequence): (i64, Option<i64>, i64) = tx
+        .query_row(
+            "SELECT acknowledged, failing,
+         coalesce((SELECT seq FROM sqlite_sequence WHERE name='follow_up_events'),0)
+         FROM follow_up_progress WHERE id=1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(unavailable)?;
+    if ack > sequence {
+        return Err(io::Error::other("invalid Follow-ups sequence"));
+    }
+    tx.execute("DELETE FROM follow_up_events WHERE id<=?1", [ack])
+        .map_err(unavailable)?;
+    let head: Option<i64> = tx
+        .query_row("SELECT min(id) FROM follow_up_events", [], |r| r.get(0))
+        .map_err(unavailable)?;
+    if failing.is_some() && failing != head {
+        return Err(io::Error::other("invalid Follow-ups retry state"));
+    }
+    Ok(())
+}
+
+pub(super) fn enqueue_sent(db: &Connection, row: &Message, operation: &str) -> io::Result<()> {
+    if row.key.account_id != AccountId::Work {
+        return Ok(());
+    }
+    let mut prefs = preferences(db)?;
+    if prefs["enabled"] != true {
+        return Ok(());
+    }
+    let header = json!({"account":"work","id":row.key.id.to_string(),
+        "sent":operation, "to":row.address, "subject":row.subject, "settings":prefs["options"].take()});
+    db.execute(
+        "INSERT INTO follow_up_events(received,header) VALUES(0,?1)",
+        [serde_json::to_vec(&header)?],
+    )
+    .map_err(unavailable)?;
+    Ok(())
+}
+
 pub(super) fn enqueue(
     db: &Connection,
     row: &Message,
@@ -97,6 +141,12 @@ impl Store {
             tx.execute_batch("DELETE FROM follow_up_events; DELETE FROM follow_up_work;")
                 .map_err(unavailable)?;
         }
+        tx.execute(
+            "UPDATE follow_up_progress SET failures=0,failing=NULL,
+            acknowledged=CASE WHEN ?1 THEN acknowledged ELSE 0 END",
+            [enable],
+        )
+        .map_err(unavailable)?;
         tx.execute("UPDATE follow_up_preferences SET version=version+1", [])
             .map_err(unavailable)?;
         tx.commit().map_err(unavailable)
@@ -133,7 +183,7 @@ impl Store {
         match key {
             "clear" if value == true => {
                 tx.execute_batch(
-                    "DELETE FROM follow_up_events; UPDATE follow_up_work SET items=CAST('[]' AS BLOB);",
+                    "DELETE FROM follow_up_events; UPDATE follow_up_progress SET failures=0,failing=NULL; UPDATE follow_up_work SET items=CAST('[]' AS BLOB);",
                 )
                 .map_err(unavailable)?;
             }
@@ -154,7 +204,7 @@ impl Store {
         Ok(true)
     }
 
-    // Only work:1 is schedulable in this pilot. Expose timing and state,
+    // The desktop agenda supports work:1. Expose timing and state,
     // never the plugin's private storage or the contact in its internal ID.
     pub fn agenda(&self) -> io::Result<Option<Value>> {
         let row = self
@@ -179,8 +229,8 @@ impl Store {
         };
         let items: Vec<Value> = serde_json::from_slice(&bytes)?;
         let item = items
-            .first()
-            .filter(|r| r["account"] == "work" && r["thread"] == "1");
+            .iter()
+            .find(|r| r["account"] == "work" && r["thread"] == "1");
         Ok(Some(json!({
             "pending":pending,
             "row": item.map(|r| json!({"time":r["time"],"done":r["done"],
@@ -222,13 +272,43 @@ impl Store {
         enqueue(&self.database.connection, row, false, reminder)
     }
 
+    pub fn follow_ups_paused(&self) -> io::Result<bool> {
+        self.database
+            .connection
+            .query_row(
+                "SELECT failures=3 AND EXISTS(SELECT 1 FROM follow_up_work)
+             FROM follow_up_progress WHERE id=1",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(unavailable)
+    }
+
+    // Charge only the exact attempt that failed. Revocation or clearing the
+    // queue while QuickJS runs must never pause a replacement grant.
+    pub fn fail_follow_up(&self, id: i64) -> io::Result<bool> {
+        self.database
+            .connection
+            .query_row(
+                "UPDATE follow_up_progress SET failing=?1, failures=failures+1
+             WHERE failures<3 AND EXISTS(SELECT 1 FROM follow_up_work)
+             AND ?1=(SELECT min(id) FROM follow_up_events) RETURNING failures=3",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map(|v| v.unwrap_or(false))
+            .map_err(unavailable)
+    }
+
     pub fn follow_up_job(&self) -> io::Result<Option<FollowUpJob>> {
         let job = self
             .database
             .connection
             .query_row(
                 "SELECT e.id,e.received,e.header,w.items FROM follow_up_events e
-             CROSS JOIN follow_up_work w ORDER BY e.id LIMIT 1",
+             CROSS JOIN follow_up_work w CROSS JOIN follow_up_progress p
+             WHERE p.failures<3 AND e.id>p.acknowledged ORDER BY e.id LIMIT 1",
                 [],
                 |row| {
                     Ok((
@@ -241,15 +321,14 @@ impl Store {
             )
             .optional()
             .map_err(unavailable)?;
-        job.map(|(id, received, header, items)| {
-            Ok(FollowUpJob {
-                id,
-                received,
-                header: serde_json::from_slice(&header)?,
-                items: serde_json::from_slice(&items)?,
-            })
-        })
-        .transpose()
+        // Keep the event ID even if a payload cannot be decoded. The worker
+        // rejects null input before execution and pauses that exact event.
+        Ok(job.map(|(id, received, header, items)| FollowUpJob {
+            id,
+            received,
+            header: serde_json::from_slice(&header).unwrap_or(Value::Null),
+            items: serde_json::from_slice(&items).unwrap_or(Value::Null),
+        }))
     }
 
     // The acknowledgement and storage update are one transaction. AUTOINCREMENT
@@ -260,17 +339,7 @@ impl Store {
             .connection
             .transaction()
             .map_err(unavailable)?;
-        let received = tx.query_row(
-            "DELETE FROM follow_up_events WHERE id=?1 AND id=(SELECT min(id) FROM follow_up_events)
-             RETURNING received", [id], |row| row.get::<_,bool>(0),
-        ).optional().map_err(unavailable)?;
-        if let Some(received) = received {
-            tx.execute(
-                "UPDATE follow_up_work SET items=?1, delivered=delivered+?2 WHERE id=1",
-                (serde_json::to_vec(items)?, received),
-            )
-            .map_err(unavailable)?;
-        }
+        stage_finish(&tx, id, items)?;
         tx.commit().map_err(unavailable)
     }
 
@@ -289,4 +358,39 @@ impl Store {
             "active":items.len()-completed,"completed":completed}),
         )
     }
+}
+
+pub(super) fn stage_finish(
+    tx: &rusqlite::Transaction<'_>,
+    id: i64,
+    items: &Value,
+) -> io::Result<()> {
+    let received = tx
+        .query_row(
+            "DELETE FROM follow_up_events WHERE id=?1 AND id=(SELECT min(id) FROM follow_up_events)
+         AND EXISTS(SELECT 1 FROM follow_up_work) RETURNING received",
+            [id],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()
+        .map_err(unavailable)?;
+    if let Some(received) = received {
+        let effect = tx
+            .execute(
+                "UPDATE follow_up_work SET items=?1, delivered=delivered+?2 WHERE id=1",
+                (serde_json::to_vec(items)?, received),
+            )
+            .map_err(unavailable)?;
+        let ack = tx
+            .execute(
+                "UPDATE follow_up_progress SET acknowledged=?1,failing=NULL,failures=0
+             WHERE id=1 AND acknowledged<?1 AND failures<3",
+                [id],
+            )
+            .map_err(unavailable)?;
+        if effect != 1 || ack != 1 {
+            return Err(io::Error::other("incomplete Follow-ups acknowledgement"));
+        }
+    }
+    Ok(())
 }

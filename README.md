@@ -39,7 +39,7 @@ The desktop starts [the local service](docs/decisions/0001-local-service.md) aut
 
 The service keeps the fictional mailbox in `~/.plunder/preview/`. SQLCipher encrypts the registry (`mail.sqlite`) and the two message databases (`work.sqlite` and `personal.sqlite`) with the profile key. Unlock macOS Keychain or Linux Secret Service to access it. Keep the complete directory, including journals, together. Moving it changes the credential lookup. The service refuses to reset a missing or inconsistent upgraded database.
 
-**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 7](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds attachment caches. Version 5 builds header tables and version 6 indexes local text in both encrypted account databases. Version 7 adds the encrypted sample outbox. Upgrades from versions 3 through 6 do not make a new backup. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
+**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 8](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds attachment caches. Version 5 builds header tables and version 6 indexes local text in both encrypted account databases. Version 7 adds the encrypted sample outbox. Version 8 records Follow-ups acknowledgments and retry state. Upgrades from versions 3 through 7 do not make a new backup. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
 
 While connected, the editor requests a local recovery copy every 500 ms while edits are pending. **Recovery copy saved** confirms that the current text reached the store. An unexpected disconnect or restart restores that copy as a separate draft. **Save draft** commits the draft and clears the recovery copy together. **Discard changes** clears the connected editor’s copy. Edits since the last confirmation can still be lost if the app crashes. Keep the editor open on save failure or while disconnected.
 
@@ -192,7 +192,7 @@ With a tray, expect one live subscription while the window is closed. Without a 
 
 The bundled Follow-ups worker is off by default. Open **Preferences → Follow-ups**, turn on **Enabled** and review the Work grant. The gear in the agenda opens the same pane. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The CLI and desktop currently support one fixture conversation.
 
-Choose a default time in half-hour steps for Tomorrow, Next Monday and the CLI. The cancellation switch applies to new reminders. Changing these defaults keeps existing reminders unchanged. **Remind me after sending** is saved, but the preview can’t send mail. Hide the sidebar or message action independently while the worker continues running. **Remove stored reminders** clears queued and saved reminders while retaining the grant. Disabling Follow-ups revokes access and deletes those reminders. Both actions require confirmation in the desktop.
+Choose a default time in half-hour steps for Tomorrow, Next Monday and the CLI. The cancellation switch applies to new reminders. Changing these defaults keeps existing reminders unchanged. With **Remind me after sending** on, a [simulated Work submission](#simulate-an-outgoing-message) schedules a reminder when acceptance is confirmed. An uncertain attempt waits for a matching receipt. The CLI counts these reminders in `build/plunder follow-ups`. The desktop agenda still shows only **Winter field notes**. Personal submissions and submissions accepted before the grant create no reminders. Hide the sidebar or message action independently while the worker continues running. **Remove stored reminders** clears queued and saved reminders while retaining the grant. Disabling Follow-ups revokes access and deletes those reminders. Both actions require confirmation in the desktop.
 
 Use a running sample profile that has **not** received the reply yet. For this check, leave reply cancellation on. Schedule a reminder for Maya’s **Winter field notes**.
 
@@ -216,7 +216,7 @@ build/plunder --json follow-ups
 
 When `pending` reaches zero, expect one delivery, one completed reminder and zero active reminders. Replaying an old reply never runs the hook again. For a fresh isolated check without changing your profile, use `bin/test -R '^apps$'`.
 
-`build/plunder follow-ups disable work` revokes access and **deletes the queued events and saved reminders**. If the worker pauses after three failures, repeat the enable command to retry without clearing its data. If the sidebar is missing after enabling Work on an older build, use **Quit Plunder** and relaunch the rebuilt app to restart the service.
+`build/plunder follow-ups disable work` revokes access and **deletes the queued events and saved reminders**. After three failures on one event, the worker stays paused across restarts. Run `build/plunder follow-ups enable work` to retry the pending event without clearing saved data. If the sidebar is missing after enabling Work on an older build, use **Quit Plunder** and relaunch the rebuilt app to restart the service.
 
 ### Service compatibility
 
@@ -242,7 +242,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Follow-ups for additional conversations, automatic scheduling after sending and timed alerts (section 10)
+- Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, desktop outbox controls, live sending, reopening editor sessions and provider draft sync (section 6, Composer)

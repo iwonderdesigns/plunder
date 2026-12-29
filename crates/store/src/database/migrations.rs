@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 7;
+pub(super) const CURRENT: u32 = 8;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -51,6 +51,16 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
                  CREATE TABLE after_send(id TEXT PRIMARY KEY, remote TEXT NOT NULL);",
                 )
                 .map_err(storage_error)?,
+            7 => tx
+                .execute_batch(
+                    "CREATE TABLE follow_up_progress(
+                    id INTEGER PRIMARY KEY CHECK(id=1),
+                    acknowledged INTEGER NOT NULL CHECK(acknowledged>=0),
+                    failing INTEGER, failures INTEGER NOT NULL CHECK(failures BETWEEN 0 AND 3),
+                    CHECK((failing IS NULL) = (failures=0)));
+                 INSERT INTO follow_up_progress VALUES(1,0,NULL,0);",
+                )
+                .map_err(storage_error)?,
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;
@@ -69,6 +79,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
         tx.prepare(query).map_err(storage_error)?;
     }
     crate::follow_ups::preferences(tx).map_err(unavailable)?;
+    crate::follow_ups::reconcile(tx)?;
     Ok(())
 }
 

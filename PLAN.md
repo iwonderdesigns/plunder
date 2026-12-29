@@ -604,7 +604,7 @@ Depends on M1 models. Storage implementation can begin after M0.
 - [x] M2.1 Implement encrypted account stores, migrations, attachment lifecycle and backup recovery for the [sample mailbox](MILESTONES.md#early-m2-work--encrypted-preview-storage).
 - [x] M2.2 Seed 100,000 messages, add FTS and paged results, preserve selection across updates and test duplicate IDs across accounts. [Store and desktop checks](docs/paging-review.md).
 - [x] M2.3 Add optimistic mutations, undo, draft autosave, an outbox state machine and a [fake transport](README.md#simulate-an-outgoing-message) that can simulate uncertain delivery.
-- [ ] M2.4 Persist plugin state and event acknowledgments. Add startup reconciliation, interrupted-save and power-loss tests.
+- [x] M2.4 Persist plugin state and event acknowledgments. Test startup reconciliation and [simulated power loss during an encrypted save](crates/store/src/database/tests/plugin_recovery.rs).
 - [ ] M2.5 Verify retention modes, overlapping offline pins, startup unlock and app locking with the service running.
 - [ ] M2.6 Test selective and scheduled encrypted backups, cross-platform settings import and opt-in settings sync. Inspect portable files for sensitive fields.
 - [ ] M2.7 Test local query parsing, private history, parameterized smart folders and background extraction across restarts and cache eviction.
