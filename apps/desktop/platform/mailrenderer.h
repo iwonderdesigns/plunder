@@ -1,7 +1,8 @@
 #pragma once
 #include <QString>
+#include <QJsonObject>
 
 class MailRenderer;
-class QObject;
+class ProviderSetup;
 void initializeMailRenderer();
-QString stageHtml(MailRenderer *&renderer, QObject *owner, const QString &document);
+QString stageHtml(MailRenderer *&renderer, ProviderSetup *owner, const QString &document, const QJsonObject &images);

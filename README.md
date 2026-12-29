@@ -95,7 +95,9 @@ For the sample mailbox, use **bulk** with 1–100 distinct account-qualified IDs
 
 The CLI reads up to eight headers per page from encrypted account tables. The [paging benchmark](docs/paging-review.md) measures the store with 100,032 synthetic messages. `build/plunder --json list` includes previews and omits full bodies and earlier messages. Use `build/plunder --json show work:1` for detail. The desktop keeps small profiles local. Above 96 messages, it requests [windows of up to 96 headers](docs/paging-review.md#desktop-navigation) as you scroll, with the current selection available even outside that range. The reader and draft editor still fetch details on demand. Desktop search uses [encrypted FTS5 indexes](docs/paging-review.md#encrypted-search) and returns up to 50 matching account and message keys per page. It looks for literal, case-insensitive substrings in sender names, addresses, subjects, local bodies, labels, account names and attachment filenames. For example, search for `Paris` or `Cover.jpg`. Short queries of one or two characters can take longer. Searching never fetches attachments or remote content.
 
-Connected inboxes display [sanitized HTML](docs/reader-review.md#connected-mail) on a white sheet when available. Select **Show plain text** to switch views. If a connected message has no formatted version, choose **Check for HTML…** below the sender to request the HTML version while keeping the saved text. Images remain blocked and links appear as text.
+Connected inboxes display [sanitized HTML](docs/reader-review.md#connected-mail) on a white sheet when available. Select **Show plain text** to switch views. If a connected message has no formatted version, choose **Check for HTML…** below the sender to request the HTML version while keeping the saved text. Links appear as text.
+
+Remote images are blocked by default. Use **Show once** above a connected HTML message to load images for this viewing only. The shield opens **Preferences → Privacy and security**. **Block remote images** and **Block tracking pixels** are independent profile settings. Loading images can reveal your IP address and when you read mail, even with pixel protection enabled.
 
 Open **The winter issue** in Personal to see the local newsletter with remote images blocked. Choose **Show plain text** to read its alternative. **Winter field notes** in Work has a bundled attachment preview. The [offline reader review](docs/reader-review.md) explains the limits and network test.
 
@@ -339,7 +341,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)
-- Full sender styling, clickable links, trusted sender and per-message image controls, and inline attachment previews (section 8, Mail content and trust)
+- Full sender styling, clickable links, trusted sender and domain controls, and inline attachment previews (section 8, Mail content and trust)
 - In-place rich rendering, continuous spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
 - Multi-account smart folders, advanced query editing, document text results and search history
 - Pinned and detachable tabs, independent split views, configurable gestures and full activity history

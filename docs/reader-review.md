@@ -38,16 +38,17 @@ Errors take priority over confirmations. The toast yields to a time-limited Undo
 
 The [Rust reader](../crates/mail/src/reader.rs) rebuilds headings, paragraphs, lists, tables,
 quotes and simple inline formatting. It accepts a small set of colors, sizes, alignment,
-weight and spacing declarations. It drops active content and resource URLs, preserves link
-text and substitutes image descriptions when present. The HTML path accepts UTF-8 input
+weight and spacing declarations. It strips active content and URLs from displayed markup,
+preserves link text and substitutes image descriptions. The provider stores image references separately
+in encrypted SQLite for the matching account and message. The HTML path accepts UTF-8 input
 up to 1 MiB, with limits on depth, node count and output size. Unsupported alternatives
 leave plain text available.
 
 The [desktop adapter](../apps/desktop/platform/mailrenderer.cpp) serves the current document
 through an opaque URL on a dedicated off-the-record WebEngine profile. The profile blocks
-all requests except main-frame reads of the private scheme. The handler checks the exact
-current URL. The [view](../apps/desktop/web/MailWebView.qml) disables scripts, plugins,
-images, local file access and external navigation. Builds without WebEngine retain the
+all requests except main-frame and image reads of the private scheme. The handler accepts only
+the current opaque document URL and its approved raster URLs. The [view](../apps/desktop/web/MailWebView.qml)
+disables scripts, plugins, local file access and external navigation. Builds without WebEngine retain the
 structured newsletter and plain-text paths.
 
 The synthetic liveMailbox test checks the Mac dark reader at 1100 × 800 against Html-Dark,
@@ -56,3 +57,20 @@ a deliberate loopback navigation bypasses the view check. The listener received 
 connections on Apple Silicon. The connected reader keeps its list pane. The wireframe's
 approved remote photo is omitted and the notice says images are blocked. Native Linux
 rendering and packaged helper deployment remain unverified.
+
+## Remote images in connected mail
+
+**Show once** scopes approval to one open message. Switching messages revokes the local image URLs.
+The shield opens the two independent settings in Privacy and security. Both protections default
+to on. Only these two booleans are stored in the profile's reading.json file. Loading an ordinary
+image may identify the reader. The pixel filter skips obvious tiny or hidden images and likely
+tracking URLs before requesting them. A size check after decoding cannot undo a request.
+
+The [image worker](../crates/providers/live/src/images.rs) accepts HTTPS on port 443 with
+public IPv4 destinations, without proxies, redirects, authentication or cookies. It checks
+the addresses handed to the connector. It limits requests to 32 references, 3 MiB per response,
+a 12 MiB transfer and output budget and a 12-second scheduling window. Individual requests
+time out after four seconds. Static PNG, JPEG, WebP and GIF frames are decoded with dimensions
+limited to 4096 per edge, six million pixels per image and 16 million pixels per message, then encoded as PNG for the reader. Inline CID,
+SVG and CSS background images are unsupported. Older cached documents need **Show once**
+to fetch a new copy with image references.

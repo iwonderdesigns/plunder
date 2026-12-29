@@ -597,6 +597,10 @@ ApplicationWindow {
     function openSearch() { drawer.close(); if (connected) live.search(); else if (inAgenda) workspace.search(); else find.begin() }
     function shortcuts() { help.open() }
     function followUpPreferences() { prefs.open(); prefs.page = prefs.panes.indexOf("clock") }
+    function readingPrivacy() {
+        preferences()
+        prefs.page = prefs.panes.indexOf("shield")
+    }
     function preferences() { drawer.close(); prefs.open() }
     function compose(fromSelection) {
         if (connected) {

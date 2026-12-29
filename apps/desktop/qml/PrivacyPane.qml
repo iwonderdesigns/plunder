@@ -6,6 +6,7 @@ import "controls"
 ScrollView {
     id: pane
     required property var app
+    readonly property var provider: app.providers
     readonly property var policy: app.autoLock
     readonly property var options: policy?.settings ?? ({ enabled: false, minutes: 10, desktop: true, sleep: true })
     readonly property var times: [0, 1, 5, 10, 15, 30, 60]
@@ -13,7 +14,8 @@ ScrollView {
     contentWidth: availableWidth
     onVisibleChanged: if (visible) {
         contentItem.contentY = 0
-        if (master.enabled) master.forceActiveFocus(Qt.TabFocusReason)
+        if (images.enabled && (app.connected || !master.enabled)) images.forceActiveFocus(Qt.TabFocusReason)
+        else if (master.enabled) master.forceActiveFocus(Qt.TabFocusReason)
     }
     function change(key, value) {
         const next = Object.assign({}, options)
@@ -51,18 +53,43 @@ ScrollView {
         Heading { text: qsTr("Reading mail") }
         SettingRow {
             label: qsTr("Block remote images")
-            help: qsTr("The preview blocks remote images.")
-            SettingSwitch { Accessible.name: parent.label; checked: true; enabled: false }
+            help: pane.provider?.imageSupport
+                ? qsTr("Turning this off lets senders see when you open mail. You can also show images once in a message.")
+                : qsTr("Formatted mail requires Qt WebEngine.")
+            SettingSwitch {
+                id: images
+                objectName: "blockRemoteImages"
+                Accessible.name: parent.label
+                Accessible.description: parent.help
+                checked: pane.provider?.blockImages ?? true
+                enabled: !!pane.provider?.imageSupport
+                onToggled: pane.provider.setImagePolicy(checked, pane.provider.blockPixels)
+                onActiveFocusChanged: if (activeFocus) pane.reveal(this)
+            }
         }
         Divider {}
         SettingRow {
             label: qsTr("Block tracking pixels")
-            help: qsTr("Independent tracking controls are planned.")
-            SettingSwitch { Accessible.name: parent.label; enabled: false }
+            help: qsTr("Blocks likely tracking pixels even when images are shown.")
+            SettingSwitch {
+                objectName: "blockTrackingPixels"
+                Accessible.name: parent.label
+                Accessible.description: parent.help
+                checked: pane.provider?.blockPixels ?? true
+                enabled: !!pane.provider?.imageSupport
+                onToggled: pane.provider.setImagePolicy(pane.provider.blockImages, checked)
+                onActiveFocusChanged: if (activeFocus) pane.reveal(this)
+            }
+        }
+        Ink {
+            visible: !!pane.provider?.imagePolicyError
+            text: qsTr("Couldn’t save image settings. Check profile access.")
+            color: theme.colors["status-danger"]
         }
         Divider {}
         SettingRow {
             label: qsTr("Remove tracking from links")
+            help: qsTr("Links in received mail are currently shown as text.")
             SettingSwitch { Accessible.name: parent.label; enabled: false }
         }
         Divider {}

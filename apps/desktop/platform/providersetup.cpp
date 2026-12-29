@@ -12,6 +12,12 @@
 
 ProviderSetup::ProviderSetup(QString profile, QString executable)
     : directory(std::move(profile)), program(std::move(executable)) {
+  QFile reading(directory + "/reading.json");
+  if (reading.open(QIODevice::ReadOnly)) {
+    const auto data = QJsonDocument::fromJson(reading.read(1024)).object();
+    blockRemote = data["blockImages"].toBool(true);
+    protectPixels = data["blockPixels"].toBool(true);
+  }
   QFile saved(directory + "/notifications.json");
   if (saved.exists()) {
     const auto data = saved.open(QIODevice::ReadOnly)
@@ -84,6 +90,27 @@ void ProviderSetup::setAlerts(bool enabled, bool quiet) {
   if (!failedSave)
     options = next.toVariantMap();
   emit alertsChanged();
+}
+
+void ProviderSetup::setImagePolicy(bool block, bool protect) {
+  QSaveFile file(directory + "/reading.json");
+  const QJsonObject next{{"blockImages", block}, {"blockPixels", protect}};
+  const auto data = QJsonDocument(next).toJson(QJsonDocument::Compact);
+  imageSaveFailed = !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit();
+  if (!imageSaveFailed) {
+    blockRemote = block;
+    protectPixels = protect;
+  }
+  emit imagePolicyChanged();
+}
+
+bool ProviderSetup::requestImages(const QString &account, const QString &id, const QString &generation, bool once) {
+  if (!imageSupport() || pending || account.isEmpty() || id.isEmpty() || generation.isEmpty() || (blockRemote && !once))
+    return false;
+  request = {"read", account, id, "images"};
+  const QJsonObject input{{"id", id}, {"generation", generation}, {"once", once}, {"blockPixels", protectPixels}};
+  start({"provider", "desktop-images", account}, QJsonDocument(input).toJson(QJsonDocument::Compact));
+  return true;
 }
 
 void ProviderSetup::refresh() {
@@ -283,6 +310,8 @@ void ProviderSetup::finish(bool success) {
   }
   if (!completed.isEmpty()) {
     auto result = QJsonDocument::fromJson(out).object();
+    const bool imageRequest = completed[0] == "read" && completed.value(3) == "images";
+    const auto images = result.take("images").toObject();
     if (success && completed[0] == "headers") {
       if (result["account"].toString() != completed[1] || !result["headers"].isArray()) {
         failure = "invalid";
@@ -312,7 +341,7 @@ void ProviderSetup::finish(bool success) {
         failure = "invalid";
     } else if (success && completed[0] == "save-part" && !result["saved"].toBool()) {
       failure = "invalid";
-    } else if (success && completed[0] == "read" && !result["text"].isString()) {
+    } else if (success && completed[0] == "read" && !(imageRequest ? result["document"].isString() : result["text"].isString())) {
       failure = "invalid";
     }
     const auto problem = std::exchange(failure, {});
@@ -323,8 +352,13 @@ void ProviderSetup::finish(bool success) {
 #ifndef PLUNDER_WEBENGINE
     result.remove("refreshHtml");
 #endif
-    if (success && problem.isEmpty() && completed[0] == "read" && !document.isEmpty())
-      result["htmlUrl"] = stageHtml(renderer, this, document);
+    if (imageRequest) {
+      result["imageResult"] = true;
+      result["shown"] = images.size();
+    }
+    if (success && problem.isEmpty() && completed[0] == "read" && !document.isEmpty()
+        && (!imageRequest || !images.isEmpty()))
+      result["htmlUrl"] = stageHtml(renderer, this, document, imageRequest ? images : QJsonObject{});
     emit mailReady(completed[0], completed[1], completed[2], result.toVariantMap(), problem);
     if (completed[0] == "manage" && (success || problem == "stale"))
       refresh();

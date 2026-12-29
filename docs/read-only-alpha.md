@@ -182,7 +182,12 @@ into encrypted storage. Moving the original does not affect a saved draft.
 With Qt WebEngine Quick, new downloads can show [formatted HTML](reader-review.md#connected-mail)
 on a white reading sheet. Choose **Show plain text** to read the alternative.
 When no formatted version is available, **Check for HTML…** below the sender checks the provider for an HTML part without replacing the saved text.
-Images remain blocked and links are inert. Use **Save as…** on
+The shield beside the image notice opens **Privacy and security**. Use **Show once** to request
+remote images for the current viewing only. For older cached HTML, this also retrieves the
+HTML part again to find the image references. Turning off **Block remote images** permits
+automatic image requests across the profile. Loading images can disclose your IP and
+reading time. **Block tracking pixels** stays on independently and cannot detect every tracker.
+Links remain inert. Use **Save as…** on
 an attachment to export to a new file outside encrypted storage. Plunder
 will not overwrite a file. For older cached messages, check for attachments
 to retrieve the file list. Sidebar labels are local to Plunder. Sent depends

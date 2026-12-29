@@ -248,9 +248,27 @@ Pane {
     property var newsletterData: null
     property string htmlUrl: ""
     property bool refreshHtml: false
+    property int imageCount: 0
+    property int shownImages: 0
+    property bool loadingImages: false
+    function loadImages(once) {
+        if (!htmlUrl || !imageCount || shownImages || busy || !visible || app.locked || !openedId) return
+        loadingImages = true
+        operation = "read"
+        processed = 0
+        problem = ""
+        if (!service.requestImages(openedAccount, openedId, openedGeneration, once)) {
+            operation = ""
+            loadingImages = false
+            if (once) problem = describe("busy")
+        }
+    }
     function releaseDocument() {
         if (htmlUrl) service.releaseHtml(htmlUrl)
         htmlUrl = ""
+        imageCount = 0
+        shownImages = 0
+        loadingImages = false
         refreshHtml = false
     }
     Component.onDestruction: if (service) releaseDocument()
@@ -538,6 +556,12 @@ Pane {
     }
     Connections {
         target: live.service
+        function onImagePolicyChanged() {
+            if (!live.visible || !live.htmlUrl || live.service.imagePolicyError || live.selecting) return
+            const index = live.headers.findIndex(row => row.account === live.openedAccount &&
+                row.id === live.openedId && (row.generation ?? "") === live.openedGeneration)
+            if (index >= 0) live.read(index)
+        }
         function onSyncStopped(failed) {
             if (live.operation === "sync") live.operation = ""
             if (failed && live.visible) live.editError = qsTr("Some mail couldn’t sync. Check the account and retry.")
@@ -600,8 +624,21 @@ Pane {
             const stale = live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation
             if (action === "read" && result.htmlUrl && (stale || arg !== live.openedId || error))
                 live.service.releaseHtml(result.htmlUrl)
-            if (stale) return
+            if (stale || (action === "read" && arg !== live.openedId)) return
             live.operation = ""
+            if (action === "read" && result.imageResult) {
+                live.loadingImages = false
+                if (error || !result.htmlUrl) {
+                    if (!error) live.imageCount = result.imageCount ?? 0
+                    feedback.post(error ? qsTr("Couldn’t load images. Try again.") :
+                        qsTr("No images could be shown. Tracking protection or the image host may have blocked them."), !!error)
+                    return
+                }
+                live.htmlUrl = result.htmlUrl
+                live.shownImages = result.shown
+                live.imageCount = result.imageCount
+                return
+            }
             if (action === "save-part") {
                 if (arg !== live.openedId) return
                 if (error) live.problem = qsTr("Couldn’t save the attachment. Check the connection and choose a new filename.")
@@ -667,7 +704,10 @@ Pane {
                 live.files = result.files ?? []
                 const checked = live.refreshHtml && !!live.body
                 live.releaseDocument()
+                live.imageCount = result.imageCount ?? 0
                 live.htmlUrl = result.htmlUrl ?? ""
+                if (live.htmlUrl && live.imageCount > 0 && !live.service.blockImages)
+                    Qt.callLater(live.loadImages, false)
                 live.refreshHtml = !!result.refreshHtml
                 live.newsletterData = result.sheet ?? null
                 live.extracted = !!result.html
@@ -1199,6 +1239,12 @@ Pane {
                                 documentUrl: live.htmlUrl
                                 service: live.service
                                 viewport: article.contentItem
+                                imageCount: live.imageCount
+                                shown: live.shownImages
+                                busy: live.busy
+                                loadingImages: live.loadingImages
+                                onShowImages: live.loadImages(true)
+                                onPrivacy: live.app.readingPrivacy()
                                 messageSize: live.app.messageSize
                             }
                         }

@@ -105,7 +105,7 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-fn raster(data: &[u8], protect: bool) -> Option<Vec<u8>> {
+fn raster(data: &[u8], protect: bool, pixels: &mut u64) -> Option<Vec<u8>> {
     if data.len() > MAX_FILE {
         return None;
     }
@@ -118,9 +118,11 @@ fn raster(data: &[u8], protect: bool) -> Option<Vec<u8>> {
     }
     let read = || ImageReader::with_format(io::Cursor::new(data), format);
     let (w, h) = read().into_dimensions().ok()?;
-    if w == 0 || h == 0 || (protect && w.min(h) <= 2) || u64::from(w) * u64::from(h) > MAX_PIXELS {
+    let area = u64::from(w) * u64::from(h);
+    if w == 0 || h == 0 || (protect && w.min(h) <= 2) || area > MAX_PIXELS || area > *pixels {
         return None;
     }
+    *pixels -= area;
     let mut limits = Limits::default();
     limits.max_image_width = Some(4096);
     limits.max_image_height = Some(4096);
@@ -141,9 +143,10 @@ fn collect(
     use base64::{Engine, engine::general_purpose::STANDARD};
     let deadline = Instant::now() + Duration::from_secs(12);
     let mut remaining = MAX_TOTAL;
+    let mut pixels = 16_000_000;
     let mut output = serde_json::Map::new();
     for (i, img) in images.iter().take(32).enumerate() {
-        if Instant::now() >= deadline || remaining == 0 {
+        if Instant::now() >= deadline || remaining == 0 || pixels == 0 {
             break;
         }
         if (protect && img.tracker) || !allowed(&img.url) {
@@ -154,7 +157,7 @@ fn collect(
         if remaining == 0 {
             break;
         }
-        if let Some(png) = raster(&bytes, protect)
+        if let Some(png) = raster(&bytes, protect, &mut pixels)
             && png.len() <= remaining
         {
             remaining -= png.len();
@@ -248,8 +251,13 @@ mod tests {
         assert_eq!(calls, 1);
         assert!(result["0"].is_string() && result["1"].is_null());
         assert!(collect(&doc.images, false, |_| Some(png(1)))["1"].is_string());
-        assert!(raster(&png(1), true).is_none());
-        assert!(raster(&vec![0; MAX_FILE + 1], false).is_none());
-        assert!(raster(b"<svg/>", false).is_none());
+        let mut pixels = 100;
+        assert!(raster(&png(10), true, &mut pixels).is_some());
+        assert_eq!(pixels, 0);
+        assert!(raster(&png(4), true, &mut pixels).is_none());
+        pixels = 100;
+        assert!(raster(&png(1), true, &mut pixels).is_none());
+        assert!(raster(&vec![0; MAX_FILE + 1], false, &mut pixels).is_none());
+        assert!(raster(b"<svg/>", false, &mut pixels).is_none());
     }
 }

@@ -14,7 +14,8 @@ WebEngineView {
     settings.localStorageEnabled: false
     settings.localContentCanAccessFileUrls: false
     settings.localContentCanAccessRemoteUrls: false
-    settings.autoLoadImages: false
+    // Only private-scheme raster resources pass the request interceptor and CSP.
+    settings.autoLoadImages: true
     settings.errorPageEnabled: false
     settings.fullScreenSupportEnabled: false
     settings.navigateOnDropEnabled: false

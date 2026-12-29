@@ -1,4 +1,5 @@
 #include "mailrenderer.h"
+#include <QBuffer>
 #include <QtTest/qtestwheel.h>
 #include <QApplication>
 #include "profiles.h"
@@ -2516,9 +2517,21 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
     marker.close();
+    QImage art(160, 52, QImage::Format_RGB32);
+    art.fill(QColor("#d900ab"));
+    QByteArray png;
+    QBuffer encoded(&png);
+    QVERIFY(encoded.open(QIODevice::WriteOnly) && art.save(&encoded, "PNG"));
+    QFile response(app.dir.filePath("image-response"));
+    QVERIFY(response.open(QIODevice::WriteOnly));
+    response.write(QJsonDocument(QJsonObject{
+        {"document", "<center><h1>The winter issue is here</h1><!--image-0-->Cover<!--/image--></center>"},
+        {"imageCount", 2}, {"images", QJsonObject{{"0", QString::fromLatin1(png.toBase64())}}}
+    }).toJson(QJsonDocument::Compact));
+    response.close();
     QFile runner(app.dir.filePath("provider-test"));
     QVERIFY(runner.open(QIODevice::WriteOnly));
-    runner.write("#!/bin/sh\n"
+    const QByteArray script("#!/bin/sh\n"
         "set -eu\n"
         "cd \"$PLUNDER_RUNTIME_DIR\"\n"
         "test \"$1\" = provider\n"
@@ -2546,6 +2559,7 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
         " edit) test \"$3\" = lab; data=$(cat)\n"
         " test \"$data\" = '{\"action\":\"star\",\"generation\":\"v1\",\"ids\":[\"remote-1\"]}'\n"
         " touch starred; echo '{\"updated\":1,\"generation\":\"v1\"}' ;;\n"
+        " desktop-images) test \"$3\" = two; cat > image-request; cat image-response ;;\n"
         " desktop-read) test \"$#\" = 3; data=$(cat)\n"
         " if test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\",\"refresh\":true}'; then\n"
         "   if test -e missing-html; then echo Missing >&2; exit 1; fi\n"
@@ -2554,12 +2568,13 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
         "   test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
         "   if test \"$3\" = two && test ! -e checked-two; then echo '{\"text\":\"Cached text\",\"legacy\":true,\"refreshHtml\":true}'; exit 0; fi\n"
         " fi\n"
-        " if test \"$3\" = two; then echo '{\"text\":\"Second account\",\"document\":\"<center><h1>The winter issue is here</h1><p>New fiction, poetry and interviews, for the long evenings.</p><table><tr><td style=\\\"background:#16181d;color:#fff;padding:8px 20px;\\\">Read the issue</td></tr></table></center><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p><p>More reading</p>\",\"html\":true,\"sheet\":{\"heading\":\"The winter issue is here\",\"paragraphs\":[\"New fiction, poetry and interviews.\"],\"imagesBlocked\":true}}'; exit 0; fi\n"
+        " if test \"$3\" = two; then echo '{\"text\":\"Second account\",\"imageCount\":2,\"document\":\"<center><h1>The winter issue is here</h1><p>New fiction, poetry and interviews, for the long evenings.</p><table><tr><td style=\\\"background:#16181d;color:#fff;padding:8px 20px;\\\">Read the issue</td></tr></table></center>LONG_ARTICLE\",\"html\":true,\"sheet\":{\"heading\":\"The winter issue is here\",\"paragraphs\":[\"New fiction, poetry and interviews.\"],\"imagesBlocked\":true}}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
         " if test -e delay; then echo 'Fetching requested part' >&2; echo '{\"receivedBytes\":32768}' >&2; touch downloading; exec sleep 10; fi\n"
         " echo '{\"files\":[{\"name\":\"Proof.pdf\",\"size\":8192,\"part\":1}],\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"refreshHtml\":true,\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
         " *) exit 1 ;;\n"
         "esac\n");
+    runner.write(QByteArray(script).replace("LONG_ARTICLE", QByteArray("<p>More reading</p>").repeated(140)));
     runner.close();
     QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
     app.theme.setChoice("light");
@@ -2820,9 +2835,67 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
       QTRY_VERIFY(web->mapToScene({30, 110}).y() < start.y() - 20);
       QTest::wheelEvent(app.win, start, {0, 240});
       QTRY_COMPARE(web->mapToScene({30, 110}).y(), start.y());
+      QTRY_VERIFY(web->property("contentsSize").toSizeF().height() > web->height());
+      QTest::wheelEvent(app.win, start, {0, -720}, {0, -420});
+      QTRY_VERIFY(web->mapToScene({}).y() < 90);
+      QTest::wheelEvent(app.win, start, {0, -240});
+      QTRY_VERIFY(web->property("scrollPosition").toPointF().y() > 0);
+      QTest::wheelEvent(app.win, start, {0, 1440});
+      QTRY_COMPARE(web->property("scrollPosition").toPointF().y(), 0.);
+      QTest::wheelEvent(app.win, start, {0, 1440});
+      QTRY_COMPARE(web->mapToScene({30, 110}).y(), start.y());
     }
 #endif
     capture("Html-Dark");
+    if (app.providers.htmlProfile()) {
+      const auto requestPath = app.dir.filePath("image-request");
+      QVERIFY(!QFileInfo::exists(requestPath));
+      auto *once = visualChild(news, "showImagesOnce");
+      QVERIFY(once && once->isVisible());
+      once->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTRY_VERIFY(QFileInfo::exists(requestPath) && !app.providers.busy());
+      QFile approval(requestPath);
+      QVERIFY(approval.open(QIODevice::ReadOnly));
+      const auto request = QJsonDocument::fromJson(approval.readAll()).object();
+      QCOMPARE(request["generation"].toString(), QString("v1"));
+      QCOMPARE(request["id"].toString(), QString("remote-1"));
+      QVERIFY(request["once"].toBool() && request["blockPixels"].toBool());
+      approval.close();
+      QVERIFY(approval.remove());
+      QVERIFY(app.providers.blockImages() && app.providers.blockPixels());
+      const auto hasImage = [&] {
+        const auto frame = app.win->grabWindow();
+        for (int y = 0; y < frame.height(); y += 5)
+          for (int x = 0; x < frame.width(); x += 5)
+            if (frame.pixelColor(x,y) == QColor("#d900ab")) return true;
+        return false;
+      };
+      QTRY_VERIFY_WITH_TIMEOUT(hasImage(), 5000);
+      capture("Html-Once");
+      app.click("imagePrivacy");
+      auto *images = app.item("blockRemoteImages");
+      QTRY_VERIFY(images && images->isVisible() && images->isEnabled());
+      capture("Prefs-Privacy");
+      images->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTRY_VERIFY(!app.providers.blockImages());
+      QTRY_VERIFY(QFileInfo::exists(requestPath) && !app.providers.busy());
+      QVERIFY(approval.open(QIODevice::ReadOnly));
+      QCOMPARE(QJsonDocument::fromJson(approval.readAll()).object()["once"], QJsonValue(false));
+      approval.close();
+      auto *pixels = app.item("blockTrackingPixels");
+      pixels->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTRY_VERIFY(!app.providers.blockPixels());
+      ProviderSetup reopened(app.dir.path(), runner.fileName());
+      QVERIFY(!reopened.blockImages() && !reopened.blockPixels());
+      app.providers.setImagePolicy(true, true);
+      QTest::keyClick(app.win, Qt::Key_Escape);
+      QTRY_VERIFY(!images->isVisible() && !app.providers.busy());
+      QTRY_VERIFY(visualChild(news, "showImagesOnce") && visualChild(news, "showImagesOnce")->isVisible());
+      QTRY_VERIFY(!hasImage());
+    }
     auto *toggle=visualChild(news,"togglePlain");
     QVERIFY(toggle);
     toggle->forceActiveFocus(Qt::TabFocusReason);

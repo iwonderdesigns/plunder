@@ -6,6 +6,10 @@
 // Only the bundled service handles provider connections and keyring access.
 class ProviderSetup final : public QObject {
   Q_OBJECT
+  Q_PROPERTY(bool imageSupport READ imageSupport CONSTANT)
+  Q_PROPERTY(bool blockImages READ blockImages NOTIFY imagePolicyChanged)
+  Q_PROPERTY(bool blockPixels READ blockPixels NOTIFY imagePolicyChanged)
+  Q_PROPERTY(bool imagePolicyError READ imagePolicyError NOTIFY imagePolicyChanged)
   Q_PROPERTY(QVariantMap alerts READ alerts NOTIFY alertsChanged)
   Q_PROPERTY(bool alertError READ alertError NOTIFY alertsChanged)
   Q_PROPERTY(bool awaitingAccounts READ awaitingAccounts NOTIFY changed)
@@ -15,6 +19,12 @@ class ProviderSetup final : public QObject {
   Q_PROPERTY(QString error READ error NOTIFY changed)
 
 public:
+  bool imageSupport() const;
+  bool blockImages() const { return blockRemote; }
+  bool blockPixels() const { return protectPixels; }
+  bool imagePolicyError() const { return imageSaveFailed; }
+  Q_INVOKABLE void setImagePolicy(bool block, bool protect);
+  Q_INVOKABLE bool requestImages(const QString &account, const QString &id, const QString &generation, bool once);
   Q_INVOKABLE QObject *htmlProfile() const;
   Q_INVOKABLE void releaseHtml(const QString &url);
   explicit ProviderSetup(QString profile, QString executable = {});
@@ -45,6 +55,7 @@ public:
   Q_INVOKABLE bool mail(const QString &operation, const QString &account, const QString &argument, const QString &generation);
 
 signals:
+  void imagePolicyChanged();
   void alertsChanged();
   void changed();
   void added();
@@ -56,6 +67,7 @@ signals:
                  const QString &argument, const QVariantMap &result, const QString &error);
 
 private:
+  bool blockRemote = true, protectPixels = true, imageSaveFailed = false;
   class MailRenderer *renderer = nullptr;
   void start(const QStringList &args, QByteArray payload = {});
   void finish(bool success);

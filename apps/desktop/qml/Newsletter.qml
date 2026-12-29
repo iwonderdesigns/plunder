@@ -11,6 +11,12 @@ ColumnLayout {
     property string documentUrl: ""
     property var service
     property Flickable viewport
+    property int imageCount: 0
+    property int shown: 0
+    property bool loadingImages: false
+    property bool busy: false
+    signal showImages()
+    signal privacy()
     property bool failed: false
     readonly property bool showText: plain || failed
     function loadDocument() {
@@ -45,7 +51,31 @@ ColumnLayout {
                 objectName: "imageNotice"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: pane.failed ? qsTr("Showing plain text. HTML unavailable.") : pane.documentUrl || pane.sheet?.imagesBlocked ? qsTr("Remote images blocked") : qsTr("Local preview")
+                text: {
+                    if (pane.failed) return qsTr("Showing plain text. HTML unavailable.")
+                    if (pane.loadingImages) return qsTr("Loading images…")
+                    if (pane.shown > 0) return pane.shown < pane.imageCount ? qsTr("Some images blocked") : qsTr("Images shown")
+                    if (pane.imageCount < 0) return qsTr("Remote images blocked")
+                    if (pane.imageCount > 0 || pane.sheet?.imagesBlocked) return qsTr("Remote images blocked")
+                    return pane.documentUrl ? qsTr("HTML message") : qsTr("Local preview")
+                }
+            }
+            Tool {
+                objectName: "showImagesOnce"
+                visible: !!pane.documentUrl && !pane.showText && pane.imageCount !== 0 && !pane.shown
+                enabled: !pane.busy
+                plain: true
+                text: qsTr("Show once")
+                Accessible.description: qsTr("Load remote images for this message only. The sender may see that you opened it.")
+                onClicked: pane.showImages()
+            }
+            Tool {
+                objectName: "imagePrivacy"
+                visible: !!pane.documentUrl
+                iconOnly: true
+                glyph: "shield"
+                text: qsTr("Privacy and security")
+                onClicked: pane.privacy()
             }
             Tool {
                 objectName: "togglePlain"
