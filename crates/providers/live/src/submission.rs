@@ -331,6 +331,11 @@ mod tests {
         assert!(p.draft("a", &bad).is_err());
         assert_eq!(p.draft_count("a").unwrap(), 0);
         p.draft("a", &v).unwrap();
+        let list = p
+            .draft("*", &json!({"action":"list","pending":true}))
+            .unwrap();
+        assert_eq!(list["headers"][0]["submission"], "queued");
+        assert_eq!(list["total"], 1);
         v["revision"] = json!(1);
         v["action"] = json!("dispatch");
         assert_eq!(p.draft("a", &v), Err(Error::Stale));

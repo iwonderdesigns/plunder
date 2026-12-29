@@ -88,6 +88,13 @@ impl Profile {
             |r| r.get(0),
         )?)
     }
+    pub(super) fn pending_count(&self, a: &str) -> Result<i64> {
+        Ok(self.db.query_row(
+            "SELECT count(*) FROM submissions WHERE ?1='*' OR a=?1",
+            [a],
+            |r| r.get(0),
+        )?)
+    }
     pub fn draft(&self, a: &str, v: &Value) -> Result<Value> {
         let action = field(v, "action")?;
         if a != "*" {
@@ -97,21 +104,27 @@ impl Profile {
         }
         if action == "list" {
             let offset = v["offset"].as_i64().unwrap_or(0).max(0);
-            let total = self.draft_count(a)?;
+            let pending = v["pending"] == true;
+            let total = if pending {
+                self.pending_count(a)?
+            } else {
+                self.draft_count(a)?
+            };
             let offset = offset.min((total - 1).max(0) / 50 * 50);
             let mut query = self.db.prepare(
                 "SELECT id,revision,modified,recovery IS NOT NULL,
                  substr(json_extract(coalesce(recovery,saved),'$.subject'),1,1024),
                  substr(json_extract(coalesce(recovery,saved),'$.recipient'),1,512),
-                 d.a,c.generation FROM local_drafts d JOIN connections c ON c.a=d.a
-                 WHERE ?1='*' OR d.a=?1 ORDER BY modified DESC,d.a,id LIMIT 50 OFFSET ?2",
+                 d.a,c.generation,(SELECT state FROM submissions s WHERE s.a=d.a AND s.id=d.id) AS submission
+                 FROM local_drafts d JOIN connections c ON c.a=d.a
+                 WHERE (?1='*' OR d.a=?1) AND (NOT ?3 OR submission IS NOT NULL) ORDER BY modified DESC,d.a,id LIMIT 50 OFFSET ?2",
             )?;
             let list = query
-                .query_map(params![a, offset], |r| {
+                .query_map(params![a, offset,pending], |r| {
                     Ok(json!({
                         "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,
                         "id":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,
-                        "received":r.get::<_,i64>(2)?,"recovered":r.get::<_,bool>(3)?,
+                        "submission":r.get::<_,Option<String>>(8)?,"received":r.get::<_,i64>(2)?,"recovered":r.get::<_,bool>(3)?,
                         "subject":r.get::<_,String>(4)?,"sender":r.get::<_,String>(5)?
                     }))
                 })?

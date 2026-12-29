@@ -2074,9 +2074,25 @@ else if (command === 'draft') {
     QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
     app.click("sendConnected");
     QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      const auto center = app.win->contentItem()->boundingRect().center().toPoint();
+      QVERIFY(app.win->grabWindow().copy(QRect(center - QPoint(400,340), QSize(800,680))).save(dir + "/SendCountdown.png"));
+    }
+    QVERIFY(QMetaObject::invokeMethod(editor, "close"));
+    QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
+    app.call("navigate", "live:pending");
+    QTRY_COMPARE(app.item("liveList")->property("count").toInt(),1);
+    QTest::keyClick(app.win,Qt::Key_Return);
+    QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
+    QCOMPARE(editor->property("seconds").toInt(),0);
     app.click("sendNowConnected");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QVERIFY(QFileInfo::exists(app.dir.filePath("accepted")));
+    app.call("navigate", "provider:lab");
+    QTRY_VERIFY(app.item("liveDrafts")->isVisible());
+    app.click("liveDrafts");
+    QTRY_VERIFY(!app.providers.busy());
     QFile conflict(app.dir.filePath("conflict"));
     QVERIFY(conflict.open(QIODevice::WriteOnly));
     conflict.close();

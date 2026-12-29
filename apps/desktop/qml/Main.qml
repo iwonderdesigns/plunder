@@ -259,6 +259,8 @@ ApplicationWindow {
         {key: "provider:*", name: qsTr("Unified inbox"), icon: "inbox"},
         {key: "live:stars", name: qsTr("Starred"), icon: "star"},
         {key: "live:drafts", name: qsTr("Drafts"), icon: "file"},
+        ...(providers.accounts.some(a => a.sender || a.pendingCount) ?
+            [{key: "live:pending", name: qsTr("Pending"), icon: "clock"}] : []),
         {key: "live:sent", name: qsTr("Sent"), icon: "send"},
         {key: "live:archive", name: qsTr("Archive"), icon: "archive"},
         {key: "live:trash", name: qsTr("Trash"), icon: "trash-2"},
@@ -304,7 +306,7 @@ ApplicationWindow {
         if (key.startsWith("live:")) {
             const folder = key.slice(5)
             const total = providers.accounts.reduce((sum, row) => sum +
-                (folder === "drafts" ? row.drafts ?? 0 : row.badges?.[folder] ?? 0), 0)
+                (folder === "drafts" ? row.drafts ?? 0 : folder === "pending" ? row.pendingCount ?? 0 : row.badges?.[folder] ?? 0), 0)
             return total ? String(total) : ""
         }
         if (agendaViews.some(v => v.key === key)) return reminderView === key ? "1" : ""

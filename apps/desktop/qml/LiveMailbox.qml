@@ -180,7 +180,7 @@ Pane {
         clear()
         account = name
         folder = view
-        drafts = view === "drafts"
+        drafts = view === "drafts" || view === "pending"
         refreshDue = true
         ensure()
     }
@@ -189,7 +189,7 @@ Pane {
         problem = ""
         processed = 0
         if (drafts && action === "headers") {
-            localRequest("list", {offset: Number(arg)})
+            localRequest("list", {offset: Number(arg), pending: folder === "pending"})
             return
         }
         operation = action
@@ -604,7 +604,9 @@ Pane {
                         width: list.width
                         message: Object.assign({}, modelData, {
                             time: Qt.formatDateTime(new Date(modelData.received * 1000), "MMM d"),
-                            preview: modelData.recovered ? qsTr("Recovery copy") : live.unified ? modelData.account : ""
+                            preview: modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
+                                     modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :
+                                     modelData.recovered ? qsTr("Recovery copy") : live.unified ? modelData.account : ""
                         })
                         accountHue: "blue"
                         selected: list.currentIndex === index
@@ -619,7 +621,7 @@ Pane {
                         width: parent.width - 32
                         visible: !list.count && !live.busy
                         glyph: "inbox"
-                        title: live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") : qsTr("No downloaded messages.")
+                        title: live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") : qsTr("No downloaded messages.")
                         actionText: !live.drafts && !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
                         onAction: live.request("sync", "")
                     }
