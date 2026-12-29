@@ -241,3 +241,44 @@ in the Mac dark palette on Linux. The connected view retained its list and
 the white sheet with 24 px padding. The fixture showed blocked images, then
 one approved solid-color image with the remaining images blocked. The
 reference shows sender approval and an illustrated banner.
+
+## Encrypted reader frames on macOS
+
+On 29 December 2026, the release build on Apple Silicon (macOS 27.2.1,
+Qt 6.12.1 Cocoa, basic render loop, 1440 × 963 at 1×) opened a synthetic
+SQLCipher inbox with 100,000 headers plus one message in a second account.
+The [Qt probe](../tests/ui.cpp) times Return and J through the first swapped
+frame with the activity icon or requested body, then through the first frame
+with that body's unique text. The [Rust fixture](../crates/providers/live/src/latency.rs)
+uses the desktop pipe and production reads with a test key. A separate process
+committed ten batches of 50 headers during the loaded run.
+
+| Cached plain text (about 8 KiB) | First feedback | Body visible |
+| --- | ---: | ---: |
+| First open after loading headers | 1.9 ms | 35.1 ms |
+| Warm, idle (20 reads, median / p95) | 17.7 / 20.8 ms | 18.6 / 46.7 ms |
+| Warm, syncing (20 reads, median / p95) | 18.5 / 22.0 ms | 21.4 / 26.3 ms |
+| First after one minute idle | 31.0 ms | 155.7 ms |
+| First after another minute idle, syncing | 22.5 ms | 127.3 ms |
+
+Both timeouts closed the pipe and the next read started a new worker. The
+read immediately after the first restart took 17.9 ms. The two cold values
+are single observations. Other development processes were active. The probe
+includes Qt layout and frame submission, excludes physical display latency,
+and does not exercise keyring access, HTML or network downloads.
+
+Run from the repository root with the desktop session active. Allow just
+over two minutes and keep the test window active throughout.
+
+```sh
+bin/build
+probe=$(cargo test --locked --release -p plunder-live --lib --no-run --message-format=json |
+  node -e 'for (const line of require("fs").readFileSync(0,"utf8").trim().split("\n")) {
+    const item = JSON.parse(line)
+    if (item.target?.name === "plunder_live" && item.executable) console.log(item.executable)
+  }')
+test -x "$probe" && PLUNDER_READER_PROBE="$probe" QSG_RENDER_LOOP=basic \
+  QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests persistentReader
+```
+
+Each timing line gives feedback and content in microseconds, in that order.

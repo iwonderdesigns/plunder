@@ -182,6 +182,98 @@ class DesktopTest : public QObject {
   Q_OBJECT
   std::optional<SampleService> service;
 
+  void measureReader() {
+    QCOMPARE(qgetenv("QSG_RENDER_LOOP"), "basic");
+    QTemporaryDir profile;
+    AppLock lock(profile.path(), [](auto finish) { finish(true); });
+    Desktop app(ProviderSetup::ReaderMode::Persistent);
+    for (auto name : {"readonly.sqlite", "synthetic-reader"})
+      QVERIFY(QFile(app.dir.filePath(name)).open(QIODevice::WriteOnly));
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+if test "$2" = status; then
+  echo '{"account":"a","generation":"v1","status":"connected"}'
+  echo '{"account":"b","generation":"v1","status":"connected"}'
+  exit
+fi
+test "$2" = desktop-reader
+echo x >> starts
+# Strip the Rust test harness banner and footer from the JSON pipe.
+"$PLUNDER_READER_PROBE" --exact latency::desktop_pipe --ignored --quiet --nocapture |
+  while IFS= read -r line; do
+    case "$line" in '{'*) printf '%s\n' "$line";; esac
+  done
+touch retired
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open(false, nullptr, false, &lock));
+    auto *list = app.item("liveList");
+    auto *body = app.item("liveBody");
+    auto *progress = app.item("liveProgress");
+    QTRY_VERIFY_WITH_TIMEOUT(list && list->hasActiveFocus() && list->property("count").toInt() == 50, 30000);
+    qInfo() << app.win->size() << app.win->devicePixelRatio();
+    int row = 0;
+    const auto measure = [&](const char *phase, int count) {
+      for (int i = 0; i < count; ++i) {
+        list->forceActiveFocus();
+        const auto prefix = QString("m%1 ").arg(100000 - row);
+        QElapsedTimer clock;
+        qint64 feedback = -1, content = -1;
+        bool pending = false, ready = false;
+        QObject observer;
+        // With the basic render loop both callbacks run on the GUI thread.
+        connect(app.win, &QQuickWindow::afterAnimating, &observer, [&] {
+          pending = progress->isVisible();
+          ready = body->isVisible() && body->property("text").toString().startsWith(prefix);
+        });
+        connect(app.win, &QQuickWindow::frameSwapped, &observer, [&] {
+          const auto us = clock.nsecsElapsed() / 1000;
+          if (feedback < 0 && (pending || ready)) feedback = us;
+          if (content < 0 && ready) content = us;
+        });
+        clock.start();
+        QTest::keyClick(app.win, row++ ? Qt::Key_J : Qt::Key_Return);
+        QVERIFY(QTest::qWaitFor([&] { return content >= 0; }, 5000));
+        qInfo() << phase << feedback << content;
+      }
+    };
+    measure("first", 1);
+    measure("idle", 20);
+    QFile retired(app.dir.filePath("retired"));
+    QCOMPARE(QFileInfo(app.dir.filePath("starts")).size(), 2);
+    QTRY_VERIFY_WITH_TIMEOUT(retired.exists(), 70000);
+    QVERIFY(retired.remove());
+    measure("cold-idle", 1);
+    measure("repeat", 1);
+    QCOMPARE(QFileInfo(app.dir.filePath("starts")).size(), 4);
+    QTRY_VERIFY_WITH_TIMEOUT(retired.exists(), 70000);
+
+    QFile sync(app.dir.filePath("sync"));
+    QVERIFY(sync.open(QIODevice::WriteOnly));
+    sync.close();
+    QProcess writer;
+    writer.setWorkingDirectory(app.dir.path());
+    writer.start(qEnvironmentVariable("PLUNDER_READER_PROBE"),
+                 {"--exact", "latency::desktop_writer", "--ignored"});
+    QFile pages(app.dir.filePath("pages"));
+    QTRY_VERIFY(pages.exists());
+    measure("cold-sync", 1);
+    measure("sync", 20);
+    QCOMPARE(QFileInfo(app.dir.filePath("starts")).size(), 6);
+    QVERIFY(sync.remove());
+    QVERIFY(writer.waitForFinished(5000));
+    QCOMPARE(writer.exitCode(), 0);
+    QVERIFY(pages.open(QIODevice::ReadOnly));
+    const int batches = pages.readAll().toInt();
+    qInfo() << "sync pages" << batches;
+    QVERIFY(batches > 1);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
 private slots:
   void init() { QVERIFY(service.emplace().start()); }
   void cleanup() { service.reset(); }
@@ -2548,6 +2640,7 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
   }
 
   void persistentReader() {
+    if (qEnvironmentVariableIsSet("PLUNDER_READER_PROBE")) return measureReader();
     QTemporaryDir profile;
     AppLock lock(profile.path(), [](auto finish) { finish(true); });
     Desktop app(ProviderSetup::ReaderMode::Persistent);

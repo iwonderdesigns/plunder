@@ -83,7 +83,7 @@ pub(super) fn serve(dir: &Path) -> io::Result<()> {
     serve_pipe(dir, input, io::stdout().lock(), Profile::open)
 }
 
-fn serve_pipe(
+pub(super) fn serve_pipe(
     dir: &Path,
     mut input: impl BufRead,
     mut output: impl Write,

@@ -73,15 +73,7 @@ fn encrypted_reader() {
         let worker = scope.spawn(move || {
             let _lock = lock_profile(dir, &["sync", "a"]).unwrap();
             for page in 0.. {
-                let mut source = sync::fixtures::complete("Synthetic update");
-                let batch = source.0.front_mut().unwrap().as_mut().unwrap();
-                batch.rows = (0..50)
-                    .map(|i| sync::Header {
-                        id: format!("row-{page}-{i}"),
-                        ..sync::fixtures::row("Synthetic update")
-                    })
-                    .collect();
-                writer.pull("a", &mut source).unwrap();
+                commit_page(&writer, page);
                 if page == 0 {
                     ready.send(()).unwrap();
                 }
@@ -99,4 +91,61 @@ fn encrypted_reader() {
         stop.send(()).unwrap();
         println!("Committed {} batches of 50 headers", worker.join().unwrap());
     });
+}
+
+fn commit_page(writer: &Profile, page: usize) {
+    let mut source = sync::fixtures::complete("Synthetic update");
+    let batch = source.0.front_mut().unwrap().as_mut().unwrap();
+    batch.rows = (0..50)
+        .map(|i| sync::Header {
+            id: format!("row-{page}-{i}"),
+            ..sync::fixtures::row("Synthetic update")
+        })
+        .collect();
+    writer.pull("a", &mut source).unwrap();
+}
+
+// Spawned only by the opt-in Qt probe. Keep the fixture key and synthetic
+// writer entirely out of the service executable.
+#[test]
+#[ignore = "requires the disposable Qt reader fixture"]
+fn desktop_pipe() {
+    let dir = std::env::current_dir().unwrap();
+    assert!(dir.join("synthetic-reader").is_file());
+    let path = dir.join("readonly.sqlite");
+    let open = |_: &Path| Profile::open_keyed(&path, String::new(), &[5; 32]);
+    if path.metadata().unwrap().len() == 0 {
+        open(&dir).unwrap().db.execute_batch(r#"
+            BEGIN;
+            INSERT INTO accounts VALUES('a','"Gmail"','a','connected'),('b','"Gmail"','b','connected');
+            UPDATE connections SET generation='v1';
+            INSERT INTO progress(a,state) VALUES('a','{"since":10}');
+            INSERT INTO headers VALUES('b','small',1,'Lab','Small',0,'["INBOX"]');
+            WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<100000)
+            INSERT INTO headers SELECT 'a','m'||n,n,'Lab','Synthetic '||n,0,'["INBOX"]' FROM seq;
+            INSERT INTO parts SELECT a,id,0,CAST(printf('%s %08180d',id,1) AS BLOB)
+                FROM headers WHERE received >= 99950;
+            COMMIT;
+        "#).unwrap();
+    }
+    reader::serve_pipe(&dir, io::stdin().lock(), io::stdout().lock(), open).unwrap();
+}
+
+#[test]
+#[ignore = "requires the disposable Qt reader fixture"]
+fn desktop_writer() {
+    let dir = std::env::current_dir().unwrap();
+    assert!(dir.join("synthetic-reader").is_file());
+    let _lock = lock_profile(&dir, &["sync", "a"]).unwrap();
+    let writer =
+        Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[5; 32]).unwrap();
+    for page in 0..400 {
+        if !dir.join("sync").exists() {
+            return;
+        }
+        commit_page(&writer, page);
+        std::fs::write(dir.join("pages"), (page + 1).to_string()).unwrap();
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    panic!("desktop did not stop the synthetic sync");
 }
