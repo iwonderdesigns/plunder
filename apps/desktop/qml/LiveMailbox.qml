@@ -633,12 +633,17 @@ Pane {
     }
     Connections {
         target: live.service
-        function onViewSaved(success) {
+        function onViewSaved(error) {
             const row = live.viewQueue[0]
-            if (success && live.headers.some(m => live.matches(m, row)))
+            if (!error && live.headers.some(m => live.matches(m, row)))
                 live.confirmedViews = live.confirmedViews.concat([row])
             live.viewQueue = live.viewQueue.slice(1)
-            if (!success && live.visible) feedback.post(qsTr("Couldn’t mark the message as read."), true)
+            if (!error || !live.visible) return
+            const reason = error === "authorization" ? qsTr("Check the account’s edit access.") :
+                           error === "storage" ? qsTr("Check local storage and unlock the credential store.") :
+                           error === "missing" || error === "invalid" ? qsTr("Sync the account to check its status.") :
+                           live.describe(error)
+            feedback.post(qsTr("Couldn’t mark the message as read. %1").arg(reason), true)
         }
         function onImagePolicyChanged() {
             if (!live.visible || !live.htmlUrl || live.service.imagePolicyError || live.selecting) return

@@ -302,9 +302,22 @@ bool ProviderSetup::markViewed(const QString &account, const QString &generation
   return true;
 }
 
+// Only fixed categories may cross into QML. Diagnostics can contain mail data.
+static QString providerFailure(const QByteArray &err) {
+  if (err.contains("persistent profile") || err.contains("dedicated PLUNDER")) return "profile";
+  if (err.contains("Stale")) return "stale";
+  if (err.contains("Storage")) return "storage";
+  if (err.contains("Offline")) return "offline";
+  if (err.contains("already running")) return "busy";
+  if (err.contains("Throttled")) return "throttled";
+  if (err.contains("Missing")) return "missing";
+  if (err.contains("Authorization")) return "authorization";
+  return "invalid";
+}
+
 void ProviderSetup::finishView(bool success) {
   const auto result = QJsonDocument::fromJson(viewProcess.readAllStandardOutput()).object();
-  viewProcess.readAllStandardError();
+  const auto err = viewProcess.readAllStandardError();
   success = success && result["generation"].toString() == viewGeneration &&
             result["badges"].isObject() && result["unread"].isDouble();
   if (success) {
@@ -318,7 +331,7 @@ void ProviderSetup::finishView(bool success) {
     }
   }
   marking = false;
-  emit viewSaved(success);
+  emit viewSaved(success ? QString{} : providerFailure(err));
   emit changed();
 }
 
@@ -474,27 +487,7 @@ void ProviderSetup::finish(bool success, QByteArray out, QByteArray err) {
       emit changed();
     return;
   }
-  if (!success) {
-    // Never expose raw process diagnostics to QML.
-    if (err.contains("persistent profile") || err.contains("dedicated PLUNDER"))
-      failure = "profile";
-    else if (err.contains("Stale"))
-      failure = "stale";
-    else if (err.contains("Storage"))
-      failure = "storage";
-    else if (err.contains("Offline"))
-      failure = "offline";
-    else if (err.contains("already running"))
-      failure = "busy";
-    else if (err.contains("Throttled"))
-      failure = "throttled";
-    else if (err.contains("Missing"))
-      failure = "missing";
-    else if (err.contains("Authorization"))
-      failure = "authorization";
-    else
-      failure = "invalid";
-  }
+  if (!success) failure = providerFailure(err);
   if (!completed.isEmpty()) {
     auto result = QJsonDocument::fromJson(out).object();
     const bool imageRequest = completed[0] == "read" && completed.value(3) == "images";

@@ -63,7 +63,7 @@ public:
   Q_INVOKABLE bool mail(const QString &operation, const QString &account, const QString &argument, const QString &generation);
 
 signals:
-  void viewSaved(bool success);
+  void viewSaved(const QString &error);
   void imagePolicyChanged();
   void alertsChanged();
   void changed();

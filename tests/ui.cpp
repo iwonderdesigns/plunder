@@ -2566,6 +2566,7 @@ fi
 if test "$2" = viewed; then
   test "$3" = lab
   test "$(cat)" = '{"generation":"v1","id":"m"}'
+  if test -e viewed; then echo 'Authorization private-fixture' >&2; exit 1; fi
   touch viewed
   echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}'
   exit
@@ -2624,6 +2625,22 @@ echo x >> retired
     QTRY_COMPARE(replies.size(), 2);
     QCOMPARE(replies.last().at(3).toMap().value("text").toString(), "Reused reader");
     QCOMPARE(starts(), 8);
+    app.theme.setChoice("tokyo-night");
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    auto *notice = app.item("liveProblem");
+    QTRY_VERIFY(notice->isVisible());
+    QCOMPARE(notice->property("text").toString(),
+             QStringLiteral("Couldn’t mark the message as read. Check the account’s edit access."));
+    QVERIFY(unread().toBool());
+    QVERIFY(list->hasActiveFocus());
+    const auto captures = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE");
+    if (!captures.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(captures + "/Read-Error.png"));
+    }
+    app.click("dismissFeedback");
+    QTRY_VERIFY(!notice->isVisible());
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
