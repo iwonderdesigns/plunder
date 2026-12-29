@@ -48,6 +48,12 @@ directory. The provider profile allows one sync and one desktop
 reader at a time. Setup and changes to mail or accounts require exclusive
 access. Provider commands can run alongside the desktop mailbox service.
 
+The desktop reuses an encrypted database connection for listing, filtering and
+opening messages. It releases the operation lock after each request. The reader
+closes after a minute of inactivity, when the window hides or locks, or when
+the local service disconnects. Canceling a read ends that worker. The next
+request opens a fresh connection. This adds no separate on-disk body cache.
+
 The desktop passes the selected message ID and connection generation over standard input. The service rejects a stale selection even if a new account reuses both the alias and message ID. The CLI form of `read` still takes a message ID on the command line.
 
 The alpha has an independent SQLCipher database and OS keyring entries.

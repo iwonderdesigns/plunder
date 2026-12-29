@@ -160,10 +160,34 @@ profile access and provider session setup. The desktop timings above use a
 different fixture and should be kept separate.
 
 Encrypted open alone exceeded the [proposed 100 ms cached thread goal](../PLAN.md#initial-engineering-budgets).
-Next, test reusing a connection for repeated foreground reads. Keep account
-generation checks on every request, release locks between operations and
-verify that lock, profile replacement and service loss invalidate the reader.
-Repeat with a large seeded account before treating these numbers as a baseline.
+The [reader worker](../crates/providers/live/src/reader.rs) in `34230b6`
+now keeps one encrypted connection between requests. It checks the database
+file identity before and after each request, validates the generation before
+opening a message and releases its operation lock before writing the reply.
+A malformed request, stale identity or provider error ends the worker.
+
+A second run on the same machine measured 30 requests per condition with a
+warm reader. The writer committed 32 batches. The repeated response includes
+locking, file checks, generation verification, the cached body and related
+metadata, and JSON serialization. The fresh-open comparison measures the
+cost avoided on each subsequent request.
+
+| Stage | Idle median | Idle p95 | During sync median | During sync p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Fresh lock and encrypted open | 219 ms | 363 ms | 256 ms | 266 ms |
+| Reused reader response | 0.29 ms | 0.47 ms | 0.55 ms | 0.76 ms |
+
+The first request still opens the profile. The warm timings exclude pipe
+transfer, Qt parsing and rendering. Repeat with a large seeded account and
+measure input through visible content before judging the desktop latency goal.
+
+The [Qt test](../tests/ui.cpp) `persistentReader` uses a synthetic line-oriented
+provider. It verifies that listing and opening use the same worker, locking
+closes the pipe, and unlocking starts a new worker. It also checks split
+replies, byte progress, cancellation and recovery after a truncated reply.
+The Rust tests use two connections to a disposable SQLCipher profile. They
+verify updates from another writer, simultaneous sync, stale generations,
+file replacement, bounded input and lock release between requests.
 
 ## Reader refresh and scrolling on Linux
 

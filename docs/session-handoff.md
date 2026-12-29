@@ -11,7 +11,7 @@ The [milestone tracker](../MILESTONES.md) separates implemented work from releas
 Two [M4.5 reader reports](../MILESTONES.md#latest-m4-checks--synthetic-mail-on-macos-arm64-unless-noted) remain open. **Show once** images sometimes disappear shortly after appearing, and HTML scrolling lacks trackpad momentum. The Linux reader now handles phased swipes without native momentum for documents up to the WebEngine height limit. Physical gestures and the long-document handoff remain open.
 
 1. **M4.5** now has [image isolation coverage](reader-review.md#image-isolation-on-linux) in `liveMailboxImageIsolation` at `78ccfb8`. In `a77287d` the same document and approved image survived row reordering and the final sync refresh. Run it alongside `liveMailbox`. The latter waits for the header reload after saving a smart folder (`8caa46c`) and exercises image settings while account status is pending (`47743a0`). Verify that both run on the other platforms with sandboxed WebEngine.
-2. **M3.2** has [synthetic desktop timings](reader-review.md#synthetic-reader-latency-on-linux). HTML appeared before sync in all five runs. The [encrypted profile probe](reader-review.md#encrypted-reader-timing-on-linux) now isolates the largest measured cost. Opening the profile on each read took about 250 ms even when idle. Next, prototype reusing a connection across foreground reads, preserving generation checks and releasing operation locks. Measure with synthetic mail before and during sync. Keyring, authenticated provider startup and network timings remain open.
+2. **M3.2** has [synthetic desktop timings](reader-review.md#synthetic-reader-latency-on-linux). HTML appeared before sync in all five runs. The [encrypted profile probe](reader-review.md#encrypted-reader-timing-on-linux) now isolates the largest measured cost. Opening the profile on each read took about 250 ms even when idle. The desktop now reuses an encrypted connection across foreground reads (`34230b6`, `f91ab2a`). The warm Rust path took under 1 ms at p95 with and without a concurrent synthetic sync. Next, time input to visible content for cold and warm reads on a large seeded mailbox, including Qt parsing and rendering. Check behavior after the one-minute idle timeout. Keyring, authenticated provider startup and network timings remain open.
 3. **M0 / M4.5** have a [staged Linux check](reader-review.md#reader-refresh-and-scrolling-on-linux) with the system WebEngine helper. They still need clean-install checks for Qt WebEngine Quick, its helper and sandbox on Apple Silicon and both Arch Linux architectures. A successful fallback build can pass without exercising WebEngine. Confirm the rendered HTML, scroll and image tests actually run.
 
 Continue with **synthetic mail only**. Do not inspect the user's mailbox or use real accounts. Leave live acceptance, sending and provider draft uploads pending. Keep important state, including drafts, recoverable from encrypted storage. Commit each completed step separately.
@@ -30,18 +30,17 @@ On Omarchy x86-64, the [encrypted reader timing](reader-review.md#encrypted-read
 cover the latest P10 work. The background processes request a nice increment
 of 5. A local PDF extraction child ran at nice 5 with the parent at 0.
 
-The core, app, install and QML checks passed across local runs. After the
-release test rebuild was interrupted, all 73 desktop tests passed with no
-skips using Clang at `-O0` for `tests/ui.cpp` and the release app libraries.
-The sync test waits for the final header response before pressing Return.
-Repeat `bin/check` with the standard release test build on the next run.
+On Omarchy x86-64, `bin/check` passed at `f91ab2a` with the standard
+release build. All 74 desktop tests ran without skips. The focused
+`persistentReader` test passed three additional release runs. The sync test
+waits for the final header response before pressing Return.
 
 On Omarchy x86-64, `bin/check` passed at `8e99f7e` with all 73 desktop tests. `progressiveSync` passed three focused release runs. Offscreen Tokyo Night comparisons during sync used Omarchy-Inbox at 1440 × 1024 with the first message open and Omarchy-List at 800 × 1000 after Escape returned focus to the list. The connected account keeps its own search row and sync controls. Header-only rows omit body previews and the reader stays empty until a message opens. Native Wayland, Mac and live provider checks remain open.
 
 On Omarchy 4.6.3 x86-64 with Qt 6.12.1, `bin/check` passed at `8caa46c`. The focused release tests ran three times with no skips. Reproduce with the following command after building.
 
 ```sh
-QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PLUNDER_THEME=light build/plunder_tests progressiveSync liveMailboxImageIsolation liveMailbox
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PLUNDER_THEME=light build/plunder_tests persistentReader progressiveSync liveMailboxImageIsolation liveMailbox
 ```
 
 On the development Mac, Homebrew Qt 6.12.1 uses the separately installed `qtwebengine` module. Run `bin/run` to rebuild and launch. Use isolated fixtures for testing. The full local `bin/check` passed. After a final aggregate image limit and stale-response guard, focused Rust, Clippy, QML and native Mac checks passed. No live provider or external image host was used for acceptance.
@@ -57,7 +56,7 @@ bin/check
 For focused Cocoa verification after building, run
 
 ```sh
-QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests progressiveSync liveMailboxImageIsolation liveMailbox liveBulk autoLockPreferences
+QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests persistentReader progressiveSync liveMailboxImageIsolation liveMailbox liveBulk autoLockPreferences
 ```
 
 The Mac dark comparisons used [Html-Dark](../design/wireframes/Html-Dark.html) and [Prefs-Privacy](../design/wireframes/Prefs-Privacy.html) at 1100 × 800. Local comparisons under `build/parity-review/` are generated and untracked. The synthetic image fixture is a solid color, and the connected reader keeps its list pane. The [offscreen Linux comparison](reader-review.md#image-isolation-on-linux) used the same palette and dimensions. Native Wayland checks remain open.
