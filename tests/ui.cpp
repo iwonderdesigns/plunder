@@ -2608,9 +2608,19 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QVERIFY(reply->property("text").toString().contains("> Here are"));
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(app.item("discardDraft")->isVisible());
+    QSignalSpy refreshAfterDiscard(&app.providers, &ProviderSetup::mailReady);
     app.click("discardDraft");
-    QTRY_VERIFY(!app.item("draftBody")->isVisible() && !app.providers.busy());
-    app.click("liveSync");
+    // Closing the composer refreshes accounts and then posts a headers
+    // request. Busy can be false between those two operations.
+    QTRY_VERIFY(std::any_of(refreshAfterDiscard.cbegin(), refreshAfterDiscard.cend(),
+        [](const auto &event) {
+          return event.at(0).toString() == "headers" && event.at(1).toString() == "lab";
+        }));
+    auto *syncButton = app.item("liveSync");
+    QTRY_VERIFY(!app.item("draftBody")->isVisible() && !app.providers.busy() &&
+                syncButton->isVisible() && syncButton->isEnabled());
+    syncButton->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(app.item("liveProblem")->isVisible());
     QCOMPARE(list->property("count").toInt(), 1);
     QVERIFY(body->property("text").toString().contains("Review"));
