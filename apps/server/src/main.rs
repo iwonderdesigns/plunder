@@ -1,4 +1,5 @@
 //! Local sample mailbox. The process owns state independently of any window.
+mod extraction;
 mod follow_ups;
 mod notifications;
 
@@ -169,10 +170,13 @@ impl Service {
             Operation::Status => {
                 let state = self.mailbox()?;
                 Ok(
-                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,"supportsOffline":true,
+                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,"supportsOffline":true,"supportsLocalSearch":true,
                     "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
                     "revision": state.latest()["revision"], "unread": state.unified_unread()}),
                 )
+            }
+            Operation::Search(request) => {
+                self.mailbox()?.local_search(request).map_err(String::from)
             }
             Operation::Offline(account, action) => {
                 let mut state = self.mailbox()?;
@@ -269,6 +273,9 @@ async fn send(stream: &mut UnixStream, reply: Reply) -> io::Result<()> {
 async fn main() -> io::Result<()> {
     const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
     let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    if args.len() == 1 && args[0].as_os_str() == "--extract-pdf" {
+        return extraction::pdf_child();
+    }
     let password_mode = args
         .first()
         .is_some_and(|arg| arg.as_os_str() == "--password-stdin");
@@ -444,6 +451,7 @@ async fn main() -> io::Result<()> {
         worker: follow_ups::Worker::default(),
         new_mail: notifications::for_profile(std::env::var_os("PLUNDER_RUNTIME_DIR").is_some()),
     });
+    let extractor = tokio::spawn(extraction::run(service.clone()));
     let worker = tokio::spawn(service.clone().run_follow_ups());
     let slots = Arc::new(Semaphore::new(32));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
@@ -498,6 +506,7 @@ async fn main() -> io::Result<()> {
             }
         }
     }
+    extractor.abort();
     worker.abort();
     Ok(())
 }

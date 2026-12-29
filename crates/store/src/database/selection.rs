@@ -139,6 +139,8 @@ impl ArchivePlan {
             }
         }
         if has("settings") {
+            copy(source, &tx, "smart_folders", "")?;
+            copy(source, &tx, "search_options", "")?;
             copy(source, &tx, "offline", "")?;
             copy(source, &tx, "follow_up_preferences", "")?;
         }

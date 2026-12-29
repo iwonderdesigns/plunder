@@ -7,6 +7,10 @@ use std::{env, io, process::ExitCode};
 const USAGE: &str = "Usage: plunder [--json] COMMAND
   status                 Check the local service
   list                   List inbox conversations
+  search [--private] QUERY    Search local mail, up to 200 matching keys
+  history [limit N|forget ID]
+  smart [save NAME QUERY|run NAME [KEY=VALUE ...]|remove NAME]
+  index [pause|resume|retry ACCOUNT:ID]
   offline ACCOUNT [forever|days N|bytes N]
   offline ACCOUNT pin|unpin account|message:ID|folder:NAME|label:NAME
   outbox                 List pending simulations (never sends real mail)
@@ -95,6 +99,56 @@ async fn run() -> io::Result<()> {
             return Ok(());
         }
         ["status"] => Operation::Status,
+        [verb @ ("search" | "smart" | "history" | "index"), rest @ ..] => {
+            use plunder_domain::LocalSearch::*;
+            let action = match (*verb, rest) {
+                ("search", [query]) => Query {
+                    expression: query.to_string(),
+                    private: false,
+                },
+                ("search", ["--private", query]) => Query {
+                    expression: query.to_string(),
+                    private: true,
+                },
+                ("history", []) => History,
+                ("history", ["limit", n]) => Limit(n.parse().map_err(|_| io::Error::other(USAGE))?),
+                ("history", ["forget", n]) => {
+                    Forget(n.parse().map_err(|_| io::Error::other(USAGE))?)
+                }
+                ("smart", []) => Folders,
+                ("smart", ["save", name, query]) => Save {
+                    name: name.to_string(),
+                    expression: query.to_string(),
+                },
+                ("smart", ["remove", name]) => Remove(name.to_string()),
+                ("smart", ["run", name, bindings @ ..]) => {
+                    let mut params = std::collections::BTreeMap::new();
+                    for binding in bindings {
+                        let (key, value) = binding
+                            .split_once('=')
+                            .ok_or_else(|| io::Error::other(USAGE))?;
+                        if params.insert(key.to_string(), value.to_string()).is_some() {
+                            return Err(io::Error::other("duplicate prompt"));
+                        }
+                    }
+                    Run {
+                        name: name.to_string(),
+                        params,
+                    }
+                }
+                ("index", []) => Index,
+                ("index", ["pause"]) => Pause(true),
+                ("index", ["resume"]) => Pause(false),
+                ("index", ["retry", key]) => Retry(target(key).await?),
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            if call(Operation::Status).await?["supportsLocalSearch"] != true {
+                return Err(io::Error::other(
+                    "restart the service to enable local queries",
+                ));
+            }
+            Operation::Search(action)
+        }
         ["offline", account, rest @ ..] => {
             use plunder_domain::{Folder, Offline, Pin, Retention};
             let account = match *account {
@@ -244,7 +298,7 @@ async fn run() -> io::Result<()> {
             let m: Message = serde_json::from_value(reply)?;
             println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);
         }
-        ["offline", ..] => println!("{reply}"),
+        ["search" | "index" | "history" | "smart" | "offline", ..] => println!("{reply}"),
         _ if json => println!("{reply}"),
         ["outbox", ..] => {
             let entries = reply

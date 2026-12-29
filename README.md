@@ -39,7 +39,7 @@ The desktop starts [the local service](docs/decisions/0001-local-service.md) aut
 
 The service keeps the fictional mailbox in `~/.plunder/preview/`. SQLCipher encrypts the registry (`mail.sqlite`) and the two message databases (`work.sqlite` and `personal.sqlite`) with the profile key. Unlock macOS Keychain or Linux Secret Service to access it. Keep the complete directory, including journals, together. Moving it changes the credential lookup. The service refuses to reset a missing or inconsistent upgraded database.
 
-**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 9](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds attachment caches. Version 5 builds header tables and version 6 indexes local text in both encrypted account databases. Version 7 adds the encrypted sample outbox. Version 8 records Follow-ups acknowledgments and retry state. Version 9 adds body retention and offline pins. Upgrades from versions 3 through 8 do not make a new backup. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
+**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 10](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds attachment caches. Version 5 builds header tables and version 6 indexes local text in both encrypted account databases. Version 7 adds the encrypted sample outbox. Version 8 records Follow-ups acknowledgments and retry state. Version 9 adds body retention and offline pins. Version 10 adds local query history, smart folders and extracted document text. Upgrades from versions 3 through 9 do not make a new backup. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
 
 While connected, the editor requests a local recovery copy every 500 ms while edits are pending. **Recovery copy saved** confirms that the current text reached the store. An unexpected disconnect or restart restores that copy as a separate draft. **Save draft** commits the draft and clears the recovery copy together. **Discard changes** clears the connected editor’s copy. Edits since the last confirmation can still be lost if the app crashes. Keep the editor open on save failure or while disconnected.
 
@@ -80,7 +80,7 @@ build/plunder-dev plugin test plugins/follow-ups
 
 Use the IDs printed by `list` to target a specific account. For example, `build/plunder archive personal:3` leaves `work:3` in the inbox. A bare number works only when unique across all folders and accounts. JSON output includes both `accountId` and `id`. Changing **From** while editing a saved draft creates a copy in the other account and keeps the original.
 
-The CLI reads up to eight headers per page from encrypted account tables. The [paging benchmark](docs/paging-review.md) measures the store with 100,032 synthetic messages. `build/plunder --json list` includes previews and omits full bodies and earlier messages. Use `build/plunder --json show work:1` for detail. The desktop keeps small profiles local. Above 96 messages, it requests [windows of up to 96 headers](docs/paging-review.md#desktop-navigation) as you scroll, with the current selection available even outside that range. The reader and draft editor still fetch details on demand. Search uses [encrypted FTS5 indexes](docs/paging-review.md#encrypted-search) and returns up to 50 matching account and message keys per page. It looks for literal, case-insensitive substrings in sender names, addresses, subjects, local bodies, labels, account names and attachment filenames. For example, search for `Paris` or `Cover.jpg`. Short queries of one or two characters can take longer. Searching never fetches attachments or remote content.
+The CLI reads up to eight headers per page from encrypted account tables. The [paging benchmark](docs/paging-review.md) measures the store with 100,032 synthetic messages. `build/plunder --json list` includes previews and omits full bodies and earlier messages. Use `build/plunder --json show work:1` for detail. The desktop keeps small profiles local. Above 96 messages, it requests [windows of up to 96 headers](docs/paging-review.md#desktop-navigation) as you scroll, with the current selection available even outside that range. The reader and draft editor still fetch details on demand. Desktop search uses [encrypted FTS5 indexes](docs/paging-review.md#encrypted-search) and returns up to 50 matching account and message keys per page. It looks for literal, case-insensitive substrings in sender names, addresses, subjects, local bodies, labels, account names and attachment filenames. For example, search for `Paris` or `Cover.jpg`. Short queries of one or two characters can take longer. Searching never fetches attachments or remote content.
 
 Open **The winter issue** in Personal to see the local newsletter with remote images blocked. Choose **Show plain text** to read its alternative. **Winter field notes** in Work has a bundled attachment preview. The [offline reader review](docs/reader-review.md) explains the limits and network test.
 
@@ -100,6 +100,35 @@ Read, star, label and move changes appear immediately in the desktop. The servic
 To exercise a longer list after building, run `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests windowedNavigation`. This test uses an isolated disposable service with 267 inbox conversations.
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
+
+### Local queries and smart folders
+
+The CLI searches across the sample accounts without contacting a provider. Quote the entire expression for the shell. Results include up to 200 matching account and message keys, a total and a count of rows with insufficient local information. The desktop search field continues to use literal matching.
+
+```sh
+build/plunder search --private 'account:work (from:Maya OR label:Studio) -is:read'
+build/plunder search 'subject:"Winter field notes" after:2026-12-25'
+build/plunder smart save proofs 'account:work from:$person has:attachment'
+build/plunder smart run proofs person=Sam
+build/plunder smart
+build/plunder history
+```
+
+Adjacent clauses mean AND. Uppercase `OR`, `AND`, `NOT` and parentheses control grouping. Use `from:`, `to:`, `subject:`, `body:`, `account:`, `in:`, `label:`, `filename:`, `has:attachment`, `is:read`, `is:unread`, `is:starred` and bounded `regex:` patterns. Dates accept YYYY-MM-DD, today or yesterday against the sample clock. The lower bound `after:` includes that date and `before:` excludes it. Smart folder prompts bind as values after parsing. Remove a folder with `smart remove NAME`.
+
+The encrypted profile keeps 50 distinct recent CLI searches by default. Use `history forget ID` or `history limit N` (0–1000). Zero clears and disables history. Private queries and smart folder runs skip Plunder history. Your shell may still record command lines.
+
+On a fresh sample profile, try the PDF and text fixtures. Existing profiles keep their original attachment metadata.
+
+```sh
+build/plunder attachment fetch work:7
+build/plunder attachment fetch personal:9
+build/plunder index
+build/plunder search --private 'sunflower OR observatory'
+build/plunder attachment evict work:7
+```
+
+Wait for `pending` to reach zero. The first search should find both documents. After eviction, only the text letter matches. Use `index pause`, `index resume` or `index retry work:7` to control extraction. Jobs survive restarts. Search never fetches bytes. PDF extraction runs in a time-limited child process, with no OCR. The desktop attachment preview remains limited to the sample JPEG.
 
 ### Offline bodies and startup unlock
 
@@ -163,7 +192,7 @@ For a selective snapshot, append a comma-separated group list to `backup FILE`. 
 | --- | --- |
 | `mail` | Non-draft messages, cached attachments and body access records |
 | `drafts` | Drafts, recovery copies and unresolved submission state |
-| `settings` | Account and retention settings and Follow-ups preferences |
+| `settings` | Account and retention settings, smart folders, search preferences and Follow-ups preferences |
 | `plugins` | Follow-ups reminders, pending events and acknowledgments, held until a fresh grant |
 
 To schedule backups, start the service with `build/plunderd --backup-every 60 /absolute/backup/directory all`. Choose an existing directory and a positive interval in minutes. The service checks once per minute and writes once per time slot while running. It leaves older archives in place. Large snapshots can delay service requests while the mailbox is locked.
@@ -278,6 +307,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, desktop outbox controls, live sending, reopening editor sessions and provider draft sync (section 6, Composer)
+- Desktop smart folder controls, advanced query editing, document text results and search history
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)

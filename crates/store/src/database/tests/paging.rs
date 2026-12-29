@@ -142,8 +142,8 @@ fn upgrade_and_header_changes_commit_with_their_messages() {
         .database
         .connection
         .execute_batch(
-            "DROP TABLE work.search; DROP TABLE personal.search;
-             DROP TABLE work.headers; DROP TABLE personal.headers; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send; PRAGMA user_version=4;",
+            concat!(drop_local_search!(), "DROP TABLE work.search; DROP TABLE personal.search;
+             DROP TABLE work.headers; DROP TABLE personal.headers; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send; PRAGMA user_version=4;"),
         )
         .unwrap();
     drop(store);

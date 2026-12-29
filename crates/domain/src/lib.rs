@@ -203,3 +203,28 @@ pub enum Offline {
     Retain(Retention),
     Pin(Pin, bool),
 }
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LocalSearch {
+    Query {
+        expression: String,
+        private: bool,
+    },
+    History,
+    Forget(i64),
+    Limit(u32),
+    Save {
+        name: String,
+        expression: String,
+    },
+    Folders,
+    Remove(String),
+    Run {
+        name: String,
+        params: std::collections::BTreeMap<String, String>,
+    },
+    Index,
+    Pause(bool),
+    Retry(MessageKey),
+}

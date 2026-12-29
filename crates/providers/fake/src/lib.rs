@@ -100,16 +100,21 @@ pub fn enrich_detail(key: MessageKey, detail: &mut serde_json::Value) {
 const COVER: &[u8] = include_bytes!("../../../../fixtures/cover.jpg");
 
 pub fn attachment(key: MessageKey) -> Option<plunder_mail::Attachment> {
-    (key.account_id.as_str() == "work" && key.id == 1).then_some(plunder_mail::Attachment {
+    Some(plunder_mail::Attachment {
         message: key,
         revision: 0,
         part: 1,
-        size: COVER.len(),
+        size: fetch_attachment(key)?.len(),
     })
 }
 
 pub fn fetch_attachment(key: MessageKey) -> Option<&'static [u8]> {
-    attachment(key).map(|_| COVER)
+    match (key.account_id.as_str(), key.id) {
+        ("work", 1) => Some(COVER),
+        ("work", 7) => Some(include_bytes!("../../../../fixtures/proofs.pdf")),
+        ("personal", 9) => Some(b"Winter postcard from the observatory."),
+        _ => None,
+    }
 }
 
 /// Scroll and selection fixture, enabled only for disposable test services.

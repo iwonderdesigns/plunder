@@ -172,8 +172,8 @@ fn interrupted_v6_upgrade_rolls_back_and_missing_queue_fails_closed() {
         .database
         .connection
         .execute_batch(
-            "DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send;
-         PRAGMA user_version=6; CREATE TABLE after_send(conflict);",
+            concat!(drop_local_search!(), "DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send;
+         PRAGMA user_version=6; CREATE TABLE after_send(conflict);"),
         )
         .unwrap();
     drop(store);

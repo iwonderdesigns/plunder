@@ -308,9 +308,17 @@ impl Database {
 
 #[cfg(test)]
 mod tests {
+    macro_rules! drop_local_search {
+        () => {
+            "DROP TABLE search_history; DROP TABLE smart_folders; DROP TABLE search_options;
+        DROP TRIGGER work.replace_document; DROP TRIGGER personal.replace_document;
+        DROP TABLE work.document_text; DROP TABLE personal.document_text;"
+        };
+    }
     mod attachments;
     mod backups;
     mod edits;
+    mod local_search;
     mod offline;
     mod outbox;
     mod paging;

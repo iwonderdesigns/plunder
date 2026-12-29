@@ -2,8 +2,11 @@
 mod attachments;
 mod database;
 mod edits;
+mod extraction;
 mod follow_ups;
+mod local;
 mod outbox;
+pub use extraction::Document;
 mod portable;
 mod window;
 use database::Database;

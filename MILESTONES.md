@@ -1,6 +1,6 @@
 # Plunder implementation milestones
 
-**Next change · M2.7** — Exercise local queries, private search, smart folders and extraction. Continue M0 packaging and provider registration in parallel.
+**Next change · M3.1** — Prepare controlled read-only provider sign-in and scoped account removal. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
@@ -19,8 +19,8 @@ Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commi
 - [x] **M2.3 · Durable outbox.** Commit `2ff2e03` introduced schema 7 and [encrypted pending simulations](README.md#simulate-an-outgoing-message). [Store tests](crates/store/src/database/tests/outbox.rs) and [CLI checks](tests/apps.test.mjs) on macOS arm64 cover restarts, delayed submission, cancellation, rejection, lost replies, failed local acceptance and backup holds. Live submission and desktop sending remain open.
 - [x] **M2.4 · Plugin recovery.** Commit `3222cef` introduced schema 8 to record the bundled Work plugin’s last acknowledgment and retry state. [Encrypted recovery tests](crates/store/src/database/tests/plugin_recovery.rs) on macOS arm64 interrupt writes before and after commit, reopen a hot journal and check for duplicate effects. [Service tests](tests/apps.test.mjs) exercise the simulated send and receive hooks.
 - [x] **M2.5 · Retention and offline access.** Commit `5bd1f01`. [Store tests](crates/store/src/database/tests/offline.rs) cover overlap, label changes, eviction, refetch, rollback and search. The password startup and Qt lock tests exercise service availability before and after unlock on macOS arm64.
-- [x] **M2.6 · Backups and settings.** [Recovery tests](crates/store/src/database/tests/backups.rs) and [portable TOML tests](crates/store/src/portable.rs) on macOS arm64 cover selection, restart, scheduled slots, conflicting edits and the portable allowlist. Native Linux transfer remains unverified.
-- [ ] **M2.7 · Local search.** Test query parsing, private history, parameterized smart folders and extraction across restarts and eviction.
+- [x] **M2.6 · Backups and settings.** Commit `90b4bfe`. [Recovery tests](crates/store/src/database/tests/backups.rs) and [portable TOML tests](crates/store/src/portable.rs) on macOS arm64 cover selection, restart, scheduled slots, conflicting edits and the portable allowlist. Native Linux transfer remains unverified.
+- [x] **M2.7 · Local search.** Schema 10 adds [CLI queries and smart folders](README.md#local-queries-and-smart-folders). [Recovery tests](crates/store/src/database/tests/local_search.rs) and [process tests](tests/apps.test.mjs) on macOS arm64 cover private history, prompt binding, background PDF and text extraction, pause, retry, restart and eviction. [Release measurement](docs/paging-review.md#local-expressions) covers 100,032 messages.
 
 ## Starting point
 

@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 9;
+pub(super) const CURRENT: u32 = 10;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -68,6 +68,21 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
                     missing BLOB, PRIMARY KEY(account,message));",
                 )
                 .map_err(storage_error)?,
+            9 => {
+                tx.execute_batch("CREATE TABLE search_history(id INTEGER PRIMARY KEY AUTOINCREMENT, query TEXT UNIQUE NOT NULL);
+                    CREATE TABLE smart_folders(name TEXT PRIMARY KEY, expression TEXT NOT NULL);
+                    CREATE TABLE search_options(id INTEGER PRIMARY KEY CHECK(id=1),keep INTEGER NOT NULL,paused INTEGER NOT NULL);
+                    INSERT INTO search_options VALUES(1,50,0);").map_err(storage_error)?;
+                for account in super::records::ACCOUNTS {
+                    let name = account.as_str();
+                    tx.execute_batch(&format!("CREATE TABLE {name}.document_text(
+                      message INTEGER,part INTEGER,revision INTEGER,extractor INTEGER,content TEXT,
+                      PRIMARY KEY(message,part),FOREIGN KEY(message,part) REFERENCES attachment_cache(message,part) ON DELETE CASCADE);
+                      CREATE TRIGGER {name}.replace_document AFTER UPDATE ON attachment_cache BEGIN
+                        DELETE FROM document_text WHERE message=OLD.message AND part=OLD.part;
+                      END;")).map_err(storage_error)?;
+                }
+            }
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;
@@ -78,6 +93,11 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
     for query in [
         "SELECT id, items, delivered FROM follow_up_work LIMIT 0",
         "SELECT id, received, header FROM follow_up_events LIMIT 0",
+        "SELECT id,query FROM search_history LIMIT 0",
+        "SELECT name,expression FROM smart_folders LIMIT 0",
+        "SELECT keep,paused FROM search_options LIMIT 0",
+        "SELECT message,part,revision,extractor,content FROM work.document_text LIMIT 0",
+        "SELECT message,part,revision,extractor,content FROM personal.document_text LIMIT 0",
         "SELECT account,options FROM offline LIMIT 0",
         "SELECT account,message,touched,missing FROM body_access LIMIT 0",
         "SELECT session, draft FROM recovery LIMIT 0",

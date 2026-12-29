@@ -107,8 +107,8 @@ fn v3_upgrade_creates_both_caches_atomically() {
     store
         .database
         .connection
-        .execute_batch("DROP TABLE work.search; DROP TABLE personal.search;
-             DROP TABLE work.headers; DROP TABLE personal.headers; DROP TABLE work.attachment_cache; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send; PRAGMA user_version=3;")
+        .execute_batch(concat!(drop_local_search!(), "DROP TABLE work.search; DROP TABLE personal.search;
+             DROP TABLE work.headers; DROP TABLE personal.headers; DROP TABLE work.attachment_cache; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send; PRAGMA user_version=3;"))
         .unwrap();
     drop(store);
     assert!(open(dir.path(), 7).is_err());
