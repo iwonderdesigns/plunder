@@ -56,3 +56,47 @@ test('alias availability and optional privacy reporting follow the owning accoun
   assert.throws(() => dashboard(host, work, events), /Scope/)
   assert.equal(protectWork().blocked, 3)
 })
+
+import { browse, uploadPlan, snippet, advanceSend } from './composition.mts'
+const parts = [
+  { account: 'work', id: '1', name: 'sample.txt', local: true, decrypted: false },
+  { account: 'work', id: '2', name: 'encrypted.txt', local: true, decrypted: true },
+  { account: 'work', id: '3', name: 'remote.txt', local: false, decrypted: false },
+  { account: 'home', id: '4', name: 'personal.txt', local: true, decrypted: false }
+]
+test('snippet expansion is literal and uploading requires separate consent and a local part', () => {
+  assert.equal(snippet('Hi {{name}}', { name: '{{other}}' }), 'Hi {{other}}')
+  assert.throws(() => snippet('{{missing}}', {}), /Missing/)
+  const url = 'https://files.example.invalid/'
+  const host = new Scenario({ ...approval, attachments: true })
+  assert.deepEqual(browse(host, work, parts).map(p => p.id), ['1','3'])
+  assert.throws(() => uploadPlan(host, work, parts, '1', [url]), /denied/)
+  const allowed = new Scenario({ ...approval, attachments: true, upload: true })
+  assert.equal(uploadPlan(allowed, work, parts, '1', [url]).destination, url)
+  for (const id of ['2','3','4']) assert.throws(() => uploadPlan(allowed, work, parts, id, [url]), /denied/)
+  assert.throws(() => uploadPlan(allowed, work, parts, '1', [url, '//other.invalid']), /Destination/)
+})
+
+test('recurring approval binds a revision and retries only the confirmed follow-on action', () => {
+  const host = new Scenario(approval)
+  const review = host.queue(work, mail)
+  const due = { ...work, series: 'weekly', at: 1, revision: 1, action: 'archive' }
+  let ledger = {}
+  const step = (name, patch = {}) => {
+    ledger = JSON.parse(JSON.stringify(advanceSend(ledger, { ...due, ...patch }, name, review)))
+  }
+  step('approve')
+  for (const patch of [{ at: 2 }, { revision: 2 }, { action: 'move' }])
+    assert.throws(() => step('submit', patch), /Review/)
+  step('submit')
+  assert.throws(() => step('finish'), /Review/)
+  assert.throws(() => step('submit'), /Review/)
+  step('confirm')
+  assert.throws(() => step('submit'), /Review/)
+  step('finish')
+  assert.throws(() => step('finish'), /Review/)
+  assert.throws(() => step('approve', { revision: 2 }), /Review/)
+  step('approve', { at: 2 })
+  host.revoke()
+  assert.throws(() => step('submit', { at: 2 }), /Scope/)
+})
