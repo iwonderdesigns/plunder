@@ -1,6 +1,6 @@
 # Plunder implementation milestones
 
-**Next change · M2.5** — Verify retention modes, overlapping offline pins, startup unlock and app locking while the service runs. Continue M0 packaging and provider registration in parallel.
+**Next change · M2.6** — Test selective and scheduled backups and portable settings. Continue M0 packaging and provider registration in parallel.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 
@@ -17,8 +17,9 @@ Commit `c45b8a9` adds a [preview store](crates/store/src/database.rs) that commi
 - [x] **M2.2 · Windowed navigation.** Commit `657bce8` added [bounded desktop windows](docs/paging-review.md#desktop-navigation) that keep the selected account and message across scrolling, updates and search. Tested on macOS arm64 with 267 inbox conversations in Qt and 100,032 messages in the store.
 - [x] **M2.3 · Optimistic mutations.** Commit `691b2ed` reconciles read, star, label and move actions with service revisions. [Store tests](crates/store/src/database/tests/edits.rs) cover failed writes and restart. [Desktop tests](tests/ui.cpp) exercise concurrent CLI edits and Undo before confirmation.
 - [x] **M2.3 · Durable outbox.** Commit `2ff2e03` introduced schema 7 and [encrypted pending simulations](README.md#simulate-an-outgoing-message). [Store tests](crates/store/src/database/tests/outbox.rs) and [CLI checks](tests/apps.test.mjs) on macOS arm64 cover restarts, delayed submission, cancellation, rejection, lost replies, failed local acceptance and backup holds. Live submission and desktop sending remain open.
-- [x] **M2.4 · Plugin recovery.** Schema 8 records the bundled Work plugin’s last acknowledgment and retry state. [Encrypted recovery tests](crates/store/src/database/tests/plugin_recovery.rs) on macOS arm64 interrupt writes before and after commit, reopen a hot journal and check for duplicate effects. [Service tests](tests/apps.test.mjs) exercise the simulated send and receive hooks.
-- [ ] **M2.5 · Retention and offline access.** Test overlapping pins and retention choices alongside startup unlock and locking with the service running.
+- [x] **M2.4 · Plugin recovery.** Commit `3222cef` introduced schema 8 to record the bundled Work plugin’s last acknowledgment and retry state. [Encrypted recovery tests](crates/store/src/database/tests/plugin_recovery.rs) on macOS arm64 interrupt writes before and after commit, reopen a hot journal and check for duplicate effects. [Service tests](tests/apps.test.mjs) exercise the simulated send and receive hooks.
+- [x] **M2.5 · Retention and offline access.** [Store tests](crates/store/src/database/tests/offline.rs) cover overlap, label changes, eviction, refetch, rollback and search. The password startup and Qt lock tests exercise service availability before and after unlock on macOS arm64.
+- [ ] **M2.6 · Backups and settings.** Selective and scheduled archives, settings transfer and explicit sync.
 
 ## Starting point
 

@@ -8,6 +8,7 @@ publish.workspace = true
 plunder-store.workspace = true
 plunder-fake.workspace = true
 plunder-ipc.workspace = true
+zeroize = "1"
 serde_json.workspace = true
 tokio = { workspace = true, features = ["signal", "process"] }
 rquickjs = "0.15.0"

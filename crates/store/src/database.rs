@@ -3,6 +3,8 @@
 mod backup;
 mod headers;
 mod migrations;
+mod offline;
+mod password;
 mod records;
 mod search;
 use plunder_core::Mailbox;
@@ -61,6 +63,9 @@ impl Database {
     }
 
     pub(super) fn open(dir: &Path) -> io::Result<Self> {
+        if dir.join("password.salt").try_exists()? {
+            return Err(io::Error::other("start this profile with --password-stdin"));
+        }
         Self::with_key(dir, |fresh| Self::profile_key(dir, fresh))
     }
 
@@ -305,6 +310,7 @@ mod tests {
     mod attachments;
     mod backups;
     mod edits;
+    mod offline;
     mod outbox;
     mod paging;
     mod plugin_recovery;

@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 8;
+pub(super) const CURRENT: u32 = 9;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -61,6 +61,13 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
                  INSERT INTO follow_up_progress VALUES(1,0,NULL,0);",
                 )
                 .map_err(storage_error)?,
+            8 => tx
+                .execute_batch(
+                    "CREATE TABLE offline(account TEXT PRIMARY KEY, options BLOB NOT NULL);
+                 CREATE TABLE body_access(account TEXT, message INTEGER, touched INTEGER NOT NULL,
+                    missing BLOB, PRIMARY KEY(account,message));",
+                )
+                .map_err(storage_error)?,
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;
@@ -71,6 +78,8 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
     for query in [
         "SELECT id, items, delivered FROM follow_up_work LIMIT 0",
         "SELECT id, received, header FROM follow_up_events LIMIT 0",
+        "SELECT account,options FROM offline LIMIT 0",
+        "SELECT account,message,touched,missing FROM body_access LIMIT 0",
         "SELECT session, draft FROM recovery LIMIT 0",
         "SELECT id,account,draft,revision,recipient,snapshot,checked,simulation,due,state,attempts FROM outbox LIMIT 0",
         "SELECT id,remote FROM fake_receipts LIMIT 0",

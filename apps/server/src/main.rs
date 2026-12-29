@@ -53,7 +53,33 @@ impl Drop for RecoverOnDisconnect<'_> {
     }
 }
 
+fn millis() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64
+}
+
 impl Service {
+    fn maintain(&self) -> io::Result<()> {
+        let mut store = self.mailbox()?;
+        for account in [ipc::AccountId::Work, ipc::AccountId::Personal] {
+            if store.has_retention(account)? {
+                let revision = store.latest()["revision"].clone();
+                store.offline(
+                    account,
+                    ipc::Offline::Status,
+                    &plunder_fake::messages(),
+                    millis(),
+                )?;
+                if store.latest()["revision"] != revision {
+                    self.changes.send_replace(());
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn mailbox(&self) -> io::Result<std::sync::MutexGuard<'_, Store>> {
         self.mailbox
             .lock()
@@ -143,10 +169,21 @@ impl Service {
             Operation::Status => {
                 let state = self.mailbox()?;
                 Ok(
-                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,
+                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,"supportsOffline":true,
                     "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
                     "revision": state.latest()["revision"], "unread": state.unified_unread()}),
                 )
+            }
+            Operation::Offline(account, action) => {
+                let mut state = self.mailbox()?;
+                let revision = state.latest()["revision"].clone();
+                let result = state
+                    .offline(account, action, &plunder_fake::messages(), millis())
+                    .map_err(|e| e.to_string());
+                if state.latest()["revision"] != revision {
+                    self.changes.send_replace(());
+                }
+                result
             }
             Operation::Outbox(action) => self.outbox(Some(action)),
             Operation::Attachment { target, action } => self.attachment(target, action),
@@ -158,7 +195,17 @@ impl Service {
                 .page(offset, query.as_deref())
                 .map_err(String::from),
             Operation::Detail { target } => {
-                let mut result = self.mailbox()?.detail(target).map_err(String::from);
+                let mut result = {
+                    let mut state = self.mailbox()?;
+                    let revision = state.latest()["revision"].clone();
+                    let result = state
+                        .read_body(target, &plunder_fake::messages(), millis())
+                        .map_err(String::from);
+                    if state.latest()["revision"] != revision {
+                        self.changes.send_replace(());
+                    }
+                    result
+                };
                 if let Ok(detail) = &mut result {
                     plunder_fake::enrich_detail(target, detail);
                 }
@@ -220,9 +267,14 @@ async fn send(stream: &mut UnixStream, reply: Reply) -> io::Result<()> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    const USAGE: &str =
-        "Usage: plunderd | plunderd backup FILE | plunderd restore FILE NEW_PROFILE";
-    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd backup FILE | plunderd restore FILE NEW_PROFILE";
+    let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let password_mode = args
+        .first()
+        .is_some_and(|arg| arg.as_os_str() == "--password-stdin");
+    if password_mode {
+        args.remove(0);
+    }
     match args.as_slice() {
         [arg] if matches!(arg.to_str(), Some("--help" | "-h")) => {
             println!(
@@ -246,6 +298,9 @@ async fn main() -> io::Result<()> {
     lock.try_lock()
         .map_err(|_| io::Error::other("Plunder service already running"))?;
     let dir = path.parent().expect("absolute socket path");
+    if password_mode && !args.is_empty() {
+        return Err(io::Error::other(USAGE));
+    }
     if !args.is_empty() {
         if std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1") {
             return Err(io::Error::other(
@@ -268,7 +323,26 @@ async fn main() -> io::Result<()> {
         fs::remove_file(&path)?;
     }
     let messages = plunder_fake::messages();
-    let mailbox = if std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1")
+    let mailbox = if password_mode {
+        use std::io::{BufRead, IsTerminal, Read};
+        if io::stdin().is_terminal() {
+            return Err(io::Error::other(
+                "pipe one password line from a password manager",
+            ));
+        }
+        let mut secret = zeroize::Zeroizing::new(Vec::new());
+        io::stdin()
+            .lock()
+            .take(4097)
+            .read_until(b'\n', &mut secret)?;
+        if secret.len() > 4096 {
+            return Err(io::Error::other("password line too long"));
+        }
+        if secret.last() == Some(&b'\n') {
+            secret.pop();
+        }
+        Store::unlock(dir, &secret, messages, plunder_fake::NOW, ipc::MAX_PAYLOAD)?
+    } else if std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1")
         && std::env::var_os("PLUNDER_RUNTIME_DIR").is_some()
         && !dir.join("mail.sqlite").try_exists()?
     {
@@ -293,6 +367,7 @@ async fn main() -> io::Result<()> {
     let worker = tokio::spawn(service.clone().run_follow_ups());
     let slots = Arc::new(Semaphore::new(32));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
+    let mut maintenance = tokio::time::interval(Duration::from_secs(60));
     let mut dispatch = tokio::time::interval(Duration::from_secs(1));
     dispatch.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     println!("Plunder sample service ready");
@@ -301,6 +376,9 @@ async fn main() -> io::Result<()> {
             _ = term.recv() => break,
             _ = tokio::signal::ctrl_c() => break,
             _ = service.stop.notified() => break,
+            _ = maintenance.tick() => {
+                if service.maintain().is_err(){eprintln!("Could not refresh offline bodies");}
+            }
             _ = dispatch.tick() => {
                 if service.outbox(None).is_err() {
                     eprintln!("Could not process sample outbox");

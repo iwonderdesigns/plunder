@@ -128,7 +128,7 @@ fn failed_ack_rolls_back_effect_and_preserves_queue_on_upgrade() {
     store
         .database
         .connection
-        .execute_batch("DROP TABLE follow_up_progress; PRAGMA user_version=7;")
+        .execute_batch("DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; PRAGMA user_version=7;")
         .unwrap();
     drop(store);
     let mut store = open(dir.path(), 7).unwrap();

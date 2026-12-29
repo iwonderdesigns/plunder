@@ -300,6 +300,15 @@ impl Mailbox {
         Ok(Some(changed))
     }
 
+    pub fn set_cached_body(&mut self, key: MessageKey, body: String) -> Result<(), &'static str> {
+        let row = self.message(key)?;
+        if row.origin.unwrap_or(row.folder) != Folder::Inbox {
+            return Err("local content cannot be evicted");
+        }
+        row.body = body;
+        Ok(())
+    }
+
     fn message(&mut self, target: MessageKey) -> Result<&mut Message, &'static str> {
         self.messages
             .iter_mut()

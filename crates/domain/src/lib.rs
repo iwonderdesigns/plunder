@@ -177,3 +177,29 @@ pub enum Outbox {
     Check(String),
     RequeueWithDuplicateRisk(String),
 }
+
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Retention {
+    #[default]
+    Forever,
+    Days(u32),
+    Bytes(u64),
+}
+
+#[derive(Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Pin {
+    Account,
+    Message(u32),
+    Folder(Folder),
+    Label(String),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Offline {
+    Status,
+    Retain(Retention),
+    Pin(Pin, bool),
+}

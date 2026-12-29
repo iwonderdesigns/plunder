@@ -321,3 +321,36 @@ test('sample outbox protects pending revisions and reconciles a lost reply once'
   call('shutdown')
   await done
 })
+
+test('password startup gates the service and preserves pinned bodies on restart', async t => {
+  const options = profile(t)
+  delete options.env.PLUNDER_DISPOSABLE_SAMPLE
+  const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
+  const start = () => {
+    const child = spawn(server, ['--password-stdin'], options)
+    t.after(() => child.kill())
+    return child
+  }
+  for (const fresh of [true, false]) {
+    const child = start()
+    const done = once(child, 'exit')
+    await sleep(100)
+    assert.throws(() => call('status'), /service unavailable/)
+    const ready = once(child.stdout, 'data')
+    child.stdin.end('synthetic test only\n')
+    await ready
+    if (fresh) {
+      call('offline', 'work', 'pin', 'message:1')
+      assert.equal(call('offline', 'work', 'bytes', '0').overBudget, true)
+    }
+    assert.equal(call('offline', 'work').pinned, 1)
+    assert.match(call('show', 'work:3').body, /./)
+    assert.equal(call('offline', 'work').cached, 1)
+    call('shutdown')
+    assert.equal((await done)[0], 0)
+    const refused = start()
+    const exit = once(refused, 'exit')
+    refused.stdin.end('different synthetic test\n')
+    assert.notEqual((await exit)[0], 0)
+  }
+})

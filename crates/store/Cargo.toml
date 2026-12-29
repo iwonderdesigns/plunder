@@ -10,6 +10,8 @@ plunder-core.workspace = true
 plunder-mail.workspace = true
 serde_json.workspace = true
 rusqlite = { version = "0.32.1", features = ["bundled-sqlcipher"] }
+ring = "0.17"
+serde.workspace = true
 hkdf = "0.12"
 hmac = "0.12"
 sha2 = "0.10"

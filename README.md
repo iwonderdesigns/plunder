@@ -39,7 +39,7 @@ The desktop starts [the local service](docs/decisions/0001-local-service.md) aut
 
 The service keeps the fictional mailbox in `~/.plunder/preview/`. SQLCipher encrypts the registry (`mail.sqlite`) and the two message databases (`work.sqlite` and `personal.sqlite`) with the profile key. Unlock macOS Keychain or Linux Secret Service to access it. Keep the complete directory, including journals, together. Moving it changes the credential lookup. The service refuses to reset a missing or inconsistent upgraded database.
 
-**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 8](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds attachment caches. Version 5 builds header tables and version 6 indexes local text in both encrypted account databases. Version 7 adds the encrypted sample outbox. Version 8 records Follow-ups acknowledgments and retry state. Upgrades from versions 3 through 7 do not make a new backup. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
+**Profile upgrade.** Use **Quit Plunder** before switching builds. On first open, the rebuilt service [upgrades the profile to schema 9](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds attachment caches. Version 5 builds header tables and version 6 indexes local text in both encrypted account databases. Version 7 adds the encrypted sample outbox. Version 8 records Follow-ups acknowledgments and retry state. Version 9 adds body retention and offline pins. Upgrades from versions 3 through 8 do not make a new backup. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
 
 While connected, the editor requests a local recovery copy every 500 ms while edits are pending. **Recovery copy saved** confirms that the current text reached the store. An unexpected disconnect or restart restores that copy as a separate draft. **Save draft** commits the draft and clears the recovery copy together. **Discard changes** clears the connected editor’s copy. Edits since the last confirmation can still be lost if the app crashes. Keep the editor open on save failure or while disconnected.
 
@@ -100,6 +100,21 @@ Read, star, label and move changes appear immediately in the desktop. The servic
 To exercise a longer list after building, run `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests windowedNavigation`. This test uses an isolated disposable service with 267 inbox conversations.
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.
+
+### Offline bodies and startup unlock
+
+The default keeps cached bodies indefinitely. Use `build/plunder offline work days 30` for expiry since last use, `build/plunder offline work bytes 1048576` for a least-recently-used budget or `build/plunder offline work forever` to stop expiry. Substitute `personal` for the other account. Check effective totals with `build/plunder offline work`. The service sweeps at startup, on policy changes, on status requests and every minute.
+
+```sh
+build/plunder offline work pin label:Studio
+build/plunder offline work pin message:1
+build/plunder offline work pin folder:inbox
+build/plunder offline work unpin label:Studio
+```
+
+Use `account` for the entire account. Pins overlap and take priority over the budget. The report includes failed loads and an `overBudget` flag. Only inbound bodies matching the compiled fixture are replaceable. Eviction drops body text from local search and retains the header and preview. Opening the message retrieves its matching fixture body. Local drafts, sent mail, unmatched content and attachment bytes are outside the body budget.
+
+OS credential storage is the default. For a separate new password profile, set an absolute `PLUNDER_RUNTIME_DIR` for all clients and pipe one password line from a password manager to `build/plunderd --password-stdin` at each start. The service waits for unlock before opening its socket or starting background work. Keep `password.salt` with the profile. This option does not convert an existing profile. Desktop locking after startup leaves the service running.
 
 ### Simulate an outgoing message
 

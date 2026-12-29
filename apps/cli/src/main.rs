@@ -7,6 +7,8 @@ use std::{env, io, process::ExitCode};
 const USAGE: &str = "Usage: plunder [--json] COMMAND
   status                 Check the local service
   list                   List inbox conversations
+  offline ACCOUNT [forever|days N|bytes N]
+  offline ACCOUNT pin|unpin account|message:ID|folder:NAME|label:NAME
   outbox                 List pending simulations (never sends real mail)
   outbox queue ACCOUNT:ID accept|offline|reject|lost-reply|unknown
                          Simulate submission in 10 seconds
@@ -93,6 +95,39 @@ async fn run() -> io::Result<()> {
             return Ok(());
         }
         ["status"] => Operation::Status,
+        ["offline", account, rest @ ..] => {
+            use plunder_domain::{Folder, Offline, Pin, Retention};
+            let account = match *account {
+                "work" => AccountId::Work,
+                "personal" => AccountId::Personal,
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            let action = match rest {
+                [] => Offline::Status,
+                ["forever"] => Offline::Retain(Retention::Forever),
+                ["days", n] => Offline::Retain(Retention::Days(id(n)?)),
+                ["bytes", n] => Offline::Retain(Retention::Bytes(
+                    n.parse().map_err(|_| io::Error::other(USAGE))?,
+                )),
+                [verb @ ("pin" | "unpin"), scope] => {
+                    let pin = match scope.split_once(':') {
+                        None if *scope == "account" => Pin::Account,
+                        Some(("message", n)) => Pin::Message(id(n)?),
+                        Some(("label", name)) => Pin::Label(name.into()),
+                        Some(("folder", name)) => Pin::Folder(serde_json::from_value::<Folder>(
+                            Value::String(name.into()),
+                        )?),
+                        _ => return Err(io::Error::other(USAGE)),
+                    };
+                    Offline::Pin(pin, *verb == "pin")
+                }
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            if call(Operation::Status).await?["supportsOffline"] != true {
+                return Err(io::Error::other("restart the service to enable retention"));
+            }
+            Operation::Offline(account, action)
+        }
         ["outbox", rest @ ..] => {
             if call(Operation::Status).await?["supportsOutbox"] != true {
                 return Err(io::Error::other(
@@ -209,6 +244,7 @@ async fn run() -> io::Result<()> {
             let m: Message = serde_json::from_value(reply)?;
             println!("{} <{}>\n{}\n\n{}", m.sender, m.address, m.subject, m.body);
         }
+        ["offline", ..] => println!("{reply}"),
         _ if json => println!("{reply}"),
         ["outbox", ..] => {
             let entries = reply

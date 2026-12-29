@@ -151,7 +151,7 @@ fn v5_backfill_and_draft_reindex_are_atomic() {
     store
         .database
         .connection
-        .execute_batch("DROP TABLE work.search; DROP TABLE personal.search; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send; PRAGMA user_version=5;")
+        .execute_batch("DROP TABLE work.search; DROP TABLE personal.search; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send; PRAGMA user_version=5;")
         .unwrap();
     drop(store);
     let mut store = open(dir.path(), 7).unwrap();
