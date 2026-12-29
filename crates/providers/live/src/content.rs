@@ -208,13 +208,19 @@ fn no_body(files: &[Value]) -> Result<Vec<u8>> {
     }
 }
 
+enum HtmlBody {
+    Absent,
+    Only,
+    Alternative(Vec<u8>),
+}
+
 impl Session {
     fn content(
         &mut self,
         id: &str,
         mut part: usize,
         files: &mut Vec<Value>,
-        html: &mut bool,
+        html: &mut HtmlBody,
         legacy: bool,
     ) -> Result<Vec<u8>> {
         let body = part == 0;
@@ -232,23 +238,35 @@ impl Session {
                         let Some(data) = gmail_html(&m["payload"]) else {
                             return no_body(files);
                         };
-                        *html = true;
+                        *html = HtmlBody::Only;
                         data
                     }
                     _ => return Err(Error::Missing),
                 };
-                let attachment;
-                let data = if let Some(a) = b["attachmentId"].as_str() {
-                    attachment = w.attachment(&format!("{url}/attachments/{}", safe_id(a)?))?;
-                    &attachment
-                } else {
-                    b
+                let download = |b: &Value| -> Result<Vec<u8>> {
+                    let attachment;
+                    let data = if let Some(a) = b["attachmentId"].as_str() {
+                        attachment = w.attachment(&format!("{url}/attachments/{}", safe_id(a)?))?;
+                        &attachment
+                    } else {
+                        b
+                    };
+                    let bytes = data["data"].as_str().ok_or(Error::Missing)?;
+                    URL_SAFE
+                        .decode(bytes)
+                        .or_else(|_| URL_SAFE_NO_PAD.decode(bytes))
+                        .map_err(invalid)
                 };
-                let bytes = data["data"].as_str().ok_or(Error::Missing)?;
-                URL_SAFE
-                    .decode(bytes)
-                    .or_else(|_| URL_SAFE_NO_PAD.decode(bytes))
-                    .map_err(invalid)
+                let primary = download(b)?;
+                if body
+                    && matches!(html, HtmlBody::Absent)
+                    && let Some(alt) = gmail_html(&m["payload"])
+                    && alt["size"].as_u64().unwrap_or(0) <= plunder_mail::reader::MAX_SOURCE as u64
+                    && let Ok(data) = download(alt)
+                {
+                    *html = HtmlBody::Alternative(data);
+                }
+                Ok(primary)
             }
             Self::Jmap(w, url, a) => {
                 let v = w.call(
@@ -264,25 +282,36 @@ impl Session {
                 for att in m["attachments"].as_array().into_iter().flatten() {
                     file(files, att["name"].as_str(), att["size"].as_u64());
                 }
+                let alternative = m["htmlBody"].as_array().and_then(|xs| {
+                    xs.iter()
+                        .find(|p| p["type"] == "text/html" && p["disposition"] != "attachment")
+                });
                 let p = if body {
                     let Some(data) = m["textBody"]
                         .as_array()
                         .and_then(|xs| xs.iter().find(|p| p["type"] == "text/plain"))
-                        .or_else(|| {
-                            m["htmlBody"]
-                                .as_array()?
-                                .iter()
-                                .find(|p| p["type"] == "text/html")
-                        })
+                        .or(alternative)
                     else {
                         return no_body(files);
                     };
-                    *html = data["type"] == "text/html";
+                    if data["type"] == "text/html" {
+                        *html = HtmlBody::Only;
+                    }
                     data
                 } else {
                     &m["attachments"][part - 1]
                 };
-                w.blob(url, a, field(p, "blobId")?)
+                let primary = w.blob(url, a, field(p, "blobId")?)?;
+                if body
+                    && matches!(html, HtmlBody::Absent)
+                    && let Some(alt) = alternative
+                    && alt["size"].as_u64().unwrap_or(0) <= plunder_mail::reader::MAX_SOURCE as u64
+                    && let Ok(blob) = field(alt, "blobId")
+                    && let Ok(data) = w.blob(url, a, blob)
+                {
+                    *html = HtmlBody::Alternative(data);
+                }
+                Ok(primary)
             }
             Self::Imap(c, epoch) => {
                 let (prefix, n) = id.split_once('-').ok_or(Error::Invalid)?;
@@ -317,44 +346,60 @@ impl Session {
                         else {
                             return no_body(files);
                         };
-                        *html = true;
+                        *html = HtmlBody::Only;
                         data
                     }
                     _ => return Err(Error::Missing),
                 };
-                let number = path
-                    .iter()
-                    .map(u32::to_string)
-                    .collect::<Vec<_>>()
-                    .join(".");
-                let mut bytes = Vec::with_capacity(size);
-                let section = SectionPath::Part(path, None);
-                while bytes.len() < size {
-                    let offset = bytes.len();
-                    let count = (size - offset).min(256 * 1024);
-                    let fetched = c
-                        .uid_fetch(
-                            uid.to_string(),
-                            format!("(UID BODY.PEEK[{number}]<{offset}.{count}>)"),
-                        )
-                        .map_err(offline)?;
-                    let chunk = fetched
-                        .iter()
-                        .find(|f| f.uid == Some(uid))
-                        .and_then(|f| f.section(&section))
-                        .ok_or(Error::Missing)?;
-                    if chunk.is_empty() || chunk.len() > count {
-                        return Err(Error::Invalid);
-                    }
-                    bytes.extend_from_slice(chunk);
-                    eprintln!("{}", json!({"receivedBytes":bytes.len(),"totalBytes":size}));
+                let mut download =
+                    |path: Vec<u32>, encoding: &str, size: usize| -> Result<Vec<u8>> {
+                        let number = path
+                            .iter()
+                            .map(u32::to_string)
+                            .collect::<Vec<_>>()
+                            .join(".");
+                        let mut bytes = Vec::with_capacity(size);
+                        let section = SectionPath::Part(path, None);
+                        while bytes.len() < size {
+                            let offset = bytes.len();
+                            let count = (size - offset).min(256 * 1024);
+                            let fetched = c
+                                .uid_fetch(
+                                    uid.to_string(),
+                                    format!("(UID BODY.PEEK[{number}]<{offset}.{count}>)"),
+                                )
+                                .map_err(offline)?;
+                            let chunk = fetched
+                                .iter()
+                                .find(|f| f.uid == Some(uid))
+                                .and_then(|f| f.section(&section))
+                                .ok_or(Error::Missing)?;
+                            if chunk.is_empty() || chunk.len() > count {
+                                return Err(Error::Invalid);
+                            }
+                            bytes.extend_from_slice(chunk);
+                            eprintln!("{}", json!({"receivedBytes":bytes.len(),"totalBytes":size}));
+                        }
+                        let mut raw =
+                            format!("Content-Transfer-Encoding: {encoding}\r\n\r\n").into_bytes();
+                        raw.extend(bytes);
+                        mailparse::parse_mail(&raw)
+                            .map_err(invalid)?
+                            .get_body_raw()
+                            .map_err(invalid)
+                    };
+                let primary = download(path, encoding, size)?;
+                let mut alt = vec![];
+                if body
+                    && matches!(html, HtmlBody::Absent)
+                    && let Ok(Some((encoding, size))) =
+                        imap_part(b, &mut part, ImapKind::Html, &mut alt, false)
+                    && size <= plunder_mail::reader::MAX_SOURCE
+                    && let Ok(data) = download(alt, encoding, size)
+                {
+                    *html = HtmlBody::Alternative(data);
                 }
-                let mut raw = format!("Content-Transfer-Encoding: {encoding}\r\n\r\n").into_bytes();
-                raw.extend(bytes);
-                mailparse::parse_mail(&raw)
-                    .map_err(invalid)?
-                    .get_body_raw()
-                    .map_err(invalid)
+                Ok(primary)
             }
         }
     }
@@ -394,7 +439,7 @@ impl Profile {
         }
         eprintln!("Fetching requested part");
         let mut files = vec![];
-        let mut html = false;
+        let mut html = HtmlBody::Absent;
         let legacy = self.legacy_parts(a, id, part)?;
         let result = self.online(a, |s| s.content(id, part, &mut files, &mut html, legacy));
         self.cache_download(a, id, part, files, html, result)
@@ -405,10 +450,18 @@ impl Profile {
         id: &str,
         part: usize,
         files: Vec<Value>,
-        html: bool,
+        source: HtmlBody,
         result: Result<Vec<u8>>,
     ) -> Result<Vec<u8>> {
         let d = result?;
+        let html = matches!(source, HtmlBody::Only);
+        let document = match &source {
+            HtmlBody::Absent => None,
+            HtmlBody::Only => Some(&d),
+            HtmlBody::Alternative(bytes) => Some(bytes),
+        }
+        .and_then(|bytes| std::str::from_utf8(bytes).ok())
+        .and_then(plunder_mail::reader::sanitize);
         let sheet = (part == 0 && html)
             .then(|| plunder_mail::sheet::newsletter(&String::from_utf8_lossy(&d)))
             .flatten();
@@ -427,6 +480,10 @@ impl Profile {
             tx.execute(
                 "DELETE FROM reader_sheets WHERE a=? AND id=?",
                 params![a, id],
+            )?;
+            tx.execute(
+                "INSERT OR REPLACE INTO reader_html VALUES(?,?,?)",
+                params![a, id, document],
             )?;
             if let Some(sheet) = sheet {
                 tx.execute(
@@ -499,19 +556,29 @@ impl Profile {
         }
         Ok(())
     }
+    fn document(&self, a: &str, id: &str) -> Result<Option<Option<String>>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT document FROM reader_html WHERE a=? AND id=?",
+                params![a, id],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
     pub(super) fn refresh_body(&self, a: &str, id: &str) -> Result<()> {
-        if !self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM manifests WHERE a=? AND id=?)",
-            params![a, id],
-            |r| r.get::<_, bool>(0),
-        )? {
+        if self.document(a, id)?.is_none() {
             self.part_bytes(a, id, 0, true)?;
         }
         Ok(())
     }
     pub fn read(&self, a: &str, id: &str, part: usize) -> Result<()> {
+        self.output_part(a, id, part, false)
+    }
+    pub(super) fn output_part(&self, a: &str, id: &str, part: usize, desktop: bool) -> Result<()> {
         let data = self.part_bytes(a, id, part, false)?;
         if part == 0 {
+            let document = if desktop { self.document(a, id)? } else { None };
             let (files, html) = self.manifest(a, id)?;
             let legacy: bool = self.db.query_row(
                 "SELECT NOT EXISTS(SELECT 1 FROM manifests WHERE a=? AND id=?)",
@@ -521,7 +588,7 @@ impl Profile {
             let (reply, cc) = self.reply_targets(a, id)?;
             println!(
                 "{}",
-                json!({"sheet":self.reader_sheet(a,id)?,"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
+                json!({"document":document,"refreshHtml":desktop && document.is_none(),"sheet":self.reader_sheet(a,id)?,"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
             )
         } else {
             println!(
@@ -540,13 +607,27 @@ fn missing_download_is_retryable_even_with_attachments() {
         .unwrap();
     let files = vec![json!({"name":"proof.pdf","part":1})];
     assert_eq!(
-        p.cache_download("a", "m", 0, files.clone(), false, Err(Error::Missing)),
+        p.cache_download(
+            "a",
+            "m",
+            0,
+            files.clone(),
+            HtmlBody::Absent,
+            Err(Error::Missing)
+        ),
         Err(Error::Missing)
     );
     assert!(p.cached("a", "m", 0).unwrap().is_none());
     assert_eq!(p.manifest("a", "m").unwrap().0, json!([]));
-    p.cache_download("a", "m", 0, files.clone(), false, Ok(b"retry".to_vec()))
-        .unwrap();
+    p.cache_download(
+        "a",
+        "m",
+        0,
+        files.clone(),
+        HtmlBody::Absent,
+        Ok(b"retry".to_vec()),
+    )
+    .unwrap();
     assert_eq!(p.cached("a", "m", 0).unwrap().unwrap(), b"retry");
     assert_eq!(no_body(&files), Ok(vec![]));
     assert_eq!(no_body(&[]), Err(Error::Missing));
@@ -663,14 +744,34 @@ fn newsletter_sheet_is_inert_scoped_and_replaced_with_body() {
         p.pull(a, &mut sync::fixtures::complete("Sample")).unwrap();
     }
     let source=br#"<h1>Winter</h1><img src="https://example.invalid/pixel"><p><a href="file:///private">Review</a></p>"#;
-    p.cache_download("a", "same", 0, vec![], true, Ok(source.to_vec()))
+    p.cache_download("a", "same", 0, vec![], HtmlBody::Only, Ok(source.to_vec()))
         .unwrap();
     assert_eq!(
         p.reader_sheet("a", "same").unwrap().unwrap(),
         json!({"heading":"Winter","paragraphs":["Review"],"imagesBlocked":true})
     );
     assert!(p.reader_sheet("b", "same").unwrap().is_none());
-    p.cache_download("a", "same", 0, vec![], false, Ok(b"text".to_vec()))
-        .unwrap();
+    assert!(p.document("b", "same").unwrap().is_none());
+    assert!(p.document("a", "same").unwrap().flatten().is_some());
+    let alt = HtmlBody::Alternative(b"<p onclick=x>Rich</p>".to_vec());
+    assert_eq!(
+        p.cache_download("a", "same", 0, vec![], alt, Ok(b"Plain".to_vec()))
+            .unwrap(),
+        b"Plain"
+    );
+    assert_eq!(
+        p.document("a", "same").unwrap().unwrap().unwrap(),
+        "<p>Rich</p>"
+    );
+    p.cache_download(
+        "a",
+        "same",
+        0,
+        vec![],
+        HtmlBody::Absent,
+        Ok(b"text".to_vec()),
+    )
+    .unwrap();
+    assert_eq!(p.document("a", "same").unwrap(), Some(None));
     assert!(p.reader_sheet("a", "same").unwrap().is_none());
 }

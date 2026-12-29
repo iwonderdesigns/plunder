@@ -1,4 +1,5 @@
 //! Mail display data for the offline preview.
+pub mod reader;
 pub mod sheet;
 use plunder_domain::Folder;
 pub use plunder_domain::MessageKey;
