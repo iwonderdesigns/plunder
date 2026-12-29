@@ -76,6 +76,9 @@ Sheet {
     readonly property string sender: identities.includes(selectedIdentity) ? selectedIdentity : ""
     readonly property var writingSettings: connectedDraft ? app.providers.accounts.find(row =>
         row.account === fromId && row.generation === connectedDraft.generation)?.writing : null
+    property int savedRevision: 0
+    property var providerCopy: null
+    readonly property string copySender: sender || sourceAccount?.copySender || ""
     property string confirmedContent: ""
     property string submission: ""
     property double scheduleAt: 0
@@ -259,6 +262,8 @@ Sheet {
         submission = draft?.submission ?? ""
         confirmedContent = ""
         choosingAccount = !draft && app.providers.accounts.length > 1
+        savedRevision = draft?.recovered ? 0 : draft?.revision ?? 0
+        providerCopy = draft?.copy ?? null
         const value = draft?.content
         files = value?.files ?? []
         fileProblem = ""
@@ -413,6 +418,9 @@ Sheet {
     }
     onClosed: {
         clearSpelling()
+        copyReview.close()
+        savedRevision = 0
+        providerCopy = null
         if (externalEditing) { externalEditing = false; app.formats.stopExternal() }
         externalError = ""
         replying = false
@@ -547,6 +555,15 @@ Sheet {
                 text: editor.sender || editor.fromId
             }
             Item { Layout.fillWidth: true }
+            Tool {
+                objectName: "draftCopy"
+                visible: !!editor.sourceAccount?.copySender && editor.savedRevision > 0 && !editor.frozen
+                enabled: editor.canSave && !editor.conflict && !editor.dirty && !editor.hasRecovery
+                    && editor.savedRevision === editor.connectedDraft?.revision
+                plain: true
+                text: qsTr("Provider copy…")
+                onClicked: copyReview.open()
+            }
             Tool {
                 visible: editor.replying && !editor.split
                 objectName: "expandReply"
@@ -946,6 +963,95 @@ Sheet {
                             styleName: "small"
                             text: qsTr("Plunder sends locally at the next mail check. Keep this computer awake and online with the mailbox open and unlocked. Close drafts and Preferences first.")
                         }
+                    }
+                }
+            }
+        }
+    }
+    Sheet {
+        id: copyReview
+        objectName: "copyReview"
+        property bool pending: false
+        property string feedback: ""
+        readonly property bool checking: !!editor.providerCopy &&
+            (!editor.providerCopy.confirmed || editor.providerCopy.revision === editor.savedRevision)
+        readonly property bool complete: !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
+        closePolicy: pending ? Popup.NoAutoClose : Popup.CloseOnEscape
+        onOpened: {
+            feedback = ""
+            closeCopy.forceActiveFocus(Qt.TabFocusReason)
+        }
+        onClosed: {
+            feedback = ""
+            pending = false
+        }
+        Connections {
+            target: editor.app.providers
+            function onMailReady(operation, account, action, result, failure) {
+                if (!copyReview.pending || operation !== "draft" || account !== editor.fromId ||
+                    !["publish-copy", "check-copy"].includes(action)) return
+                copyReview.pending = false
+                if (failure || result.id !== editor.connectedDraft?.id || result.revision !== editor.savedRevision) {
+                    copyReview.feedback = qsTr("Couldn’t confirm the copy. Reopen this draft and check provider Drafts before retrying.")
+                    return
+                }
+                const confirmed = result.copyState === "confirmed"
+                editor.providerCopy = {revision: result.copyRevision, confirmed}
+                copyReview.feedback = confirmed ? (result.copyRevision === editor.savedRevision
+                    ? qsTr("Provider copy confirmed. Your local draft is unchanged.")
+                    : qsTr("An earlier copy was confirmed. You can create a separate copy of this version."))
+                    : result.copyState === "conflict" ? qsTr("The provider draft changed or disappeared. Review Drafts and Sent. No copy was created.")
+                    : qsTr("Upload unconfirmed. Check again before creating another copy.")
+                closeCopy.forceActiveFocus(Qt.TabFocusReason)
+            }
+        }
+        Connections {
+            target: editor.app
+            function onLockedChanged() { if (editor.app.locked) copyReview.close() }
+        }
+        contentItem: ColumnLayout {
+            spacing: 16
+            Ink { styleName: "heading"; text: qsTr("Provider draft copy") }
+            Ink {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: copyReview.checking ? qsTr("Check Drafts for the previous copy on %1.").arg(editor.fromId)
+                    : qsTr("Upload a separate draft for %1, including Cc, Bcc and attachments? Nothing will be sent. Editing, deleting or sending locally leaves the provider copy in Drafts.").arg(editor.copySender)
+            }
+            Ink {
+                objectName: "copyStatus"
+                Layout.fillWidth: true
+                muted: true
+                wrapMode: Text.Wrap
+                text: copyReview.pending ? qsTr("Contacting provider…") : copyReview.feedback ||
+                    (!copyReview.checking && !copyReview.complete ? qsTr("Save a To address, subject and message first.") : "")
+                visible: !!text
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Tool {
+                    id: closeCopy
+                    objectName: "closeCopy"
+                    framed: true
+                    enabled: !copyReview.pending
+                    text: qsTr("Close")
+                    onClicked: copyReview.close()
+                }
+                Tool {
+                    objectName: "confirmCopy"
+                    primary: true
+                    text: copyReview.checking ? qsTr("Check copy") : qsTr("Create copy")
+                    enabled: !copyReview.pending && editor.canSave && !editor.dirty && !editor.conflict
+                        && !!editor.sourceAccount?.copySender && (copyReview.checking || copyReview.complete)
+                    onClicked: {
+                        const d = editor.connectedDraft
+                        if (!d || d.revision !== editor.savedRevision || editor.app.locked || editor.app.masked) return
+                        copyReview.pending = editor.app.providers.draft(editor.fromId, {
+                            action: copyReview.checking ? "check-copy" : "publish-copy",
+                            sender: editor.copySender, generation: d.generation, id: d.id, revision: d.revision,
+                            previousRevision: editor.providerCopy?.revision ?? null
+                        })
+                        if (!copyReview.pending) copyReview.feedback = qsTr("Account busy. Try again shortly.")
                     }
                 }
             }

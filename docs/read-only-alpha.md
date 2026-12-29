@@ -198,6 +198,11 @@ a To address, a subject and a body. It includes Cc, Bcc and saved attachments.
 The account’s provider receives a separate draft. Later edits, deletion or
 sending of the local draft leave the provider copy in place.
 
+To test the desktop flow, save a local draft and reopen it from **Drafts**.
+Choose **Provider copy** beside From. Review the account and choose **Create
+copy**. The dialog initially focuses **Close**. If the response is lost,
+**Check copy** looks up the previous attempt without uploading again.
+
 The service accepts `publish-copy` and `check-copy` through `provider draft`.
 Supply the generation, ID and revision on standard input. Publishing also
 requires the sender and, for another version, the previous copy revision.

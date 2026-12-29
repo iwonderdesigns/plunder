@@ -2019,7 +2019,7 @@ const emit = v => console.log(JSON.stringify(v))
 if (command === 'status') {
   emit({account:'another',generation:'v2',status:'connected'})
   emit({account:'lab',generation:'v1',status:'connected',sender:'lab@example.invalid',
-    identities:['lab@example.invalid','alias@example.invalid'],
+    copySender:'lab@example.invalid',identities:['lab@example.invalid','alias@example.invalid'],
     alerts:fs.existsSync('muted') ? 'starred' : 'all',
     writing:fs.existsSync('writing') ? JSON.parse(fs.readFileSync('writing','utf8')) : undefined})
 } else if (command === 'browse' && account === '*') {
@@ -2059,6 +2059,13 @@ else if (command === 'draft') {
     if (fs.existsSync('stale-id') && fs.readFileSync('stale-id','utf8') === v.id) process.exit(1)
     if (saved && !fs.existsSync('stale-id') && (saved.id !== v.id || saved.revision !== v.revision)) process.exit(1)
     if (v.action === 'open') emit(saved)
+    else if (v.action === 'publish-copy' || v.action === 'check-copy') {
+      if (v.content || v.sender !== 'alias@example.invalid' || !saved || !saved.content.files.length) process.exit(1)
+      const create = v.action === 'publish-copy'
+      if (create === fs.existsSync('copy-attempt')) process.exit(1)
+      if (create) fs.writeFileSync('copy-attempt','')
+      emit({id:v.id, revision:v.revision, copyRevision:v.revision, copyState:create?'unknown':'confirmed'})
+    }
     else if (v.action === 'delete') {
       fs.unlinkSync('draft')
       emit({id:v.id,revision:0})
@@ -2114,6 +2121,9 @@ else if (command === 'draft') {
     identity->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win,Qt::Key_Down);
     QTRY_COMPARE(identity->property("currentText").toString(),QString("alias@example.invalid"));
+    app.item("draftTo")->setProperty("text","reader@example.invalid");
+    app.item("draftSubject")->setProperty("text","Review notes");
+    QVERIFY(!app.item("draftCopy")->isVisible());
     body->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_J);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checkpoint")));
@@ -2146,6 +2156,37 @@ else if (command === 'draft') {
     QCOMPARE(identity->property("currentText").toString(),QString("alias@example.invalid"));
     QCOMPARE(app.item("draftFiles")->property("count").toInt(),1);
     QCOMPARE(body->property("text").toString(), QString("Edited offline"));
+    auto *copy = app.item("draftCopy");
+    QTRY_VERIFY(copy->isVisible() && copy->isEnabled());
+    copy->forceActiveFocus();
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_VERIFY(app.item("closeCopy")->hasActiveFocus());
+    QTest::keyClick(app.win,Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("copyReview"));
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("copy-attempt")));
+    app.win->resize(640,480);
+    QTRY_VERIFY(copy->mapToScene(QPointF(copy->width(),0)).x() <= app.win->width());
+    app.click("draftCopy");
+    QTRY_VERIFY(app.item("confirmCopy")->isVisible());
+    QVERIFY(app.item("confirmCopy")->mapToScene(QPointF(0,36)).y() < app.win->height());
+    QTest::keyClick(app.win,Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("copyReview"));
+    app.win->resize(1440,1024);
+    QTRY_VERIFY(copy->mapToScene(QPointF(0,0)).x() > 640);
+    app.click("draftCopy");
+    QTRY_VERIFY(app.item("confirmCopy")->isVisible());
+    if (const auto dir=qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      const auto center=app.win->contentItem()->boundingRect().center().toPoint();
+      QVERIFY(app.win->grabWindow().copy(QRect(center-QPoint(400,340),QSize(800,680))).save(dir+"/Draft-Copy.png"));
+    }
+    app.click("confirmCopy");
+    QTRY_VERIFY(app.item("copyStatus")->property("text").toString().contains("unconfirmed"));
+    app.click("confirmCopy");
+    QTRY_VERIFY(app.item("copyStatus")->property("text").toString().contains("copy confirmed"));
+    app.click("closeCopy");
+    QTRY_VERIFY(!app.popupVisible("copyReview"));
+    QCOMPARE(body->property("text").toString(),QString("Edited offline"));
     app.click("deleteLocalDraft");
     QTRY_VERIFY(app.item("discardDraft")->isVisible());
     app.click("discardDraft");
