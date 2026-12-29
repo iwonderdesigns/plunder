@@ -19,7 +19,8 @@ impl Profile {
              EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.archive'),json_extract(d.roles,'$.archive'))) AS archived,
              EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value IN ('SPAM','DRAFT','SENT')) AS special,
              EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.sent'),json_extract(d.roles,'$.sent'),'SENT')) AS sent,
-             coalesce(l.name,'') AS local_label
+             coalesce(l.name,'') AS local_label,
+             EXISTS(SELECT 1 FROM manifests f WHERE f.a=h.a AND f.id=h.id AND json_array_length(f.files)>0) AS has_file
              FROM headers h LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
         Ok(())
     }
@@ -146,7 +147,7 @@ impl Profile {
                 Ok(json!({
                     "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,"received":r.get::<_,i64>(1)?,
                     "sender":r.get::<_,String>(2)?.chars().take(512).collect::<String>(), "subject":r.get::<_,String>(3)?.chars().take(1024).collect::<String>(),
-                    "label":r.get::<_,String>(19)?,
+                    "label":r.get::<_,String>(19)?,"attachment":r.get::<_,bool>(20)?,
                     "canArchive":r.get::<_,bool>(14)?,"canTrash":r.get::<_,bool>(15)?,
                     "pending":r.get::<_,bool>(13)?,"starred":r.get::<_,bool>(8)?,"writable":r.get::<_,bool>(9)?,"gmail":r.get::<_,bool>(10)?,
                     "inbox":r.get::<_,bool>(11)?,"trash":r.get::<_,bool>(12)?,

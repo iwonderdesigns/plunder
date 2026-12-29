@@ -265,7 +265,7 @@ ApplicationWindow {
         {key: "live:archive", name: qsTr("Archive"), icon: "archive"},
         {key: "live:trash", name: qsTr("Trash"), icon: "trash-2"},
         ...providers.accounts.map((row, i) => ({
-            key: "provider:" + row.account, name: row.account, icon: "mail", hue: "blue",
+            key: "provider:" + row.account, name: row.account, icon: "mail", hue: i % 2 ? "purple" : "blue",
             section: i === 0 ? qsTr("Accounts") : ""
         })),
         ...labels.map((row, i) => ({key: "live:label:" + row.name, name: row.name,
@@ -560,6 +560,7 @@ ApplicationWindow {
         list.reveal()
     }
     function openRow(index) {
+        if (connected) { live.read(live.position); return }
         if (changingView || index < 0 || index >= rowCount) return
         position = index
         reading = true
@@ -567,6 +568,7 @@ ApplicationWindow {
         else reader.read()
     }
     function step(delta) {
+        if (connected) { live.step(delta); return }
         if (!rowCount || changingView) return
         position = Math.max(0,Math.min(rowCount-1,position+delta))
         if (!narrow || !reading) list.reveal()

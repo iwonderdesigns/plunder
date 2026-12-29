@@ -61,6 +61,19 @@ Pane {
     property string status: ""
     property string replyAddress: ""
     property string copies: ""
+    property bool showAddress: false
+    readonly property int position: list.currentIndex
+    readonly property bool canNavigate: !busy || operation === "read"
+    function step(delta) {
+        if (!canNavigate) return
+        const index = list.currentIndex + delta
+        if (index < 0 || index >= list.count) return
+        if (drafts || (narrow && !openedId)) {
+            list.currentIndex = index
+            list.positionViewAtIndex(index, ListView.Contain)
+            reveal()
+        } else read(index)
+    }
     property string body: ""
     property var files: []
     property bool extracted: false
@@ -221,6 +234,7 @@ Pane {
             localRequest("open", {id: current.id, revision: current.revision})
             return
         }
+        showAddress = false
         replyAddress = ""
         copies = ""
         openedAccount = current.account
@@ -288,6 +302,7 @@ Pane {
         operation = ""
         problem = ""
         account = ""
+        showAddress = false
         replyAddress = ""
         copies = ""
         openedAccount = ""
@@ -590,25 +605,22 @@ Pane {
                     ScrollBar.vertical: ScrollBar {}
                     Keys.onReturnPressed: live.read(currentIndex)
                     Keys.onEnterPressed: live.read(currentIndex)
-                    Keys.onDownPressed: live.read(currentIndex + 1)
-                    Keys.onUpPressed: live.read(currentIndex - 1)
-                    Keys.onPressed: event => {
-                        if (event.key !== Qt.Key_J && event.key !== Qt.Key_K) return
-                        live.read(currentIndex + (event.key === Qt.Key_J ? 1 : -1))
-                        event.accepted = true
-                    }
+                    Keys.onDownPressed: live.step(1)
+                    Keys.onUpPressed: live.step(-1)
                     delegate: ConversationRow {
                         required property var modelData
                         required property int index
                         app: live.app
                         width: list.width
                         message: Object.assign({}, modelData, {
+                            attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
+                                modelData.id === live.openedId && live.files.length > 0),
                             time: Qt.formatDateTime(new Date(modelData.received * 1000), "MMM d"),
                             preview: modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
                                      modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :
                                      modelData.recovered ? qsTr("Recovery copy") : live.unified ? modelData.account : ""
                         })
-                        accountHue: "blue"
+                        accountHue: live.app.providers.accounts.findIndex(a => a.account === modelData.account) % 2 === 1 ? "purple" : "blue"
                         selected: list.currentIndex === index
                         listFocused: list.activeFocus
                         onActivated: {
@@ -660,151 +672,190 @@ Pane {
                 title: live.drafts ? qsTr("Select a draft to edit it.") : qsTr("Select a message to read it.")
                 glyph: "mail"
             }
-            ScrollView {
-                id: article
+            ColumnLayout {
                 visible: !!live.openedId
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                contentWidth: availableWidth
-                contentHeight: textColumn.implicitHeight + 48
-                clip: true
-                ColumnLayout {
-                    id: textColumn
-                    x: 24
-                    y: 24
-                    width: article.availableWidth - 48
-                    spacing: 16
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        Ink {
-                            Layout.maximumWidth: textColumn.width - (chip.visible ? chip.implicitWidth + 12 : 0)
-                            styleName: "title"
-                            text: live.current?.subject || qsTr("No subject")
-                            wrapMode: Text.Wrap
-                            Accessible.role: Accessible.Heading
-                        }
-                        LabelChip {
-                            id: chip
-                            objectName: "liveChip"
-                            visible: !!name
-                            name: live.current?.label ?? ""
-                            hue: live.app.hueOf(name)
-                        }
-                        Item { Layout.fillWidth: true }
-                    }
-                    RowLayout {
-                        spacing: 12
-                        Avatar { name: live.current?.sender ?? "" }
-                        ColumnLayout {
-                            spacing: 0
-                            Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: live.current?.sender ?? "" }
-                            Ink { Layout.fillWidth: true; styleName: "small"; muted: true; text: live.openedAccount }
-                        }
-                        Ink { muted: true; text: live.current ? Qt.formatDateTime(new Date(live.current.received * 1000), "MMM d, hh:mm") : "" }
-                    }
-                    Ink {
-                        visible: !!live.current?.pending && !live.problem
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: qsTr("Waiting for confirmation. Sync %1 to check this change.").arg(live.openedAccount)
-                    }
-                    Divider {}
-                    Ink {
-                        visible: live.extracted
-                        Layout.fillWidth: true
-                        muted: true
-                        wrapMode: Text.Wrap
-                        text: qsTr("Showing text from HTML. Remote content is blocked.")
-                    }
-                    Ink {
-                        objectName: "liveBody"
-                        Layout.fillWidth: true
-                        text: live.body
-                        wrapMode: Text.Wrap
-                        styleName: "reading"
-                    }
-                    Tool {
-                        visible: live.legacy && !live.busy
-                        text: qsTr("Check for attachments…")
-                        onClicked: {
-                            live.problem = ""
-                            live.processed = 0
-                            live.operation = "read"
-                            if (!live.service.mail("refresh-body", live.openedAccount, live.openedId, live.openedGeneration)) {
-                                live.operation = ""
-                                live.problem = live.describe("busy")
-                            }
-                        }
-                    }
-                    Repeater {
-                        model: live.files
-                        Rectangle {
-                            id: fileRow
-                            required property var modelData
-                            objectName: "liveFile-" + modelData.part
+                spacing: 0
+                ScrollView {
+                    id: article
+                    visible: !!live.openedId
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    contentWidth: availableWidth
+                    contentHeight: textColumn.implicitHeight + 48
+                    clip: true
+                    ColumnLayout {
+                        id: textColumn
+                        x: 24
+                        y: 24
+                        width: article.availableWidth - 48
+                        spacing: 16
+                        RowLayout {
                             Layout.fillWidth: true
-                            implicitHeight: 46
-                            radius: theme.assets.sizes["radius-md"]
-                            color: "transparent"
-                            border.color: theme.colors.divider
-                            RowLayout {
-                                anchors.fill: parent
-                                anchors.leftMargin: 12
-                                anchors.rightMargin: 4
-                                spacing: 10
-                                Glyph { name: "file" }
-                                Ink {
-                                    Layout.fillWidth: true
-                                    styleName: "ui-strong"
-                                    text: fileRow.modelData.name
-                                    elide: Text.ElideMiddle
-                                }
-                                Ink {
-                                    muted: true
-                                    styleName: "small"
-                                    text: live.savedPart === fileRow.modelData.part ? qsTr("Saved") :
-                                        fileRow.modelData.size == null ? "" : Qt.locale().formattedDataSize(fileRow.modelData.size)
-                                }
-                                Tool {
-                                    plain: true
-                                    enabled: !live.busy
-                                    text: qsTr("Save as…")
-                                    Accessible.name: qsTr("Save %1 as…").arg(fileRow.modelData.name)
-                                    onClicked: live.saveFile(fileRow.modelData)
+                            spacing: 12
+                            Ink {
+                                Layout.maximumWidth: textColumn.width - (chip.visible ? chip.implicitWidth + 12 : 0)
+                                styleName: "title"
+                                text: live.current?.subject || qsTr("No subject")
+                                wrapMode: Text.Wrap
+                                Accessible.role: Accessible.Heading
+                            }
+                            LabelChip {
+                                id: chip
+                                objectName: "liveChip"
+                                visible: !!name
+                                name: live.current?.label ?? ""
+                                hue: live.app.hueOf(name)
+                            }
+                            Item { Layout.fillWidth: true }
+                        }
+                        RowLayout {
+                            Layout.fillWidth: true
+                            spacing: 8
+                            Avatar { name: live.current?.sender ?? ""; Layout.rightMargin: 8 }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                spacing: 0
+                                Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: live.current?.sender ?? "" }
+                                Ink { Layout.fillWidth: true; styleName: "small"; muted: true; text: live.openedAccount }
+                            }
+                            Ink { muted: true; styleName: "small"; text: live.current ? Qt.formatDateTime(new Date(live.current.received * 1000), "MMM d, hh:mm") : "" }
+                            Tool {
+                                objectName: "liveAddresses"
+                                visible: !!live.replyAddress || !!live.copies
+                                iconOnly: true
+                                glyph: "chevron-down"
+                                current: live.showAddress
+                                text: live.showAddress ? qsTr("Hide reply addresses") : qsTr("Show reply addresses")
+                                onClicked: live.showAddress = !live.showAddress
+                            }
+                        }
+                        Ink {
+                            objectName: "liveAddressDetails"
+                            Layout.fillWidth: true
+                            visible: live.showAddress
+                            wrapMode: Text.Wrap
+                            muted: true
+                            text: [live.replyAddress ? qsTr("Reply to %1").arg(live.replyAddress) : "",
+                                live.copies ? qsTr("Reply all also includes %1").arg(live.copies) : ""].filter(Boolean).join("\n")
+                        }
+                        Ink {
+                            visible: !!live.current?.pending && !live.problem
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: qsTr("Waiting for confirmation. Sync %1 to check this change.").arg(live.openedAccount)
+                        }
+                        Divider {}
+                        Ink {
+                            visible: live.extracted
+                            Layout.fillWidth: true
+                            muted: true
+                            wrapMode: Text.Wrap
+                            text: qsTr("Showing text from HTML. Remote content is blocked.")
+                        }
+                        Ink {
+                            objectName: "liveBody"
+                            Layout.fillWidth: true
+                            Layout.maximumWidth: 640
+                            text: live.body
+                            elide: Text.ElideNone
+                            font.pixelSize: live.app.messageSize
+                            lineHeight: Math.round(spec.height * font.pixelSize / spec.size)
+                            wrapMode: Text.Wrap
+                            styleName: "reading"
+                        }
+                        Tool {
+                            visible: live.legacy && !live.busy
+                            text: qsTr("Check for attachments…")
+                            onClicked: {
+                                live.problem = ""
+                                live.processed = 0
+                                live.operation = "read"
+                                if (!live.service.mail("refresh-body", live.openedAccount, live.openedId, live.openedGeneration)) {
+                                    live.operation = ""
+                                    live.problem = live.describe("busy")
                                 }
                             }
                         }
+                        Repeater {
+                            model: live.files
+                            Rectangle {
+                                id: fileRow
+                                required property var modelData
+                                objectName: "liveFile-" + modelData.part
+                                Layout.fillWidth: true
+                                implicitHeight: 46
+                                radius: theme.assets.sizes["radius-md"]
+                                color: "transparent"
+                                border.color: theme.colors.divider
+                                RowLayout {
+                                    anchors.fill: parent
+                                    anchors.leftMargin: 12
+                                    anchors.rightMargin: 4
+                                    spacing: 10
+                                    Glyph { name: "file" }
+                                    Ink {
+                                        Layout.fillWidth: true
+                                        styleName: "ui-strong"
+                                        text: fileRow.modelData.name
+                                        elide: Text.ElideMiddle
+                                    }
+                                    Ink {
+                                        muted: true
+                                        styleName: "small"
+                                        text: live.savedPart === fileRow.modelData.part ? qsTr("Saved") :
+                                            fileRow.modelData.size == null ? "" : Qt.locale().formattedDataSize(fileRow.modelData.size)
+                                    }
+                                    Tool {
+                                        plain: true
+                                        enabled: !live.busy
+                                        text: qsTr("Save as…")
+                                        Accessible.name: qsTr("Save %1 as…").arg(fileRow.modelData.name)
+                                        onClicked: live.saveFile(fileRow.modelData)
+                                    }
+                                }
+                            }
+                        }
+                        Tool {
+                            visible: !live.body && !live.busy && !!live.problem
+                            text: qsTr("Retry")
+                            framed: true
+                            onClicked: live.read(list.currentIndex)
+                        }
                     }
-                    RowLayout {
-                        visible: !!live.body && !live.busy
-                        spacing: 8
-                        Tool {
-                            objectName: "liveReply"
-                            text: qsTr("Reply")
-                            glyph: "reply"
-                            framed: true
-                            onClicked: live.respond("reply")
-                        }
-                        Tool {
-                            objectName: "liveReplyAll"
-                            visible: !!live.copies
-                            text: qsTr("Reply all")
-                            framed: true
-                            onClicked: live.respond("all")
-                        }
-                        Tool {
-                            objectName: "liveForward"
-                            text: qsTr("Forward")
-                            framed: true
-                            onClicked: live.respond("forward")
-                        }
+                }
+                RowLayout {
+                    visible: !!live.body
+                    enabled: !live.busy
+                    Layout.fillWidth: true
+                    Layout.margins: 24
+                    Layout.topMargin: 8
+                    spacing: 8
+                    Tool {
+                        objectName: "liveReply"
+                        Layout.fillWidth: true
+                        Layout.preferredHeight: 48
+                        Layout.minimumWidth: 96
+                        text: qsTr("Reply to %1").arg((live.current?.sender || live.openedAccount).split(" ")[0])
+                        glyph: "reply"
+                        glyphSize: 18
+                        framed: true
+                        muted: true
+                        action: live.app.commands.reply
                     }
                     Tool {
-                        visible: !live.body && !live.busy && !!live.problem
-                        text: qsTr("Retry")
+                        objectName: "liveReplyAll"
+                        visible: !!live.copies
+                        text: qsTr("Reply all")
                         framed: true
-                        onClicked: live.read(list.currentIndex)
+                        onClicked: live.respond("all")
+                    }
+                    Tool {
+                        objectName: "liveForward"
+                        text: qsTr("Forward")
+                        framed: true
+                        onClicked: live.respond("forward")
                     }
                 }
             }

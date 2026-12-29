@@ -80,7 +80,9 @@ Item {
         text: qsTr("Next conversation")
         defaultSequence: "J"
         repeat: true
-        enabled: !registry.app.connected && !registry.app.inAgenda && registry.app.position + 1 < registry.app.rowCount
+        enabled: registry.app.connected ? registry.app.connectedMail.canNavigate &&
+            registry.app.connectedMail.position + 1 < registry.app.connectedMail.headers.length :
+            !registry.app.inAgenda && registry.app.position + 1 < registry.app.rowCount
         onTriggered: registry.app.step(1)
     }
     readonly property Command previous: Command {
@@ -88,7 +90,8 @@ Item {
         text: qsTr("Previous conversation")
         defaultSequence: "K"
         repeat: true
-        enabled: !registry.app.connected && !registry.app.inAgenda && registry.app.position > 0
+        enabled: registry.app.connected ? registry.app.connectedMail.canNavigate && registry.app.connectedMail.position > 0 :
+            !registry.app.inAgenda && registry.app.position > 0
         onTriggered: registry.app.step(-1)
     }
     readonly property Command open: Command {
@@ -96,7 +99,7 @@ Item {
         scope: "list"
         text: qsTr("Open conversation")
         defaultSequence: "Enter"
-        enabled: !registry.app.connected && registry.selected
+        enabled: registry.app.connected ? registry.app.connectedMail.canNavigate && !!registry.mail : registry.selected
         onTriggered: registry.app.openRow(registry.app.position)
     }
     readonly property Command star: Command {

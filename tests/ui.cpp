@@ -2234,6 +2234,11 @@ else if (command === 'draft') {
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(app.item("liveChip")->isVisible());
     QCOMPARE(app.item("liveChip")->property("name").toString(),QString("Studio"));
+    QCOMPARE(app.item("liveReply")->height(),48.);
+    app.click("liveAddresses");
+    QTRY_VERIFY(app.item("liveAddressDetails")->isVisible());
+    QVERIFY(app.item("liveAddressDetails")->property("text").toString().contains("studio@example.invalid"));
+    app.click("liveAddresses");
     capture("Main");
     auto *field = app.item("liveSearch");
     field->forceActiveFocus(Qt::TabFocusReason);
@@ -2295,7 +2300,7 @@ else if (command === 'draft') {
     QTRY_VERIFY(list->width() < 400);
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(app.providers.busy());
-    QTest::keyClick(app.win, Qt::Key_Down);
+    QTest::keyClick(app.win, Qt::Key_J);
     QTRY_COMPARE(body->property("text").toString(), "Second account");
     QVERIFY(!app.item("liveStar")->isVisible());
     app.call("preferences");
