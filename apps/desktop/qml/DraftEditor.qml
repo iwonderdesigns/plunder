@@ -78,12 +78,13 @@ Sheet {
     readonly property var reader: app.connectedMail.replyPane
     readonly property bool inReader: replying && !expanded && !split && reader.visible &&
         reader.width >= 540 && reader.height >= 520
-    function showQuote() {
+    function showQuote(below = false) {
         if (!quoted) return
         const cursor = body.cursorPosition
-        body.insert(body.length, quoted)
+        const prefix = below ? quoted.replace(/^\n\n/, "") + "\n\n" : ""
+        body.insert(below ? 0 : body.length, below ? prefix : quoted)
         quoted = ""
-        body.cursorPosition = cursor
+        body.cursorPosition = cursor + prefix.length
         body.forceActiveFocus()
     }
     readonly property bool canSave: visible && !frozen && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
@@ -262,6 +263,23 @@ Sheet {
         body.remove(0, body.length)
         body.insert(0, value)
         format = next
+        body.forceActiveFocus()
+    }
+    function toggleList() {
+        const text = body.text
+        const start = text.slice(0, body.selectionStart).lastIndexOf("\n") + 1
+        const limit = body.selectionEnd > body.selectionStart && text[body.selectionEnd-1] === "\n" ?
+                      body.selectionEnd-1 : body.selectionEnd
+        const end = text.indexOf("\n", limit)
+        const stop = end < 0 ? text.length : end
+        const lines = text.slice(start, stop).split("\n")
+        const bullet = format === "markdown" ? "- " : "• "
+        const remove = lines.every(line => line.startsWith(bullet))
+        const next = lines.map(line => remove ? line.slice(bullet.length) : bullet + line).join("\n")
+        body.remove(start, stop)
+        body.insert(start, next)
+        if (lines.length > 1) body.select(start, start + next.length)
+        else body.cursorPosition = start + next.length
         body.forceActiveFocus()
     }
     function emphasize(bold) {
@@ -514,6 +532,7 @@ Sheet {
                 Layout.fillHeight: true
                 TextArea {
                     id: body
+                    persistentSelection: true
                     readOnly: editor.frozen
                     objectName: "draftBody"
                     padding: 16
@@ -590,13 +609,21 @@ Sheet {
                 }
             }
         }
-        Tool {
-            objectName: "showQuote"
+        RowLayout {
             visible: !!editor.quoted && !editor.frozen
             Layout.leftMargin: 16
-            plain: true
-            text: qsTr("Show quoted text")
-            onClicked: editor.showQuote()
+            Tool {
+                objectName: "showQuote"
+                plain: true
+                text: qsTr("Show quoted text")
+                onClicked: editor.showQuote()
+            }
+            Tool {
+                objectName: "postBelow"
+                plain: true
+                text: qsTr("Reply below quote")
+                onClicked: editor.showQuote(true)
+            }
         }
         RowLayout {
             visible: !editor.frozen
@@ -620,8 +647,9 @@ Sheet {
                     body.forceActiveFocus()
                 }
             }
-            Tool { objectName: "draftBold"; text: qsTr("Bold"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(true) }
-            Tool { text: qsTr("Italic"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(false) }
+            Tool { objectName: "draftBold"; iconOnly: true; glyph: "bold"; text: qsTr("Bold"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(true) }
+            Tool { iconOnly: true; glyph: "italic"; text: qsTr("Italic"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(false) }
+            Tool { objectName: "draftList"; iconOnly: true; glyph: "list"; text: qsTr("Toggle list"); onClicked: editor.toggleList() }
             Tool {
                 objectName: "draftSplit"
                 text: editor.split ? qsTr("Source only") : qsTr("Split preview")

@@ -2919,6 +2919,14 @@ two {"action":"archive","generation":"v2","ids":["same"]}
     app.item("draftFormat")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Down);
     QTRY_COMPARE(body->property("text").toString(), "**Hello**");
+    body->setProperty("text","First\nSecond");
+    QMetaObject::invokeMethod(body,"selectAll");
+    QTRY_COMPARE(body->property("selectedText").toString(),QString("First\nSecond"));
+    app.click("draftList");
+    QCOMPARE(body->property("text").toString(),QString("- First\n- Second"));
+    app.click("draftList");
+    QCOMPARE(body->property("text").toString(),QString("First\nSecond"));
+    body->setProperty("text","**Hello**");
     app.click("draftSplit");
     QTRY_VERIFY(app.item("draftPreview")->isVisible());
     capture(1100,"Compose-Markdown");
