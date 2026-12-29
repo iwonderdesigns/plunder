@@ -300,3 +300,11 @@ The provider suite exercises the same progressive search channel with a delayed 
 ## Switching profiles
 
 Choose **Preferences → Profiles** to create a named profile and choose **Switch** to open it. The original window and pending drafts stay in their own profile. New profiles start with separate accounts and settings. Switch back to **Default** for the original directory. Profile names are visible in directory names under the private runtime directory, so avoid personal information. Use a short runtime path to leave room for local socket names.
+
+## Smart folders
+
+Open an individual connected mailbox and choose **Smart folders** beside search.
+Give the search a name and enter literal text, enable **Unread only**, or use both.
+Plunder matches the sender, subject or downloaded body. The account can hold
+up to 32 named searches in encrypted storage. Opening a folder runs the search
+again against the current cache. Removing it leaves messages unchanged.

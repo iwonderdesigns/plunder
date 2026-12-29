@@ -3,6 +3,10 @@ impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
         db.execute_batch("CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
             PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS smart_folders(
+                a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+                name TEXT NOT NULL COLLATE NOCASE,query TEXT NOT NULL,unread INTEGER NOT NULL,
+                PRIMARY KEY(a,name));
             CREATE TABLE IF NOT EXISTS snoozes(a TEXT,id TEXT,due INTEGER NOT NULL,PRIMARY KEY(a,id),
                 FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS local_sent(a TEXT,id TEXT,PRIMARY KEY(a,id),
@@ -154,12 +158,54 @@ impl Profile {
         rows.push(json!({"unified":true,"total":total,"unread":unread}));
         Ok(rows)
     }
+    // Save criteria only. Opening a folder uses the same scoped browse
+    // request as the search field so new mail and read changes are reflected.
+    fn smart_folders(&self, a: &str) -> Result<Vec<Value>> {
+        let mut stmt = self
+            .db
+            .prepare("SELECT name,query,unread FROM smart_folders WHERE a=? ORDER BY name")?;
+        Ok(stmt
+            .query_map([a], |r| {
+                Ok(json!({"name":r.get::<_,String>(0)?,
+            "query":r.get::<_,String>(1)?,"unread":r.get::<_,bool>(2)?}))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+    pub(super) fn smart_folder(&self, a: &str, v: &Value) -> Result<()> {
+        let name = field(v, "name")?.trim();
+        let query = v["query"].as_str().ok_or(Error::Invalid)?.trim();
+        let unread = v["unread"].as_bool().ok_or(Error::Invalid)?;
+        let remove = v["remove"].as_bool().ok_or(Error::Invalid)?;
+        if name.is_empty()
+            || name.chars().count() > 48
+            || query.len() > 1024
+            || (query.is_empty() && !unread)
+            || name.chars().chain(query.chars()).any(char::is_control)
+        {
+            return Err(Error::Invalid);
+        }
+        let tx = self.db.unchecked_transaction()?;
+        self.check_generation(a, v)?;
+        let sql = if remove {
+            "DELETE FROM smart_folders WHERE a=?1 AND name=?2 AND query=?3 AND unread=?4"
+        } else {
+            "INSERT OR IGNORE INTO smart_folders SELECT ?1,?2,?3,?4
+                WHERE (SELECT count(*) FROM smart_folders WHERE a=?1)<32"
+        };
+        if tx.execute(sql, params![a, name, query, unread])? != 1 {
+            return Err(Error::Stale);
+        }
+        tx.commit()?;
+        Ok(())
+    }
     pub fn status(&self, desktop: bool) -> Result<()> {
         for mut row in self.counts()? {
             if desktop && let Some(a) = row["account"].as_str() {
                 let writing = self.writing(a)?;
                 let mode = self.alert_mode(a)?;
                 let identities = self.identities(a)?;
+                let folders = self.smart_folders(a)?;
+                row["smartFolders"] = json!(folders);
                 row["identities"] = json!(identities);
                 row["alerts"] = json!(mode);
                 row["writing"] = writing;
@@ -469,4 +515,26 @@ fn local_snooze_survives_resync_and_expires_without_writing_to_provider() {
     p.db.execute("INSERT INTO snoozes VALUES('a','same',unixepoch()-1)", [])
         .unwrap();
     assert_eq!(p.browse("*", 0, "inbox", "", false).unwrap()["total"], 2);
+}
+
+#[test]
+fn smart_folders_are_private_live_queries_with_guarded_removal() {
+    let p = sync::fixtures::profile();
+    let mut v = json!({"action":"smart-folder","generation":p.generation("a").unwrap(),
+        "name":"Proofs","query":"Fixture","unread":false,"remove":false});
+    p.manage("a", &v).unwrap();
+    assert_eq!(p.manage("a", &v), Err(Error::Stale));
+    assert!(p.smart_folders("b").unwrap().is_empty());
+    let rows = p.smart_folders("a").unwrap();
+    let q = rows[0]["query"].as_str().unwrap();
+    assert_eq!(p.browse("a", 0, "all", q, false).unwrap()["total"], 0);
+    p.pull("a", &mut sync::fixtures::complete("Fixture"))
+        .unwrap();
+    assert_eq!(p.browse("a", 0, "all", q, false).unwrap()["total"], 1);
+    v["remove"] = json!(true);
+    v["unread"] = json!(true);
+    assert_eq!(p.manage("a", &v), Err(Error::Stale));
+    v["unread"] = json!(false);
+    p.manage("a", &v).unwrap();
+    assert!(p.smart_folders("a").unwrap().is_empty());
 }

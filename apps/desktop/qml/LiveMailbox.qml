@@ -211,6 +211,14 @@ Pane {
     background: Rectangle { color: theme.colors["surface-window"] }
 
     property string folder: "all"
+    SmartFoldersSheet {
+        id: smart
+        mailbox: live
+        onApplyFilter: (query, unread) => {
+            field.text = query
+            live.filter(unread)
+        }
+    }
     property string query: ""
     property bool onlyUnread: false
     readonly property bool searchFocused: field.activeFocus
@@ -225,7 +233,7 @@ Pane {
         localEditor = true
         composer.local(sender.account, sender.generation, null)
     }
-    readonly property bool popupOpen: labels.visible || later.visible || picking
+    readonly property bool popupOpen: smart.visible || labels.visible || later.visible || picking
     Timer {
         interval: 30000
         running: live.visible && live.app.visible && !live.app.locked
@@ -763,6 +771,15 @@ Pane {
                         placeholderText: qsTr("Search downloaded mail")
                         Accessible.name: placeholderText
                         onAccepted: live.filter(live.onlyUnread)
+                    }
+                    Tool {
+                        objectName: "smartFolders"
+                        visible: !live.unified && live.folder === "all" && !!live.generation
+                        text: qsTr("Smart folders")
+                        glyph: "folder"
+                        iconOnly: true
+                        enabled: !live.busy && !live.service?.busy
+                        onClicked: smart.begin(field.text, live.onlyUnread)
                     }
                     Tool {
                         objectName: "liveUnread"

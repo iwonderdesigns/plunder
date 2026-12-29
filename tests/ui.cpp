@@ -2426,7 +2426,7 @@ two {"action":"archive","generation":"v2","ids":["same"]}
         "cd \"$PLUNDER_RUNTIME_DIR\"\n"
         "test \"$1\" = provider\n"
         "case \"$2\" in\n"
-        " status) echo '{\"account\":\"lab\",\"status\":\"connected\",\"policy\":{\"mode\":\"poll\"}}' ;;\n"
+        " status) echo '{\"account\":\"lab\",\"status\":\"connected\",\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
         " tick) echo '{\"headers\":42,\"arrivals\":0}' >&2; exec sleep 15 ;;\n"
         " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced\n"
         " for page in 1 2; do echo '{\"headers\":1,\"arrivals\":1}' >&2; done ;;\n"
@@ -2530,6 +2530,33 @@ two {"action":"archive","generation":"v2","ids":["same"]}
     QVERIFY(filter.open(QIODevice::ReadOnly));
     QCOMPARE(filter.readAll().trimmed(), QByteArray(R"({"folder":"all","offset":0,"query":"se","unread":true})"));
     filter.close();
+    app.click("smartFolders");
+    auto *smartName = app.item("smartName");
+    QTRY_VERIFY(smartName->hasActiveFocus());
+    smartName->setProperty("text", "Proofs");
+    QCOMPARE(app.item("smartSearch")->property("text").toString(),QString("se"));
+    if (const auto dir=qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      const auto center=app.win->contentItem()->boundingRect().center().toPoint();
+      QVERIFY(app.win->grabWindow().copy(QRect(center-QPoint(400,340),QSize(800,680))).save(dir+"/Smart-Folder.png"));
+    }
+    QTest::keyClick(app.win,Qt::Key_Return);
+    QTRY_VERIFY(!smartName->isVisible() && !app.providers.busy());
+    snoozed.close();
+    QVERIFY(snoozed.open(QIODevice::ReadOnly));
+    auto savedSearch=QJsonDocument::fromJson(snoozed.readAll()).object();
+    QCOMPARE(savedSearch["action"].toString(),QString("smart-folder"));
+    QCOMPARE(savedSearch["name"].toString(),QString("Proofs"));
+    QVERIFY(savedSearch["unread"].toBool());
+    QTRY_VERIFY(app.item("smartFolders")->isEnabled());
+    app.click("smartFolders");
+    QTRY_VERIFY(smartName->hasActiveFocus());
+    auto *savedFolder=visualChild(app.win->contentItem(),"openSmart-0");
+    QVERIFY(savedFolder);
+    savedFolder->forceActiveFocus();
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_COMPARE(field->property("text").toString(),QString("Studio"));
+    QTRY_VERIFY(!app.providers.busy());
     QTRY_VERIFY(app.item("liveReplyAll")->isVisible());
     app.click("liveReplyAll");
     QTRY_VERIFY(app.item("draftBody")->isVisible());

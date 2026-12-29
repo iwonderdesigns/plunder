@@ -337,7 +337,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and inline attachment previews (section 8, Mail content and trust)
 - In-place rich rendering, continuous spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
-- Desktop smart folder controls, advanced query editing, document text results and search history
+- Multi-account smart folders, advanced query editing, document text results and search history
 - Pinned and detachable tabs, independent split views, configurable gestures and full activity history
 - Inline mail result rows and provider matches in the palette (section 6, Search and command palette)
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)

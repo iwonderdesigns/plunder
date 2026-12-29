@@ -251,6 +251,7 @@ impl Profile {
         match field(v, "action")? {
             "configure" => self.schedule(a, v),
             "snooze" => self.snooze(a, v),
+            "smart-folder" => self.smart_folder(a, v),
             "alerts" => {
                 let mode = field(v, "mode")?;
                 if !matches!(mode, "all" | "starred" | "off") {
