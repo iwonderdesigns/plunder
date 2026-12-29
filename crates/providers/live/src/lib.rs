@@ -7,6 +7,8 @@ mod draft_copy;
 mod drafts;
 mod edits;
 mod images;
+#[cfg(test)]
+mod latency;
 mod mailbox;
 mod pages;
 mod policy;
