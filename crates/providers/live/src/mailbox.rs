@@ -22,8 +22,9 @@ impl Profile {
                 Config::Imap { .. } => "imap",
                 Config::Jmap { .. } => "jmap",
             };
+            let inbox_unread:i64=self.db.query_row("SELECT count(*) FROM headers h LEFT JOIN mailbox_roles m ON m.a=h.a LEFT JOIN destinations d ON d.a=h.a WHERE h.a=? AND h.unread AND EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.inbox'),json_extract(d.roles,'$.inbox'),'INBOX')) AND NOT EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.trash'),json_extract(d.roles,'$.trash'),'TRASH'))",[&account],|r|r.get(0))?;
             rows.push(
-                json!({"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"inboxUnread":inbox_unread,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));
@@ -38,7 +39,17 @@ impl Profile {
     // Page a single account or the unified list. Never load a body for a list
     // preview, including when it is already available in the encrypted cache.
     pub fn headers(&self, account: &str, offset: i64) -> Result<Value> {
-        if offset < 0 {
+        self.browse(account, offset, "all", "", false)
+    }
+    pub fn browse(
+        &self,
+        account: &str,
+        offset: i64,
+        folder: &str,
+        query: &str,
+        unread_only: bool,
+    ) -> Result<Value> {
+        if offset < 0 || query.len() > 1024 {
             return Err(Error::Invalid);
         }
         // "*" cannot be an account alias. The combined view is cache-only
@@ -48,32 +59,44 @@ impl Profile {
         } else {
             self.account(account)?.ok_or(Error::Missing)?.2
         };
-        let (total, unread): (i64, i64) = self.db.query_row(
-            "SELECT count(*),coalesce(sum(unread),0) FROM headers WHERE (?1='*' OR a=?1)",
-            [account],
-            |r| Ok((r.get(0)?, r.get(1)?)),
-        )?;
-        const SIZE: i64 = 50;
-        let offset = offset.min((total - 1).max(0) / SIZE * SIZE);
-        let mut statement = self.db.prepare(
-            "SELECT id,received,substr(sender,1,512),substr(subject,1,1024),unread,
-             EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a,c.generation,
+        // Both counts and pages use the same predicate. Search text stays in
+        // bound parameters and never becomes a provider request or argv.
+        let filter = match folder {
+            "all" => "1",
+            "inbox" => "inbox AND NOT trash",
+            "stars" => "starred AND NOT trash",
+            "archive" => "NOT trash AND (archived OR (gmail AND NOT inbox AND NOT special))",
+            "trash" => "trash",
+            _ => return Err(Error::Invalid),
+        };
+        let source = "SELECT id,received,substr(sender,1,512),substr(subject,1,1024),unread,
+             EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a AS owner,c.generation,
              EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) OR
-             ((SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AND EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='STARRED')),
+             ((SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AND EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='STARRED')) AS starred,
              EXISTS(SELECT 1 FROM edit_grants g JOIN accounts ON g.a=alias WHERE g.a=h.a AND status NOT IN ('disconnected','revoked')),
-             (SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a),
-             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(d.roles,'$.inbox'),'INBOX')),
-             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(d.roles,'$.trash'),'TRASH')),
+             (SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AS gmail,
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.inbox'),json_extract(d.roles,'$.inbox'),'INBOX')) AS inbox,
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.trash'),json_extract(d.roles,'$.trash'),'TRASH')) AS trash,
              EXISTS(SELECT 1 FROM pending_edits e WHERE e.a=h.a AND e.id=h.id),
              json_extract(d.roles,'$.archive') IS NOT NULL AND json_extract(d.roles,'$.inbox') IS NOT NULL AND EXISTS(
                  SELECT 1 FROM json_each(h.labels) WHERE value IN (json_extract(d.roles,'$.archive'),json_extract(d.roles,'$.inbox'))),
              json_extract(d.roles,'$.trash') IS NOT NULL AND json_extract(d.roles,'$.inbox') IS NOT NULL AND EXISTS(
-                 SELECT 1 FROM json_each(h.labels) WHERE value IN (json_extract(d.roles,'$.trash'),json_extract(d.roles,'$.inbox')))
-             FROM headers h JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a WHERE (?1='*' OR h.a=?1)
-             ORDER BY received DESC,h.a,id LIMIT ?2 OFFSET ?3",
+                 SELECT 1 FROM json_each(h.labels) WHERE value IN (json_extract(d.roles,'$.trash'),json_extract(d.roles,'$.inbox'))),
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.archive'),json_extract(d.roles,'$.archive'))) AS archived,
+             EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value IN ('SPAM','DRAFT','SENT')) AS special
+             FROM headers h JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a WHERE (?1='*' OR h.a=?1) AND (NOT ?2 OR unread)
+             AND (?3='' OR instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0
+             OR EXISTS(SELECT 1 FROM parts b WHERE b.a=h.a AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0))";
+        let (total, unread): (i64, i64) = self.db.query_row(
+            &format!("SELECT count(*),coalesce(sum(unread),0) FROM ({source}) WHERE {filter}"),
+            params![account, unread_only, query],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
+        const SIZE: i64 = 50;
+        let offset = offset.min((total - 1).max(0) / SIZE * SIZE);
+        let mut statement=self.db.prepare(&format!("SELECT * FROM ({source}) WHERE {filter} ORDER BY received DESC,owner,id LIMIT ?4 OFFSET ?5"))?;
         let rows = statement
-            .query_map(params![account, SIZE, offset], |r| {
+            .query_map(params![account, unread_only, query, SIZE, offset], |r| {
                 Ok(json!({
                     "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,"received":r.get::<_,i64>(1)?,
                     "sender":r.get::<_,String>(2)?, "subject":r.get::<_,String>(3)?,
@@ -225,4 +248,41 @@ fn desktop_pages_are_scoped_and_never_include_cached_bodies() {
     assert_eq!(second["account"], "b");
     assert!(p.headers("missing", 0).is_err());
     assert!(p.headers("a", -1).is_err());
+}
+
+#[test]
+fn connected_views_share_a_scoped_filter_before_paging() {
+    let p = sync::fixtures::profile();
+    for a in ["a", "b"] {
+        p.pull(a, &mut sync::fixtures::complete("Fixture")).unwrap();
+    }
+    p.db.execute(
+        "UPDATE headers SET labels='[\"INBOX\",\"STARRED\"]' WHERE a='a'",
+        [],
+    )
+    .unwrap();
+    p.db.execute(
+        "UPDATE headers SET labels='[\"TRASH\"]',unread=0 WHERE a='b'",
+        [],
+    )
+    .unwrap();
+    p.db.execute(
+        "INSERT INTO parts VALUES('b','same',0,?)",
+        [b"local body".as_slice()],
+    )
+    .unwrap();
+    let page = |folder, q, unread| p.browse("*", 0, folder, q, unread).unwrap();
+    assert_eq!(page("inbox", "", false)["total"], 1);
+    assert_eq!(page("stars", "fixture", true)["headers"][0]["account"], "a");
+    assert_eq!(
+        page("trash", "local body", false)["headers"][0]["account"],
+        "b"
+    );
+    assert_eq!(page("trash", "", true)["total"], 0);
+    assert_eq!(page("all", "%", false)["total"], 0);
+    assert_eq!(
+        p.browse("a", 0, "all", "local body", false).unwrap()["total"],
+        0
+    );
+    assert!(p.browse("*", 0, "invalid", "", false).is_err());
 }

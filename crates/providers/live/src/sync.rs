@@ -111,6 +111,12 @@ impl Profile {
     }
     pub fn sync(&self, a: &str) -> Result<()> {
         self.online(a, |s| {
+            if let Some(roles) = s.read_roles()? {
+                self.db.execute(
+                    "INSERT OR REPLACE INTO mailbox_roles VALUES(?,?)",
+                    params![a, json!(roles).to_string()],
+                )?;
+            }
             self.pull(a, s)?;
             self.reconcile_edits(a, s)
         })

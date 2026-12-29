@@ -106,6 +106,7 @@ impl Profile {
  INSERT OR IGNORE INTO connections(a) SELECT alias FROM accounts;
  CREATE TRIGGER IF NOT EXISTS new_connection AFTER INSERT ON accounts BEGIN INSERT INTO connections(a) VALUES(new.alias); END;
  CREATE TABLE IF NOT EXISTS edit_grants(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS mailbox_roles(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,roles TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS destinations(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,roles TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS policies(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,rules TEXT,due INTEGER);
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
@@ -300,6 +301,18 @@ impl Profile {
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
             ["status"] => self.status(),
+            ["browse", a] if valid(a) || *a == "*" => {
+                let v = Self::input()?;
+                let result = self.browse(
+                    a,
+                    v["offset"].as_i64().ok_or(Error::Invalid)?,
+                    field(&v, "folder")?,
+                    v["query"].as_str().ok_or(Error::Invalid)?,
+                    v["unread"].as_bool().ok_or(Error::Invalid)?,
+                )?;
+                println!("{result}");
+                Ok(())
+            }
             ["headers", a, offset] => {
                 println!("{}", self.headers(a, offset.parse().map_err(invalid)?)?);
                 Ok(())

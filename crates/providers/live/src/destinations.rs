@@ -15,7 +15,7 @@ fn unique(mut names: impl Iterator<Item = String>) -> Option<String> {
     (!name.is_empty() && !name.chars().any(char::is_control) && names.next().is_none())
         .then_some(name)
 }
-fn jmap_roles(v: &Value) -> Result<Roles> {
+fn jmap_roles(v: &Value, writable: bool) -> Result<Roles> {
     let boxes = v["list"].as_array().ok_or(Error::Invalid)?;
     let find = |role: &str| {
         unique(
@@ -23,8 +23,9 @@ fn jmap_roles(v: &Value) -> Result<Roles> {
                 .iter()
                 .filter(|b| {
                     b["role"] == role
-                        && b["myRights"]["mayAddItems"] == true
-                        && b["myRights"]["mayRemoveItems"] == true
+                        && (!writable
+                            || (b["myRights"]["mayAddItems"] == true
+                                && b["myRights"]["mayRemoveItems"] == true))
                 })
                 .filter_map(|b| pages::safe_id(b["id"].as_str()?).ok().map(str::to_owned)),
         )
@@ -36,15 +37,30 @@ fn jmap_roles(v: &Value) -> Result<Roles> {
     })
 }
 impl Session {
-    pub(super) fn destinations(&mut self) -> Result<Roles> {
-        match self {
-            Session::Gmail(_) => Ok(Roles::default()),
-            Session::Jmap(w, url, account) => jmap_roles(&w.call(
+    pub(super) fn read_roles(&self) -> Result<Option<Roles>> {
+        if let Session::Jmap(w, url, account) = self {
+            let v = w.call(
                 url,
                 account,
                 "Mailbox/get",
-                json!({"properties":["id","role","myRights"]}),
-            )?),
+                json!({"properties":["id","role"]}),
+            )?;
+            return Ok(Some(jmap_roles(&v, false)?));
+        }
+        Ok(None)
+    }
+    pub(super) fn destinations(&mut self) -> Result<Roles> {
+        match self {
+            Session::Gmail(_) => Ok(Roles::default()),
+            Session::Jmap(w, url, account) => jmap_roles(
+                &w.call(
+                    url,
+                    account,
+                    "Mailbox/get",
+                    json!({"properties":["id","role","myRights"]}),
+                )?,
+                true,
+            ),
             Session::Imap(c, _) => {
                 if !c.capabilities().map_err(offline)?.has_str("MOVE") {
                     return Ok(Roles::default());
@@ -88,7 +104,8 @@ impl Profile {
 fn require_unique_writable_provider_roles() {
     let mailbox = |id: &str, role: &str, write: bool| json!({"id":id,"role":role,"myRights":{"mayAddItems":write,"mayRemoveItems":true}});
     let v = json!({"list":[mailbox("i","inbox",true),mailbox("a","archive",true),mailbox("b","archive",true),mailbox("t","trash",false)]});
-    let roles = jmap_roles(&v).unwrap();
+    assert_eq!(jmap_roles(&v, false).unwrap().trash.as_deref(), Some("t"));
+    let roles = jmap_roles(&v, true).unwrap();
     assert_eq!(roles.inbox.as_deref(), Some("i"));
     assert!(roles.archive.is_none() && roles.trash.is_none());
 }
