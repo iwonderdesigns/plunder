@@ -321,10 +321,26 @@ async fn send(stream: &mut UnixStream, reply: Reply) -> io::Result<()> {
     timeout(DEADLINE, ipc::write(stream, &reply)).await?
 }
 
+// These jobs run in dedicated child processes. Leave foreground reads,
+// writes and the long-lived service at their inherited priority.
+fn background_job(args: &[PathBuf]) -> bool {
+    match args {
+        [flag] => flag.as_os_str() == "--extract-pdf",
+        [group, action, ..] if group.as_os_str() == "provider" => {
+            matches!(action.to_str(), Some("tick" | "sync"))
+        }
+        _ => false,
+    }
+}
+
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
     const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd provider COMMAND | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
     let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    if background_job(&args) {
+        // Scheduling is best effort. A restricted environment must still sync.
+        let _ = rustix::process::nice(5);
+    }
     if args.len() == 1 && args[0].as_os_str() == "--follow-ups-worker" {
         return follow_ups::child();
     }
@@ -579,6 +595,35 @@ async fn main() -> io::Result<()> {
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn only_background_workers_yield_cpu_priority() {
+        let background = |args: &str| {
+            background_job(
+                &args
+                    .split_whitespace()
+                    .map(PathBuf::from)
+                    .collect::<Vec<_>>(),
+            )
+        };
+        for args in [
+            "provider sync lab --desktop",
+            "provider tick",
+            "provider tick --desktop",
+            "--extract-pdf",
+        ] {
+            assert!(background(args), "{args}");
+        }
+        for args in [
+            "",
+            "provider desktop-read lab",
+            "provider browse lab",
+            "provider edit sync",
+            "provider headers tick 0",
+        ] {
+            assert!(!background(args), "{args}");
+        }
+    }
 
     #[test]
     fn failed_delivery_stays_silent() {
