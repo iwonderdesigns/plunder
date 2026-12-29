@@ -171,12 +171,24 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                 let n = uid(id, *epoch)?;
                 let rows = c.uid_fetch(n.to_string(), "(UID FLAGS)").map_err(offline)?;
                 // An unsolicited update can precede the requested flags.
-                let row = rows
-                    .iter()
-                    .rev()
-                    .find(|r| r.uid == Some(n))
-                    .ok_or(Error::Missing)?;
-                let (unread, starred) = pages::imap_flags(row.flags());
+                let (unread, starred) =
+                    if let Some(row) = rows.iter().rev().find(|r| r.uid == Some(n)) {
+                        pages::imap_flags(row.flags())
+                    } else {
+                        // An untagged FETCH can omit the UID. Its sequence number
+                        // is not a safe identity. Require positive evidence for
+                        // either state before treating the message as present.
+                        let mut has = |key: &str| -> Result<bool> {
+                            Ok(c.uid_search(format!("UID {n} {key}"))
+                                .map_err(offline)?
+                                .contains(&n))
+                        };
+                        let unread = has("UNSEEN")?;
+                        if !unread && !has("SEEN")? {
+                            return Err(Error::Missing);
+                        }
+                        (unread, has("FLAGGED")?)
+                    };
                 Ok(Flags {
                     labels: vec!["INBOX".into()],
                     unread,
@@ -723,8 +735,10 @@ mod tests {
             assert!(p.plan("a", &v).is_err());
         }
     }
-    #[test]
-    fn imap_read_verifies_seen_on_the_requested_uid() {
+    fn imap_fixture<'a>(
+        script: &str,
+        commands: &'a mut Vec<u8>,
+    ) -> Session<impl io::Read + io::Write + 'a> {
         use std::io::Write;
         struct Wire<'a> {
             input: io::Cursor<Vec<u8>>,
@@ -744,6 +758,56 @@ mod tests {
             }
         }
 
+        let script = format!(
+            "* OK ready\r\na1 OK login\r\n\
+             * OK [UIDVALIDITY 42] valid\r\na2 OK [READ-ONLY] examine\r\n\
+             * OK [UIDVALIDITY 42] valid\r\na3 OK [READ-WRITE] select\r\n{script}"
+        );
+        let mut client = imap::Client::new(Wire {
+            input: io::Cursor::new(script.into_bytes()),
+            commands,
+        });
+        client.read_greeting().unwrap();
+        let mut inbox = client.login("fixture", "test").map_err(|_| ()).unwrap();
+        let epoch = inbox.examine("INBOX").unwrap().uid_validity.unwrap();
+        let mut session = Session::Imap(Box::new(inbox), epoch);
+        session.check_access().unwrap();
+        session
+    }
+
+    #[test]
+    fn imap_unidentified_flags_require_exact_uid_confirmation() {
+        let mut commands = Vec::new();
+        let mut session = imap_fixture(
+            "* 7 FETCH (FLAGS (\\Seen))\r\n* 2 FETCH (UID 6 FLAGS (\\Seen))\r\na4 OK fetch\r\n\
+             * SEARCH 7\r\na5 OK unseen\r\n* SEARCH 7\r\na6 OK flagged\r\n\
+             a7 OK store\r\na8 OK fetch\r\n\
+             * SEARCH\r\na9 OK unseen\r\n* SEARCH 7\r\na10 OK seen\r\n\
+             * SEARCH 7\r\na11 OK flagged\r\n\
+             * 7 FETCH (FLAGS (\\Seen))\r\na12 OK fetch\r\n\
+             * SEARCH\r\na13 OK unseen\r\n* SEARCH\r\na14 OK seen\r\n",
+            &mut commands,
+        );
+        let before = session.flags("42-7").unwrap();
+        assert!(before.unread && before.starred);
+        session
+            .change("42-7", &Action::Unread(false), &before)
+            .unwrap();
+        let after = session.flags("42-7").unwrap();
+        assert!(!after.unread && after.starred);
+        assert_eq!(session.flags("42-7"), Err(Error::Missing));
+        assert_eq!(session.flags("43-7"), Err(Error::Stale));
+        drop(session);
+        let text = String::from_utf8(commands).unwrap();
+        assert_eq!(text.matches("UID STORE ").count(), 1);
+        assert!(text.contains("UID STORE 7 +FLAGS.SILENT (\\Seen)\r\n"));
+        assert!(text.contains("UID SEARCH UID 7 UNSEEN\r\n"));
+        assert!(text.contains("UID SEARCH UID 7 SEEN\r\n"));
+        assert!(text.contains("UID SEARCH UID 7 FLAGGED\r\n"));
+    }
+
+    #[test]
+    fn imap_read_verifies_seen_on_the_requested_uid() {
         for (flags, seen) in [
             (r"\Seen \Flagged", true),
             (r"\SEEN \fLaGgEd", true),
@@ -759,23 +823,12 @@ mod tests {
                 json!({"action":"read","generation":p.generation("a").unwrap(),"ids":["42-7"]});
             let plan = p.plan("a", &request).unwrap();
             let script = format!(
-                "* OK ready\r\na1 OK login\r\n\
-                * OK [UIDVALIDITY 42] valid\r\na2 OK [READ-ONLY] examine\r\n\
-                * OK [UIDVALIDITY 42] valid\r\na3 OK [READ-WRITE] select\r\n\
-                * 2 FETCH (UID 7 FLAGS (\\Flagged))\r\na4 OK fetch\r\n\
+                "* 2 FETCH (UID 7 FLAGS (\\Flagged))\r\na4 OK fetch\r\n\
                 a5 OK store\r\n\
                 * 2 FETCH (UID 7 FLAGS ())\r\n* 2 FETCH (FLAGS ({flags}) UID 7)\r\n* 1 FETCH (UID 6 FLAGS (\\Seen))\r\na6 OK fetch\r\n"
             );
             let mut commands = Vec::new();
-            let mut client = imap::Client::new(Wire {
-                input: io::Cursor::new(script.into_bytes()),
-                commands: &mut commands,
-            });
-            client.read_greeting().unwrap();
-            let mut inbox = client.login("fixture", "test").map_err(|_| ()).unwrap();
-            let epoch = inbox.examine("INBOX").unwrap().uid_validity.unwrap();
-            let mut session = Session::Imap(Box::new(inbox), epoch);
-            session.check_access().unwrap();
+            let mut session = imap_fixture(&script, &mut commands);
             let (id, action) = &plan[0];
             let result = p.apply_edit("a", &mut session, id, action, &request);
             drop(session);
