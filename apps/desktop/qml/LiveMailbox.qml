@@ -8,6 +8,7 @@ Pane {
     id: live
     required property var app
     required property var composer
+    readonly property alias replyPane: readerPane
     property string generation: ""
     property bool drafts: false
     property bool localEditor: false
@@ -191,6 +192,7 @@ Pane {
         const prefix = forward ? (/^fwd:/i.test(subject) ? "" : "Fwd: ") : (/^re:/i.test(subject) ? "" : "Re: ")
         localEditor = true
         composer.local(openedAccount, openedGeneration, {
+            reply: !forward,
             seed: forward ? qsTr("Forward") : kind === "all" ? qsTr("Reply all") : qsTr("Reply"),
             content: { recipient: forward ? "" : replyAddress, cc: kind === "all" ? copies : "",
                 format: "plain", subject: prefix + subject,
@@ -837,6 +839,7 @@ Pane {
                 }
             }
             ColumnLayout {
+                id: readerPane
                 visible: !!live.openedId
                 Layout.fillWidth: true
                 Layout.fillHeight: true

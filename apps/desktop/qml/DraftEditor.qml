@@ -67,7 +67,22 @@ Sheet {
     property bool choosingAccount: false
     property bool deleting: false
     property bool conflict: false
-    property bool showCopies: false
+    property bool showCc: false
+    property bool showBcc: false
+    property bool replying: false
+    property bool expanded: false
+    property string quoted: ""
+    readonly property var reader: app.connectedMail.replyPane
+    readonly property bool inReader: replying && !expanded && !split && reader.visible &&
+        reader.width >= 540 && reader.height >= 520
+    function showQuote() {
+        if (!quoted) return
+        const cursor = body.cursorPosition
+        body.insert(body.length, quoted)
+        quoted = ""
+        body.cursorPosition = cursor
+        body.forceActiveFocus()
+    }
     readonly property bool canSave: visible && !frozen && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
     property bool saving: false
     property bool saveFailed: false
@@ -106,7 +121,7 @@ Sheet {
     function writeLocal(action, path = "", now = false) {
         const d = connectedDraft
         return app.providers.draft(fromId, {action, path, sender, now, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
-            content: {format, files, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text}})
+            content: {format, files, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
     }
     Connections {
         target: editor.app.providers
@@ -185,10 +200,14 @@ Sheet {
         recipient.text = value?.recipient ?? ""
         cc.text = value?.cc ?? ""
         bcc.text = value?.bcc ?? ""
-        showCopies = !!cc.text || !!bcc.text
+        showCc = !!cc.text
+        showBcc = !!bcc.text
+        replying = !!draft?.reply
+        expanded = false
+        quoted = replying ? value.body : ""
         subject.text = value?.subject ?? ""
         format = value?.format ?? writingSettings?.format ?? "plain"
-        body.text = value?.body ?? (writingSettings?.signature ? "\n\n" + writingSettings.signature : "")
+        body.text = replying ? "" : value?.body ?? (writingSettings?.signature ? "\n\n" + writingSettings.signature : "")
         body.cursorPosition = 0
         previousFormat = null
         split = false
@@ -232,6 +251,7 @@ Sheet {
     readonly property var formats: ["rich", "markdown", "plain"]
     function convert(next) {
         if (next === format) return
+        showQuote()
         const value = app.formats.convert(body.text, format, next)
         previousFormat = {format: format, source: body.text, result: value}
         body.selectAll()
@@ -259,8 +279,11 @@ Sheet {
     property bool leaving: false
     property string heading
     property string original
-    width: Math.min(split ? 1100 : 800, parent.width - 48)
-    height: Math.min(680, parent.height - 48)
+    parent: inReader ? reader : Overlay.overlay
+    dim: !inReader
+    width: inReader ? parent.width - 48 : Math.min(split ? 1100 : 800, parent.width - 48)
+    height: inReader ? Math.min(parent.height - 80, 346 + (showCc ? 44 : 0) + (showBcc ? 44 : 0) + (files.length ? 50 : 0)) : Math.min(680, parent.height - 48)
+    y: inReader ? parent.height - height - 16 : Math.round((parent.height - height) / 2)
     padding: 1
     closePolicy: Popup.NoAutoClose
     component HeaderLine: RowLayout {
@@ -275,7 +298,7 @@ Sheet {
         Ink { Layout.preferredWidth: 56; muted: true; text: line.label }
     }
     function contents() {
-        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text, cc.text, bcc.text, files])
+        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text + quoted, cc.text, bcc.text, files])
     }
     function cancel(leave = false) {
         leaving = leave
@@ -291,6 +314,8 @@ Sheet {
         else discard()
     }
     onClosed: {
+        replying = false
+        quoted = ""
         confirmDiscard.close()
         seconds = 0
         submission = ""
@@ -368,12 +393,13 @@ Sheet {
             onActivated: editor.app.commands.save.trigger()
         }
         Ink {
+            visible: !editor.inReader
             Layout.preferredHeight: 55
             Layout.leftMargin: 16
             styleName: "heading"
             text: editor.heading
         }
-        Divider {}
+        Divider { visible: !editor.inReader }
         HeaderLine {
             label: qsTr("From")
             Select {
@@ -405,6 +431,14 @@ Sheet {
             }
             Ink { visible: !!editor.connectedDraft && !editor.choosingAccount; text: editor.sender || editor.fromId }
             Item { Layout.fillWidth: true }
+            Tool {
+                visible: editor.replying && !editor.split
+                objectName: "expandReply"
+                plain: true
+                text: editor.inReader ? qsTr("Expand reply") : qsTr("Back to reader")
+                enabled: editor.inReader || (editor.reader.width >= 540 && editor.reader.height >= 520)
+                onClicked: { editor.expanded = !editor.expanded; body.forceActiveFocus() }
+            }
         }
         Divider {}
         HeaderLine {
@@ -413,23 +447,33 @@ Sheet {
             Tool {
                 visible: !!editor.connectedDraft
                 plain: true
-                text: qsTr("Cc / Bcc")
-                current: editor.showCopies
-                onClicked: editor.showCopies = !editor.showCopies
+                objectName: "showCc"
+                text: qsTr("Cc")
+                current: editor.showCc
+                onClicked: { editor.showCc = !!cc.text || !editor.showCc; if (editor.showCc) cc.forceActiveFocus() }
+            }
+            Tool {
+                visible: !!editor.connectedDraft
+                plain: true
+                objectName: "showBcc"
+                text: qsTr("Bcc")
+                current: editor.showBcc
+                onClicked: { editor.showBcc = !!bcc.text || !editor.showBcc; if (editor.showBcc) bcc.forceActiveFocus() }
             }
         }
         HeaderLine {
-            visible: !!editor.connectedDraft && editor.showCopies
+            visible: !!editor.connectedDraft && editor.showCc
             label: qsTr("Cc")
             Field { id: cc; objectName: "draftCc"; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Cc") }
         }
         HeaderLine {
-            visible: !!editor.connectedDraft && editor.showCopies
+            visible: !!editor.connectedDraft && editor.showBcc
             label: qsTr("Bcc")
             Field { id: bcc; objectName: "draftBcc"; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Bcc") }
         }
         Divider {}
         HeaderLine {
+            visible: !editor.inReader
             label: qsTr("Subject")
             Field { id: subject; objectName: "draftSubject"; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Subject") }
             Select {
@@ -527,6 +571,14 @@ Sheet {
                 }
             }
         }
+        Tool {
+            objectName: "showQuote"
+            visible: !!editor.quoted && !editor.frozen
+            Layout.leftMargin: 16
+            plain: true
+            text: qsTr("Show quoted text")
+            onClicked: editor.showQuote()
+        }
         RowLayout {
             visible: !editor.frozen
             Layout.leftMargin: 12
@@ -554,7 +606,7 @@ Sheet {
             Tool {
                 objectName: "draftSplit"
                 text: editor.split ? qsTr("Source only") : qsTr("Split preview")
-                onClicked: editor.split = !editor.split
+                onClicked: { editor.showQuote(); editor.split = !editor.split }
             }
         }
         Divider {}
