@@ -15,7 +15,7 @@ to the list in narrow windows, then to sample mail. An unsuccessful sync
 leaves the current list and open message available.
 
 Live accounts stay separate from the sample unified inbox and sender selector.
-Use service commands for search, attachments and account removal. With the
+In Preferences, open the account’s More menu to disconnect, sign in again or remove it. Disconnect keeps downloaded mail. Removal requires confirmation and only deletes local data for that connection. Use service commands for search and attachments. With the
 ordinary desktop profile, run
 `PLUNDER_RUNTIME_DIR="$HOME/.plunder/preview" build/plunderd provider status`
 to see the same account list. For other profiles use their absolute private

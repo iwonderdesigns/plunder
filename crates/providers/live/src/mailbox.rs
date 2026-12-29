@@ -17,8 +17,13 @@ impl Profile {
             let (account, status, n, u, oldest) = row?;
             total += n;
             unread += u;
+            let provider = match self.account(&account)?.ok_or(Error::Missing)?.0 {
+                Config::Gmail => "gmail",
+                Config::Imap { .. } => "imap",
+                Config::Jmap { .. } => "jmap",
+            };
             rows.push(
-                json!({"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));

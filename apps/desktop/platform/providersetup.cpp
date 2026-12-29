@@ -78,7 +78,17 @@ bool ProviderSetup::mail(const QString &operation, const QString &account,
   return true;
 }
 
+void ProviderSetup::manage(const QString &account, const QVariantMap &settings) {
+  if (pending)
+    return;
+  request = {"manage", account, settings.value("action").toString()};
+  start({"provider", "manage", account},
+        QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson(QJsonDocument::Compact));
+}
+
 void ProviderSetup::cancel() {
+  if (request.value(0) == "manage" && request.value(2) != "reauthorize")
+    return;
   if (pending && (!adding.isEmpty() || !request.isEmpty())) {
     canceled = true;
     process.kill();
@@ -104,6 +114,8 @@ void ProviderSetup::finish(bool success) {
     // Never expose raw process diagnostics to QML.
     if (err.contains("persistent profile") || err.contains("dedicated PLUNDER"))
       failure = "profile";
+    else if (err.contains("Stale"))
+      failure = "stale";
     else if (err.contains("Storage"))
       failure = "storage";
     else if (err.contains("Offline"))
@@ -127,9 +139,10 @@ void ProviderSetup::finish(bool success) {
       } else {
         for (auto &row : rows) {
           if (row.toMap()["account"].toString() == completed[1]) {
-            auto counts = result;
-            counts.remove("headers");
-            row = counts.toVariantMap();
+            auto counts = row.toMap();
+            for (const auto &key : {"status", "total", "unread"})
+              counts.insert(key, result[key].toVariant());
+            row = counts;
           }
         }
       }
@@ -139,6 +152,8 @@ void ProviderSetup::finish(bool success) {
     const auto problem = std::exchange(failure, {});
     emit changed();
     emit mailReady(completed[0], completed[1], completed[2], result.toVariantMap(), problem);
+    if (completed[0] == "manage" && (success || problem == "stale"))
+      refresh();
     return;
   }
   if (!success) {
@@ -146,8 +161,9 @@ void ProviderSetup::finish(bool success) {
     return;
   }
   if (!alias.isEmpty()) {
-    rows.append(QVariantMap{{"account",alias},{"status","connected"}});
     emit added();
+    refresh();
+    return;
   } else {
     QVariantList updated;
     for (const auto &line : out.split('\n')) {

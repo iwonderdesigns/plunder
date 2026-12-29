@@ -29,6 +29,15 @@ bool invokeMacMenuItem(const QString &title, const QString &key);
 #endif
 
 // The real window with its own theme, collecting any QML warnings.
+static QQuickItem *visualChild(QQuickItem *root, const QString &name) {
+  if (root->objectName() == name && root->isVisible())
+    return root;
+  for (auto *item : root->childItems())
+    if (auto *match = visualChild(item, name))
+      return match;
+  return nullptr;
+}
+
 struct Desktop {
   QTemporaryDir dir;
   Theme theme{dir.path()};
@@ -1713,6 +1722,67 @@ private slots:
     QTRY_VERIFY(email->hasActiveFocus());
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(add->hasActiveFocus());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void manageAccount() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write("#!/bin/sh\nset -eu\ncd \"$PLUNDER_RUNTIME_DIR\"\n"
+        "case \"$2\" in\n"
+        "status) echo '{\"account\":\"other\",\"status\":\"connected\"}'\n"
+        "test ! -e removed || exit 0\n"
+        "state=connected; test ! -e paused || state=disconnected\n"
+        "echo '{\"account\":\"lab\",\"provider\":\"imap\",\"generation\":\"v1\",\"status\":\"'\"$state\"'\"}' ;;\n"
+        "manage) test \"$3\" = lab; data=$(cat)\n"
+        "case \"$data\" in *'\"generation\":\"v1\"'*) ;; *) exit 1;; esac\n"
+        "case \"$data\" in\n"
+        "*'\"action\":\"disconnect\"'*) touch paused ;;\n"
+        "*'\"action\":\"reauthorize\"'*'\"secret\":\"test\"'*) mv paused resumed ;;\n"
+        "*'\"action\":\"remove\"'*) touch removed ;;\n"
+        "*) exit 1 ;; esac ;;\n"
+        "*) exit 1 ;; esac\n");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("tokyo-night");
+    QVERIFY(app.open());
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    QTRY_COMPARE(app.providers.accounts().size(), 2);
+    auto choose = [&](const char *action) {
+      QTRY_VERIFY(!app.providers.busy());
+      QTest::qWait(50);
+      auto *button = visualChild(app.win->contentItem(), "manage-lab");
+      QVERIFY(button);
+      QTest::mouseClick(app.win, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+      QTRY_VERIFY(app.item(action)->isVisible());
+      app.click(action);
+      QTRY_VERIFY(app.item("confirmManage")->isVisible());
+    };
+    choose("disconnectAccount");
+    app.click("confirmManage");
+    QTRY_COMPARE(app.providers.accounts().last().toMap()["status"].toString(), QString("disconnected"));
+    choose("reauthorizeAccount");
+    app.item("reauthorizeSecret")->setProperty("text", "test");
+    app.click("confirmManage");
+    QTRY_COMPARE(app.providers.accounts().last().toMap()["status"].toString(), QString("connected"));
+    choose("removeLiveAccount");
+    QTRY_VERIFY(app.item("cancelManage")->hasActiveFocus());
+    if (const auto path = qEnvironmentVariable("PLUNDER_REMOVE_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(120);
+      const auto center = app.win->contentItem()->boundingRect().center().toPoint();
+      QVERIFY(app.win->grabWindow().copy(QRect(center - QPoint(280,180), QSize(560,360))).save(path));
+    }
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QCOMPARE(app.providers.accounts().size(), 2);
+    choose("removeLiveAccount");
+    app.click("confirmManage");
+    QTRY_COMPARE(app.providers.accounts().size(), 1);
+    QCOMPARE(app.providers.accounts().first().toMap()["account"].toString(), QString("other"));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 

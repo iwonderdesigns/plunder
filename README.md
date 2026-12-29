@@ -305,7 +305,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
-- A unified live inbox, live search in the desktop, account removal and reauthorization in Preferences, automatic discovery, push sync and native live-account notifications
+- A unified live inbox, live search in the desktop, automatic discovery, push sync and native live-account notifications
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and desktop live attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, desktop outbox controls, live sending, reopening editor sessions and provider draft sync (section 6, Composer)

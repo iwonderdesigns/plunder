@@ -24,8 +24,13 @@ ScrollView {
         sheet.failed = !app.ready || !app.sendCommand({action: "account", account: id, change: value})
     }
 
-    readonly property bool settingUp: setup.visible
-    function cancelSetup() { setup.close() }
+    readonly property bool settingUp: setup.visible || manage.visible
+    function cancelSetup() { setup.close(); manage.close() }
+    ManageAccountSheet {
+        id: manage
+        service: pane.app.providers
+        onClosed: addAccount.forceActiveFocus(Qt.TabFocusReason)
+    }
     AddAccountSheet {
         id: setup
         service: pane.app.providers
@@ -36,8 +41,8 @@ ScrollView {
     }
     Connections {
         target: pane.app
-        function onLockedChanged() { if (pane.app.locked) setup.close() }
-        function onVisibleChanged() { if (!pane.app.visible) setup.close() }
+        function onLockedChanged() { if (pane.app.locked) pane.cancelSetup() }
+        function onVisibleChanged() { if (!pane.app.visible) pane.cancelSetup() }
     }
     component PreviewChoice: Select {
         Layout.preferredWidth: 380
@@ -136,6 +141,14 @@ ScrollView {
                     framed: true
                     enabled: !pane.app.providers.busy
                     onClicked: pane.app.openProvider(liveRow.modelData.account)
+                }
+                Tool {
+                    objectName: "manage-" + liveRow.modelData.account
+                    text: qsTr("Manage %1").arg(liveRow.modelData.account)
+                    iconOnly: true
+                    glyph: "ellipsis"
+                    enabled: !pane.app.providers.busy
+                    onClicked: manage.begin(liveRow.modelData)
                 }
             }
         }

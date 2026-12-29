@@ -99,6 +99,9 @@ impl Profile {
     fn init(db: Connection, namespace: String) -> Result<Self> {
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA temp_store=MEMORY;
  CREATE TABLE IF NOT EXISTS accounts(alias TEXT PRIMARY KEY, config TEXT NOT NULL, identity TEXT NOT NULL, status TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS connections(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, generation TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))));
+ INSERT OR IGNORE INTO connections(a) SELECT alias FROM accounts;
+ CREATE TRIGGER IF NOT EXISTS new_connection AFTER INSERT ON accounts BEGIN INSERT INTO connections(a) VALUES(new.alias); END;
  CREATE TABLE IF NOT EXISTS policies(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,rules TEXT,due INTEGER);
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
@@ -148,7 +151,12 @@ impl Profile {
         Ok(())
     }
     fn setup(&self, a: &str, existing: bool) -> Result<()> {
-        if self.account(a)?.is_some() != existing || io::stdin().is_terminal() {
+        let v = Self::input()?;
+        let c = Config::parse(&v)?;
+        self.connect(a, existing, c, &v)
+    }
+    fn input() -> Result<Value> {
+        if io::stdin().is_terminal() {
             return Err(Error::Invalid);
         }
         let mut input = Zeroizing::new(String::new());
@@ -159,12 +167,33 @@ impl Profile {
         if input.len() > 16384 {
             return Err(Error::Invalid);
         }
-        let v: Value = serde_json::from_str(&input).map_err(invalid)?;
-        let c = Config::parse(&v)?;
-        if self.account(a)?.is_some_and(|(old, _, _)| old != c) {
+        serde_json::from_str(&input).map_err(invalid)
+    }
+    fn generation(&self, a: &str) -> Result<String> {
+        self.db
+            .query_row("SELECT generation FROM connections WHERE a=?", [a], |r| {
+                r.get(0)
+            })
+            .optional()?
+            .ok_or(Error::Missing)
+    }
+    fn manage(&self, a: &str, v: &Value) -> Result<()> {
+        if self.generation(a)? != field(v, "generation")? {
+            return Err(Error::Stale);
+        }
+        match field(v, "action")? {
+            "remove" => self.forget(a, true),
+            "disconnect" => self.forget(a, false),
+            "reauthorize" => self.connect(a, true, self.account(a)?.ok_or(Error::Missing)?.0, v),
+            _ => Err(Error::Invalid),
+        }
+    }
+    fn connect(&self, a: &str, existing: bool, c: Config, v: &Value) -> Result<()> {
+        let old = self.account(a)?;
+        if old.is_some() != existing || old.is_some_and(|(old, _, _)| old != c) {
             return Err(Error::Invalid);
         }
-        let secret = c.credentials(&v)?;
+        let secret = c.credentials(v)?;
         let (_, id) = Session::login(&c, &secret)?;
         if c == Config::Gmail
             && v["email"]
@@ -173,16 +202,18 @@ impl Profile {
         {
             return Err(Error::Authorization);
         }
-        drop(v);
+
         self.verify(a, &c, &id, existing)?;
         let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO accounts VALUES(?,?,?,'connected') ON CONFLICT(alias) DO UPDATE SET status='connected'",params![a,serde_json::to_string(&c).map_err(invalid)?,id])?;
+        tx.execute("UPDATE progress SET retry=0 WHERE a=?", [a])?;
         self.entry(a)?.set_password(&secret).map_err(storage)?;
         tx.commit()?;
         Ok(())
     }
     fn command(&self, args: &[&str]) -> Result<()> {
         match args {
+            ["manage", a] if valid(a) => self.manage(a, &Self::input()?),
             ["connect" | "reauthorize", a] if valid(a) => self.setup(a, args[0] == "reauthorize"),
             ["disconnect" | "remove", a] if valid(a) => self.forget(a, args[0] == "remove"),
             ["configure", a, rules] => self.configure(a, rules),
@@ -292,4 +323,24 @@ fn encrypted_search_and_partial_sync_survive_restart() {
         b"synthetic body"
     );
     assert_eq!(p.sync("a"), Err(Error::Authorization));
+}
+
+#[test]
+fn stale_confirmation_cannot_remove_reused_alias() {
+    let p = sync::fixtures::profile();
+    let old = p.generation("a").unwrap();
+    p.db.execute("DELETE FROM accounts WHERE alias='a'", [])
+        .unwrap();
+    p.db.execute(
+        "INSERT INTO accounts VALUES('a','\"Gmail\"','replacement','connected')",
+        [],
+    )
+    .unwrap();
+    for action in ["remove", "disconnect", "reauthorize"] {
+        assert_eq!(
+            p.manage("a", &json!({"generation":old,"action":action})),
+            Err(Error::Stale)
+        );
+    }
+    assert_eq!(p.account("a").unwrap().unwrap().1, "replacement");
 }
