@@ -2005,7 +2005,8 @@ else if (command === 'draft') {
         "cd \"$PLUNDER_RUNTIME_DIR\"\n"
         "test \"$1\" = provider\n"
         "case \"$2\" in\n"
-        " status) echo '{\"account\":\"lab\",\"status\":\"connected\"}' ;;\n"
+        " status) echo '{\"account\":\"lab\",\"status\":\"connected\",\"policy\":{\"mode\":\"poll\"}}' ;;\n"
+        " tick) echo '{\"headers\":42,\"arrivals\":0}' >&2; exec sleep 15 ;;\n"
         " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced\n"
         " for page in 1 2; do echo '{\"headers\":1,\"arrivals\":1}' >&2; done ;;\n"
         " headers|browse) if test \"$2\" = browse; then data=$(cat); echo \"$data\" > filter; fi\n"
@@ -2060,6 +2061,12 @@ else if (command === 'draft') {
     QCOMPARE(notices.size(), 1);
     QTRY_VERIFY(app.item("liveStar")->isVisible());
     QCOMPARE(app.item("liveStar")->width(), 36);
+    app.providers.poll();
+    QTRY_VERIFY(app.item("liveStopSync")->isVisible());
+    QTRY_COMPARE(app.item("liveProgress")->property("text").toString(), QString("Checked 42 headers"));
+    app.click("liveStopSync");
+    QTRY_VERIFY(!app.providers.busy() && app.item("liveStar")->isVisible());
+    QVERIFY(body->property("text").toString().contains("Review"));
     QTest::keyClick(app.win, Qt::Key_S);
     QTRY_VERIFY(app.item("liveStar")->property("current").toBool());
     QVERIFY(QFileInfo::exists(app.dir.filePath("starred")));

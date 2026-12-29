@@ -215,9 +215,9 @@ void ProviderSetup::finish(bool success) {
   const auto out = process.readAllStandardOutput();
   const auto err = diagnostics + process.readAllStandardError();
   diagnostics.clear();
-  if (completed.value(0) == "tick") {
+  if (completed.value(0) == "tick" || (canceled && completed.value(0) == "sync")) {
+    emit syncStopped(!success && !canceled);
     refresh();
-    emit polled();
     return;
   }
   if (canceled) {

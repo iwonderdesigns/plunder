@@ -74,7 +74,9 @@ Pane {
     property string openedId: ""
     readonly property var current: headers[list.currentIndex] ?? null
     readonly property bool narrow: app.narrow
-    readonly property bool busy: !!operation
+    readonly property bool syncing: !!service?.syncing
+    readonly property bool busy: !!operation || syncing
+    onSyncingChanged: processed = 0
     padding: 0
     background: Rectangle { color: theme.colors["surface-window"] }
 
@@ -252,8 +254,12 @@ Pane {
     }
     Connections {
         target: live.service
+        function onSyncStopped(failed) {
+            if (live.operation === "sync") live.operation = ""
+            if (failed && live.visible) live.editError = qsTr("Some mail couldn’t sync. Check the account and retry.")
+        }
         function onProgress(count) {
-            if (live.operation === "sync" || (live.operation === "read" && !live.restartRead))
+            if (live.syncing || (live.operation === "read" && !live.restartRead))
                 live.processed = count
         }
         function onAccountsLoaded() {
@@ -396,7 +402,14 @@ Pane {
                 text: live.operation === "edit" ? qsTr("Saving…") :
                       live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
                           live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
-                      live.operation === "sync" ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
+                      live.syncing ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
+            }
+            Tool {
+                objectName: "liveStopSync"
+                visible: live.syncing
+                framed: true
+                text: qsTr("Stop sync")
+                onClicked: live.service.cancel()
             }
             Tool {
                 objectName: "liveCompose"
@@ -418,7 +431,7 @@ Pane {
             Tool {
                 objectName: "liveSync"
                 glyph: "refresh-cw"
-                visible: !live.unified && !live.drafts
+                visible: !live.syncing && !live.unified && !live.drafts
                 text: qsTr("Sync")
                 framed: true
                 enabled: !live.busy && !["disconnected", "revoked"].includes(live.status)

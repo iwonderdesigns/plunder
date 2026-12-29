@@ -23,6 +23,10 @@ are silent.
 **Preferences → Accounts → View sample mail** switches to the sample
 workspace for this session. Choose **Return to connected mail** to switch back.
 In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is 90 days. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
+During a manual or scheduled sync the main window shows how many headers
+were checked. **Stop sync** ends the current run, including any remaining
+accounts in a scheduled run. Committed pages stay on disk. The next sync
+resumes from the saved cursor. Stopping a run leaves the schedule unchanged.
 
 In Preferences, open the account’s More menu to disconnect, sign in again or remove it. Disconnect keeps downloaded mail. Removal requires confirmation and only deletes local data for that connection. Use service commands for attachments. With the
 ordinary desktop profile, run
