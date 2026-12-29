@@ -244,7 +244,7 @@ fn text_part<'a>(data: &'a [u8], expected: &str) -> std::borrow::Cow<'a, [u8]> {
         .unwrap_or(original)
 }
 
-fn sanitized(data: &[u8]) -> Option<String> {
+fn sanitized(data: &[u8]) -> Option<plunder_mail::reader::Document> {
     let body = text_part(data, "text/html");
     plunder_mail::reader::sanitize(std::str::from_utf8(&body).ok()?)
 }
@@ -526,7 +526,13 @@ impl Profile {
             |r| r.get(0),
         )?)
     }
-    fn part_bytes(&self, a: &str, id: &str, part: usize, refresh: bool) -> Result<Vec<u8>> {
+    pub(super) fn part_bytes(
+        &self,
+        a: &str,
+        id: &str,
+        part: usize,
+        refresh: bool,
+    ) -> Result<Vec<u8>> {
         let cached = self.cached(a, id, part)?;
         if !refresh && let Some(data) = cached {
             return Ok(data);
@@ -561,10 +567,7 @@ impl Profile {
             "INSERT OR IGNORE INTO manifests VALUES(?,?,?,0)",
             params![a, id, json!(files).to_string()],
         )?;
-        tx.execute(
-            "INSERT OR REPLACE INTO reader_html VALUES(?,?,?)",
-            params![a, id, document],
-        )?;
+        Self::store_document(&tx, a, id, document)?;
         tx.commit()?;
         Ok(())
     }
@@ -612,10 +615,7 @@ impl Profile {
                 "DELETE FROM reader_sheets WHERE a=? AND id=?",
                 params![a, id],
             )?;
-            tx.execute(
-                "INSERT OR REPLACE INTO reader_html VALUES(?,?,?)",
-                params![a, id, document],
-            )?;
+            Self::store_document(&tx, a, id, document)?;
             if let Some(sheet) = sheet {
                 tx.execute(
                     "INSERT INTO reader_sheets VALUES(?,?,?)",
@@ -687,7 +687,27 @@ impl Profile {
         }
         Ok(())
     }
-    fn document(&self, a: &str, id: &str) -> Result<Option<String>> {
+    fn store_document(
+        tx: &Connection,
+        a: &str,
+        id: &str,
+        doc: Option<plunder_mail::reader::Document>,
+    ) -> Result<()> {
+        let refs = doc
+            .as_ref()
+            .map(|d| json!(d.images).to_string())
+            .unwrap_or_else(|| "[]".into());
+        tx.execute(
+            "INSERT OR REPLACE INTO reader_images VALUES(?,?,?)",
+            params![a, id, refs],
+        )?;
+        tx.execute(
+            "INSERT OR REPLACE INTO reader_html VALUES(?,?,?)",
+            params![a, id, doc.map(|d| d.markup)],
+        )?;
+        Ok(())
+    }
+    pub(super) fn document(&self, a: &str, id: &str) -> Result<Option<String>> {
         Ok(self
             .db
             .query_row(
@@ -711,6 +731,17 @@ impl Profile {
         if part == 0 {
             let data = text_part(&data, "text/plain");
             let document = if desktop { self.document(a, id)? } else { None };
+            let count: Option<i64> = if document.is_some() {
+                self.db
+                    .query_row(
+                        "SELECT json_array_length(refs) FROM reader_images WHERE a=? AND id=?",
+                        params![a, id],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+            } else {
+                Some(0)
+            };
             let (files, html) = self.manifest(a, id)?;
             let legacy: bool = self.db.query_row(
                 "SELECT NOT EXISTS(SELECT 1 FROM manifests WHERE a=? AND id=?)",
@@ -725,7 +756,7 @@ impl Profile {
             let (reply, cc) = self.reply_targets(a, id)?;
             println!(
                 "{}",
-                json!({"document":document,"refreshHtml":desktop && remote && document.is_none(),"sheet":self.reader_sheet(a,id)?,"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
+                json!({"imageCount":count.unwrap_or(-1),"document":document,"refreshHtml":desktop && remote && document.is_none(),"sheet":self.reader_sheet(a,id)?,"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
             )
         } else {
             println!(

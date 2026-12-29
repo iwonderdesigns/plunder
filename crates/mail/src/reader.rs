@@ -4,9 +4,69 @@ use scraper::{ElementRef, Html, Node};
 
 pub const MAX_SOURCE: usize = 1024 * 1024;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct RemoteImage {
+    pub url: String,
+    pub tracker: bool,
+}
+
+pub struct Document {
+    pub markup: String,
+    pub images: Vec<RemoteImage>,
+}
+
+fn remote_image(el: ElementRef<'_>) -> Option<RemoteImage> {
+    let raw = el.attr("src")?;
+    if raw.len() > 4096 || raw.chars().any(char::is_control) || raw.contains('\\') {
+        return None;
+    }
+    let mut url = url::Url::parse(raw).ok()?;
+    if url.scheme() != "https"
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.port().is_some()
+        || url.domain().is_none()
+    {
+        return None;
+    }
+    url.set_fragment(None);
+    let tiny = |s: &str| {
+        s.trim()
+            .trim_end_matches("px")
+            .parse::<f32>()
+            .is_ok_and(|n| n <= 2.)
+    };
+    let tracker = ["width", "height"]
+        .iter()
+        .any(|name| el.attr(name).is_some_and(tiny))
+        || el
+            .attr("style")
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+            .split(';')
+            .any(|decl| {
+                decl.split_once(':').is_some_and(|(k, v)| match k.trim() {
+                    "width" | "height" | "max-width" | "max-height" => tiny(v),
+                    "visibility" => v.trim() == "hidden",
+                    "opacity" => v.trim() == "0",
+                    _ => false,
+                })
+            })
+        || [
+            "pixel", "/open/", "/open.", "/track/", "/track.", "beacon", "/1x1", "/spacer.",
+        ]
+        .iter()
+        .any(|s| url.path().to_ascii_lowercase().contains(s));
+    Some(RemoteImage {
+        url: url.into(),
+        tracker,
+    })
+}
+
 #[derive(Default)]
 struct Output {
     markup: String,
+    images: Vec<RemoteImage>,
     nodes: usize,
     visible: bool,
 }
@@ -96,7 +156,19 @@ impl Output {
                 | "svg" | "math" | "video" | "audio" | "textarea" | "select" | "button"
                 | "noscript" => continue,
                 "img" => {
-                    self.text(el.attr("alt").unwrap_or(""));
+                    let alt = el.attr("alt").unwrap_or("");
+                    if self.images.len() < 32
+                        && let Some(image) = remote_image(el)
+                    {
+                        self.visible = true;
+                        self.markup
+                            .push_str(&format!("<!--image-{}-->", self.images.len()));
+                        self.images.push(image);
+                        self.text(alt);
+                        self.markup.push_str("<!--/image-->");
+                    } else {
+                        self.text(alt);
+                    }
                     continue;
                 }
                 "br" | "hr" => {
@@ -131,7 +203,7 @@ impl Output {
     }
 }
 
-pub fn sanitize(source: &str) -> Option<String> {
+pub fn sanitize(source: &str) -> Option<Document> {
     if source.len() > MAX_SOURCE {
         return None;
     }
@@ -142,7 +214,10 @@ pub fn sanitize(source: &str) -> Option<String> {
         .find(|e| e.value().name() == "body")?;
     let mut out = Output::default();
     out.visit(body, 0)?;
-    (out.visible && out.markup.len() <= 2 * MAX_SOURCE).then_some(out.markup)
+    (out.visible && out.markup.len() <= 2 * MAX_SOURCE).then_some(Document {
+        markup: out.markup,
+        images: out.images,
+    })
 }
 
 #[cfg(test)]
@@ -152,7 +227,7 @@ mod tests {
     fn keeps_layout_without_active_content() {
         let source = r#"<base href="https://invalid"><meta http-equiv=refresh content="0;url=x"><script>alert(1)</script><form>private</form><div hidden>secret</div><p style="display: none">preview</p><svg><text>bad</text></svg><table background="file:x"><tr><td style="color:#abc;background:url(x);text-align:center;position:fixed" onclick="x"><a href="javascript:x"><b>A &amp; B</b></a><img src="cid:x" alt="&lt;img&gt;"></td></tr></table>"#;
         assert_eq!(
-            sanitize(source).unwrap(),
+            sanitize(source).unwrap().markup,
             r#"<table><tbody><tr><td style="color:#abc;text-align:center;"><b>A &amp; B</b>&lt;img&gt;</td></tr></tbody></table>"#
         );
     }
@@ -167,4 +242,14 @@ mod tests {
             assert!(sanitize(&s).is_none())
         }
     }
+}
+
+#[test]
+fn isolates_image_urls_and_flags_likely_pixels() {
+    let doc=sanitize(r#"<img src="https://cdn.example.org/p.jpg" alt="A &amp; B"><img width=1 src="https://cdn.example.org/a"><img style="height:1px" src="https://cdn.example.org/b"><img src="https://cdn.example.org/open.gif"><img src="http://cdn.example.org/c"><img src="data:x"><img src="https://user@cdn.example.org/x"><!--image-99-->"#).unwrap();
+    assert_eq!(doc.images.len(), 4);
+    assert!(!doc.images[0].tracker);
+    assert!(doc.images[1..].iter().all(|i| i.tracker));
+    assert!(doc.markup.contains("A &amp; B"));
+    assert!(!doc.markup.contains("example.org") && !doc.markup.contains("99"));
 }

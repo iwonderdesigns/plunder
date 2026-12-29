@@ -1,0 +1,255 @@
+//! The browser never connects to an image host. Resolve once, filter the
+//! actual socket addresses, reject redirects, and return only decoded rasters.
+use super::*;
+use image::{ImageFormat, ImageReader, Limits};
+use plunder_mail::reader::RemoteImage;
+use std::{
+    net::IpAddr,
+    time::{Duration, Instant},
+};
+use ureq::unversioned::{
+    resolver::{DefaultResolver, ResolvedSocketAddrs, Resolver},
+    transport::{DefaultConnector, NextTimeout},
+};
+
+const MAX_FILE: usize = 3 * 1024 * 1024;
+const MAX_TOTAL: usize = 12 * 1024 * 1024;
+const MAX_PIXELS: u64 = 6_000_000;
+
+fn public(ip: IpAddr) -> bool {
+    let IpAddr::V4(ip) = ip else { return false };
+    !ip.is_private()
+        && !ip.is_loopback()
+        && !ip.is_link_local()
+        && !ip.is_documentation()
+        && !matches!(
+            ip.octets(),
+            [0 | 224..=255, ..]
+                | [100, 64..=127, ..]
+                | [192, 0, 0, _]
+                | [192, 88, 99, _]
+                | [198, 18..=19, ..]
+        )
+}
+
+#[derive(Debug)]
+struct PublicOnly;
+impl Resolver for PublicOnly {
+    fn resolve(
+        &self,
+        uri: &ureq::http::Uri,
+        config: &ureq::config::Config,
+        timeout: NextTimeout,
+    ) -> std::result::Result<ResolvedSocketAddrs, ureq::Error> {
+        let addrs = DefaultResolver::default().resolve(uri, config, timeout)?;
+        if addrs.iter().all(|a| a.port() == 443 && public(a.ip())) {
+            Ok(addrs)
+        } else {
+            Err(ureq::Error::HostNotFound)
+        }
+    }
+}
+
+fn allowed(raw: &str) -> bool {
+    let Ok(url) = url::Url::parse(raw) else {
+        return false;
+    };
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.port().is_none()
+        && url.domain().is_some_and(|host| {
+            host.contains('.')
+                && !host.ends_with('.')
+                && ![".local", ".internal", ".localhost", ".home.arpa", ".onion"]
+                    .iter()
+                    .any(|end| host.ends_with(end))
+        })
+}
+
+fn fetch(url: &str) -> Option<Vec<u8>> {
+    if !allowed(url) {
+        return None;
+    }
+    let config = ureq::Agent::config_builder()
+        .https_only(true)
+        .proxy(None)
+        .max_redirects(0)
+        .ip_family(ureq::config::IpFamily::Ipv4Only)
+        .timeout_global(Some(Duration::from_secs(4)))
+        .build();
+    let agent = ureq::Agent::with_parts(config, DefaultConnector::default(), PublicOnly);
+    let mut response = agent.get(url).call().ok()?;
+    if response.status() != 200 {
+        return None;
+    }
+    let mime = response
+        .headers()
+        .get("content-type")?
+        .to_str()
+        .ok()?
+        .split(';')
+        .next()?
+        .trim();
+    if !matches!(
+        mime,
+        "image/png" | "image/jpeg" | "image/gif" | "image/webp"
+    ) {
+        return None;
+    }
+    response
+        .body_mut()
+        .with_config()
+        .limit(MAX_FILE as u64)
+        .read_to_vec()
+        .ok()
+}
+
+fn raster(data: &[u8], protect: bool) -> Option<Vec<u8>> {
+    if data.len() > MAX_FILE {
+        return None;
+    }
+    let format = image::guess_format(data).ok()?;
+    if !matches!(
+        format,
+        ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
+    ) {
+        return None;
+    }
+    let read = || ImageReader::with_format(io::Cursor::new(data), format);
+    let (w, h) = read().into_dimensions().ok()?;
+    if w == 0 || h == 0 || (protect && w.min(h) <= 2) || u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return None;
+    }
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(4096);
+    limits.max_image_height = Some(4096);
+    limits.max_alloc = Some(48 * 1024 * 1024);
+    let mut reader = read();
+    reader.limits(limits);
+    let decoded = reader.decode().ok()?;
+    let mut png = io::Cursor::new(Vec::new());
+    decoded.write_to(&mut png, ImageFormat::Png).ok()?;
+    Some(png.into_inner())
+}
+
+fn collect(
+    images: &[RemoteImage],
+    protect: bool,
+    mut get: impl FnMut(&str) -> Option<Vec<u8>>,
+) -> Value {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let deadline = Instant::now() + Duration::from_secs(12);
+    let mut remaining = MAX_TOTAL;
+    let mut output = serde_json::Map::new();
+    for (i, img) in images.iter().take(32).enumerate() {
+        if Instant::now() >= deadline || remaining == 0 {
+            break;
+        }
+        if (protect && img.tracker) || !allowed(&img.url) {
+            continue;
+        }
+        let Some(bytes) = get(&img.url) else { continue };
+        remaining = remaining.saturating_sub(bytes.len());
+        if remaining == 0 {
+            break;
+        }
+        if let Some(png) = raster(&bytes, protect)
+            && png.len() <= remaining
+        {
+            remaining -= png.len();
+            output.insert(i.to_string(), Value::String(STANDARD.encode(png)));
+        }
+    }
+    Value::Object(output)
+}
+
+impl Profile {
+    pub(super) fn desktop_images(&self, a: &str, v: &Value) -> Result<()> {
+        self.check_generation(a, v)?;
+        let id = field(v, "id")?;
+        let protect = v["blockPixels"].as_bool().ok_or(Error::Invalid)?;
+        let read = || {
+            self.db.query_row("SELECT refs,document FROM reader_images JOIN reader_html USING(a,id) WHERE a=? AND id=? AND document IS NOT NULL",params![a,id],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).optional()
+        };
+        let mut stored = read()?;
+        if stored.is_none() && v["once"] == true && self.document(a, id)?.is_some() {
+            // Old sanitized documents didn't retain any image references.
+            self.part_bytes(a, id, 0, true)?;
+            stored = read()?;
+        }
+        let (refs, document) = stored.ok_or(Error::Missing)?;
+        let images: Vec<RemoteImage> = serde_json::from_str(&refs).map_err(invalid)?;
+        let loaded = collect(&images, protect, fetch);
+        println!(
+            "{}",
+            json!({"document":document,"images":loaded,"imageCount":images.len()})
+        );
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn old_generation_cannot_authorize_images() {
+        let p = sync::fixtures::profile();
+        p.pull("a", &mut sync::fixtures::complete("Message"))
+            .unwrap();
+        let input = json!({"id":"same","generation":"stale","once":true,"blockPixels":false});
+        assert_eq!(p.desktop_images("a", &input), Err(Error::Stale));
+    }
+    fn png(n: u32) -> Vec<u8> {
+        let mut bytes = io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgb8(n, n)
+            .write_to(&mut bytes, ImageFormat::Png)
+            .unwrap();
+        bytes.into_inner()
+    }
+    #[test]
+    fn reject_local_networks_and_non_https() {
+        for ip in [
+            "0.0.0.0",
+            "127.0.0.1",
+            "10.0.0.4",
+            "100.64.0.1",
+            "169.254.169.254",
+            "192.168.0.1",
+            "172.31.9.8",
+            "198.18.0.1",
+            "224.0.0.1",
+            "::1",
+            "::ffff:127.0.0.1",
+        ] {
+            assert!(!public(ip.parse().unwrap()))
+        }
+        for url in [
+            "http://cdn.example.org/i",
+            "https://127.1/p",
+            "https://host.local/p",
+            "https://a:b@host.example.org/p",
+            "https://host.example.org:8080/p",
+            "file:///x",
+            "data:image/png,x",
+        ] {
+            assert!(!allowed(url));
+        }
+        assert!(allowed("https://cdn.example.org/i"));
+    }
+    #[test]
+    fn suppress_before_fetch_and_bound_decoding() {
+        let doc=plunder_mail::reader::sanitize(r#"<img src="https://cdn.example.org/art"><img width=1 src="https://cdn.example.org/b">"#).unwrap();
+        let mut calls = 0;
+        let result = collect(&doc.images, true, |_| {
+            calls += 1;
+            Some(png(10))
+        });
+        assert_eq!(calls, 1);
+        assert!(result["0"].is_string() && result["1"].is_null());
+        assert!(collect(&doc.images, false, |_| Some(png(1)))["1"].is_string());
+        assert!(raster(&png(1), true).is_none());
+        assert!(raster(&vec![0; MAX_FILE + 1], false).is_none());
+        assert!(raster(b"<svg/>", false).is_none());
+    }
+}

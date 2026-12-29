@@ -6,6 +6,7 @@ mod destinations;
 mod draft_copy;
 mod drafts;
 mod edits;
+mod images;
 mod mailbox;
 mod pages;
 mod policy;
@@ -133,6 +134,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS stars(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS arrivals(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS reader_images(a TEXT,id TEXT,refs TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_html(a TEXT,id TEXT,document TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_sheets(a TEXT,id TEXT,sheet TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
@@ -347,6 +349,7 @@ impl Profile {
                 println!("{{\"saved\":true}}");
                 Ok(())
             }
+            ["desktop-images", a] if valid(a) => self.desktop_images(a, &Self::input()?),
             ["desktop-read", a] if valid(a) => self.desktop_read(a, &Self::input()?),
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
