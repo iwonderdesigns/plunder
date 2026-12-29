@@ -54,6 +54,8 @@ bin/test          # build and run all CTest suites
 cargo test --locked  # Rust tests without Qt
 ```
 
+Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
+
 With the default bindings, press **?** for keyboard help. Use **J/K** to select a conversation, **Enter** to open it, **Esc** to return, **S** to star and **E** to archive. Use **Ctrl+Z** to undo the last move, **Ctrl+K** to search this view, **Ctrl+N** for a new draft and **Ctrl+R** to reply. Use Command in place of Ctrl on macOS.
 
 The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. On macOS, the system menu bar uses those actions. On Linux, press **F10** or choose **More → Application menu**. F10 also works from the list when the reader is hidden. **Ctrl+W** (Command+W on Mac) closes the window and checks for unsaved edits. **Quit Plunder** stops the shared service. Mailbox shortcuts pause while a menu, drawer or sheet has focus.

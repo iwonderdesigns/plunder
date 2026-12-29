@@ -64,7 +64,7 @@ Item {
         // A native menu registers its own key equivalent. Keep unmodified
         // and multi-stroke sequences here for focus and repeat handling.
         readonly property bool nativeKey: registry.app.nativeMenus && sequence.startsWith("Ctrl+")
-        readonly property bool available: !registry.app.locked && !registry.recording && enabled && (scope === "editor" || scope === "application"
+        readonly property bool available: !registry.app.masked && !registry.app.locked && !registry.recording && enabled && (scope === "editor" || scope === "application"
             || (registry.app.navigating && !registry.app.activeFocusItem?.inputMethodComposing))
         readonly property Shortcut binding: Shortcut {
             sequence: command.sequence

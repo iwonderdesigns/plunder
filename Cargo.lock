@@ -2057,6 +2057,7 @@ dependencies = [
  "plunder-domain",
  "scraper",
  "serde",
+ "url",
 ]
 
 [[package]]

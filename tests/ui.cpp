@@ -426,6 +426,37 @@ private slots:
     QVERIFY(lock.locked());
   }
 
+  void privacyMask() {
+    Desktop app;
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    auto toggle = [&] { QTest::keyClick(app.win, Qt::Key_P, Qt::ControlModifier | Qt::ShiftModifier); };
+    toggle();
+    QTRY_VERIFY(app.popupVisible("privacyMask"));
+    if (const auto path = qEnvironmentVariable("PLUNDER_MASK_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    app.win->setProperty("screenSharing", true);
+    QTRY_VERIFY(!app.item("revealMail")->isEnabled());
+    app.win->setProperty("screenSharing", false);
+    QVERIFY(app.popupVisible("privacyMask"));
+    app.click("revealMail");
+    QTRY_VERIFY(!app.popupVisible("privacyMask"));
+    app.call("compose", false);
+    auto *body = app.item("draftBody");
+    body->setProperty("text", "Unsent");
+    app.win->resize(640,480);
+    toggle();
+    QTRY_VERIFY(app.popupVisible("privacyMask"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QVERIFY(app.popupVisible("privacyMask"));
+    toggle();
+    QTRY_VERIFY(!app.popupVisible("privacyMask"));
+    QCOMPARE(body->property("text").toString(), "Unsent");
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
   void notificationPreferences() {
     Desktop app;
     QVERIFY(app.open());

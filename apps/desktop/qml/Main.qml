@@ -581,8 +581,8 @@ ApplicationWindow {
 
     // One live subscription feeds both the window and the native status item.
     // Older v5 services omit the aggregate. Use the existing sidebar count then.
-    readonly property var trayState: locked ? ({
-        locked: true, unread: -2, details: "", status: qsTr("Locked"),
+    readonly property var trayState: locked || masked ? ({
+        locked: true, unread: -2, details: "", status: locked ? qsTr("Locked") : qsTr("Privacy screen"),
         quit: !editor.visible
     }) : ({
         canLock: !!appLock,
@@ -642,7 +642,106 @@ ApplicationWindow {
     }
     function showApplicationMenu() { applicationMenu.open() }
     readonly property bool navigating: !applicationMenu.visible && mailActive
-    readonly property bool mailActive: !live.visible && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
+    property bool manualPrivacy: false
+    // A platform adapter may supply a reliable share signal. Until then
+    // the privacy screen explicitly reports manual operation.
+    property bool screenSharing: false
+    readonly property bool masked: manualPrivacy || screenSharing
+    Shortcut {
+        sequence: "Ctrl+Shift+P"
+        context: Qt.ApplicationShortcut
+        autoRepeat: false
+        enabled: win.active && !win.locked && !win.screenSharing && !registry.recording
+        onActivated: win.manualPrivacy = !win.manualPrivacy
+    }
+    Popup {
+        id: privacy
+        objectName: "privacyMask"
+        parent: Overlay.overlay
+        width: parent.width
+        height: parent.height
+        z: 10000
+        padding: 0
+        modal: true
+        focus: true
+        visible: win.masked
+        closePolicy: Popup.NoAutoClose
+        background: Rectangle { color: theme.colors["surface-window"] }
+        onOpened: revealMail.forceActiveFocus(Qt.TabFocusReason)
+        contentItem: RowLayout {
+            spacing: 0
+            Rectangle {
+                visible: win.wide
+                Layout.preferredWidth: win.sidebarWidth
+                Layout.fillHeight: true
+                color: theme.colors["surface-sidebar"]
+                Ink { x: 20; y: 20; text: "Plunder"; styleName: "ui-strong" }
+            }
+            Column {
+                visible: win.width >= 900
+                Layout.preferredWidth: 360
+                Layout.fillHeight: true
+                clip: true
+                topPadding: 64
+                Repeater {
+                    model: 12
+                    Column {
+                        x: 20
+                        height: 98
+                        spacing: 9
+                        Repeater {
+                            model: [120, 240, 290]
+                            Rectangle {
+                                required property int modelData
+                                width: modelData; height: 12; radius: 6
+                                color: theme.colors["accent-fill"]; opacity: 0.28
+                            }
+                        }
+                    }
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.margins: 24
+                spacing: 16
+                RowLayout {
+                    Layout.fillWidth: true
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Ink { styleName: "heading"; text: qsTr("Privacy screen is on") }
+                        Ink {
+                            Layout.fillWidth: true
+                            muted: true
+                            wrapMode: Text.Wrap
+                            text: win.screenSharing ? qsTr("Screen sharing is active.") :
+                                qsTr("Automatic screen sharing detection is unavailable.")
+                        }
+                    }
+                    Tool {
+                        id: revealMail
+                        objectName: "revealMail"
+                        framed: true
+                        enabled: !win.screenSharing
+                        text: qsTr("Show mail")
+                        onClicked: win.manualPrivacy = false
+                    }
+                }
+                Divider {}
+                Repeater {
+                    model: [0.5, 0.3, 0.85, 0.92, 0.7]
+                    Rectangle {
+                        required property real modelData
+                        Layout.preferredWidth: modelData * parent.width
+                        implicitHeight: 16; radius: 8
+                        color: theme.colors["accent-fill"]; opacity: 0.28
+                    }
+                }
+                Item { Layout.fillHeight: true }
+            }
+        }
+    }
+    readonly property bool mailActive: !masked && !live.visible && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
