@@ -123,6 +123,7 @@ impl Store {
         // the last mutation's delta from the page envelope.
         let mut page = self.latest.clone();
         if let Some(fields) = page.as_object_mut() {
+            fields.remove("reloadHeaders");
             fields.remove("header");
             fields.remove("index");
         }
@@ -212,8 +213,49 @@ impl Store {
         // Stage a whole synthetic mailbox. Failed validation or commit leaves
         // readers, subscribers and the next command on the previous revision.
         let mut next = self.mailbox.clone();
+        if matches!(command, Command::Undo { .. }) {
+            let group = next.grouped_undo_targets();
+            if !group.is_empty() {
+                next.apply(command)?;
+                return self.publish_batch(next, group);
+            }
+        }
         let target = next.apply(command)?;
         self.publish(next, target, session, false, None)
+    }
+
+    pub fn bulk(
+        &mut self,
+        base: u32,
+        targets: &[MessageKey],
+        action: plunder_domain::BulkAction,
+    ) -> Result<usize, &'static str> {
+        if base != self.revision {
+            return Err("mailbox changed, refresh the selection and retry");
+        }
+        let mut next = self.mailbox.clone();
+        let changed = next.bulk(targets, action)?;
+        let count = changed.len();
+        if count > 0 {
+            self.publish_batch(next, changed)?;
+        }
+        Ok(count)
+    }
+
+    fn publish_batch(&mut self, next: Mailbox, keys: Vec<MessageKey>) -> Result<(), &'static str> {
+        let keys: std::collections::HashSet<_> = keys.into_iter().collect();
+        let mut changes = Vec::new();
+        for (index, row) in next.messages().iter().enumerate() {
+            if keys.contains(&row.key) {
+                check_size(row, self.max_bytes)?;
+                changes.push(database::MessageChange {
+                    index,
+                    insert: false,
+                    arrival: false,
+                });
+            }
+        }
+        self.commit_changes(next, None, &changes, None)
     }
 
     pub fn unified_unread(&self) -> usize {
@@ -256,6 +298,16 @@ impl Store {
             }
             None
         };
+        self.commit_changes(next, session, changed.as_slice(), accepted)
+    }
+
+    fn commit_changes(
+        &mut self,
+        next: Mailbox,
+        session: Option<i64>,
+        changed: &[database::MessageChange],
+        accepted: Option<&str>,
+    ) -> Result<(), &'static str> {
         let revision = self.revision.checked_add(1).ok_or("revision exhausted")?;
         self.database
             .commit(revision, &next, session, changed, accepted)
@@ -264,7 +316,12 @@ impl Store {
         self.mailbox = next;
         self.revision = revision;
         self.latest = self.metadata();
-        let Some(change) = changed else { return Ok(()) };
+        let [change] = changed else {
+            if !changed.is_empty() {
+                self.latest["reloadHeaders"] = json!(true);
+            }
+            return Ok(());
+        };
         let row = &self.mailbox.messages()[change.index];
         self.latest["index"] = json!(change.index);
         self.latest["header"] = header(row);

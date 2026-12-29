@@ -86,6 +86,26 @@ test('the service owns one mailbox and rejects a second instance', async t => {
   assert.equal(call('list')[0].id, 2)
   call('undo')
   assert.equal(call('list')[0].id, 1)
+  const keys = ['work:3', 'personal:3']
+  const bulk = (...args) => call('bulk', ...args, ...keys)
+  const base = call('status').revision
+  assert.throws(() => call('bulk', 'trash', '3'), /requires ACCOUNT:ID/)
+  assert.throws(() => bulk('trash', 'work:3'), /duplicate message ID/)
+  assert.throws(() => bulk('star', 'work:9999'), /unknown message ID/)
+  assert.deepEqual(bulk('archive'), { changed: 2, revision: base + 1 })
+  assert.deepEqual(bulk('archive'), { changed: 0, revision: base + 1 })
+  assert.equal(call('list').some(m => m.id === 3), false)
+  bulk('label', 'Travel')
+  bulk('star')
+  bulk('unread')
+  call('undo')
+  for (const key of keys) {
+    const row = call('show', key)
+    assert.equal(row.folder, 'inbox')
+    assert.equal(row.label, 'Travel')
+    assert.equal(row.starred, true)
+    assert.equal(row.unread, true)
+  }
   call('shutdown')
   assert.equal((await done)[0], 0)
   assert.throws(() => call('status'), /service unavailable/)

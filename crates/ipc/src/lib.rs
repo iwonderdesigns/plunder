@@ -65,6 +65,11 @@ pub enum Operation {
     Offline(plunder_domain::AccountId, plunder_domain::Offline),
     Outbox(Outbox),
     Edit(MailEdit),
+    Bulk {
+        base: u32,
+        targets: Vec<MessageKey>,
+        action: plunder_domain::BulkAction,
+    },
     Window(plunder_domain::HeaderWindow),
     Attachment {
         target: MessageKey,

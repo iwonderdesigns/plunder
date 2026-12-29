@@ -8,6 +8,8 @@ pub struct Mailbox {
     default_sender: AccountId,
     messages: Vec<Message>,
     undo: Option<(MessageKey, Folder)>,
+    #[serde(default)]
+    undo_group: Vec<(MessageKey, Folder)>,
     #[serde(skip)]
     now: SampleTime,
     // A toast may be clicked after another client moved a different message.
@@ -31,6 +33,7 @@ impl Mailbox {
             messages,
             now,
             undo: None,
+            undo_group: Vec::new(),
             move_revision: 0,
         }
     }
@@ -63,6 +66,7 @@ impl Mailbox {
             default_sender: self.default_sender,
             messages: Vec::new(),
             undo: self.undo,
+            undo_group: self.undo_group.clone(),
             now: self.now,
             move_revision: self.move_revision,
         }
@@ -72,6 +76,11 @@ impl Mailbox {
     /// a rename that did not rewrite the account's message records.
     pub fn restore_messages(&mut self, mut rows: Vec<Message>) -> Result<(), &'static str> {
         if !self.messages.is_empty()
+            || (!self.undo_group.is_empty() && self.undo.is_none())
+            || self
+                .undo_group
+                .iter()
+                .any(|(key, _)| !rows.iter().any(|row| row.key == *key))
             || self.accounts[0].account_id == self.accounts[1].account_id
             || self
                 .undo
@@ -107,7 +116,10 @@ impl Mailbox {
         row.folder = Folder::Sent;
         row.origin = None;
         row.unread = false;
-        if self.undo.is_some_and(|(key, _)| key == target) {
+        if self.undo.is_some_and(|(key, _)| key == target)
+            || self.undo_group.iter().any(|(key, _)| *key == target)
+        {
+            self.undo_group.clear();
             self.undo = None;
             self.move_revision += 1;
         }
@@ -223,6 +235,9 @@ impl Mailbox {
                     && let Some(row) = self.messages.iter_mut().find(|row| row.key == target)
                 {
                     row.folder = previous;
+                    for (key, folder) in std::mem::take(&mut self.undo_group) {
+                        self.message(key)?.folder = folder;
+                    }
                     self.move_revision += 1;
                     target
                 } else {
@@ -313,11 +328,85 @@ impl Mailbox {
                 let previous = row.folder;
                 row.folder = destination;
                 self.move_revision += 1;
+                self.undo_group.clear();
                 self.undo = Some((target, previous));
                 target
             }
         };
         Ok(Some(changed))
+    }
+
+    pub fn grouped_undo_targets(&self) -> Vec<MessageKey> {
+        if self.undo_group.is_empty() {
+            return Vec::new();
+        }
+        self.undo
+            .iter()
+            .chain(&self.undo_group)
+            .map(|(key, _)| *key)
+            .collect()
+    }
+
+    /// Validate the entire selection before touching any row. Flags and labels
+    /// leave the previous move available for Undo.
+    pub fn bulk(
+        &mut self,
+        targets: &[MessageKey],
+        action: plunder_domain::BulkAction,
+    ) -> Result<Vec<MessageKey>, &'static str> {
+        use plunder_domain::BulkAction::*;
+        if targets.is_empty() || targets.len() > 100 {
+            return Err("select 1 to 100 messages");
+        }
+        if let Label(label) = &action
+            && !matches!(label.as_str(), "" | "Studio" | "Travel" | "Receipts")
+        {
+            return Err("unknown sample label");
+        }
+        let keys: std::collections::HashSet<_> = targets.iter().copied().collect();
+        if keys.len() != targets.len() {
+            return Err("duplicate message ID");
+        }
+        let rows: Vec<_> = self
+            .messages
+            .iter_mut()
+            .filter(|row| keys.contains(&row.key))
+            .collect();
+        if rows.len() != keys.len() {
+            return Err("unknown message ID");
+        }
+        let mut changed = Vec::new();
+        let mut moves = Vec::new();
+        for row in rows {
+            match &action {
+                Starred(v) if *v != row.starred => row.starred = *v,
+                Unread(v) if *v != row.unread => row.unread = *v,
+                Label(v) if *v != row.label => row.label.clone_from(v),
+                Archive | Trash => {
+                    let to = if matches!(action, Archive) {
+                        Folder::Archive
+                    } else {
+                        Folder::Trash
+                    };
+                    if row.folder == to {
+                        continue;
+                    }
+                    moves.push((row.key, row.folder));
+                    if !matches!(row.folder, Folder::Archive | Folder::Trash) {
+                        row.origin = Some(row.folder);
+                    }
+                    row.folder = to;
+                }
+                _ => continue,
+            }
+            changed.push(row.key);
+        }
+        if let Some(last) = moves.pop() {
+            self.undo = Some(last);
+            self.undo_group = moves;
+            self.move_revision += 1;
+        }
+        Ok(changed)
     }
 
     pub fn set_cached_body(&mut self, key: MessageKey, body: String) -> Result<(), &'static str> {

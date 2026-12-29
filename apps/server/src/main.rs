@@ -170,7 +170,7 @@ impl Service {
             Operation::Status => {
                 let state = self.mailbox()?;
                 Ok(
-                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,"supportsOffline":true,"supportsLocalSearch":true,
+                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsBulk":true,"supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,"supportsOffline":true,"supportsLocalSearch":true,
                     "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
                     "revision": state.latest()["revision"], "unread": state.unified_unread()}),
                 )
@@ -223,6 +223,22 @@ impl Service {
                     }
                 }
                 result
+            }
+            Operation::Bulk {
+                base,
+                targets,
+                action,
+            } => {
+                let mut state = self.mailbox()?;
+                state
+                    .bulk(base, &targets, action)
+                    .map(|changed| {
+                        if changed != 0 {
+                            self.changes.send_replace(());
+                        }
+                        json!({"changed": changed, "revision": state.latest()["revision"]})
+                    })
+                    .map_err(String::from)
             }
             Operation::Edit(edit) => {
                 // Deterministic races for the disposable Qt fixture only.

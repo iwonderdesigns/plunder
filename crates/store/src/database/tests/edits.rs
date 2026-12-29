@@ -81,3 +81,64 @@ fn failed_edit_leaves_no_revision_or_undo() {
     drop(store);
     assert_eq!(open(dir.path(), 7).unwrap().page(0, None).unwrap(), before);
 }
+
+#[test]
+fn bulk_commit_and_undo_survive_restart_and_reject_stale_clients() {
+    use plunder_domain::BulkAction::*;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seeded(dir.path(), fixture(2, 2));
+    let keys = [
+        MessageKey {
+            account_id: AccountId::Work,
+            id: 1,
+        },
+        TARGET,
+    ];
+    assert_eq!(store.bulk(0, &keys, Trash), Ok(2));
+    assert_eq!(store.latest()["reloadHeaders"], true);
+    assert!(store.bulk(0, &keys, Archive).is_err());
+    assert_eq!(store.bulk(1, &keys, Trash), Ok(0));
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    for key in keys {
+        assert_eq!(store.detail(key).unwrap()["folder"], "trash");
+    }
+    assert!(store.apply(Command::Undo { revision: Some(0) }).is_err());
+    store.apply(Command::Undo { revision: Some(1) }).unwrap();
+    drop(store);
+    let store = open(dir.path(), 7).unwrap();
+    assert_eq!(store.revision, 2);
+    for key in keys {
+        assert_eq!(store.detail(key).unwrap()["folder"], "inbox");
+    }
+}
+
+#[test]
+fn second_account_failure_rolls_back_the_whole_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seeded(dir.path(), fixture(2, 2));
+    let keys = [
+        MessageKey {
+            account_id: AccountId::Work,
+            id: 1,
+        },
+        TARGET,
+    ];
+    let before = store.page(0, None).unwrap();
+    store
+        .database
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_batch BEFORE UPDATE ON personal.headers
+        BEGIN SELECT RAISE(ABORT,'test'); END;",
+        )
+        .unwrap();
+    assert!(
+        store
+            .bulk(0, &keys, plunder_domain::BulkAction::Archive)
+            .is_err()
+    );
+    assert_eq!(store.page(0, None).unwrap(), before);
+    drop(store);
+    assert_eq!(open(dir.path(), 7).unwrap().page(0, None).unwrap(), before);
+}

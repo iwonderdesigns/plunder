@@ -131,6 +131,17 @@ pub struct HeaderWindow {
     pub preview: Option<String>,
 }
 
+/// Absolute edits for a selection in the sample mailbox.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BulkAction {
+    Starred(bool),
+    Unread(bool),
+    Label(String),
+    Archive,
+    Trash,
+}
+
 /// Absolute desktop intent. A repeated flag request must never toggle the
 /// flag back if another client already applied the requested state.
 #[derive(Serialize, Deserialize)]

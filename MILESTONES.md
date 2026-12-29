@@ -4,7 +4,7 @@
 
 ## M3 · Private read-only provider alpha
 
-The [read-only alpha](docs/read-only-alpha.md) opens each account separately in the desktop. Manual sync, paged headers and on-demand plain text stay isolated from the editable sample inbox. The following work has synthetic coverage. The live exit criteria in [PLAN.md](PLAN.md#m3--private-read-only-provider-alpha) remain open.
+The [read-only alpha](docs/read-only-alpha.md) offers individual accounts and a combined cached desktop view. Manual and scheduled sync, paged headers and on-demand plain text stay isolated from the editable sample inbox. The following work has synthetic coverage. The live exit criteria in [PLAN.md](PLAN.md#m3--private-read-only-provider-alpha) remain open.
 
 - M3.1 adds Gmail desktop OAuth, implicit TLS IMAP and same-origin JMAP bearer setup, scoped disconnect, reauthorization and removal.
 - M3.2 adds resumable sync, stale cursor recovery and explicit body and attachment fetches.
@@ -12,6 +12,12 @@ The [read-only alpha](docs/read-only-alpha.md) opens each account separately in 
 - M3.4 limits provider access to reads and checks redaction and token destinations.
 - M3.5 covers the default 90-day range, all history, label overlap and scheduled polling fallback.
 - M3.6 streams local results before provider IDs and reports partial coverage. Offline searches never open provider sessions.
+
+On macOS arm64, the [Qt tests](tests/ui.cpp) cover account management (fa1aded), scheduled checks (382332e), duplicate IDs and notification coalescing (5b8e25f), scoped reads (4840f0e) and history selection (71d5e07, 3fbd498). The [search tests](crates/providers/live/src/search.rs) exercise delayed synthetic results (93a7027).
+
+## M4.1 · Sample bulk actions
+
+The CLI can archive, trash, star, mark read and label a selection across both sample accounts. The [store tests](crates/store/src/database/tests/edits.rs) cover stale revisions, rollback across encrypted account files and grouped Undo after restart. The [desktop test](tests/ui.cpp) checks CLI changes in an open inbox. Live write grants and provider conflict handling remain open.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 

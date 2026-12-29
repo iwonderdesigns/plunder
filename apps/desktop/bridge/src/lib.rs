@@ -159,7 +159,8 @@ impl ffi::Mailbox {
                             continue;
                         }
                         let update = if event["windowed"] == true
-                            || revision.is_some_and(|last| next == last + 1)
+                            || (event["reloadHeaders"] != true
+                                && revision.is_some_and(|last| next == last + 1))
                         {
                             event
                         } else {

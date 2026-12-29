@@ -29,7 +29,9 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   show ID                Read one sample message
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
-  undo                   Undo the last move
+  bulk archive|trash|star|unstar|read|unread|unlabel ACCOUNT:ID ...
+  bulk label Studio|Travel|Receipts ACCOUNT:ID ...
+  undo                   Undo the last move or group of moves
   shutdown               Stop the service and keep saved mail
 
 Use work:3 or personal:3. A number alone must be unique across accounts.";
@@ -271,6 +273,34 @@ async fn run() -> io::Result<()> {
         ["show", number] => Operation::Detail {
             target: target(number).await?,
         },
+        ["bulk", name, rest @ ..] => {
+            use plunder_domain::BulkAction::*;
+            let (action, ids) = match (*name, rest) {
+                ("archive", ids) => (Archive, ids),
+                ("trash", ids) => (Trash, ids),
+                ("star" | "unstar", ids) => (Starred(*name == "star"), ids),
+                ("read" | "unread", ids) => (Unread(*name == "unread"), ids),
+                ("label", [label, ids @ ..]) => (Label((*label).into()), ids),
+                ("unlabel", ids) => (Label(String::new()), ids),
+                _ => return Err(io::Error::other(USAGE)),
+            };
+            let mut targets = Vec::new();
+            for number in ids {
+                let (account, id) = parse_target(number)?;
+                let account_id =
+                    account.ok_or_else(|| io::Error::other("bulk requires ACCOUNT:ID"))?;
+                targets.push(MessageKey { account_id, id });
+            }
+            let status = call(Operation::Status).await?;
+            if status["supportsBulk"] != true || status["mode"] != "sample" {
+                return Err(io::Error::other("bulk requires an updated sample service"));
+            }
+            Operation::Bulk {
+                base: serde_json::from_value(status["revision"].clone())?,
+                targets,
+                action,
+            }
+        }
         ["undo"] => Operation::Apply {
             command: Command::Undo { revision: None },
         },
@@ -350,6 +380,7 @@ async fn run() -> io::Result<()> {
         ),
         ["receive-sample"] if reply["received"] == true => println!("Sample reply received"),
         ["receive-sample"] => println!("Sample reply already received"),
+        ["bulk", ..] => println!("Messages changed: {}", reply["changed"]),
         ["shutdown"] => println!("Service stopped"),
         _ => println!("Mailbox updated"),
     }

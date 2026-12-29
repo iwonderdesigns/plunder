@@ -2187,6 +2187,19 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
+  void bulkChangesRefreshBothAccounts() {
+    Desktop app;
+    QVERIFY(app.open());
+    const auto before = app.ids();
+    QCOMPARE(before.count("3"), 2);
+    QVERIFY(plunder({"bulk", "archive", "work:3", "personal:3"}));
+    QTRY_COMPARE(app.ids().count("3"), 0);
+    QCOMPARE(app.ids().size(), before.size() - 2);
+    QVERIFY(plunder({"undo"}));
+    QTRY_COMPARE(app.ids(), before);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
   void selectionFollowsAccountAcrossCliMoves() {
     Desktop app;
     QVERIFY(app.open());

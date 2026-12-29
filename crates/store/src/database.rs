@@ -269,7 +269,7 @@ impl Database {
         revision: u32,
         mailbox: &Mailbox,
         session: Option<i64>,
-        changed: Option<MessageChange>,
+        changed: &[MessageChange],
         accepted: Option<&str>,
     ) -> io::Result<()> {
         let tx = self.connection.transaction().map_err(unavailable)?;
@@ -287,7 +287,7 @@ impl Database {
         if count != 1 {
             return Err(io::Error::other("mailbox revision mismatch"));
         }
-        if let Some(change) = changed {
+        for change in changed {
             let row = &mailbox.messages()[change.index];
             super::outbox::guard_write(&tx, row, accepted)?;
             records::write(&tx, row, change.insert, change.index == 0, revision)?;
