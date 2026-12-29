@@ -3031,6 +3031,12 @@ esac
     // The same ID exists in both accounts. A sync reorders the rows and
     // the final refresh restores their original order without a new viewing.
     QPointer<QQuickItem> original = web();
+    // Re-activating the selected row is still the same viewing.
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QVERIFY(!app.providers.busy());
+    QVERIFY(original && web() == original && hasFixtureImage(app.win));
+    QCOMPARE(web()->property("url").toUrl(), approved);
     QSignalSpy refresh(&app.providers, &ProviderSetup::mailReady);
     app.providers.poll({{"account","*"},{"folder","inbox"},{"offset",0},{"query",""},{"unread",false}});
     QTRY_COMPARE(list->property("currentIndex").toInt(), 1);

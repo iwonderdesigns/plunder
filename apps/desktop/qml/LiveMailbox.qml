@@ -497,7 +497,7 @@ Pane {
             live.saveNextView()
         }
     }
-    function read(index) {
+    function read(index, policyChanged = false) {
         if ((busy && operation !== "read") || index < 0 || index >= headers.length) return
         if (selecting) { selectRow(index, 0); return }
         list.currentIndex = index
@@ -506,6 +506,14 @@ Pane {
             openedAccount = current.account
             openedGeneration = current.generation ?? generation
             localRequest("open", {id: current.id, revision: current.revision})
+            return
+        }
+        // Activating the same row must not revoke an approved document or
+        // cancel its image request. Privacy changes still require a reload.
+        if (!policyChanged && htmlUrl && (shownImages || loadingImages) &&
+                current.account === openedAccount && current.id === openedId &&
+                (current.generation ?? "") === openedGeneration) {
+            if (narrow) article.forceActiveFocus(Qt.TabFocusReason)
             return
         }
         feedback.reset()
@@ -649,7 +657,7 @@ Pane {
             if (!live.visible || !live.htmlUrl || live.service.imagePolicyError || live.selecting) return
             const index = live.headers.findIndex(row => row.account === live.openedAccount &&
                 row.id === live.openedId && (row.generation ?? "") === live.openedGeneration)
-            if (index >= 0) live.read(index)
+            if (index >= 0) live.read(index, true)
         }
         function onSyncPage(page) {
             if (!live.visible || live.app.locked || live.operation === "headers" || page.account !== live.account) return
