@@ -3,6 +3,10 @@
 
 #ifdef PLUNDER_WEBENGINE
 #include <QBuffer>
+#include <QCoreApplication>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QWheelEvent>
 #include <QUuid>
 #include <QtWebEngineCore/QWebEngineUrlRequestInterceptor>
 #include <QtWebEngineCore/QWebEngineUrlRequestJob>
@@ -102,6 +106,21 @@ blockquote{margin:1em 0;padding-left:1em;border-left:3px solid #ddd}
   return renderer->url.toString();
 }
 
+// Chromium ignores momentum without the start of a gesture. When the
+// outer reader consumed that start, deliver the remaining pixel deltas
+// as ordinary wheel input at the same point, without moving focus.
+bool ProviderSetup::scrollHtml(QObject *page, QPointF position, int pixels) {
+  auto *item = qobject_cast<QQuickItem *>(page);
+  if (!item || !item->window() || !item->isVisible() || !pixels) return false;
+  auto *window = item->window();
+  const auto point = item->mapToScene(position);
+  pixels = qBound(-4096, pixels, 4096);
+  QWheelEvent event(point, window->mapToGlobal(point), {0, pixels}, {0, pixels * 2},
+                    Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+  QCoreApplication::sendEvent(window, &event);
+  return event.isAccepted();
+}
+
 QObject *ProviderSetup::htmlProfile() const {
   return renderer ? &renderer->profile : nullptr;
 }
@@ -117,6 +136,7 @@ void ProviderSetup::releaseHtml(const QString &url) {
 void initializeMailRenderer() {}
 bool ProviderSetup::imageSupport() const { return false; }
 QString stageHtml(MailRenderer *&, ProviderSetup *, const QString &, const QJsonObject &) { return {}; }
+bool ProviderSetup::scrollHtml(QObject *, QPointF, int) { return false; }
 QObject *ProviderSetup::htmlProfile() const { return nullptr; }
 void ProviderSetup::releaseHtml(const QString &) {}
 #endif

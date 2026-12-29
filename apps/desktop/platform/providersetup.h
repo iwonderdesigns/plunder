@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointF>
 #include <QProcess>
 #include <QTimer>
 #include <QVariantList>
@@ -28,6 +29,7 @@ public:
   bool imagePolicyError() const { return imageSaveFailed; }
   Q_INVOKABLE void setImagePolicy(bool block, bool protect);
   Q_INVOKABLE bool requestImages(const QString &account, const QString &id, const QString &generation, bool once);
+  Q_INVOKABLE bool scrollHtml(QObject *page, QPointF position, int pixels);
   Q_INVOKABLE QObject *htmlProfile() const;
   Q_INVOKABLE void releaseHtml(const QString &url);
   enum class ReaderMode { Persistent, OneShot };

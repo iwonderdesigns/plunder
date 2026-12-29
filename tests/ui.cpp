@@ -3461,9 +3461,14 @@ esac
       const auto beforeCoast = web->mapToScene({}).y();
       swipe(Qt::ScrollMomentum, -190);
       QTRY_VERIFY(web->mapToScene({}).y() < beforeCoast && web->mapToScene({}).y() < 90);
+      // Cross into the oversized page during this same momentum phase.
+      swipe(Qt::ScrollMomentum, -120);
+      swipe(Qt::ScrollMomentum, -120);
       swipe(Qt::ScrollEnd, -1);
-      QTest::wheelEvent(app.win, start, {0, -240});
       QTRY_VERIFY(web->property("scrollPosition").toPointF().y() > 0);
+      const auto inner = web->property("scrollPosition").toPointF().y();
+      QTest::wheelEvent(app.win, start, {0, -240});
+      QTRY_VERIFY(web->property("scrollPosition").toPointF().y() > inner);
       QTest::wheelEvent(app.win, start, {0, 1440});
       QTRY_COMPARE(web->property("scrollPosition").toPointF().y(), 0.);
       QTest::wheelEvent(app.win, start, {0, 1440});

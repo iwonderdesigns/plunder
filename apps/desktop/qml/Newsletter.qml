@@ -117,6 +117,7 @@ ColumnLayout {
             property real velocity: 0
             property double lastUpdate: 0
             property bool coasting: false
+            property bool outerGesture: false
             function stop() {
                 if (coasting && pane.viewport) pane.viewport.cancelFlick()
                 coasting = false
@@ -131,6 +132,12 @@ ColumnLayout {
                 const now = Date.now()
                 if (wheel.phase === Qt.ScrollBegin || wheel.phase === Qt.ScrollMomentum ||
                         wheel.phase === Qt.NoScrollPhase) stop()
+                if (wheel.phase === Qt.ScrollBegin) outerGesture = false
+                if (wheel.phase === Qt.ScrollEnd && outerGesture && !lastUpdate) {
+                    outerGesture = false
+                    wheel.accepted = true
+                    return
+                }
                 if (wheel.phase === Qt.ScrollEnd && lastUpdate) {
                     const speed = velocity
                     const recent = now - lastUpdate < 80
@@ -147,9 +154,15 @@ ColumnLayout {
                 const remaining = page.contentsSize.height - page.height - page.scrollPosition.y
                 if (!delta || (delta < 0 && top <= 0 && remaining > 1) ||
                         (delta > 0 && page.scrollPosition.y > 0 && top + page.height >= flick.height)) {
-                    wheel.accepted = false
+                    // WebEngine needs a complete gesture. If the reader
+                    // took the start, forward only ordinary pixel deltas.
+                    wheel.accepted = outerGesture && !!wheel.pixelDelta.y &&
+                        (wheel.phase === Qt.ScrollUpdate || wheel.phase === Qt.ScrollMomentum) &&
+                        pane.service.scrollHtml(page, Qt.point(wheel.x, wheel.y), wheel.pixelDelta.y)
                     return
                 }
+                if (wheel.phase === Qt.ScrollBegin || wheel.phase === Qt.ScrollUpdate)
+                    outerGesture = true
                 if (Qt.platform.os === "linux" && wheel.pixelDelta.y &&
                         page.contentsSize.height <= page.height + 1 &&
                         (wheel.phase === Qt.ScrollBegin || wheel.phase === Qt.ScrollUpdate)) {
