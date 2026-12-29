@@ -8,6 +8,8 @@ pub struct State {
     pub cursor: String,
     pub page: String,
     pub incremental: bool,
+    pub ready: bool,
+    pub started: i64,
 }
 #[derive(Default, Debug)]
 pub struct Header {
@@ -83,6 +85,9 @@ impl Profile {
         if state.since == 0 {
             state.since = Utc::now().timestamp() - 90 * 86400;
         }
+        if state.started == 0 {
+            state.started = Utc::now().timestamp();
+        }
         let mut known = self
             .db
             .prepare("SELECT id,unread FROM headers WHERE a=?")?
@@ -95,6 +100,7 @@ impl Profile {
                     reset = true;
                     state = State {
                         since: state.since,
+                        started: Utc::now().timestamp(),
                         ..State::default()
                     };
                     continue;
@@ -109,7 +115,27 @@ impl Profile {
                 if h.received < state.since {
                     continue;
                 }
+                let notify = state.ready
+                    && h.unread
+                    && h.received >= state.started
+                    && !tx.query_row(
+                        "SELECT EXISTS(SELECT 1 FROM headers WHERE a=? AND id=?)",
+                        params![a, h.id],
+                        |r| r.get::<_, bool>(0),
+                    )?;
                 tx.execute("INSERT INTO headers VALUES(?,?,?,?,?,?,?) ON CONFLICT(a,id) DO UPDATE SET sender=excluded.sender,subject=excluded.subject,unread=excluded.unread,labels=excluded.labels",params![a,h.id,h.received,h.sender,h.subject,h.unread,json!(h.labels).to_string()])?;
+                if notify {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO arrivals VALUES(?,?)",
+                        params![a, h.id],
+                    )?;
+                }
+                if !h.unread {
+                    tx.execute("DELETE FROM arrivals WHERE a=? AND id=?", params![a, h.id])?;
+                }
+            }
+            if page.done {
+                state.ready = true;
             }
             tx.execute(
                 "UPDATE progress SET state=? WHERE a=?",

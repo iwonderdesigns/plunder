@@ -2,6 +2,7 @@
 //! extensions and exports from acquiring access to controlled mail.
 mod auth;
 mod content;
+mod mailbox;
 mod pages;
 mod sync;
 use auth::{Config, Session};
@@ -95,6 +96,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
  CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
+ CREATE TABLE IF NOT EXISTS arrivals(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Ok(Self { db, namespace })
     }
@@ -167,17 +169,10 @@ impl Profile {
             ["sync", a] => self.sync(a),
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
-            ["status"] => {
-                let mut st = self
-                    .db
-                    .prepare("SELECT alias,status FROM accounts ORDER BY alias")?;
-                for row in st.query_map([], |r| {
-                    Ok(json!({"account":r.get::<_,String>(0)?,"status":r.get::<_,String>(1)?}))
-                })? {
-                    println!("{}", row?)
-                }
-                Ok(())
-            }
+            ["status"] => self.status(),
+            ["list"] => self.local(""),
+            ["search", "--local", q] => self.local(q),
+            ["notifications", a] => self.notifications(a),
             _ => Err(Error::Invalid),
         }
     }

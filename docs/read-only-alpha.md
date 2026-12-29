@@ -37,3 +37,11 @@ Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
 one-based part (base64url). Fetch and cache completion are reported on stderr.
 The part limit is 16 MiB. Gmail full responses can include inline data.
 Only explicitly requested parts are cached. MIME coverage is partial.
+
+## Reading offline
+
+`status` reports per-account health, oldest header, counts and unified totals.
+`list` emits JSON lines with account and ID. `search --local TEXT` matches a
+literal in sender, subject or cached plain text. `notifications ALIAS` lists new
+unread IDs since initial sync, without message contents. These are persistent
+CLI events. The desktop notification service remains sample-only.
