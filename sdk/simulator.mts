@@ -34,7 +34,8 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
     trace.push(key)
     try {
       const result = await ui.hooks?.[key]?.(structuredClone(data))
-      if (key === 'beforeSend' && result) {
+      if (key === 'beforeSend' && result !== undefined) {
+        if (!result || typeof result.cancel !== 'string') throw Error('Invalid send decision')
         requireAccess('send.cancel')
         if (!result.cancel?.trim()) throw Error('Cancellation needs a reason')
         return result.cancel
@@ -56,6 +57,14 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
       await emit('beforeStartup', null)
       phase = 'ready'
       await emit('afterStartup', null)
+    },
+    async preflight(mail: Headers) {
+      check('ready')
+      return emit('beforeSend', publicHeaders(mail))
+    },
+    async accepted(mail: Headers) {
+      check('ready')
+      await emit('afterSend', publicHeaders(mail))
     },
     async send(mail: Headers, transport: () => Promise<void> = async () => {}) {
       check('ready')

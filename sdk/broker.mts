@@ -1,11 +1,12 @@
 // Trusted synthetic host only. Keep activation and storage separate per account.
 import type { Headers, Plugin, Settings } from './index.mts'
 import { bindManifest, parseManifest } from './manifest.mts'
-import { simulate } from './simulator.mts'
+import { simulate, publicHeaders } from './simulator.mts'
 
 type Session = {
   id: string
   account: string
+  guard: boolean
   shortcut: string
   app: ReturnType<typeof simulate>
   tail: Promise<void>
@@ -22,7 +23,9 @@ export class Broker {
     const slot = key(id, account)
     if (this.#sessions.has(slot)) throw Error('Disable previous version first')
     const app = simulate(bindManifest(manifest, plugin))
-    const session = { id, account, shortcut, app, tail: app.start() }
+    const guard = manifest.events.includes('beforeSend')
+    if (guard && !app.ui.hooks?.beforeSend) throw Error('Missing send check')
+    const session = { id, account, shortcut, app, guard, tail: app.start() }
     this.#sessions.set(slot, session)
     await session.tail
   }
@@ -47,8 +50,37 @@ export class Broker {
     return matches[0]?.id
   }
 
+  async send(headers: Headers, required: string[], transport: () => Promise<void>) {
+    const mail = publicHeaders(headers)
+    const sessions = this.#for(mail.account)
+    if (required.some(id => !sessions.some(s => s.id === id && s.guard)))
+      throw Error('Required send check unavailable')
+    const current = (s: Session) => this.#sessions.get(key(s.id, mail.account)) === s
+    for (const s of sessions) {
+      if (!s.guard) continue
+      const result = s.tail.then(() => {
+        if (!current(s)) throw Error('Send grants changed')
+        return s.app.preflight(mail)
+      })
+      // A failed check holds this send without poisoning receipt of later mail.
+      s.tail = result.then(() => {}, () => {})
+      const reason = await result
+      if (reason) return { sent: false, reason }
+    }
+    if (this.#for(mail.account).length !== sessions.length || !sessions.every(current))
+      throw Error('Send grants changed')
+    await transport()
+    await Promise.all(sessions.map(s => {
+      s.tail = s.tail.then(async () => {
+        if (current(s)) await s.app.accepted(mail)
+      })
+      return s.tail
+    }))
+    return { sent: true }
+  }
+
   async receive(headers: Headers) {
-    const mail = structuredClone(headers)
+    const mail = publicHeaders(headers)
     await Promise.all(this.#for(mail.account).map(s => {
       s.tail = s.tail.then(async () => {
         if (this.#sessions.get(key(s.id, mail.account)) === s) await s.app.receive(mail)
