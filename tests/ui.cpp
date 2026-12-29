@@ -1974,8 +1974,18 @@ private slots:
     QCOMPARE(app.current("id").toInt(), 227);
     QVERIFY(plunder({"undo"}));
     QTRY_COMPARE(count(), 267);
+    QCOMPARE(app.win->property("position").toInt(), 266);
+    // Keep personal:227 pinned while the viewport drops its restored neighbor.
+    QTRY_VERIFY(first() > 100 && !app.win->property("pendingWindow").toBool());
+    QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtBeginning"));
+    QTRY_COMPARE(first(), 0);
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QCOMPARE(app.current("id").toInt(), 227);
     QTest::keyClick(app.win, Qt::Key_K);
-    QCOMPARE(app.current("accountId").toString(), QString("work"));
+    QCOMPARE(app.win->property("position").toInt(), 265);
+    // K changes the position immediately, but the header arrives asynchronously.
+    QTRY_COMPARE(app.current("accountId").toString(), QString("work"));
+    QCOMPARE(app.current("id").toInt(), 227);
     for (int i = 0; i < 115; ++i)
       QTest::keyClick(app.win, Qt::Key_K);
     QTRY_COMPARE(app.win->property("position").toInt(), 150);
