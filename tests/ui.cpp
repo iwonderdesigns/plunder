@@ -2136,7 +2136,11 @@ else if (command === 'draft') {
       QTest::qWait(120);
       QVERIFY(app.win->grabWindow().save(dir+"/Prefs-Signatures.png"));
     }
-    app.click("saveWriting");
+    auto *saveWriting = app.item("saveWriting");
+    QTRY_VERIFY(saveWriting->isVisible() && saveWriting->isEnabled());
+    saveWriting->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(saveWriting->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("writing")) && !app.providers.busy());
     QTest::keyClick(app.win,Qt::Key_Escape);
     QTRY_VERIFY(!app.popupVisible("preferencesSheet") && !app.providers.busy());
