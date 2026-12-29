@@ -87,11 +87,16 @@ void ProviderSetup::start(const QStringList &args, QByteArray payload) {
 }
 
 bool ProviderSetup::mail(const QString &operation, const QString &account,
-                         const QString &argument) {
+                         const QString &argument, const QString &generation) {
   if (pending || account.isEmpty() ||
       (operation != "sync" && operation != "headers" && operation != "read"))
     return false;
   request = {operation, account, argument};
+  if (operation == "read") {
+    start({"provider", "desktop-read", account},
+          QJsonDocument(QJsonObject{{"id", argument}, {"generation", generation}}).toJson(QJsonDocument::Compact));
+    return true;
+  }
   QStringList args{"provider", operation, account};
   if (operation != "sync")
     args.append(argument);

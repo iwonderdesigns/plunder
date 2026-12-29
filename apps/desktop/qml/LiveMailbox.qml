@@ -41,7 +41,7 @@ Sheet {
         problem = ""
         processed = 0
         operation = action
-        if (!service.mail(action, action === "read" ? openedAccount : account, arg)) {
+        if (!service.mail(action, action === "read" ? openedAccount : account, arg, openedGeneration)) {
             operation = ""
             problem = qsTr("Another account operation is running. Try again shortly.")
         }
@@ -67,6 +67,7 @@ Sheet {
     }
     function describe(error) {
         switch (error) {
+        case "stale": return qsTr("The account changed. Reopen the mailbox to refresh it.")
         case "authorization": return qsTr("Sign in again to fetch mail. Downloaded mail is still available.")
         case "offline": return qsTr("Couldn’t connect. Check your network and try again.")
         case "throttled": return qsTr("Sync is paused. Try again later.")

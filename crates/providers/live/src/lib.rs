@@ -177,10 +177,18 @@ impl Profile {
             .optional()?
             .ok_or(Error::Missing)
     }
-    fn manage(&self, a: &str, v: &Value) -> Result<()> {
+    fn check_generation(&self, a: &str, v: &Value) -> Result<()> {
         if self.generation(a)? != field(v, "generation")? {
             return Err(Error::Stale);
         }
+        Ok(())
+    }
+    fn desktop_read(&self, a: &str, v: &Value) -> Result<()> {
+        self.check_generation(a, v)?;
+        self.read(a, field(v, "id")?, 0)
+    }
+    fn manage(&self, a: &str, v: &Value) -> Result<()> {
+        self.check_generation(a, v)?;
         match field(v, "action")? {
             "remove" => self.forget(a, true),
             "disconnect" => self.forget(a, false),
@@ -219,6 +227,7 @@ impl Profile {
             ["configure", a, rules] => self.configure(a, rules),
             ["tick"] => self.tick(),
             ["sync", a] => self.sync(a),
+            ["desktop-read", a] if valid(a) => self.desktop_read(a, &Self::input()?),
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
             ["status"] => self.status(),
@@ -336,6 +345,14 @@ fn stale_confirmation_cannot_remove_reused_alias() {
         [],
     )
     .unwrap();
+    assert_eq!(
+        p.desktop_read("a", &json!({"generation":old,"id":"reused"})),
+        Err(Error::Stale)
+    );
+    assert_eq!(
+        p.desktop_read("a", &json!({"id":"reused"})),
+        Err(Error::Invalid)
+    );
     for action in ["remove", "disconnect", "reauthorize"] {
         assert_eq!(
             p.manage("a", &json!({"generation":old,"action":action})),

@@ -21,7 +21,7 @@ public:
   Q_INVOKABLE void add(const QString &alias, const QVariantMap &settings);
   Q_INVOKABLE void cancel();
   Q_INVOKABLE void manage(const QString &account, const QVariantMap &settings);
-  Q_INVOKABLE bool mail(const QString &operation, const QString &account, const QString &argument);
+  Q_INVOKABLE bool mail(const QString &operation, const QString &account, const QString &argument, const QString &generation);
 
 signals:
   void changed();

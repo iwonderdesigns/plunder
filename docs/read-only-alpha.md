@@ -24,6 +24,8 @@ to see the same account list. For other profiles use their absolute private
 directory. Provider commands share a separate lock and can run alongside
 the desktop mailbox service.
 
+The desktop passes the selected message ID and connection generation over standard input. The service rejects a stale selection even if a new account reuses both the alias and message ID. The CLI form of `read` still takes a message ID on the command line.
+
 The alpha has an independent SQLCipher database and OS keyring entries.
 Provider mail stays out of sample IPC, plugins and backups. Password profiles
 and disposable mode do not support provider sign-in.
