@@ -74,3 +74,43 @@ time out after four seconds. Static PNG, JPEG, WebP and GIF frames are decoded w
 limited to 4096 per edge, six million pixels per image and 16 million pixels per message, then encoded as PNG for the reader. Inline CID,
 SVG and CSS background images are unsupported. Older cached documents need **Show once**
 to fetch a new copy with image references.
+
+### Image isolation on Linux
+
+On Omarchy 4.6.3 x86-64 with Qt 6.12.1, the offscreen
+[`liveMailboxImageIsolation` test](../tests/ui.cpp) in `78ccfb8` rendered an approved
+PNG through sandboxed WebEngine. While locked, a second view on the same profile
+could no longer load the document or the raster URL. The fixture then wrote a
+valid image response and delayed process exit. Switching accounts with the same
+message ID discarded the response and revoked the first URL. Locking during
+another request and replacing the connection under the same alias also kept
+the new message blocked. Reopening either message made no automatic image request.
+The test reports a skip when sandboxed WebEngine is unavailable.
+
+## Synthetic reader latency on Linux
+
+On 29 December 2026, five fresh test processes ran the same sequence on Omarchy
+4.6.3 x86-64 with Qt 6.12.1, offscreen software rendering and sandboxed WebEngine.
+A temporary instrumented copy of `liveMailbox` at `8caa46c` used a shell provider
+that delayed the initial text and HTML responses by 250 ms each. It returned the
+same cached HTML on subsequent reads. A synthetic sync refreshed the header.
+The final read disabled the fixture's uncached path.
+
+| Action | Median first progress frame | Median visible body | Body range |
+| --- | ---: | ---: | ---: |
+| Open uncached plain text | 9 ms | 280 ms | 273–294 ms |
+| Check for HTML… before sync | 11 ms | 728 ms | 659–779 ms |
+| Reopen cached HTML before sync | 11 ms | 123 ms | 88–176 ms |
+| Reopen after sync | 16 ms | 116 ms | 101–128 ms |
+| Reopen offline | 10 ms | 118 ms | 81–136 ms |
+
+Each timer started at Return or Space. Feedback used the first `frameSwapped`
+with `liveProgress` visible. The body check sampled at 5 ms intervals, grabbing
+the window once the text item was populated and visible or looking for the
+HTML heading's distinctive background color. During the HTML check the existing
+text remained available. The table measures when the formatted version appeared.
+
+HTML appeared before sync in all five runs. The first HTML display includes
+WebEngine startup. These observations include test and capture overhead and
+exclude actual provider sessions, encrypted storage and sync contention.
+The reported delay still needs controlled measurements with those costs separated.

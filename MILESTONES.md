@@ -2,7 +2,7 @@
 
 ## Current checkpoint · 29 December 2026
 
-**Resume at M4.5, connected mail privacy.** See the [session handoff](docs/session-handoff.md) for the latest code, test commands and open checks. Continue with synthetic mail only. The next suggested regression uses two accounts with the same message ID and checks that **Show once** cannot carry over to the other account.
+**Resume at M3.2 and M0 / M4.5.** See the [session handoff](docs/session-handoff.md) for the next checks. Synthetic Linux runs covered image isolation and [reader latency](docs/reader-review.md#synthetic-reader-latency-on-linux). The reported sync dependency and clean-install WebEngine checks remain open. Continue with synthetic mail only.
 
 | Milestone | Current evidence | Still needed |
 | --- | --- | --- |
@@ -52,14 +52,15 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - M4.11 shows progress for scheduled and manual sync, with cancellation and a cache reload after stopping. A delayed synthetic poll in `liveMailbox` verifies that the current message remains readable.
 - M3.2 follow-up now has cancellation, status and a delayed Qt regression in `liveMailbox`. Measure real fetch latency and background sync contention separately.
 
-### Latest M4 checks · macOS arm64, synthetic mail
+### Latest M4 checks · synthetic mail on macOS arm64 unless noted
 
 - [x] **M4.1** · `76d9654` verifies grouped Undo against confirmed provider state. [Bulk workflow tests](tests/ui.cpp) include partial completion and cancellation.
 - [x] **M4.5** · `8d9391c` through `65d17d8` add an encrypted HTML alternative, isolated rendering, plain-text fallback and independent HTML refresh. The [reader review](docs/reader-review.md#connected-mail) covers legacy MIME headers and cached mail.
 - [x] **M4.5** · `0eaa9df`, `3a7f3b2` and `05284a7` cover scrolling over long HTML, one-time approval, the privacy shortcut and two independent persistent image settings. [Image worker tests](crates/providers/live/src/images.rs) cover destination filtering, decoding limits and likely tracking pixels.
 - [x] **M4.9** · `7faec4f` and `11bf873` cover explicit [provider draft copies](crates/providers/live/src/draft_copy.rs) and interrupted uploads in the controlled workflow.
 - [x] **M4.11** · `8d11867` adds [bounded feedback](apps/desktop/qml/controls/FeedbackToast.qml) with duplicate counts, error priority and a stable reader layout.
-- [ ] **M4.5** · Verify message-scoped image access across accounts, delayed responses, lock and reopen. Check the packaged WebEngine helper on all three targets. Trusted sender rules, link confirmation, receipts and warning attribution remain open.
+- [x] **M4.5** · On Omarchy x86-64, `78ccfb8` checks [image isolation](docs/reader-review.md#image-isolation-on-linux) across accounts, canceled responses, lock, reopen and a replaced connection. `8caa46c` waits for refreshed headers before reopening smart folders in the connected reader test.
+- [ ] **M4.5** · Check the packaged WebEngine helper on all three targets. Trusted sender rules, link confirmation, receipts and warning attribution remain open.
 - [ ] **M4.9 / M4.11** · Complete two-way draft conflict handling and activity history. Keep automatic provider writes gated.
 
 ## M4 · Synthetic daily workflow

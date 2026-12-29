@@ -1,11 +1,11 @@
 # Plunder session handoff · 29 December 2026
 
-The last implementation commit is `05284a7` on `main`. The [milestone tracker](../MILESTONES.md) separates implemented work from release gates. Start with the [Actions run for the code push](https://github.com/iwonderdesigns/plunder/actions/runs/52572254769) and check the newest run on `main` as well. The [previous successful run](https://github.com/iwonderdesigns/plunder/actions/runs/52559362080) covered `30e814f`, before the reader and image changes.
+The [milestone tracker](../MILESTONES.md) separates implemented work from release gates. The [code push](https://github.com/iwonderdesigns/plunder/actions/runs/52572254769) and [documentation push](https://github.com/iwonderdesigns/plunder/actions/runs/52572518361) predate the Linux tests below. Check the latest run for the commit under review.
 
 ## Resume here
 
-1. **M4.5** is the suggested next step. Extend `liveMailbox` in [tests/ui.cpp](../tests/ui.cpp) with two synthetic HTML messages sharing a provider ID across accounts. Delay the first image response, switch accounts, then lock and reopen. Assert the second message never shows the first image, the old URL stops working and no automatic request starts while blocking is on. Repeat with a reused account alias and a new connection generation.
-2. **M3.2** still needs a latency investigation. The user reported slow uncached reads and that HTML appeared after syncing. Compare initial opening, **Check for HTML…**, a post-sync read and a cached offline read. Record time to feedback and first visible body separately. Current tests cover cancellation and simulated delays. The cause of the sync dependency remains unconfirmed.
+1. **M4.5** now has [image isolation coverage](reader-review.md#image-isolation-on-linux) in `liveMailboxImageIsolation` at `78ccfb8`. Run it alongside `liveMailbox`. The latter now waits for the header reload after saving a smart folder (`8caa46c`). Verify that both run on the other platforms with sandboxed WebEngine.
+2. **M3.2** has [synthetic desktop timings](reader-review.md#synthetic-reader-latency-on-linux). HTML appeared before sync in all five runs. Next, measure encrypted cache access and provider startup separately using synthetic mail, then compare with a concurrent sync. The user's reported delay and apparent sync dependency remain unexplained.
 3. **M0 / M4.5** need clean-install checks for Qt WebEngine Quick, its helper and sandbox on Apple Silicon and both Arch Linux architectures. A successful fallback build can pass without exercising WebEngine. Confirm the rendered HTML, scroll and image tests actually run.
 
 Continue with **synthetic mail only**. Do not inspect the user's mailbox or use real accounts. Leave live acceptance, sending and provider draft uploads pending. Keep important state, including drafts, recoverable from encrypted storage. Commit each completed step separately.
@@ -17,6 +17,12 @@ Continue with **synthetic mail only**. Do not inspect the user's mailbox or use 
 - In connected HTML, **Show once** applies to the current viewing. The shield opens **Privacy and security**. Remote images and tracking pixels are blocked by default. The two settings persist per profile. Image requests can reveal the reader's IP and open time. See [image restrictions](reader-review.md#remote-images-in-connected-mail). Link opening, read receipts and automatic screen-sharing detection remain unavailable.
 
 ## Verification and local setup
+
+On Omarchy 4.6.3 x86-64 with Qt 6.12.1, `bin/check` passed at `8caa46c`. The focused release tests ran three times with no skips. Reproduce with the following command after building.
+
+```sh
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PLUNDER_THEME=light build/plunder_tests liveMailboxImageIsolation liveMailbox
+```
 
 On the development Mac, Homebrew Qt 6.12.1 uses the separately installed `qtwebengine` module. Run `bin/run` to rebuild and launch. Use isolated fixtures for testing. The full local `bin/check` passed. After a final aggregate image limit and stale-response guard, focused Rust, Clippy, QML and native Mac checks passed. No live provider or external image host was used for acceptance.
 
@@ -31,7 +37,7 @@ bin/check
 For focused Cocoa verification after building, run
 
 ```sh
-QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests liveMailbox liveBulk autoLockPreferences
+QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests liveMailboxImageIsolation liveMailbox liveBulk autoLockPreferences
 ```
 
 The Mac dark comparisons used [Html-Dark](../design/wireframes/Html-Dark.html) and [Prefs-Privacy](../design/wireframes/Prefs-Privacy.html) at 1100 × 800. Local comparisons under `build/parity-review/` are generated and untracked. The synthetic image fixture is a solid color, and the connected reader keeps its list pane. Native Linux visual checks remain open.
