@@ -2,7 +2,7 @@
 
 Plunder is an open-source desktop email client in development for macOS and Linux, with a focus on Omarchy. The design pairs a keyboard-driven inbox with a TypeScript plugin SDK.
 
-This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. Without connections, the desktop opens sample mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Read and edit** or **Read-only** before sign-in. Connected accounts replace the samples in the main window. Select an account and choose **Sync** for its first import. Existing read-only connections need [explicit authorization](docs/read-only-alpha.md#editing-a-connected-mailbox) for edits. Encrypted local drafts work with either permission. Connected sending is still unavailable.
+This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. Without connections, the desktop opens sample mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Read and edit** or **Read-only** before sign-in. Connected accounts replace the samples in the main window. Select an account and choose **Sync** for its first import. Existing read-only connections need [explicit authorization](docs/read-only-alpha.md#editing-a-connected-mailbox) for edits. Encrypted local drafts work with either permission. The standard build saves drafts locally. [Controlled sending](docs/read-only-alpha.md#controlled-sending) requires a separate debug build and account setup.
 
 - [Implementation milestones](MILESTONES.md) · [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release review](REVIEW.md) · [Design guide](DESIGN.md)
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
@@ -331,12 +331,12 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Connected provider delivery, draft synchronization, native attachment management and mixed-account bulk changes
+- Release delivery, provider draft synchronization, IMAP Sent browsing and mixed-account bulk changes
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, per-account notification rules and interactive alerts (Tray-Notifications)
-- General HTML rendering, trusted sender and per-message image controls, and desktop live attachment downloads (section 8, Mail content and trust)
-- Inline replies, in-place rich rendering, spell checking, separate compose windows, live sending, reopening editor sessions and provider draft sync (section 6, Composer)
+- General HTML rendering, trusted sender and per-message image controls, and inline attachment previews (section 8, Mail content and trust)
+- Inline replies, in-place rich rendering, spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
 - Desktop smart folder controls, advanced query editing, document text results and search history
 - Pinned and detachable tabs, independent split views, configurable gestures and full activity history
 - Inline mail result rows and provider matches in the palette (section 6, Search and command palette)

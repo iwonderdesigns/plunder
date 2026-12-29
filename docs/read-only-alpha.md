@@ -90,7 +90,7 @@ their permissions. For an approved read-only account, choose
 **Preferences → Accounts → Allow edits**.
 Sign in again with the same identity. Gmail needs a desktop OAuth client
 and [gmail.modify](https://developers.google.com/workspace/gmail/api/auth/scopes).
-That scope also permits sending. Plunder provides no connected send command.
+That scope also permits sending. Granting edits alone does not enable sending.
 IMAP needs a writable inbox and JMAP needs a token with write access.
 **Make read-only** stops edits locally and invalidates open selections.
 Revoke credentials at the provider to withdraw its grant. Normal sign-in
@@ -146,6 +146,34 @@ also blocks copying to the new account. Keep the editor open and copy your
 text before closing it. Escape cancels an active message download. In the
 wide layout selecting a different message supersedes the old request.
 Byte counts appear for streamed content when available.
+
+**Preferences → Composing** sets the format, attachment reminder and Undo
+delay by account. **Signatures** adds one plain-text signature to new messages.
+Use the paperclip to attach up to 32 files totaling 16 MiB. Plunder copies them
+into encrypted storage. Moving the original does not affect a saved draft.
+
+The reader converts HTML-only messages to inert text. Use **Save as…** on
+an attachment to export to a new file outside encrypted storage. Plunder
+will not overwrite a file. For older cached messages, check for attachments
+to retrieve the file list. Sidebar labels are local to Plunder. Sent depends
+on cached provider folders. IMAP currently imports only Inbox.
+
+## Controlled sending
+
+**The standard `bin/run` preset builds Release and keeps sending disabled.**
+For approved test mailboxes only, use a desktop build with a debug Rust
+service and set `PLUNDER_TEST_SEND=1` at launch. Choose a writable account
+under **Preferences → Accounts → More → Set up sending** and confirm the
+test address. IMAP needs a separate SMTP login with implicit TLS on port 465.
+Gmail uses the connected identity and JMAP requires a submission identity.
+
+**Send contacts the provider after the countdown.** Undo returns to editing.
+**Send now** skips the remaining delay. Closing the editor during the countdown
+leaves the message in **Pending** for manual review. Opening it does not restart
+the countdown. If delivery is uncertain, check Sent before taking further
+action. Plunder never automatically repeats the submission. SMTP acceptance
+keeps an encrypted local copy including the private recipient envelope until
+account removal. This copy is not yet browsable in Sent.
 
 ## Reading offline
 

@@ -25,10 +25,13 @@ encrypted local drafts and recovery. All verification so far uses synthetic
 mail. M3 controlled acceptance and the M4 release demonstration remain open.
 
 - M4.1 offers edit access at setup and a direct permission control for existing connections. It adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Test against controlled accounts before relying on provider behavior. Bulk changes remain sequential and CLI-only.
-- M4.2 adds a separate encrypted draft store for connected accounts, a shared Drafts view with account-scoped opens, editor checkpoints, revision conflicts, Cc and Bcc, and plain-text quotes for reply, reply all and forward. Provider draft sync, attachments, signatures and actual delivery are outstanding.
+- M4.2 adds a separate encrypted draft store for connected accounts, a shared Drafts view with account-scoped opens, editor checkpoints, revision conflicts, Cc and Bcc, and plain-text quotes for reply, reply all and forward. Attachments are copied into encrypted storage and survive loss of the source file. Provider draft sync remains open.
+- M4.3 and M4.10 add debug-only sending for Gmail, JMAP and TLS SMTP. Synthetic tests cover recipient handling, Undo, Pending, restart without automatic dispatch and a lost response. Real delivery and Sent reconciliation still need controlled verification.
+- M4.4 adds per-account format, Undo delay, missing attachment reminders and one new-message signature. Advanced signature rules remain open.
+- M4.5 adds address disclosure, reply actions, HTML fallback as inert text and attachment export. Remote images and full HTML rendering remain unavailable.
 - M4.4 adds a retry screen for an unavailable account store. The startup test checks that a failed account lookup keeps sample commands disabled.
 - M4.6 lets users choose the connected account before composing. The desktop test saves a checkpoint and reopens the draft under the chosen account. Multiple identities within an account and profile switching remain open.
-- M4.7 uses connected accounts in the main sidebar, with cached Unified inbox, Starred, Archive and Trash, local text search and unread filtering. The sample workspace is a separate session choice. Provider coverage depends on folder sync and role discovery.
+- M4.7 uses connected accounts in the main sidebar, with cached Unified inbox, Starred, Sent, Archive and Trash, unread counts, local labels, local text search and unread filtering. The sample workspace is a separate session choice. Provider coverage depends on folder sync and role discovery.
 - M4.11 shows progress for scheduled and manual sync, with cancellation and a cache reload after stopping. A delayed synthetic poll in `liveMailbox` verifies that the current message remains readable.
 - M3.2 follow-up now has cancellation, status and a delayed Qt regression in `liveMailbox`. Measure real fetch latency and background sync contention separately.
 
