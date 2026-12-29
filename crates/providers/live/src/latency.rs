@@ -185,6 +185,10 @@ fn unified_refresh() {
     };
     measure(&old, "original idle");
     during_sync(old_writer, || measure(&old, "original sync"));
+    // Both runs should insert new messages, including after the upgrade.
+    old.db
+        .execute("DELETE FROM headers WHERE a='a' AND id LIKE 'row-%'", [])
+        .unwrap();
     drop(old);
     let before = path.metadata().unwrap().len();
     let reader = open();

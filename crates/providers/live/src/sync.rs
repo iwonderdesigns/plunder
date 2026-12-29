@@ -30,6 +30,7 @@ pub struct Page {
     pub done: bool,
 }
 pub trait Source {
+    fn needs_known_flags(&self) -> bool;
     fn missing(&mut self, ids: &[String]) -> Result<Vec<String>>;
     fn page(
         &mut self,
@@ -189,11 +190,19 @@ impl Profile {
         if state.started == 0 {
             state.started = Utc::now().timestamp();
         }
-        let mut known = self
-            .db
-            .prepare("SELECT id,unread,EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) FROM provider_headers h WHERE a=?")?
-            .query_map([a], |r| Ok((r.get(0)?, (r.get(1)?,r.get(2)?))))?
-            .collect::<rusqlite::Result<_>>()?;
+        // IMAP compares UID flags against the local mailbox. Cursor-based
+        // providers can start their first request without scanning every row.
+        let mut known = if s.needs_known_flags() {
+            self.db
+                .prepare(
+                    "SELECT id,unread,EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id)
+                     FROM provider_headers h WHERE a=?",
+                )?
+                .query_map([a], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?
+                .collect::<rusqlite::Result<_>>()?
+        } else {
+            std::collections::HashMap::new()
+        };
         let mut reset = false;
         loop {
             let page = match s.page(&mut state, &mut known) {
@@ -313,6 +322,9 @@ pub(crate) mod fixtures {
     use std::collections::{HashMap, VecDeque};
     pub struct Fake(pub VecDeque<Result<Page>>);
     impl Source for Fake {
+        fn needs_known_flags(&self) -> bool {
+            false
+        }
         fn missing(&mut self, ids: &[String]) -> Result<Vec<String>> {
             Ok(ids.iter().filter(|x| *x == "deleted").cloned().collect())
         }
@@ -359,6 +371,40 @@ pub(crate) mod fixtures {
             .into(),
         )
     }
+    #[test]
+    fn only_flag_diff_sources_receive_saved_provider_state() {
+        struct Probe(bool);
+        impl Source for Probe {
+            fn needs_known_flags(&self) -> bool {
+                self.0
+            }
+            fn missing(&mut self, _: &[String]) -> Result<Vec<String>> {
+                unreachable!()
+            }
+            fn page(
+                &mut self,
+                _: &mut State,
+                known: &mut HashMap<String, (bool, bool)>,
+            ) -> Result<Page> {
+                if self.0 {
+                    assert_eq!(*known, HashMap::from([("same".into(), (true, true))]));
+                } else {
+                    assert!(known.is_empty());
+                }
+                Ok(Page {
+                    done: true,
+                    ..Default::default()
+                })
+            }
+        }
+        let p = profile();
+        p.pull("a", &mut complete("First")).unwrap();
+        p.pull("b", &mut complete("Different account")).unwrap();
+        Profile::set_star(&p.db, "a", "same", true).unwrap();
+        p.pull("a", &mut Probe(false)).unwrap();
+        p.pull("a", &mut Probe(true)).unwrap();
+    }
+
     #[test]
     fn overlapping_reads_cannot_clear_throttling_or_revocation() {
         let p = profile();

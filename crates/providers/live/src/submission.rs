@@ -680,6 +680,9 @@ mod tests {
         // A stale IMAP cursor must not turn local Sent into a remote UID.
         struct Reset(bool);
         impl sync::Source for Reset {
+            fn needs_known_flags(&self) -> bool {
+                true
+            }
             fn missing(&mut self, _: &[String]) -> Result<Vec<String>> {
                 panic!("local message sent to provider for reconciliation")
             }

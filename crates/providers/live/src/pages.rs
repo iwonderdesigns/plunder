@@ -319,6 +319,10 @@ fn imap_page<T: io::Read + io::Write>(
     Ok(page)
 }
 impl Source for Session {
+    fn needs_known_flags(&self) -> bool {
+        matches!(self, Session::Imap(..))
+    }
+
     fn missing(&mut self, ids: &[String]) -> Result<Vec<String>> {
         match self {
             Session::Gmail(w) => {
