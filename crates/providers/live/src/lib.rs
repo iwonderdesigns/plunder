@@ -5,6 +5,7 @@ mod content;
 mod mailbox;
 mod pages;
 mod policy;
+mod search;
 mod sync;
 use auth::{Config, Session};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -83,11 +84,14 @@ impl Profile {
             }
             _ => return Err(Error::Storage),
         };
+        Self::open_keyed(&path, namespace, &key)
+    }
+    fn open_keyed(path: &Path, namespace: String, key: &[u8]) -> Result<Self> {
         if path.is_symlink() {
             return Err(Error::Storage);
         }
         let db = Connection::open(path)?;
-        let pass = Zeroizing::new(auth::encode(&key));
+        let pass = Zeroizing::new(auth::encode(key));
         db.pragma_update(None, "key", pass.as_str())?;
         db.query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))?;
         Self::init(db, namespace)
@@ -99,6 +103,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
  CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
+ CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS arrivals(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Ok(Self { db, namespace })
@@ -180,7 +185,8 @@ impl Profile {
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
             ["status"] => self.status(),
             ["list"] => self.local(""),
-            ["search", "--local", q] => self.local(q),
+            ["search", "--local", q] => self.search(q, true),
+            ["search", q] if !q.starts_with("--") => self.search(q, false),
             ["notifications", a] => self.notifications(a),
             _ => Err(Error::Invalid),
         }
@@ -227,4 +233,52 @@ fn provider_commands_reject_mutations() {
     for command in ["send", "trash", "archive", "star", "mark-read", "label"] {
         assert_eq!(p.command(&[command, "a", "same"]), Err(Error::Invalid));
     }
+}
+
+#[test]
+fn encrypted_search_and_partial_sync_survive_restart() {
+    use sync::{Page, fixtures::*};
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("synthetic.sqlite");
+    let open = |key| Profile::open_keyed(&path, "fixture".into(), key);
+    let key = [1; 32];
+    {
+        let p = open(&key).unwrap();
+        p.db.execute(
+            "INSERT INTO accounts VALUES('a','\"Gmail\"','fixture','disconnected')",
+            [],
+        )
+        .unwrap();
+        p.db.execute(
+            "INSERT INTO progress(a,state) VALUES('a','{\"since\":10}')",
+            [],
+        )
+        .unwrap();
+        let mut interrupted = Fake(
+            [
+                Ok(Page {
+                    rows: vec![row("synthetic subject")],
+                    ..Page::default()
+                }),
+                Err(Error::Offline),
+            ]
+            .into(),
+        );
+        assert_eq!(p.pull("a", &mut interrupted), Err(Error::Offline));
+        p.db.execute(
+            "INSERT INTO parts VALUES('a','same',0,?)",
+            [b"synthetic body".as_slice()],
+        )
+        .unwrap();
+    }
+    let file = std::fs::read(path.as_path()).unwrap();
+    assert!(!file.windows(9).any(|bytes| bytes == b"synthetic"));
+    assert!(open(&[2; 32]).is_err());
+    let p = open(&key).unwrap();
+    assert_eq!(p.hits("synthetic body").unwrap().len(), 1);
+    assert_eq!(
+        p.cached("a", "same", 0).unwrap().unwrap(),
+        b"synthetic body"
+    );
+    assert_eq!(p.sync("a"), Err(Error::Authorization));
 }

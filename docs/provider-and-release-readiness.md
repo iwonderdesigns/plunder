@@ -1,6 +1,6 @@
 # Provider and release readiness
 
-This checklist prepares [M0.5](../MILESTONES.md) for controlled-account testing and distribution. The preview uses the [fake provider](../crates/providers/fake/). The three live adapters, provider approvals, release identifiers and signing remain open. Keep routine builds and pull requests on fictional fixtures.
+This checklist prepares [M0.5](../MILESTONES.md) for controlled-account testing and distribution. The preview uses the [fake provider](../crates/providers/fake/). The [isolated service alpha](read-only-alpha.md) provides three adapters for controlled testing. Live verification, provider approvals, release identifiers and signing remain open. Keep routine builds and pull requests on fictional fixtures.
 
 ## Prepare a controlled test
 

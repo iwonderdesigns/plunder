@@ -28,9 +28,9 @@ accounts per [provider readiness](provider-and-release-readiness.md).
 Run `sync ALIAS` to import recent headers, then repeat to refresh. Interrupt
 and rerun to recover committed pages. Gmail replays history after listing,
 JMAP uses Email/changes, and IMAP compares INBOX UID membership and unread
-flags. Invalid history starts a fresh scan. Only explicit tombstones or
-authoritative IMAP removal delete cached mail. A missed deletion during an
-expired Gmail/JMAP history gap may remain cached. There is no background
+flags. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
+recheck previously cached IDs missing from the fresh scan. A message
+falling outside a date range alone never authorizes deletion. There is no background
 refresh unless a scheduler invokes the alpha.
 
 Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
@@ -78,3 +78,36 @@ Run `tick` from a scheduler at login, wake and regular intervals. It skips
 manual accounts, paused grants, backoff and polls that are not due.
 `realtime` currently uses the polling fallback. Explicit `sync` works
 independently of the schedule.
+
+## Progressive search
+
+Run `search TEXT` for local results followed by provider IDs. This transmits
+the query to connected providers. Use `search --local TEXT` to stay offline.
+The command reports how many bodies are missing locally, then reports partial
+coverage for failed or truncated searches. A separate result channel per
+invocation isolates late responses. Matches deduplicate on account and remote
+ID. Remote search uses native text matching, with up to 200 hits per account.
+IMAP currently accepts ASCII search terms. Remote-only IDs require importing
+the corresponding header before `read` can fetch the body.
+
+## Controlled acceptance run
+
+1. Use a fresh private directory on each target OS. Connect two dedicated
+   accounts with synthetic fixtures as described in the readiness checklist.
+   Try refusal first. Verify no credential or account survives canceled setup.
+2. Import newest mail and interrupt midway. Restart the sync, compare
+   unread counts, then select a body and an attachment. Disconnect the
+   network and verify local reads and local search. An uncached part must
+   stay unavailable. Check the provider logs for zero local-search requests.
+3. Change a flag remotely, add a message, remove one and invalidate a change
+   cursor. Verify recovery and a single arrival without backfill alerts.
+   Compare manual and scheduled accounts after wake.
+4. Revoke one grant, verify independent reads and sync on the other, then
+   reauthorize the first account. Remove it and verify that the other
+   account retains its cache, status and credential.
+5. Repeat across Gmail, IMAP and JMAP on both platforms. Record only
+   synthetic aliases, OS, capabilities and outcomes.
+
+`cargo test --locked -p plunder-live` uses scripted protocol responses and
+isolated in-memory and temporary SQLCipher databases. Live registration, provider interoperability,
+OS credential lifecycle and Linux acceptance still require this run.

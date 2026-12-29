@@ -1,3 +1,5 @@
-# Gmail API provider · planned
+# Gmail API provider · controlled alpha
 
-Map Gmail labels, thread identities and history changes onto shared mailbox operations. The preview uses the [fake provider](../fake/) exclusively. See the [engineering plan](../../../PLAN.md) for account and synchronization requirements.
+Desktop OAuth with gmail.readonly, metadata scans and history replay. The [read-only adapters](../live/src/) share synchronization
+and account isolation. See the [service workflow](../../../docs/read-only-alpha.md)
+for setup and live acceptance checks. The desktop still uses sample mail.

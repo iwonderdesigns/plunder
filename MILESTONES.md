@@ -1,6 +1,17 @@
 # Plunder implementation milestones
 
-**Next change · M3.1** — Prepare controlled read-only provider sign-in and scoped account removal. Continue M0 packaging and provider registration in parallel.
+**Next check · M3 controlled accounts** — Run the [read-only acceptance sequence](docs/read-only-alpha.md#controlled-acceptance-run) on macOS and Linux. Continue M0 packaging and provider registration in parallel.
+
+## M3 · Private read-only provider alpha
+
+The [service command](docs/read-only-alpha.md) is isolated from the Qt sample preview. The following work has synthetic coverage. The live exit criteria in [PLAN.md](PLAN.md#m3--private-read-only-provider-alpha) remain open.
+
+- M3.1 adds Gmail desktop OAuth, implicit TLS IMAP and same-origin JMAP bearer setup, scoped disconnect, reauthorization and removal.
+- M3.2 adds resumable sync, stale cursor recovery and explicit body and attachment fetches.
+- M3.3 adds unified counts, scoped caches, offline reads and new arrival events.
+- M3.4 limits provider access to reads and checks redaction and token destinations.
+- M3.5 covers the default 90-day range, all history, label overlap and scheduled polling fallback.
+- M3.6 streams local results before provider IDs and reports partial coverage. Offline searches never open provider sessions.
 
 The order below is proposed. The IDs refer to the [engineering checklists](PLAN.md#11-delivery-sequence). The [product decisions](DECISIONS.md) define scope and the [release review](REVIEW.md#preview-checklist) defines the first usable preview. Record the commit, platform and test or artifact for completed work. Leave partial items open.
 

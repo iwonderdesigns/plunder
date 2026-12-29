@@ -1,3 +1,5 @@
-# JMAP provider · planned
+# JMAP provider · controlled alpha
 
-Map mailbox membership, email IDs and state changes to the shared mailbox model. The preview uses the [fake provider](../fake/) exclusively. See the [engineering plan](../../../PLAN.md) for account and synchronization requirements.
+Same-origin HTTPS bearer sessions, Email/query, Email/changes and blob reads. The [read-only adapters](../live/src/) share synchronization
+and account isolation. See the [service workflow](../../../docs/read-only-alpha.md)
+for setup and live acceptance checks. The desktop still uses sample mail.

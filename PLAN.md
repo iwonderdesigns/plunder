@@ -613,6 +613,8 @@ Depends on M1 models. Storage implementation can begin after M0.
 
 ### M3 · Private read-only provider alpha
 
+The [read-only service alpha](docs/read-only-alpha.md) has synthetic tests. Keep the checklist open until controlled-account verification on both platforms.
+
 Depends on the encrypted storage and recovery subset of M2 and controlled test accounts. Additional M2 features may proceed independently.
 
 - [ ] M3.1 Connect controlled Gmail API, IMAP and JMAP accounts using the appropriate provider sign-in flows and OS credential storage. Implement disconnect, reauthorization and scoped account removal.

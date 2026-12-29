@@ -25,7 +25,7 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [apps/cli](apps/cli/) | `plunder` for interactive and JSON access to mail | `bin/test -R apps` |
 | [apps/server](apps/server/) | `plunderd` owns the shared sample mailbox | `bin/test -R apps` |
 | [apps/dev-cli](apps/dev-cli/) | `plunder-dev` creates and tests trusted plugins | `bin/test -R apps` |
-| [crates](crates/) | Domain types, mail, core, encrypted preview store, fake provider and local IPC | `cargo test --locked` |
+| [crates](crates/) | Domain types, mail, core, encrypted preview store, fake and read-only alpha providers and local IPC | `cargo test --locked` |
 | [tests](tests/) | Cross-process and native Qt tests | `bin/test` |
 | [sdk](sdk/) | TypeScript plugin contract and simulator | `npm test --workspace @plunder/sdk` |
 | [plugins/follow-ups](plugins/follow-ups/) | Bundled example and its behavior tests | `npm test --workspace @plunder/follow-ups` |
@@ -305,8 +305,9 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
+- Desktop account setup and live mail, automatic discovery, push sync and native live-account notifications
 - Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
-- General HTML rendering, trusted sender and per-message image controls, and real attachment downloads (section 8, Mail content and trust)
+- General HTML rendering, trusted sender and per-message image controls, and desktop live attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, desktop outbox controls, live sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Desktop smart folder controls, advanced query editing, document text results and search history
 - Palette results as you type, and its Commands and Go to modes (section 6, Search and command palette)

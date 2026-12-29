@@ -27,14 +27,35 @@ pub struct Page {
     pub done: bool,
 }
 pub trait Source {
+    fn missing(&mut self, ids: &[String]) -> Result<Vec<String>>;
     fn page(
         &mut self,
         state: &mut State,
         known: &mut std::collections::HashMap<String, bool>,
     ) -> Result<Page>;
 }
+pub struct Ticket {
+    config: Config,
+    identity: String,
+    secret: Zeroizing<String>,
+}
+impl Ticket {
+    pub fn login(self) -> Result<Session> {
+        let (session, who) = Session::login(&self.config, &self.secret)?;
+        if who != self.identity {
+            return Err(Error::Authorization);
+        }
+        Ok(session)
+    }
+}
 impl Profile {
     pub fn online<T>(&self, a: &str, work: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
+        let ticket = self.ticket(a)?;
+        let result = ticket.login().and_then(|mut session| work(&mut session));
+        self.record(a, &result)?;
+        result
+    }
+    pub fn ticket(&self, a: &str) -> Result<Ticket> {
         let (c, id, status) = self.account(a)?.ok_or(Error::Missing)?;
         if matches!(status.as_str(), "disconnected" | "revoked") {
             return Err(Error::Authorization);
@@ -49,14 +70,14 @@ impl Profile {
                 (retry - Utc::now().timestamp()).max(1) as u64
             ));
         }
-        let result = (|| {
-            let secret = Zeroizing::new(self.entry(a)?.get_password().map_err(storage)?);
-            let (mut session, who) = Session::login(&c, &secret)?;
-            if id != who {
-                return Err(Error::Authorization);
-            }
-            work(&mut session)
-        })();
+        let secret = Zeroizing::new(self.entry(a)?.get_password().map_err(storage)?);
+        Ok(Ticket {
+            config: c,
+            identity: id,
+            secret,
+        })
+    }
+    pub fn record<T>(&self, a: &str, result: &Result<T>) -> Result<()> {
         let (status, wait) = match &result {
             Err(Error::Authorization) => ("revoked", 0),
             Err(Error::Offline) => ("offline", 30),
@@ -72,7 +93,7 @@ impl Profile {
             "UPDATE progress SET retry=? WHERE a=?",
             params![Utc::now().timestamp() + wait, a],
         )?;
-        result
+        Ok(())
     }
     pub fn sync(&self, a: &str) -> Result<()> {
         self.online(a, |s| self.pull(a, s))
@@ -99,6 +120,10 @@ impl Profile {
             let page = match s.page(&mut state, &mut known) {
                 Err(Error::Stale) if !reset => {
                     reset = true;
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO reconcile SELECT a,id FROM headers WHERE a=?",
+                        [a],
+                    )?;
                     state = State {
                         since: state.since,
                         started: Utc::now().timestamp(),
@@ -113,6 +138,7 @@ impl Profile {
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             }
             for h in &page.rows {
+                tx.execute("DELETE FROM reconcile WHERE a=? AND id=?", params![a, h.id])?;
                 if h.received < state.since || !rules.allows(&h.labels) {
                     continue;
                 }
@@ -143,6 +169,29 @@ impl Profile {
                 params![json!(state).to_string(), a],
             )?;
             tx.commit()?;
+            // A vanished row in a bounded scan is not a deletion. Check the
+            // provider explicitly and preserve outstanding checks on failure.
+            if page.done {
+                loop {
+                    let ids = self
+                        .db
+                        .prepare("SELECT id FROM reconcile WHERE a=? LIMIT 40")?
+                        .query_map([a], |r| r.get(0))?
+                        .collect::<rusqlite::Result<Vec<String>>>()?;
+                    if ids.is_empty() {
+                        break;
+                    }
+                    let missing = s.missing(&ids)?;
+                    let tx = self.db.unchecked_transaction()?;
+                    for id in ids {
+                        if missing.contains(&id) {
+                            tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
+                        }
+                        tx.execute("DELETE FROM reconcile WHERE a=? AND id=?", params![a, id])?;
+                    }
+                    tx.commit()?;
+                }
+            }
             eprintln!(
                 "{}",
                 json!({"account":a,"headers":page.rows.len(),"complete":page.done})
@@ -160,6 +209,9 @@ pub(crate) mod fixtures {
     use std::collections::{HashMap, VecDeque};
     pub struct Fake(pub VecDeque<Result<Page>>);
     impl Source for Fake {
+        fn missing(&mut self, ids: &[String]) -> Result<Vec<String>> {
+            Ok(ids.iter().filter(|x| *x == "deleted").cloned().collect())
+        }
         fn page(&mut self, s: &mut State, _: &mut HashMap<String, bool>) -> Result<Page> {
             let p = self.0.pop_front().unwrap()?;
             s.page = if p.done { String::new() } else { "next".into() };
@@ -234,4 +286,41 @@ pub(crate) mod fixtures {
             1
         );
     }
+}
+
+#[test]
+fn stale_history_requires_positive_deletion_evidence() {
+    use fixtures::*;
+    let p = profile();
+    let mut initial = Fake(
+        [Ok(Page {
+            rows: vec![
+                row("retained"),
+                Header {
+                    id: "deleted".into(),
+                    ..row("gone")
+                },
+            ],
+            done: true,
+            ..Page::default()
+        })]
+        .into(),
+    );
+    p.pull("a", &mut initial).unwrap();
+    p.pull(
+        "a",
+        &mut Fake(
+            [
+                Err(Error::Stale),
+                Ok(Page {
+                    done: true,
+                    ..Page::default()
+                }),
+            ]
+            .into(),
+        ),
+    )
+    .unwrap();
+    assert_eq!(p.hits("").unwrap().len(), 1);
+    assert_eq!(p.hits("").unwrap()[0]["subject"], "retained");
 }

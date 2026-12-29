@@ -1,8 +1,4 @@
-use super::{
-    auth::{GMAIL, Inbox, Web},
-    sync::*,
-    *,
-};
+use super::{auth::GMAIL, sync::*, *};
 use chrono::DateTime;
 use mailparse::MailHeaderMap;
 use std::collections::{BTreeSet, HashMap};
@@ -27,7 +23,11 @@ fn strings(v: &Value) -> Result<Vec<String>> {
         .collect()
 }
 fn gmail_header(v: &Value) -> Result<Header> {
-    let labels = strings(&v["labelIds"])?;
+    let labels = if v["labelIds"].is_null() {
+        vec![]
+    } else {
+        strings(&v["labelIds"])?
+    };
     let get = |key: &str| {
         v["payload"]["headers"]
             .as_array()
@@ -51,10 +51,10 @@ fn gmail_header(v: &Value) -> Result<Header> {
         labels,
     })
 }
-fn gmail(w: &Web, s: &mut State) -> Result<Page> {
+fn gmail(mut get: impl FnMut(&str) -> Result<Value>, s: &mut State) -> Result<Page> {
     let mut page = Page::default();
     if s.cursor.is_empty() {
-        s.cursor = field(&w.get(&format!("{GMAIL}/profile"))?, "historyId")?.into()
+        s.cursor = field(&get(&format!("{GMAIL}/profile"))?, "historyId")?.into()
     }
     let mut url = Url::parse(&format!(
         "{GMAIL}/{}",
@@ -72,7 +72,7 @@ fn gmail(w: &Web, s: &mut State) -> Result<Page> {
     if !s.page.is_empty() {
         url.query_pairs_mut().append_pair("pageToken", &s.page);
     }
-    let v = w.get(url.as_str()).map_err(|e| {
+    let v = get(url.as_str()).map_err(|e| {
         if e == Error::Missing || e == Error::Invalid && !s.page.is_empty() {
             Error::Stale
         } else {
@@ -106,7 +106,7 @@ fn gmail(w: &Web, s: &mut State) -> Result<Page> {
         }
     }
     for id in ids {
-        match w.get(&format!(
+        match get(&format!(
             "{GMAIL}/messages/{id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From"
         )) {
             Ok(v) => {
@@ -130,8 +130,7 @@ fn gmail(w: &Web, s: &mut State) -> Result<Page> {
     }
     Ok(page)
 }
-fn jmap(w: &Web, url: &str, account: &str, s: &mut State) -> Result<Page> {
-    let call = |method: &str, args| w.call(url, account, method, args);
+fn jmap(mut call: impl FnMut(&str, Value) -> Result<Value>, s: &mut State) -> Result<Page> {
     let mut page = Page::default();
     let ids = if s.incremental {
         let v = call(
@@ -201,8 +200,8 @@ fn jmap(w: &Web, url: &str, account: &str, s: &mut State) -> Result<Page> {
     }
     Ok(page)
 }
-fn imap_page(
-    client: &mut Inbox,
+fn imap_page<T: io::Read + io::Write>(
+    client: &mut imap::Session<T>,
     epoch: u32,
     s: &mut State,
     known: &mut HashMap<String, bool>,
@@ -274,11 +273,120 @@ fn imap_page(
     Ok(page)
 }
 impl Source for Session {
+    fn missing(&mut self, ids: &[String]) -> Result<Vec<String>> {
+        match self {
+            Session::Gmail(w) => {
+                let mut gone = vec![];
+                for id in ids {
+                    match w.get(&format!("{GMAIL}/messages/{}?format=minimal", safe_id(id)?)) {
+                        Err(Error::Missing) => gone.push(id.clone()),
+                        Err(e) => return Err(e),
+                        Ok(_) => (),
+                    }
+                }
+                Ok(gone)
+            }
+            Session::Jmap(w, url, a) => strings(
+                &w.call(url, a, "Email/get", json!({"ids":ids,"properties":["id"]}))?["notFound"],
+            ),
+            Session::Imap(..) => Ok(vec![]),
+        }
+    }
+
     fn page(&mut self, state: &mut State, known: &mut HashMap<String, bool>) -> Result<Page> {
         match self {
-            Session::Gmail(w) => gmail(w, state),
-            Session::Jmap(w, url, a) => jmap(w, url, a, state),
+            Session::Gmail(w) => gmail(|u| w.get(u), state),
+            Session::Jmap(w, url, a) => jmap(|m, v| w.call(url, a, m, v), state),
             Session::Imap(c, epoch) => imap_page(c, *epoch, state, known),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn gmail_replays_from_initial_history_and_removes_confirmed_deletion() {
+        let mut s = State {
+            since: 10,
+            ..State::default()
+        };
+        let first=gmail(|url|{
+ if url.ends_with("/profile"){return Ok(json!({"historyId":"42"}))}
+ if url.contains("format=metadata"){return Ok(json!({"id":"abc","internalDate":"12000","labelIds":["UNREAD"],"payload":{"headers":[{"name":"Subject","value":"synthetic"}]}}))}
+ assert!(url.contains("after%3A9"));Ok(json!({"messages":[{"id":"abc"}]}))
+ },&mut s).unwrap();
+        assert_eq!(first.rows[0].subject, "synthetic");
+        assert!(!first.done);
+        let replay=gmail(|url|{
+ if url.contains("/history?"){assert!(url.contains("startHistoryId=42"));return Ok(json!({"historyId":"44","history":[{"messagesDeleted":[{"message":{"id":"abc"}}]}]}))}
+ Err(Error::Missing)
+ },&mut s).unwrap();
+        assert!(replay.done);
+        assert_eq!(replay.deleted, ["abc"]);
+        assert_eq!(s.cursor, "44");
+        assert!(matches!(
+            gmail(|_| Err(Error::Missing), &mut s),
+            Err(Error::Stale)
+        ));
+    }
+    #[test]
+    fn jmap_uses_email_state_and_carries_memberships() {
+        let mut s = State::default();
+        let first=jmap(|m,v|match m{
+ "Email/query"=>Ok(json!({"ids":["abc"]})),
+ "Email/get" if v["ids"]==json!([])=>Ok(json!({"state":"start"})),
+ "Email/get"=>Ok(json!({"notFound":[],"list":[{"id":"abc","keywords":{"$seen":true},"mailboxIds":{"one":true,"two":true},"receivedAt":"2025-01-01T00:00:00Z"}]})),
+ _=>panic!()
+ },&mut s).unwrap();
+        assert_eq!(first.rows[0].labels, ["one", "two"]);
+        assert!(!first.rows[0].unread);
+        jmap(|_, _| Ok(json!({"ids":[]})), &mut s).unwrap();
+        let changes=jmap(|m,v|{
+ assert_eq!(m,"Email/changes");assert_eq!(v["sinceState"],"start");
+ Ok(json!({"created":[],"updated":[],"destroyed":["abc"],"newState":"end","hasMoreChanges":false}))
+ },&mut s).unwrap();
+        assert!(changes.done);
+        assert_eq!(changes.deleted, ["abc"]);
+        assert_eq!(s.cursor, "end");
+    }
+    #[test]
+    fn imap_inbox_is_read_only_and_reused_uid_changes_identity() {
+        struct Wire(io::Cursor<Vec<u8>>);
+        impl io::Read for Wire {
+            fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
+                self.0.read(b)
+            }
+        }
+        impl io::Write for Wire {
+            fn write(&mut self, b: &[u8]) -> io::Result<usize> {
+                Ok(b.len())
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        let header = "Subject: synthetic\r\n\r\n";
+        let script = format!(
+            "* OK ready\r\na1 OK login\r\n* SEARCH 7\r\na2 OK search\r\n* SEARCH 7\r\na3 OK search\r\n* 1 FETCH (UID 7 FLAGS () INTERNALDATE \"01-Jan-2025 00:00:00 +0000\" BODY[HEADER] {{{}}}\r\n{header})\r\na4 OK fetch\r\n",
+            header.len()
+        );
+        let mut client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes())));
+        client.read_greeting().unwrap();
+        let mut inbox = client.login("sample", "test").map_err(|_| ()).unwrap();
+        let mut s = State {
+            since: i64::MIN,
+            ..State::default()
+        };
+        let p = imap_page(
+            &mut inbox,
+            2,
+            &mut s,
+            &mut HashMap::from([("1-7".into(), true)]),
+        )
+        .unwrap();
+        assert_eq!(p.deleted, ["1-7"]);
+        assert_eq!(p.rows[0].id, "2-7");
+        assert_eq!(p.rows[0].subject, "synthetic");
     }
 }
