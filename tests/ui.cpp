@@ -1737,10 +1737,11 @@ private slots:
         "status) echo '{\"account\":\"other\",\"status\":\"connected\"}'\n"
         "test ! -e removed || exit 0\n"
         "state=connected; test ! -e paused || state=disconnected\n"
-        "echo '{\"account\":\"lab\",\"provider\":\"imap\",\"generation\":\"v1\",\"status\":\"'\"$state\"'\"}' ;;\n"
+        "echo '{\"account\":\"lab\",\"provider\":\"imap\",\"policy\":{\"days\":90,\"minutes\":15,\"mode\":\"manual\"},\"generation\":\"v1\",\"status\":\"'\"$state\"'\"}' ;;\n"
         "manage) test \"$3\" = lab; data=$(cat)\n"
         "case \"$data\" in *'\"generation\":\"v1\"'*) ;; *) exit 1;; esac\n"
         "case \"$data\" in\n"
+        "*'\"action\":\"configure\"'*'\"days\":null'*'\"mode\":\"poll\"'*) touch configured ;;\n"
         "*'\"action\":\"disconnect\"'*) touch paused ;;\n"
         "*'\"action\":\"reauthorize\"'*'\"secret\":\"test\"'*) mv paused resumed ;;\n"
         "*'\"action\":\"remove\"'*) touch removed ;;\n"
@@ -1763,6 +1764,22 @@ private slots:
       app.click(action);
       QTRY_VERIFY(app.item("confirmManage")->isVisible());
     };
+    choose("syncSettings");
+    QTRY_VERIFY(app.item("syncMode")->hasActiveFocus());
+    QCOMPARE(app.item("syncDays")->property("text").toString(), "90");
+    if (const auto path = qEnvironmentVariable("PLUNDER_POLICY_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(120);
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    app.item("syncHistory")->setProperty("currentIndex", 1);
+    app.click("cancelManage");
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("configured")));
+    choose("syncSettings");
+    QCOMPARE(app.item("syncHistory")->property("currentIndex").toInt(), 0);
+    app.item("syncMode")->setProperty("currentIndex", 1);
+    app.item("syncHistory")->setProperty("currentIndex", 1);
+    app.click("confirmManage");
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("configured")));
     choose("disconnectAccount");
     app.click("confirmManage");
     QTRY_COMPARE(app.providers.accounts().last().toMap()["status"].toString(), QString("disconnected"));

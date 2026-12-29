@@ -9,6 +9,7 @@ Sheet {
     property var account: ({})
     property string action: ""
     property string error: ""
+    readonly property bool configuring: action === "configure"
     readonly property bool signing: action === "reauthorize"
     readonly property bool removing: action === "remove"
     readonly property bool busy: service?.busy ?? false
@@ -25,13 +26,29 @@ Sheet {
     function choose(next) {
         error = ""
         action = next
-        if (signing) (client.visible ? client : credential).forceActiveFocus(Qt.TabFocusReason)
+        if (configuring) {
+            const policy = account.policy
+            mode.currentIndex = mode.keys.indexOf(policy.mode)
+            minutes.text = String(policy.minutes)
+            history.currentIndex = policy.days === null ? 1 : 0
+            days.text = String(policy.days ?? 90)
+            mode.forceActiveFocus(Qt.TabFocusReason)
+        } else if (signing) (client.visible ? client : credential).forceActiveFocus(Qt.TabFocusReason)
         else cancel.forceActiveFocus(Qt.TabFocusReason)
     }
     function submit() {
         if (busy) return
         const data = {action, generation: account.generation}
-        if (signing) {
+        if (configuring) {
+            if (!minutes.acceptableInput || !Number.isInteger(Number(minutes.text)) ||
+                    (!history.currentIndex && (!days.acceptableInput || !Number.isInteger(Number(days.text))))) {
+                error = qsTr("Enter 1–1,440 minutes and 1–36,500 days.")
+                return
+            }
+            data.mode = mode.keys[mode.currentIndex]
+            data.minutes = Number(minutes.text)
+            data.days = history.currentIndex === 1 ? null : Number(days.text)
+        } else if (signing) {
             if (!credential.text || (client.visible && !client.text.trim())) {
                 error = qsTr("Enter the requested credentials.")
                 return
@@ -69,14 +86,14 @@ Sheet {
             Layout.fillWidth: true
             styleName: "heading"
             wrapMode: Text.Wrap
-            text: (dialog.removing ? qsTr("Remove %1 from this computer?") :
+            text: (dialog.configuring ? qsTr("Sync settings for %1") : dialog.removing ? qsTr("Remove %1 from this computer?") :
                    dialog.signing ? qsTr("Sign in to %1") :
                    dialog.action === "disconnect" ? qsTr("Disconnect %1?") :
                    qsTr("Manage %1")).arg(dialog.account.account ?? "")
         }
         Ink {
             Layout.fillWidth: true
-            visible: !!dialog.action
+            visible: !!dialog.action && !dialog.configuring
             wrapMode: Text.Wrap
             text: dialog.removing ? qsTr("Downloaded mail, local settings and credentials for this account will be deleted. Mail on the server won’t change.") :
                   dialog.signing ? qsTr("Use the same account to resume syncing your downloaded mail.") :
@@ -85,6 +102,12 @@ Sheet {
         ColumnLayout {
             visible: !dialog.action
             spacing: 8
+            Tool {
+                objectName: "syncSettings"
+                Layout.fillWidth: true
+                text: qsTr("Sync settings…")
+                onClicked: dialog.choose("configure")
+            }
             Tool {
                 objectName: "reauthorizeAccount"
                 Layout.fillWidth: true
@@ -104,6 +127,49 @@ Sheet {
                 text: qsTr("Remove account…")
                 ink: theme.colors["status-danger"]
                 onClicked: dialog.choose("remove")
+            }
+        }
+        GridLayout {
+            visible: dialog.configuring
+            enabled: !dialog.busy
+            columns: 2
+            columnSpacing: 12
+            rowSpacing: 8
+            Ink { text: qsTr("Check for mail") }
+            Select {
+                id: mode
+                objectName: "syncMode"
+                readonly property var keys: ["manual", "poll", "realtime"]
+                model: [qsTr("Manually"), qsTr("On a schedule"), qsTr("Real time (polling fallback)")]
+                Accessible.name: qsTr("Check for mail")
+                Layout.fillWidth: true
+            }
+            Ink { text: qsTr("Interval (minutes)") }
+            Field {
+                id: minutes
+                enabled: mode.currentIndex !== 0
+                Accessible.name: qsTr("Interval in minutes")
+                validator: IntValidator { bottom: 1; top: 1440; locale: "C" }
+                maximumLength: 4
+                Layout.fillWidth: true
+            }
+            Ink { text: qsTr("Sync mail") }
+            Select {
+                id: history
+                objectName: "syncHistory"
+                model: [qsTr("Recent days"), qsTr("All time")]
+                Accessible.name: qsTr("Sync mail")
+                Layout.fillWidth: true
+            }
+            Ink { text: qsTr("Days"); visible: days.visible }
+            Field {
+                id: days
+                objectName: "syncDays"
+                visible: history.currentIndex === 0
+                Accessible.name: qsTr("Days")
+                validator: IntValidator { bottom: 1; top: 36500; locale: "C" }
+                maximumLength: 5
+                Layout.fillWidth: true
             }
         }
         ColumnLayout {
@@ -154,7 +220,7 @@ Sheet {
                 objectName: "confirmManage"
                 visible: !!dialog.action
                 text: dialog.busy ? qsTr("Working…") : dialog.removing ? qsTr("Remove account") :
-                      dialog.signing ? qsTr("Sign in") : qsTr("Disconnect")
+                      dialog.configuring ? qsTr("Save") : dialog.signing ? qsTr("Sign in") : qsTr("Disconnect")
                 enabled: !dialog.busy
                 framed: true
                 ink: dialog.removing ? theme.colors["status-danger"] : theme.colors["accent-text"]

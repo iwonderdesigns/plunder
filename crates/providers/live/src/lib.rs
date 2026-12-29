@@ -190,6 +190,7 @@ impl Profile {
     fn manage(&self, a: &str, v: &Value) -> Result<()> {
         self.check_generation(a, v)?;
         match field(v, "action")? {
+            "configure" => self.schedule(a, v),
             "remove" => self.forget(a, true),
             "disconnect" => self.forget(a, false),
             "reauthorize" => self.connect(a, true, self.account(a)?.ok_or(Error::Missing)?.0, v),
@@ -353,7 +354,7 @@ fn stale_confirmation_cannot_remove_reused_alias() {
         p.desktop_read("a", &json!({"id":"reused"})),
         Err(Error::Invalid)
     );
-    for action in ["remove", "disconnect", "reauthorize"] {
+    for action in ["configure", "remove", "disconnect", "reauthorize"] {
         assert_eq!(
             p.manage("a", &json!({"generation":old,"action":action})),
             Err(Error::Stale)

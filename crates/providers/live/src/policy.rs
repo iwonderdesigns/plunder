@@ -57,6 +57,15 @@ impl Profile {
             .optional()?;
         Policy::parse(data.as_deref().unwrap_or("{}"))
     }
+    // Change only the schedule. Preserve label rules from the current profile.
+    pub(super) fn schedule(&self, a: &str, v: &Value) -> Result<()> {
+        let mut rules = self.policy(a)?;
+        rules.mode = serde_json::from_value(v["mode"].clone()).map_err(invalid)?;
+        rules.minutes = v["minutes"].as_i64().ok_or(Error::Invalid)?;
+        rules.days = serde_json::from_value(v.get("days").ok_or(Error::Invalid)?.clone())
+            .map_err(invalid)?;
+        self.configure(a, &json!(rules).to_string())
+    }
     pub fn configure(&self, a: &str, data: &str) -> Result<()> {
         let rules = Policy::parse(data)?;
         let old = self.policy(a)?;
@@ -178,4 +187,22 @@ mod tests {
         p.pull("a", &mut data()).unwrap();
         assert_eq!(p.hits("").unwrap().len(), 2);
     }
+}
+
+#[test]
+fn desktop_schedule_preserves_labels_and_requires_explicit_history() {
+    let p = sync::fixtures::profile();
+    p.configure("a", r#"{"include":["Work"],"exclude":["Trash"]}"#)
+        .unwrap();
+    let mut request = json!({"generation":p.generation("a").unwrap(),"action":"configure","mode":"poll","minutes":5});
+    assert_eq!(p.manage("a", &request), Err(Error::Invalid));
+    assert_eq!(p.policy("a").unwrap().days, Some(90));
+    request["days"] = Value::Null;
+    p.manage("a", &request).unwrap();
+    let rules = p.policy("a").unwrap();
+    assert_eq!(rules.days, None);
+    assert_eq!(rules.include, ["Work"]);
+    assert_eq!(rules.exclude, ["Trash"]);
+    assert_eq!(p.due(1).unwrap(), [("a".to_string(), 300)]);
+    assert_eq!(p.policy("b").unwrap().days, Some(90));
 }
