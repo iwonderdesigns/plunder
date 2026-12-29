@@ -7,6 +7,8 @@ use std::{
 
 const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin test plugins/my-tool
+       plunder-dev plugin check|preview|package plugins/my-tool
+       plunder-dev plugin inspect FILE.plunder-source
 Run create from the Plunder repository root. Only test trusted local code.";
 
 fn main() -> ExitCode {
@@ -34,6 +36,22 @@ fn run() -> io::Result<ExitCode> {
                 "new-plugin.mjs",
                 slug,
                 id,
+            ]);
+        }
+        [
+            "plugin",
+            command @ ("check" | "preview" | "package" | "inspect"),
+            path,
+        ] => {
+            node.args([
+                "--input-type=module",
+                "-e",
+                include_str!("inspect.mjs"),
+                "--",
+                include_str!("../../../sdk/manifest.mts"),
+                env!("CARGO_PKG_VERSION"),
+                command,
+                path,
             ]);
         }
         ["plugin", "test", directory] => {

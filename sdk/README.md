@@ -120,3 +120,18 @@ Follow-ups manifest, synthetic headers and expected event traces. Run
 `node --test sdk/plugin.test.mjs` to exercise them.
 
 Use the [v1 JSON Schema](manifest.schema.json) for editor completion. The validator additionally checks compatibility and relationships between fields. Breaking field or event changes require a new API major.
+
+## Local source review
+
+From the repository root run `build/plunder-dev plugin check plugins/follow-ups`
+for static manifest validation and a TypeScript syntax check. Run
+`npm run typecheck` separately for type checking. Replace `check` with `preview`
+to list declared contributions or `package` to write a deterministic source
+archive in the current directory. Run `build/plunder-dev plugin inspect FILE`
+to verify its content checksum and list requested permissions. These commands
+never import the submitted module. The checksum detects changes and cannot
+authenticate an author.
+
+This single-file prototype accepts manifest.json, index.mts and test.mjs.
+It omits other files and rejects declared resources. Review those three files
+before sharing them. A source archive cannot be installed in the service.

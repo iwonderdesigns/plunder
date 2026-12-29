@@ -289,6 +289,16 @@ test('developer CLI scaffolds, refuses overwrites and runs the plugin smoke test
   run('create', 'example.subject-check')
   assert.throws(() => run('create', 'example.subject-check'), /EEXIST/)
   assert.match(run('test', 'plugins/subject-check'), /starts and stops cleanly/)
+  const dir = 'plugins/subject-check'
+  writeFileSync(join(options.cwd, dir, 'index.mts'), 'throw Error("never execute during inspection")')
+  assert.deepEqual(JSON.parse(run('preview', dir)).views, [])
+  const pkg = JSON.parse(run('package', dir))
+  assert.equal(JSON.parse(run('check', dir)).sha256, pkg.sha256)
+  assert.equal(JSON.parse(run('inspect', pkg.path)).sha256, pkg.sha256)
+  assert.throws(() => run('package', dir), /EEXIST/)
+  const path = join(options.cwd, pkg.path)
+  writeFileSync(path, readFileSync(path, 'utf8').replace('never execute', 'edited'))
+  assert.throws(() => run('inspect', pkg.path), /Invalid source archive/)
 })
 
 test('sample outbox protects pending revisions and reconciles a lost reply once', async t => {

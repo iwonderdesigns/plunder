@@ -14,6 +14,14 @@ const dir = 'plugins/' + slug
 const name = slug[0].toUpperCase() + slug.slice(1).replaceAll('-', ' ')
 // Exclusive creation keeps a pre-existing directory and its files untouched.
 mkdirSync(dir)
+const manifest = {
+  apiVersion: 1, id, name, version: '0.1.0', minimumHost: '0.1.0', author: 'Local developer',
+  entry: 'bundle.js', permissions: [], events: [], preferences: {}, messageActions: [],
+  views: [], strings: { en: { name } }, resources: []
+}
+writeFileSync(dir + '/manifest.json', JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })
+writeFileSync(dir + '/README.md', 'Review manifest.json and run plunder-dev plugin check plugins/' +
+  slug + '. See ../../sdk/README.md for synthetic tests and migration.\n', { flag: 'wx' })
 writeFileSync(dir + '/index.mts', `import { definePlugin } from '../../sdk/index.mts'
 
 export default definePlugin({
