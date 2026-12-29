@@ -6,20 +6,25 @@ use a desktop test client and complete sign-in in your browser. For IMAP,
 confirm the TLS host, port and username. For JMAP use a same-origin server
 and dedicated access token. Only use controlled test accounts.
 
-Once sign-in succeeds, choose **Open mail** beside the account in Preferences,
-or select it under **Connected accounts** in the sidebar. Choose **Sync** for
-the first import and subsequent refreshes. The desktop shows 50 headers per
-page and reads plain text on demand. Opening the account alone only accesses
-the local cache. Select a message or press Return to read it. Escape returns
-to the list in narrow windows, then to sample mail. An unsuccessful sync
-leaves the current list and open message available.
+After sign-in, close Preferences to see connected mail. With one connection,
+Plunder opens that account’s cached mail across folders. With multiple
+connections, it opens **Unified inbox**. Choose an account in the sidebar
+and press **Sync** for the first import. Opening a folder alone reads the
+local cache. The list shows up to 50 messages per page. The search field
+matches sender, subject and downloaded plain text in the current view.
+Press Return to search or use the filter button to show only unread mail.
 
-With two or more connections, **All connected mail** combines cached headers and unread counts. Open an individual account to sync it. A tray-enabled desktop requests one generic notification per sync run with new unread arrivals. Initial imports are silent.
+Select a message or press Return in the list to fetch plain text on demand.
+Escape cancels a download or returns to the list in narrow windows. A failed
+sync leaves downloaded messages available. A tray-enabled desktop requests
+one generic notification per sync with new unread arrivals. Initial imports
+are silent.
 
-Live accounts stay separate from the sample unified inbox and sender selector.
+**Preferences → Accounts → View sample mail** switches to the sample
+workspace for this session. Choose **Return to connected mail** to switch back.
 In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is 90 days. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
 
-In Preferences, open the account’s More menu to disconnect, sign in again or remove it. Disconnect keeps downloaded mail. Removal requires confirmation and only deletes local data for that connection. Use service commands for search and attachments. With the
+In Preferences, open the account’s More menu to disconnect, sign in again or remove it. Disconnect keeps downloaded mail. Removal requires confirmation and only deletes local data for that connection. Use service commands for attachments. With the
 ordinary desktop profile, run
 `PLUNDER_RUNTIME_DIR="$HOME/.plunder/preview" build/plunderd provider status`
 to see the same account list. For other profiles use their absolute private
@@ -66,8 +71,10 @@ Only explicitly requested parts are cached. MIME coverage is partial.
 
 ## Editing a connected mailbox
 
-New and upgraded accounts start read-only. For an approved test account,
-choose **Preferences → Accounts → Manage (…) → Allow mailbox edits**.
+Desktop setup offers **Read and edit** (initial selection) and **Read-only**.
+The CLI defaults to read-only when access is omitted. Existing accounts keep
+their permissions. For an approved read-only account, choose
+**Preferences → Accounts → Allow edits**.
 Sign in again with the same identity. Gmail needs a desktop OAuth client
 and [gmail.modify](https://developers.google.com/workspace/gmail/api/auth/scopes).
 That scope also permits sending. Plunder provides no connected send command.

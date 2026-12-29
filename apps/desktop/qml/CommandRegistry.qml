@@ -7,10 +7,10 @@ Item {
     id: registry
     required property var app
     required property var editor
-    readonly property var mail: app.current
-    readonly property bool selected: app.ready && !app.inAgenda && !!mail
+    readonly property var mail: app.connected ? app.connectedMail.current : app.current
+    readonly property bool selected: app.connected ? app.connectedMail.canEdit : app.ready && !app.inAgenda && !!mail
     readonly property bool draft: mail?.folder === "drafts"
-    readonly property bool restorable: mail?.folder === "archive" || mail?.folder === "trash"
+    readonly property bool restorable: app.connected ? !!mail && !mail.inbox : mail?.folder === "archive" || mail?.folder === "trash"
 
     property bool recording: false
     property bool singleKeys: true
@@ -69,7 +69,7 @@ Item {
         readonly property Shortcut binding: Shortcut {
             sequence: command.sequence
             autoRepeat: command.repeat
-            enabled: command.available && !command.nativeKey && !!command.sequence
+            enabled: command.available && !(command.singleKey && registry.app.connectedMail.searchFocused) && !command.nativeKey && !!command.sequence
                 && (command.scope === "mailbox" || command.scope === "application")
             onActivated: command.trigger()
         }
@@ -80,7 +80,7 @@ Item {
         text: qsTr("Next conversation")
         defaultSequence: "J"
         repeat: true
-        enabled: !registry.app.inAgenda && registry.app.position + 1 < registry.app.rowCount
+        enabled: !registry.app.connected && !registry.app.inAgenda && registry.app.position + 1 < registry.app.rowCount
         onTriggered: registry.app.step(1)
     }
     readonly property Command previous: Command {
@@ -88,7 +88,7 @@ Item {
         text: qsTr("Previous conversation")
         defaultSequence: "K"
         repeat: true
-        enabled: !registry.app.inAgenda && registry.app.position > 0
+        enabled: !registry.app.connected && !registry.app.inAgenda && registry.app.position > 0
         onTriggered: registry.app.step(-1)
     }
     readonly property Command open: Command {
@@ -96,7 +96,7 @@ Item {
         scope: "list"
         text: qsTr("Open conversation")
         defaultSequence: "Enter"
-        enabled: registry.selected
+        enabled: !registry.app.connected && registry.selected
         onTriggered: registry.app.openRow(registry.app.position)
     }
     readonly property Command star: Command {
@@ -113,13 +113,13 @@ Item {
             : (registry.mail?.origin ?? "inbox") === "inbox" ? qsTr("Move to inbox") : qsTr("Restore")
         description: qsTr("Archive or restore")
         defaultSequence: "E"
-        enabled: registry.selected && !registry.draft
+        enabled: registry.app.connected ? registry.app.connectedMail.canArchive : registry.selected && !registry.draft
         onTriggered: registry.app.perform(registry.restorable ? "restore" : "archive")
     }
     readonly property Command trash: Command {
         commandId: "message.trash"
         text: qsTr("Move to trash")
-        enabled: registry.selected && !registry.draft && registry.mail?.folder !== "trash"
+        enabled: registry.app.connected ? registry.app.connectedMail.canTrash : registry.selected && !registry.draft && registry.mail?.folder !== "trash"
         onTriggered: registry.app.perform("trash")
     }
     readonly property Command read: Command {
@@ -131,7 +131,7 @@ Item {
     readonly property Command label: Command {
         commandId: "message.label"
         text: qsTr("Label")
-        enabled: registry.selected && !registry.draft
+        enabled: !registry.app.connected && registry.selected && !registry.draft
         onTriggered: source => registry.app.perform("label", {label: source.modelData.name})
     }
     readonly property Command removeLabel: Command {
@@ -144,7 +144,7 @@ Item {
         commandId: "mailbox.undo"
         text: qsTr("Undo last move")
         defaultSequence: "Ctrl+Z"
-        enabled: registry.app.ready && (registry.app.pendingMove || !!registry.app.state.undo)
+        enabled: !registry.app.connected && registry.app.ready && (registry.app.pendingMove || !!registry.app.state.undo)
         // The toast keeps the revision it announced, even if selection changed.
         onTriggered: source => registry.app.perform("undo", {revision: source?.revision ?? registry.app.state.moveRevision})
     }
@@ -153,14 +153,14 @@ Item {
         text: qsTr("Search")
         description: qsTr("Search this view")
         defaultSequence: "Ctrl+K"
-        enabled: registry.app.ready
+        enabled: registry.app.connected ? !registry.app.connectedMail.drafts && !registry.app.connectedMail.busy : registry.app.ready
         onTriggered: registry.app.openSearch()
     }
     readonly property Command compose: Command {
         commandId: "draft.new"
         text: qsTr("New message")
         defaultSequence: "Ctrl+N"
-        enabled: registry.app.ready
+        enabled: registry.app.connected ? registry.app.connectedMail.canCompose : registry.app.ready
         onTriggered: registry.app.compose(false)
     }
     readonly property Command reply: Command {
@@ -168,7 +168,7 @@ Item {
         text: registry.draft ? qsTr("Edit draft") : qsTr("Reply")
         description: qsTr("Reply or edit draft")
         defaultSequence: "Ctrl+R"
-        enabled: registry.selected
+        enabled: registry.app.connected ? !!registry.app.connectedMail.body && !registry.app.connectedMail.busy : registry.selected
         onTriggered: registry.app.compose(true)
     }
     readonly property Command save: Command {

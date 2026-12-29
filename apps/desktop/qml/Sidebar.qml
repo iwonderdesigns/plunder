@@ -21,7 +21,7 @@ Rectangle {
             spacing: 10
             Glyph { name: "mail" }
             Ink { Layout.fillWidth: true; text: "Plunder"; styleName: "ui-strong" }
-            Ink { text: qsTr("Sample"); styleName: "small"; muted: true }
+            Ink { visible: !side.app.connected; text: qsTr("Sample"); styleName: "small"; muted: true }
         }
         Tool {
             Layout.fillWidth: true
@@ -84,6 +84,7 @@ Rectangle {
         }
         Divider { color: theme.colors["divider-sidebar"]; Layout.bottomMargin: 6 }
         RowLayout {
+            visible: !side.app.connected
             Layout.preferredHeight: 36
             Layout.leftMargin: 12
             spacing: 12

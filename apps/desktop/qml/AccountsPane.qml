@@ -12,6 +12,7 @@ ScrollView {
     clip: true
     contentWidth: availableWidth
     function focusSelected() {
+        if (app.connected) { addAccount.forceActiveFocus(Qt.TabFocusReason); return }
         rows.itemAt(selected)?.forceActiveFocus(Qt.TabFocusReason)
     }
     function reset() {
@@ -54,11 +55,11 @@ ScrollView {
         x: 24
         width: pane.availableWidth - 48
         spacing: 0
-        enabled: pane.app.ready
+        enabled: pane.app.connected || pane.app.ready
         Item { implicitHeight: 16 }
         Repeater {
             id: rows
-            model: pane.app.accounts.length
+            model: pane.app.connected ? 0 : pane.app.accounts.length
             AbstractButton {
                 id: row
                 readonly property var modelData: pane.app.accounts[index]
@@ -137,6 +138,18 @@ ScrollView {
                           parent.modelData.status === "disconnected" ? qsTr("Disconnected") : qsTr("Check connection")
                 }
                 Tool {
+                    objectName: "access-" + liveRow.modelData.account
+                    visible: liveRow.modelData.status === "connected"
+                    enabled: !pane.app.providers.busy
+                    text: liveRow.modelData.writable ? qsTr("Make read-only…") : qsTr("Allow edits…")
+                    framed: true
+                    onClicked: {
+                        manage.begin(liveRow.modelData)
+                        manage.choose(liveRow.modelData.writable ? "disable-edits" : "enable-edits")
+                    }
+                }
+                Tool {
+                    visible: pane.availableWidth >= 600
                     text: qsTr("Open mail")
                     framed: true
                     enabled: !pane.app.providers.busy
@@ -174,8 +187,18 @@ ScrollView {
                 Keys.onBacktabPressed: rows.itemAt(rows.count - 1)?.forceActiveFocus(Qt.BacktabFocusReason)
                 onClicked: setup.open()
             }
+            Tool {
+                visible: pane.app.hasConnections
+                objectName: "demoMode"
+                text: pane.app.connected ? qsTr("View sample mail") : qsTr("Return to connected mail")
+                onClicked: {
+                    pane.app.demoMode = !pane.app.demoMode
+                    pane.sheet.close()
+                }
+            }
             Select {
                 id: sender
+                visible: !pane.app.connected
                 objectName: "defaultSender"
                 Layout.preferredWidth: Math.min(360, senderWidth.advanceWidth + 80)
                 TextMetrics { id: senderWidth; text: sender.displayText; font: sender.font }
@@ -187,98 +210,103 @@ ScrollView {
                 onActivated: index => pane.change("defaultSender", model[index].accountId)
             }
         }
-        Divider {}
-        Ink {
+        ColumnLayout {
+            visible: !pane.app.connected
             Layout.fillWidth: true
-            Layout.topMargin: 16
-            Layout.bottomMargin: 4
-            text: pane.account?.name ?? ""
-            styleName: "heading"
-        }
-        SettingRow {
-            label: qsTr("Name and color")
-            RowLayout {
-                Layout.fillWidth: false
-                Layout.preferredWidth: 380
-                spacing: 8
-                Field {
-                    objectName: "accountName"
-                    Layout.fillWidth: true
-                    maximumLength: 32
-                    Accessible.name: qsTr("Account name")
-                    readonly property string savedName: pane.account?.name ?? ""
-                    text: savedName
-                    onEditingFinished: {
-                        const value = text.trim()
-                        if (pane.account && value !== pane.account.name) {
-                            if (!value || pane.app.accounts.some(a => a.accountId !== pane.account.accountId &&
-                                    a.name.toLowerCase() === value.toLowerCase())) pane.sheet.failed = true
-                            else pane.change({name: value})
-                        }
-                        text = Qt.binding(() => savedName)
-                    }
-                }
-                Select {
-                    objectName: "accountColor"
-                    Layout.preferredWidth: 130
-                    Accessible.name: qsTr("Account color")
-                    readonly property var hues: ["blue", "purple", "teal", "orange", "pink", "gray"]
-                    model: [qsTr("Blue"), qsTr("Purple"), qsTr("Teal"), qsTr("Orange"), qsTr("Pink"), qsTr("Gray")]
-                    hue: pane.account?.hue ?? ""
-                    currentIndex: hues.indexOf(hue)
-                    onActivated: index => pane.change({hue: hues[index]})
-                }
-            }
-        }
-        Ink {
-            Layout.fillWidth: true
-            visible: pane.sheet.failed || pane.app.disconnected
-            color: theme.colors["status-danger"]
-            wrapMode: Text.Wrap
-            text: pane.app.disconnected ? qsTr("Service disconnected. Return to mail to reconnect.")
-                : qsTr("Couldn’t update account. Use a unique name and try again.")
-        }
-        Divider {}
-        SettingRow {
-            label: qsTr("Include in unified inbox")
-            SettingSwitch {
-                objectName: "accountUnified"
-                text: qsTr("Include in unified inbox")
-                checked: pane.account?.unified ?? false
-                onToggled: pane.change({unified: checked})
-            }
-        }
-        Divider {}
-        SettingRow {
-            label: qsTr("Get new mail")
-            help: qsTr("Checks every 5 minutes if that isn’t available.")
-            PreviewChoice { Accessible.name: qsTr("Get new mail"); model: [qsTr("As it arrives")] }
-        }
-        Divider {}
-        SettingRow {
-            label: qsTr("Message headers")
-            PreviewChoice { Accessible.name: qsTr("Message headers"); model: [qsTr("Last 90 days")] }
-        }
-        Divider {}
-        SettingRow {
-            label: qsTr("Downloaded messages")
-            PreviewChoice { Accessible.name: qsTr("Downloaded messages"); model: [qsTr("Keep until 2 GB is used")] }
-        }
-        Divider { Layout.topMargin: 14 }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.topMargin: 14
-            Layout.bottomMargin: 16
-            spacing: 8
+            spacing: 0
+            Divider {}
             Ink {
                 Layout.fillWidth: true
-                muted: true
-                styleName: "small"
-                wrapMode: Text.Wrap
-                text: qsTr("Sample only. No mail is synced or sent.")
+                Layout.topMargin: 16
+                Layout.bottomMargin: 4
+                text: pane.account?.name ?? ""
+                styleName: "heading"
             }
-            Tool { enabled: false; framed: true; text: qsTr("Pause account") }
-            Tool { enabled: false; framed: true; text: qsTr("Remove account…"); ink: theme.colors["status-danger"] }
+            SettingRow {
+                label: qsTr("Name and color")
+                RowLayout {
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: 380
+                    spacing: 8
+                    Field {
+                        objectName: "accountName"
+                        Layout.fillWidth: true
+                        maximumLength: 32
+                        Accessible.name: qsTr("Account name")
+                        readonly property string savedName: pane.account?.name ?? ""
+                        text: savedName
+                        onEditingFinished: {
+                            const value = text.trim()
+                            if (pane.account && value !== pane.account.name) {
+                                if (!value || pane.app.accounts.some(a => a.accountId !== pane.account.accountId &&
+                                        a.name.toLowerCase() === value.toLowerCase())) pane.sheet.failed = true
+                                else pane.change({name: value})
+                            }
+                            text = Qt.binding(() => savedName)
+                        }
+                    }
+                    Select {
+                        objectName: "accountColor"
+                        Layout.preferredWidth: 130
+                        Accessible.name: qsTr("Account color")
+                        readonly property var hues: ["blue", "purple", "teal", "orange", "pink", "gray"]
+                        model: [qsTr("Blue"), qsTr("Purple"), qsTr("Teal"), qsTr("Orange"), qsTr("Pink"), qsTr("Gray")]
+                        hue: pane.account?.hue ?? ""
+                        currentIndex: hues.indexOf(hue)
+                        onActivated: index => pane.change({hue: hues[index]})
+                    }
+                }
+            }
+            Ink {
+                Layout.fillWidth: true
+                visible: pane.sheet.failed || pane.app.disconnected
+                color: theme.colors["status-danger"]
+                wrapMode: Text.Wrap
+                text: pane.app.disconnected ? qsTr("Service disconnected. Return to mail to reconnect.")
+                    : qsTr("Couldn’t update account. Use a unique name and try again.")
+            }
+            Divider {}
+            SettingRow {
+                label: qsTr("Include in unified inbox")
+                SettingSwitch {
+                    objectName: "accountUnified"
+                    text: qsTr("Include in unified inbox")
+                    checked: pane.account?.unified ?? false
+                    onToggled: pane.change({unified: checked})
+                }
+            }
+            Divider {}
+            SettingRow {
+                label: qsTr("Get new mail")
+                help: qsTr("Checks every 5 minutes if that isn’t available.")
+                PreviewChoice { Accessible.name: qsTr("Get new mail"); model: [qsTr("As it arrives")] }
+            }
+            Divider {}
+            SettingRow {
+                label: qsTr("Message headers")
+                PreviewChoice { Accessible.name: qsTr("Message headers"); model: [qsTr("Last 90 days")] }
+            }
+            Divider {}
+            SettingRow {
+                label: qsTr("Downloaded messages")
+                PreviewChoice { Accessible.name: qsTr("Downloaded messages"); model: [qsTr("Keep until 2 GB is used")] }
+            }
+            Divider { Layout.topMargin: 14 }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.topMargin: 14
+                Layout.bottomMargin: 16
+                spacing: 8
+                Ink {
+                    Layout.fillWidth: true
+                    muted: true
+                    styleName: "small"
+                    wrapMode: Text.Wrap
+                    text: qsTr("Sample only. No mail is synced or sent.")
+                }
+                Tool { enabled: false; framed: true; text: qsTr("Pause account") }
+                Tool { enabled: false; framed: true; text: qsTr("Remove account…"); ink: theme.colors["status-danger"] }
+            }
         }
     }
 }

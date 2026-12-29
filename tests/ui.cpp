@@ -1854,7 +1854,12 @@ private slots:
     app.item("confirmManage")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("configured")));
-    choose("editAccess");
+    QTRY_VERIFY(!app.providers.busy());
+    QVERIFY(!app.item("defaultSender")->isVisible());
+    auto *access = visualChild(app.win->contentItem(), "access-lab");
+    QVERIFY(access && access->isVisible());
+    access->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(app.item("reauthorizeSecret")->hasActiveFocus());
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
       QTest::qWait(120);
@@ -1941,9 +1946,11 @@ else if (command === 'draft') {
     QVERIFY(app.open());
     const auto sample = app.ids();
     QTRY_COMPARE(app.providers.accounts().size(), 1);
-    app.call("navigate", "provider:lab");
     QTRY_VERIFY(app.item("liveCompose")->isVisible());
-    app.click("liveCompose");
+    auto *compose = visualChild(app.win->contentItem(), "composeButton");
+    QVERIFY(compose && compose->isEnabled());
+    compose->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
     auto *body = app.item("draftBody");
     QTRY_VERIFY(body->isVisible());
     QVERIFY(!app.item("draftAccount")->isVisible());
@@ -2001,11 +2008,12 @@ else if (command === 'draft') {
         " status) echo '{\"account\":\"lab\",\"status\":\"connected\"}' ;;\n"
         " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced\n"
         " for page in 1 2; do echo '{\"headers\":1,\"arrivals\":1}' >&2; done ;;\n"
-        " headers) if test \"$3\" = '*'; then\n"
+        " headers|browse) if test \"$2\" = browse; then data=$(cat); echo \"$data\" > filter; fi\n"
+        " if test \"$3\" = '*'; then\n"
         " echo '{\"account\":\"*\",\"status\":\"local\",\"offset\":0,\"total\":2,\"headers\":["
         "{\"account\":\"lab\",\"generation\":\"v1\",\"id\":\"remote-1\",\"subject\":\"One\",\"sender\":\"Lab\",\"received\":1},"
         "{\"account\":\"two\",\"generation\":\"v1\",\"id\":\"remote-1\",\"subject\":\"Two\",\"sender\":\"Two\",\"received\":1}]}' ; exit 0; fi\n"
-        " test \"$3\" = lab; test \"$4\" = 0\n"
+        " test \"$3\" = lab; test \"$2\" = browse || test \"$4\" = 0\n"
         " star=false; test ! -e starred || star=true\n"
         " if test -e synced; then\n"
         " echo '{\"account\":\"lab\",\"generation\":\"v1\",\"writable\":true,\"status\":\"connected\",\"offset\":0,\"total\":1,\"unread\":1,"
@@ -2036,7 +2044,6 @@ else if (command === 'draft') {
       }
     };
     const auto sample = app.ids();
-    app.call("navigate", "provider:lab");
     auto *list = app.item("liveList");
     auto *body = app.item("liveBody");
     QTRY_VERIFY(list && list->hasActiveFocus() && !app.providers.busy());
@@ -2048,17 +2055,29 @@ else if (command === 'draft') {
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(body->property("text").toString().contains("<b>Review</b>"));
     QCOMPARE(body->property("textFormat").toInt(), int(Qt::PlainText));
-    QTest::keyClick(app.win, Qt::Key_E);
+    QVERIFY(app.win->property("connected").toBool());
     QCOMPARE(app.ids(), sample);
     QCOMPARE(notices.size(), 1);
     QTRY_VERIFY(app.item("liveStar")->isVisible());
     QCOMPARE(app.item("liveStar")->width(), 36);
-    app.item("liveStar")->forceActiveFocus(Qt::TabFocusReason);
-    QTest::keyClick(app.win, Qt::Key_Space);
+    QTest::keyClick(app.win, Qt::Key_S);
     QTRY_VERIFY(app.item("liveStar")->property("current").toBool());
     QVERIFY(QFileInfo::exists(app.dir.filePath("starred")));
     QCOMPARE(app.ids(), sample);
     capture("Main");
+    auto *field = app.item("liveSearch");
+    field->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_S);
+    QTest::keyClick(app.win, Qt::Key_E);
+    QCOMPARE(field->property("text").toString(), QString("se"));
+    QVERIFY(!app.providers.busy());
+    app.click("liveUnread");
+    QTRY_VERIFY(!app.providers.busy());
+    QFile filter(app.dir.filePath("filter"));
+    QVERIFY(filter.open(QIODevice::ReadOnly));
+    QCOMPARE(filter.readAll().trimmed(), QByteArray(R"({"folder":"all","offset":0,"query":"se","unread":true})"));
+    filter.close();
+    QTRY_VERIFY(app.item("liveReplyAll")->isVisible());
     app.click("liveReplyAll");
     QTRY_VERIFY(app.item("draftBody")->isVisible());
     QCOMPARE(app.item("draftTo")->property("text").toString(), QString("maya@example.invalid"));
@@ -2084,7 +2103,12 @@ else if (command === 'draft') {
     QTRY_VERIFY(list->hasActiveFocus());
     capture("Omarchy-List");
     QTest::keyClick(app.win, Qt::Key_Escape);
-    QTRY_VERIFY(!list->isVisible());
+    QVERIFY(list->isVisible());
+    app.call("navigate", "live:stars");
+    QTRY_COMPARE(list->property("count").toInt(), 2);
+    QVERIFY(filter.open(QIODevice::ReadOnly));
+    QCOMPARE(filter.readAll().trimmed(), QByteArray(R"({"folder":"stars","offset":0,"query":"","unread":false})"));
+    filter.close();
     app.call("navigate", "provider:*");
     QTRY_COMPARE(list->property("count").toInt(), 2);
     QFile delay(app.dir.filePath("delay"));
@@ -2104,6 +2128,16 @@ else if (command === 'draft') {
     QTest::keyClick(app.win, Qt::Key_Down);
     QTRY_COMPARE(body->property("text").toString(), "Second account");
     QVERIFY(!app.item("liveStar")->isVisible());
+    app.call("preferences");
+    QTRY_VERIFY(app.item("demoMode")->isVisible() && !app.providers.busy());
+    app.click("demoMode");
+    QTRY_VERIFY(!list->isVisible());
+    QCOMPARE(app.ids(), sample);
+    app.call("preferences");
+    QTRY_VERIFY(app.item("demoMode")->isVisible() && !app.providers.busy());
+    app.click("demoMode");
+    QTRY_VERIFY(list->isVisible() && !app.providers.busy());
+    QTRY_COMPARE(list->property("count").toInt(), 1);
     app.win->hide();
     QTRY_VERIFY(body->property("text").toString().isEmpty());
     QCOMPARE(list->property("count").toInt(), 0);

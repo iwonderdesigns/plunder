@@ -148,6 +148,15 @@ bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   return true;
 }
 
+bool ProviderSetup::browse(const QString &account, const QVariantMap &filters) {
+  if (pending || account.isEmpty())
+    return false;
+  request = {"headers", account, "filtered"};
+  start({"provider", "browse", account},
+        QJsonDocument(QJsonObject::fromVariantMap(filters)).toJson(QJsonDocument::Compact));
+  return true;
+}
+
 bool ProviderSetup::mail(const QString &operation, const QString &account,
                          const QString &argument, const QString &generation) {
   if (pending || account.isEmpty() ||
@@ -244,7 +253,7 @@ void ProviderSetup::finish(bool success) {
     if (success && completed[0] == "headers") {
       if (result["account"].toString() != completed[1] || !result["headers"].isArray()) {
         failure = "invalid";
-      } else {
+      } else if (completed[2] != "filtered") {
         for (auto &row : rows) {
           if (row.toMap()["account"].toString() == completed[1]) {
             auto counts = row.toMap();
@@ -293,4 +302,5 @@ void ProviderSetup::finish(bool success) {
     rows = updated;
   }
   emit changed();
+  emit accountsLoaded();
 }

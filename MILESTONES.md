@@ -24,8 +24,9 @@ covers opt-in edits, permission downgrade, individual and bulk commands,
 encrypted local drafts and recovery. All verification so far uses synthetic
 mail. M3 controlled acceptance and the M4 release demonstration remain open.
 
-- M4.1 adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Test against controlled accounts before relying on provider behavior. Bulk changes remain sequential and CLI-only.
+- M4.1 offers edit access at setup and a direct permission control for existing connections. It adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Test against controlled accounts before relying on provider behavior. Bulk changes remain sequential and CLI-only.
 - M4.2 adds a separate encrypted draft store for connected accounts, editor checkpoints, revision conflicts, Cc and Bcc, and plain-text quotes for reply, reply all and forward. Provider draft sync, attachments, signatures and actual delivery are outstanding.
+- M4.7 uses connected accounts in the main sidebar, with cached Unified inbox, Starred, Archive and Trash, local text search and unread filtering. The sample workspace is a separate session choice. Provider coverage depends on folder sync and role discovery.
 - M3.2 follow-up now has cancellation, status and a delayed Qt regression in `liveMailbox`. Measure real fetch latency and background sync contention separately.
 
 ## M4 · Synthetic daily workflow

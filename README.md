@@ -2,7 +2,7 @@
 
 Plunder is an open-source desktop email client in development for macOS and Linux, with a focus on Omarchy. The design pairs a keyboard-driven inbox with a TypeScript plugin SDK.
 
-This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. The unified inbox uses fictional mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Open mail** and **Sync** to read an account separately. Accounts start read-only. [Allow mailbox edits](docs/read-only-alpha.md#editing-a-connected-mailbox) per account, or save encrypted local drafts without enabling edits.
+This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. Without connections, the desktop opens sample mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Read and edit** or **Read-only** before sign-in. Connected accounts replace the samples in the main window. Select an account and choose **Sync** for its first import. Existing read-only connections need [explicit authorization](docs/read-only-alpha.md#editing-a-connected-mailbox) for edits. Encrypted local drafts work with either permission. Connected sending is still unavailable.
 
 - [Implementation milestones](MILESTONES.md) · [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release review](REVIEW.md) · [Design guide](DESIGN.md)
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
@@ -333,7 +333,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 
 - Connected provider delivery, draft synchronization, native attachment management and mixed-account bulk changes
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
-- Live search in the desktop, automatic discovery, push sync and detailed native live-account notifications
+- Server-side search, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, per-account notification rules and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and desktop live attachment downloads (section 8, Mail content and trust)
 - Inline replies, in-place rich rendering, spell checking, separate compose windows, live sending, reopening editor sessions and provider draft sync (section 6, Composer)
@@ -343,7 +343,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
-- A separate Preferences window, live account management, a theme editor, saved appearance preferences and saved shortcut overrides (section 2)
+- A separate Preferences window, additional account settings, a theme editor, saved appearance preferences and saved shortcut overrides (section 2)
 
 Update this list when you build one of them.
 

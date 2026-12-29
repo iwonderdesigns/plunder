@@ -56,7 +56,14 @@ ApplicationWindow {
             if (navigating) restoreMailFocus()
         }
     }
-    title: qsTr("Plunder · Sample inbox")
+    property bool demoMode: false
+    readonly property bool hasConnections: (providers?.accounts?.length ?? 0) > 0
+    readonly property bool connected: hasConnections && !demoMode
+    readonly property alias connectedMail: live
+    readonly property bool settingsOpen: prefs.visible
+    onSettingsOpenChanged: if (!settingsOpen && connected) Qt.callLater(live.ensure)
+    onHasConnectionsChanged: if (!hasConnections) demoMode = false
+    title: connected ? qsTr("Plunder · Mail") : qsTr("Plunder · Sample inbox")
     color: theme.colors["surface-window"]
     // Popups and the toast inherit this along with the panes.
     LayoutMirroring.enabled: Qt.locale().textDirection === Qt.RightToLeft
@@ -124,7 +131,7 @@ ApplicationWindow {
     ]
     property string agendaView: ""
     readonly property bool inAgenda: !!agendaView
-    readonly property string activeView: agendaView || view
+    readonly property string activeView: connected ? live.route : agendaView || view
     readonly property var reminderMail: reminder ? state.reminderMail ?? state.messages.find(m => messageKey(m) === "work:1") ?? null : null
     onAgendaChanged: {
         if (!agenda && inAgenda) {
@@ -246,8 +253,17 @@ ApplicationWindow {
         {name: "Travel", icon: "tag", hue: "orange"},
         {name: "Receipts", icon: "tag", hue: "purple"}
     ]
-    readonly property int providerUnread: (providers?.accounts ?? []).reduce((n, row) => n + (row.unread ?? 0), 0)
-    readonly property var views: [
+    readonly property int providerUnread: (providers?.accounts ?? []).reduce((n, row) => n + (row.inboxUnread ?? row.unread ?? 0), 0)
+    readonly property var views: connected ? [
+        {key: "provider:*", name: qsTr("Unified inbox"), icon: "inbox"},
+        {key: "live:stars", name: qsTr("Starred"), icon: "star"},
+        {key: "live:archive", name: qsTr("Archive"), icon: "archive"},
+        {key: "live:trash", name: qsTr("Trash"), icon: "trash-2"},
+        ...providers.accounts.map((row, i) => ({
+            key: "provider:" + row.account, name: row.account, icon: "mail", hue: "blue",
+            section: i === 0 ? qsTr("Accounts") : ""
+        }))
+    ] : [
         {key: "inbox", name: qsTr("Unified inbox"), icon: "inbox"},
         {key: "stars", name: qsTr("Starred"), icon: "star"},
         {key: "drafts", name: qsTr("Drafts"), icon: "file"},
@@ -255,11 +271,6 @@ ApplicationWindow {
         {key: "archive", name: qsTr("Archive"), icon: "archive"},
         {key: "trash", name: qsTr("Trash"), icon: "trash-2"},
         ...section(accounts, qsTr("Accounts")),
-        ...(providers?.accounts?.length > 1 ? [{key: "provider:*", name: qsTr("All connected mail"), icon: "inbox", section: qsTr("Connected accounts")}] : []),
-        ...(providers?.accounts ?? []).map((row,i) => ({
-            key: "provider:" + row.account, name: row.account, icon: "mail", hue: "blue",
-            section: i === 0 && providers.accounts.length === 1 ? qsTr("Connected accounts") : ""
-        })),
         ...section(labels, qsTr("Labels")),
         ...(agenda ? agendaViews : [])
     ]
@@ -285,6 +296,7 @@ ApplicationWindow {
             const row = providers.accounts.find(a => a.account === key.slice(9))
             return row?.unread ? String(row.unread) : ""
         }
+        if (key.startsWith("live:")) return ""
         if (agendaViews.some(v => v.key === key)) return reminderView === key ? "1" : ""
         if (windowed) return state.counts?.[key] ? String(state.counts[key]) : ""
         const count = state.messages.filter(m => matches(m, key) && (key === "drafts" || m.unread)).length
@@ -335,7 +347,7 @@ ApplicationWindow {
         }
         if (visible && !locked) providers?.refresh()
         if (!visible) {
-            live.close()
+            live.clear()
             outbox.close()
             pendingEdit = ""
             detail = null
@@ -370,7 +382,7 @@ ApplicationWindow {
     }
     onWideChanged: if (wide) drawer.close()
     // The list and its focus go away when the window shrinks to the reader.
-    onNarrowChanged: if (!inAgenda && narrow && reading && navigating) reader.read()
+    onNarrowChanged: if (!connected && !inAgenda && narrow && reading && navigating) reader.read()
     Mailbox {
         id: backend
         objectName: "mailbox"
@@ -481,10 +493,16 @@ ApplicationWindow {
     function openProvider(account) {
         drawer.close()
         prefs.close()
+        demoMode = false
         live.begin(account)
     }
     function navigate(key) {
         if (key.startsWith("provider:")) { openProvider(key.slice(9)); return }
+        if (connected) {
+            drawer.close()
+            if (key === "inbox" || key.startsWith("live:")) live.begin("*", key === "inbox" ? key : key.slice(5))
+            return
+        }
         if (agenda && agendaViews.some(v => v.key === key)) {
             agendaView = key
             drawer.close()
@@ -541,6 +559,7 @@ ApplicationWindow {
         if (!narrow || !reading) list.reveal()
     }
     function back() {
+        if (connected) { live.back(); return }
         if (inAgenda) {
             if (workspace.filter) workspace.clearFilter()
             else { agendaView = ""; restoreMailFocus() }
@@ -552,16 +571,23 @@ ApplicationWindow {
         list.reveal()
     }
     function restoreMailFocus() {
+        if (connected) { live.reveal(); return }
         if (inAgenda) { workspace.reveal(); return }
         if (narrow && reading) reader.read()
         else list.reveal()
     }
     function openDrawer() { drawer.open() }
-    function openSearch() { drawer.close(); if (inAgenda) workspace.search(); else find.begin() }
+    function openSearch() { drawer.close(); if (connected) live.search(); else if (inAgenda) workspace.search(); else find.begin() }
     function shortcuts() { help.open() }
     function followUpPreferences() { prefs.open(); prefs.page = prefs.panes.indexOf("clock") }
     function preferences() { drawer.close(); prefs.open() }
     function compose(fromSelection) {
+        if (connected) {
+            drawer.close()
+            if (fromSelection) live.respond("reply")
+            else live.newDraft()
+            return
+        }
         if (fromSelection && !current) return
         if (fromSelection && current.folder === "drafts" && !loaded) {
             pendingEdit = selectedContent
@@ -578,6 +604,10 @@ ApplicationWindow {
         return false
     }
     function perform(action, args = {}) {
+        if (connected) {
+            live.perform(action)
+            return
+        }
         if (!current && action !== "undo") return
         if (action !== "undo" && state.supportsEdits) return edits.enqueue(action, args)
         if (action === "undo" && edits.move) {
@@ -601,10 +631,10 @@ ApplicationWindow {
         quit: !editor.visible
     }) : ({
         canLock: !!appLock,
-        unread: ready ? state.unread ?? Number(countFor("inbox")) : -1,
-        details: ready ? accounts.filter(a => a.unified)
+        unread: connected ? providerUnread : ready ? state.unread ?? Number(countFor("inbox")) : -1,
+        details: connected ? "" : ready ? accounts.filter(a => a.unified)
             .map(a => a.name + " " + (countFor("account:" + a.accountId) || "0")).join(" · ") : "",
-        status: disconnected ? qsTr("Service disconnected")
+        status: connected ? qsTr("Connected accounts") : disconnected ? qsTr("Service disconnected")
             : ready ? qsTr("Sample mailbox connected") : qsTr("Connecting…"),
         compose: registry.compose.available,
         search: registry.search.available,
@@ -756,7 +786,7 @@ ApplicationWindow {
             }
         }
     }
-    readonly property bool mailActive: !outbox.visible && !masked && !live.visible && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
+    readonly property bool mailActive: !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !reader.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
@@ -784,15 +814,23 @@ ApplicationWindow {
             Layout.fillHeight: true
             implicitWidth: 1
         }
+        LiveMailbox {
+            id: live
+            app: win
+            composer: editor
+            visible: win.connected && win.visible
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+        }
         FollowUpAgenda {
             id: workspace
             app: win
-            visible: win.inAgenda
+            visible: !win.connected && win.inAgenda
             Layout.fillWidth: true
             Layout.fillHeight: true
         }
         GridLayout {
-            visible: !win.inAgenda
+            visible: !win.connected && !win.inAgenda
             Layout.fillWidth: true
             Layout.fillHeight: true
             columns: win.bottom ? 1 : 3
@@ -847,7 +885,6 @@ ApplicationWindow {
         }
         onOpened: drawerSidebar.reveal()
     }
-    LiveMailbox { id: live; app: win; composer: editor }
     SearchSheet { id: find; objectName: "searchSheet"; app: win }
     PreferencesSheet { id: prefs; app: win; objectName: "preferencesSheet" }
     ShortcutsSheet { id: help; objectName: "shortcutsSheet"; commands: registry.shortcuts }

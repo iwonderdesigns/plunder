@@ -30,12 +30,14 @@ public:
   Q_INVOKABLE QString draftId() const;
   Q_INVOKABLE bool draft(const QString &account, const QVariantMap &input);
   Q_INVOKABLE bool edit(const QString &account, const QVariantMap &change);
+  Q_INVOKABLE bool browse(const QString &account, const QVariantMap &filters);
   Q_INVOKABLE bool mail(const QString &operation, const QString &account, const QString &argument, const QString &generation);
 
 signals:
   void alertsChanged();
   void changed();
   void added();
+  void accountsLoaded();
   void progress(int headers);
   void polled();
   void newMail();

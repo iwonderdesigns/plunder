@@ -12,8 +12,8 @@ Item {
     property bool restoring: true
     readonly property var routes: ["inbox", "drafts", "stars", "archive", "sent", "trash",
         "account:work", "account:personal", "Studio", "Travel", "Receipts"]
-    readonly property bool available: app.ready && app.navigating && !app.inAgenda
-    visible: pages.length > 1 && !app.locked
+    readonly property bool available: !app.connected && app.ready && app.navigating && !app.inAgenda
+    visible: !app.connected && pages.length > 1 && !app.locked
     height: 40
     Loader {
         id: storage
@@ -21,7 +21,7 @@ Item {
         sourceComponent: Component { Settings { location: tabs.app.layoutFile } }
     }
     function restore() {
-        if (!restoring) return
+        if (!restoring || app.connected) return
         let data = null
         try { data = JSON.parse(storage.item?.value("session", "") ?? "") } catch (error) { data = null }
         if (Array.isArray(data?.pages) && data.pages.length > 0 && data.pages.length <= 8 &&

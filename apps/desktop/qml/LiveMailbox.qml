@@ -4,7 +4,7 @@ import QtQuick.Layouts
 import "controls"
 
 // Keep live headers out of the editable sample model, including its shortcuts.
-Sheet {
+Pane {
     id: live
     required property var app
     required property var composer
@@ -21,6 +21,9 @@ Sheet {
     }
     function showDrafts(enabled) {
         if (busy) return
+        field.clear()
+        onlyUnread = false
+        query = ""
         drafts = enabled
         headers = []
         openedId = ""
@@ -70,18 +73,66 @@ Sheet {
     }
     property string openedId: ""
     readonly property var current: headers[list.currentIndex] ?? null
-    readonly property bool narrow: width < 900
+    readonly property bool narrow: app.narrow
     readonly property bool busy: !!operation
-    width: parent.width
-    height: parent.height
     padding: 0
-    closePolicy: Popup.NoAutoClose
     background: Rectangle { color: theme.colors["surface-window"] }
 
-    function begin(name) {
-        account = name
-        open()
+    property string folder: "all"
+    property string query: ""
+    property bool onlyUnread: false
+    readonly property bool searchFocused: field.activeFocus
+    readonly property string route: unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
+    readonly property bool canEdit: !service?.busy && !!openedId && !!current?.writable && !current.pending && !busy
+    readonly property bool canArchive: canEdit && (!!current.gmail || !!current.canArchive) && !current.trash
+    readonly property bool canTrash: canEdit && (!!current.gmail || !!current.canTrash) && !current.trash
+    readonly property var sender: unified ? (current ?? service?.accounts[0]) : {account, generation}
+    readonly property bool canCompose: !!sender?.generation && !busy
+    function newDraft() {
+        if (!canCompose) return
+        localEditor = true
+        composer.local(sender.account, sender.generation, null)
+    }
+    function perform(action) {
+        if (!canEdit) return
+        if (action === "star") edit(current.starred ? "unstar" : "star")
+        if (action === "read") edit(current.unread ? "read" : "unread")
+        if (action === "trash" && canTrash) edit("trash")
+        if ((action === "archive" || action === "restore") && canArchive)
+            edit(current.inbox ? "archive" : "inbox")
+    }
+    function reveal() {
+        if (!visible || !app.navigating) return
+        if (narrow && openedId) article.forceActiveFocus(Qt.TabFocusReason)
+        else list.forceActiveFocus(Qt.TabFocusReason)
+    }
+    function search() {
+        if (drafts || busy) return
+        if (narrow) { openedId = ""; body = "" }
+        field.forceActiveFocus(Qt.ShortcutFocusReason)
+        field.selectAll()
+    }
+    function filter(unread) {
+        if (busy) return
+        onlyUnread = unread
+        query = field.text.trim()
         request("headers", "0")
+    }
+    function ensure() {
+        if (!visible || !app.visible || app.settingsOpen || !service || service.busy || busy || localEditor) return
+        if (!account || (!unified && !service.accounts.some(a => a.account === account))) {
+            if (service.accounts.length) begin(service.accounts.length === 1 ? service.accounts[0].account : "*")
+        } else if (refreshDue) {
+            refreshDue = false
+            request("headers", String(offset))
+        }
+    }
+    function begin(name, view = name === "*" ? "inbox" : "all") {
+        clear()
+        account = name
+        folder = view
+        refreshDue = true
+        ensure()
     }
     function request(action, arg) {
         if (busy) return
@@ -92,7 +143,11 @@ Sheet {
             return
         }
         operation = action
-        if (!service.mail(action, action === "read" ? openedAccount : account, arg, openedGeneration)) {
+        const filtered = action === "headers" && (folder !== "all" || query || onlyUnread)
+        const started = filtered
+            ? service.browse(account, {folder, query, unread: onlyUnread, offset: Number(arg)})
+            : service.mail(action, action === "read" ? openedAccount : account, arg, openedGeneration)
+        if (!started) {
             operation = ""
             problem = qsTr("Another account operation is running. Try again shortly.")
         }
@@ -142,7 +197,12 @@ Sheet {
             body = ""
             problem = ""
             list.forceActiveFocus(Qt.TabFocusReason)
-        } else close()
+        } else if (searchFocused || query || onlyUnread) {
+            field.clear()
+            filter(false)
+            reveal()
+        } else if (drafts) showDrafts(false)
+        else reveal()
     }
     function describe(error) {
         switch (error) {
@@ -161,11 +221,17 @@ Sheet {
         if (narrow) article.forceActiveFocus(Qt.TabFocusReason)
         else list.forceActiveFocus(Qt.TabFocusReason)
     }
-    onOpened: list.forceActiveFocus(Qt.TabFocusReason)
-    onClosed: {
+    onVisibleChanged: {
+        if (visible) Qt.callLater(ensure)
+        else clear()
+    }
+    function clear() {
+        field.clear()
+        query = ""
+        onlyUnread = false
         restartRead = false
         refreshDue = false
-        if (busy) service.cancel()
+        if (operation === "read" || operation === "headers") service.cancel()
         operation = ""
         problem = ""
         account = ""
@@ -183,16 +249,17 @@ Sheet {
         headers = []
         total = 0
         offset = 0
-        if (app.visible && !app.locked) app.restoreMailFocus()
     }
-    Shortcut { enabled: live.visible && !live.composer.visible; sequence: "Escape"; onActivated: live.back() }
     Connections {
         target: live.service
         function onProgress(count) {
             if (live.operation === "sync" || (live.operation === "read" && !live.restartRead))
                 live.processed = count
         }
-        function onPolled() { live.refreshDue = live.visible }
+        function onAccountsLoaded() {
+            live.refreshDue = live.visible
+            Qt.callLater(live.ensure)
+        }
         function onChanged() {
             if (live.restartRead && live.visible && !live.service.busy) {
                 live.restartRead = false
@@ -200,10 +267,7 @@ Sheet {
                 live.request("read", live.openedId)
                 return
             }
-            if (!live.localEditor && live.refreshDue && !live.service.busy && !live.busy && live.visible) {
-                live.refreshDue = false
-                live.request("headers", String(live.offset))
-            }
+            if (!live.service.busy && live.refreshDue) Qt.callLater(live.ensure)
         }
         function onMailReady(action, name, arg, result, error) {
             // Saving can synchronously close the composer and start a new list request.
@@ -213,7 +277,8 @@ Sheet {
             if (action === "edit") {
                 if (arg !== live.openedGeneration) return
                 live.editError = error ? qsTr("Change not confirmed. Sync the account to check the result.") : ""
-                live.request("headers", String(live.offset))
+                live.refreshDue = true
+                live.service.refresh()
                 return
             }
             if (error) {
@@ -230,7 +295,9 @@ Sheet {
                 list.currentIndex = 0
                 list.forceActiveFocus(Qt.TabFocusReason)
             } else if (action === "sync") {
-                live.request("headers", "0")
+                live.offset = 0
+                live.refreshDue = true
+                live.service.refresh()
             } else if (action === "headers") {
                 const previous = live.openedId
                 live.generation = result.generation ?? ""
@@ -248,8 +315,7 @@ Sheet {
                 }
                 list.currentIndex = Math.max(0, index)
                 list.positionViewAtIndex(list.currentIndex, ListView.Contain)
-                if (live.narrow && live.openedId) article.forceActiveFocus(Qt.TabFocusReason)
-                else list.forceActiveFocus(Qt.TabFocusReason)
+                if (!field.activeFocus) live.reveal()
             } else if (action === "read" && arg === live.openedId) {
                 live.replyAddress = result.reply ?? ""
                 live.copies = result.cc ?? ""
@@ -266,8 +332,17 @@ Sheet {
             Layout.rightMargin: 16
             spacing: 8
             Tool {
+                objectName: "liveMenu"
+                visible: !live.app.wide && (!live.narrow || !live.openedId)
+                glyph: "menu"
+                iconOnly: true
+                text: qsTr("Show sidebar")
+                onClicked: live.app.openDrawer()
+            }
+            Tool {
                 objectName: "liveBack"
-                text: live.operation === "read" ? qsTr("Cancel download") : live.narrow && live.openedId && !live.busy ? qsTr("Back to list") : qsTr("Back to mail")
+                visible: live.operation === "read" || (live.narrow && !!live.openedId && !live.busy)
+                text: live.operation === "read" ? qsTr("Cancel download") : qsTr("Back to list")
                 plain: true
                 glyph: "chevron-left"
                 onClicked: live.back()
@@ -275,10 +350,10 @@ Sheet {
             Ink {
                 Layout.fillWidth: true
                 styleName: "heading"
-                text: live.drafts ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? qsTr("All connected mail") : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+                text: live.drafts ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? live.app.views.find(v => v.key === live.route)?.name ?? "" : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
             }
             RowLayout {
-                visible: !!live.openedId && !!live.current?.writable && !live.busy && !live.current?.pending
+                visible: live.canEdit
                 enabled: !live.busy
                 spacing: 4
                 Tool {
@@ -325,14 +400,11 @@ Sheet {
             }
             Tool {
                 objectName: "liveCompose"
-                visible: !!live.generation && !live.busy
+                visible: live.canCompose
                 glyph: "square-pen"
                 iconOnly: true
                 text: qsTr("New local draft")
-                onClicked: {
-                    live.localEditor = true
-                    live.composer.local(live.account, live.generation, null)
-                }
+                onClicked: live.newDraft()
             }
             Tool {
                 objectName: "liveDrafts"
@@ -374,6 +446,29 @@ Sheet {
                 Layout.fillWidth: live.narrow
                 visible: !live.narrow || !live.openedId
                 spacing: 0
+                RowLayout {
+                    visible: !live.drafts
+                    Layout.fillWidth: true
+                    Layout.margins: 10
+                    Field {
+                        id: field
+                        objectName: "liveSearch"
+                        Layout.fillWidth: true
+                        glyph: "search"
+                        placeholderText: qsTr("Search downloaded mail")
+                        Accessible.name: placeholderText
+                        onAccepted: live.filter(live.onlyUnread)
+                    }
+                    Tool {
+                        objectName: "liveUnread"
+                        glyph: "filter"
+                        text: qsTr("Unread only")
+                        iconOnly: true
+                        current: live.onlyUnread
+                        enabled: !live.busy
+                        onClicked: live.filter(!live.onlyUnread)
+                    }
+                }
                 ListView {
                     id: list
                     objectName: "liveList"
@@ -416,7 +511,7 @@ Sheet {
                         width: parent.width - 32
                         visible: !list.count && !live.busy
                         glyph: "inbox"
-                        title: live.drafts ? qsTr("No local drafts.") : qsTr("No downloaded messages.")
+                        title: live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") : qsTr("No downloaded messages.")
                         actionText: !live.drafts && !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
                         onAction: live.request("sync", "")
                     }
