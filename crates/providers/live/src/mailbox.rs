@@ -30,19 +30,40 @@ impl Profile {
     }
     pub(super) fn local_label(&self, account: &str, v: &Value) -> Result<Value> {
         self.check_generation(account, v)?;
-        let id = field(v, "id")?;
-        match v["label"].as_str() {
-            Some("") => self.db.execute(
-                "DELETE FROM local_labels WHERE a=? AND id=?",
-                params![account, id],
-            )?,
-            Some(label @ ("Studio" | "Travel" | "Receipts")) => self.db.execute(
-                "INSERT OR REPLACE INTO local_labels SELECT a,id,? FROM headers WHERE a=? AND id=?",
-                params![label, account, id],
-            )?,
+        let ids = match v.get("ids") {
+            None => vec![field(v, "id")?],
+            Some(Value::Array(rows)) if (1..=100).contains(&rows.len()) => rows
+                .iter()
+                .map(|id| id.as_str().ok_or(Error::Invalid))
+                .collect::<Result<Vec<_>>>()?,
             _ => return Err(Error::Invalid),
         };
-        Ok(json!({"id":id,"generation":v["generation"]}))
+        let tx = self.db.unchecked_transaction()?;
+        let mut seen = std::collections::HashSet::new();
+        for &id in &ids {
+            if !seen.insert(id)
+                || !tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM headers WHERE a=? AND id=?)",
+                    params![account, id],
+                    |r| r.get::<_, bool>(0),
+                )?
+            {
+                return Err(Error::Stale);
+            }
+            match v["label"].as_str() {
+                Some("") => tx.execute(
+                    "DELETE FROM local_labels WHERE a=? AND id=?",
+                    params![account, id],
+                )?,
+                Some(label @ ("Studio" | "Travel" | "Receipts")) => tx.execute(
+                    "INSERT OR REPLACE INTO local_labels VALUES(?,?,?)",
+                    params![account, id, label],
+                )?,
+                _ => return Err(Error::Invalid),
+            };
+        }
+        tx.commit()?;
+        Ok(json!({"id":v["id"],"updated":ids.len(),"generation":v["generation"]}))
     }
     fn badges(&self, account: &str) -> Result<Value> {
         Ok(self.db.query_row("SELECT count(*) FILTER(WHERE inbox AND NOT trash),
@@ -345,6 +366,10 @@ fn labels_and_badges_are_local_and_scoped() {
     for a in ["a", "b"] {
         p.pull(a, &mut sync::fixtures::complete("Test")).unwrap();
     }
+    let batch =
+        json!({"ids":["same","gone"],"label":"Studio","generation":p.generation("a").unwrap()});
+    assert_eq!(p.local_label("a", &batch), Err(Error::Stale));
+    assert_eq!(p.badges("a").unwrap()["label:Studio"], 0);
     let mut v = json!({"id":"same","label":"Travel","generation":p.generation("a").unwrap()});
     assert_eq!(p.local_label("b", &v), Err(Error::Stale));
     p.local_label("a", &v).unwrap();

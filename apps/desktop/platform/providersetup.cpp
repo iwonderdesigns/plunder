@@ -26,11 +26,11 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
   process.setProcessEnvironment(env);
   connect(&process, &QProcess::readyReadStandardError, this, [this] {
     diagnostics.append(process.readAllStandardError());
-    if ((request.value(0) == "read" || request.value(0) == "save-part") && !canceled) {
+    if ((request.value(0) == "edit" || request.value(0) == "read" || request.value(0) == "save-part") && !canceled) {
       while (diagnostics.contains('\n')) {
         const auto end = diagnostics.indexOf('\n');
         const auto line = diagnostics.left(end);
-        const auto bytes = QJsonDocument::fromJson(line).object()["receivedBytes"].toInt();
+        const auto bytes = QJsonDocument::fromJson(line).object()[request.value(0) == "edit" ? "updated" : "receivedBytes"].toInt();
         if (bytes > 0)
           emit progress(bytes);
         else if (line != "Fetching requested part")
@@ -147,7 +147,10 @@ bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   if (pending || account.isEmpty() || account == "*")
     return false;
   const QString operation = change.contains("label") ? "local-label" : "edit";
-  request = {operation, account, change.value("generation").toString()};
+  const int count = change.contains("ids") ? change.value("ids").toList().size() : 1;
+  if (count < 1 || count > 100)
+    return false;
+  request = {operation, account, change.value("generation").toString(), QString::number(count)};
   start({"provider", operation, account},
         QJsonDocument(QJsonObject::fromVariantMap(change)).toJson(QJsonDocument::Compact));
   return true;
@@ -304,7 +307,7 @@ void ProviderSetup::finish(bool success) {
       if (result["generation"].toString() != completed[2])
         failure = "invalid";
     } else if (success && completed[0] == "edit") {
-      if (result["generation"].toString() != completed[2] || result["updated"].toInt() != 1)
+      if (result["generation"].toString() != completed[2] || result["updated"].toInt() != completed[3].toInt())
         failure = "invalid";
     } else if (success && completed[0] == "save-part" && !result["saved"].toBool()) {
       failure = "invalid";

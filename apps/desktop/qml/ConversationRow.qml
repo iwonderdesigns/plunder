@@ -19,7 +19,8 @@ Rectangle {
     required property bool selected
     required property bool listFocused
     required property string accountHue
-    signal activated()
+    property bool selecting: false
+    signal activated(int modifiers)
     readonly property bool strong: selected && listFocused
     readonly property color normal: theme.colors[strong ? "selection-on-strong" : "text-primary"]
     readonly property color quiet: strong ? normal : theme.colors["text-muted"]
@@ -34,11 +35,22 @@ Rectangle {
                       message.unread ? qsTr("Unread") : "", message.starred ? qsTr("Starred") : "",
                       message.attachment ? qsTr("Attachment") : ""].filter(Boolean).join(", ")
     Accessible.selected: selected
-    Accessible.onPressAction: row.activated()
+    Accessible.onPressAction: row.activated(0)
     HoverHandler { id: hover }
-    TapHandler { onTapped: row.activated() }
+    TapHandler { id: tap; onTapped: row.activated(tap.point.modifiers) }
     Rectangle {
-        visible: !!row.message.unread
+        visible: row.selecting
+        anchors.left: parent.left
+        anchors.leftMargin: 3
+        anchors.verticalCenter: parent.verticalCenter
+        width: 18; height: 18; radius: theme.assets.sizes["radius-sm"]
+        color: theme.colors[row.selected ? "accent-fill" : "surface-window"]
+        border.width: 1.5
+        border.color: theme.colors[row.selected ? "accent-fill" : "control-border"]
+        Glyph { anchors.centerIn: parent; visible: row.selected; name: "check"; size: 14; ink: theme.colors["accent-on-fill"] }
+    }
+    Rectangle {
+        visible: !row.selecting && !!row.message.unread
         anchors.left: parent.left
         anchors.leftMargin: 8
         y: row.singleLine ? (row.height - 8) / 2 : row.compact ? 14 : 16

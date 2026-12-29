@@ -324,8 +324,11 @@ impl Profile {
             {
                 return Err(Error::Stale);
             }
-            for (id, action) in &plan {
+            for (index, (id, action)) in plan.iter().enumerate() {
                 self.apply_edit(a, s, id, action)?;
+                if plan.len() > 1 {
+                    eprintln!("{}", json!({"updated":index+1}));
+                }
             }
             Ok(())
         })?;

@@ -24,6 +24,7 @@ Pane {
     }
     function showDrafts(enabled) {
         if (busy) return
+        picked = []
         field.clear()
         onlyUnread = false
         query = ""
@@ -52,6 +53,82 @@ Pane {
     property int offset: 0
     property int total: 0
     property bool writable: false
+    property var picked: []
+    property var batches: []
+    property int confirmed: 0
+    property int anchorIndex: -1
+    readonly property bool selecting: picked.length > 0
+    readonly property bool editingBatch: batches.length > 0
+    readonly property bool batchWritable: selecting && picked.every(m => m.writable && !m.pending)
+    readonly property bool batchArchive: batchWritable && picked.every(m => m.inbox && !m.trash && (m.gmail || m.canArchive))
+    readonly property bool batchTrash: batchWritable && picked.every(m => !m.trash && (m.gmail || m.canTrash))
+    function matches(a, b) {
+        return a.account === b.account && a.id === b.id && a.generation === b.generation
+    }
+    function isPicked(row) { return picked.some(m => matches(m, row)) }
+    function selectRow(index, modifiers) {
+        if (busy || drafts || !headers[index]) return
+        const target = headers[index]
+        const range = modifiers & Qt.ShiftModifier
+        const origin = anchorIndex < 0 ? Math.max(0, list.currentIndex) : anchorIndex
+        openedId = ""
+        body = ""
+        problem = ""
+        if (range) picked = headers.slice(Math.min(index,origin), Math.max(index,origin)+1)
+        else {
+            anchorIndex = index
+            picked = isPicked(target) ? picked.filter(m => !matches(m,target)) : picked.concat([target])
+        }
+        list.currentIndex = index
+        list.positionViewAtIndex(index,ListView.Contain)
+        reveal()
+    }
+    function selectPage() {
+        if (busy || drafts) return
+        openedId = ""
+        body = ""
+        problem = ""
+        anchorIndex = list.currentIndex
+        picked = picked.length === headers.length ? [] : headers.slice()
+        reveal()
+    }
+    function bulk(action, tag = "") {
+        if (busy || !selecting || service.busy || (action !== "label" && !batchWritable)) return
+        if ((action === "archive" && !batchArchive) || (action === "trash" && !batchTrash)) return
+        const groups = []
+        for (const row of picked) {
+            let group = groups.find(g => g.account === row.account)
+            if (!group) {
+                group = {account: row.account, change: {generation: row.generation, ids: []}}
+                if (action === "label") group.change.label = tag
+                else group.change.action = action
+                groups.push(group)
+            }
+            if (!row.generation || group.change.generation !== row.generation || !headers.some(m => matches(m,row))) {
+                problem = qsTr("Selection changed. Reload the list and select again.")
+                return
+            }
+            group.change.ids.push(row.id)
+        }
+        batches = groups
+        confirmed = 0
+        problem = ""
+        nextBatch()
+    }
+    function nextBatch() {
+        const group = batches[0]
+        processed = 0
+        operation = group.change.label === undefined ? "edit" : "local-label"
+        if (!service.edit(group.account,group.change)) finishBatch(true)
+    }
+    function finishBatch(failed) {
+        editError = failed ? qsTr("Confirmed %1 of %2. Sync to check the remaining messages before retrying.").arg(confirmed + processed).arg(picked.length) : ""
+        batches = []
+        picked = []
+        operation = ""
+        refreshDue = true
+        service.refresh()
+    }
     property string editError: ""
     property string operation: ""
     property int processed: 0
@@ -68,7 +145,7 @@ Pane {
         if (!canNavigate) return
         const index = list.currentIndex + delta
         if (index < 0 || index >= list.count) return
-        if (drafts || (narrow && !openedId)) {
+        if (selecting || drafts || (narrow && !openedId)) {
             list.currentIndex = index
             list.positionViewAtIndex(index, ListView.Contain)
             reveal()
@@ -138,7 +215,7 @@ Pane {
     readonly property bool canArchive: canEdit && (!!current.gmail || !!current.canArchive) && !current.trash
     readonly property bool canTrash: canEdit && (!!current.gmail || !!current.canTrash) && !current.trash
     readonly property var sender: unified ? (current ?? service?.accounts[0]) : {account, generation}
-    readonly property bool canCompose: !!sender?.generation && !busy
+    readonly property bool canCompose: !selecting && !!sender?.generation && !busy
     function newDraft() {
         if (!canCompose) return
         localEditor = true
@@ -148,6 +225,7 @@ Pane {
     readonly property bool canLabel: !!openedId && !busy && !service?.busy && !!current &&
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     function label(name) {
+        if (selecting) { bulk("label", name); return }
         if (!canLabel) return
         operation = "local-label"
         if (!service.edit(openedAccount, {id: openedId, generation: openedGeneration, label: name})) {
@@ -199,6 +277,7 @@ Pane {
     }
     function request(action, arg) {
         if (busy) return
+        if (action === "headers") { picked = []; anchorIndex = -1 }
         problem = ""
         processed = 0
         if (drafts && action === "headers") {
@@ -227,6 +306,7 @@ Pane {
     }
     function read(index) {
         if ((busy && operation !== "read") || index < 0 || index >= headers.length) return
+        if (selecting) { selectRow(index, 0); return }
         list.currentIndex = index
         if (drafts) {
             openedAccount = current.account
@@ -257,6 +337,7 @@ Pane {
         list.forceActiveFocus(Qt.TabFocusReason)
     }
     function back() {
+        if (selecting) { if (!busy) { picked = []; reveal() } return }
         if (operation === "read") stopReading()
         else if (narrow && openedId && !busy) {
             openedId = ""
@@ -293,6 +374,9 @@ Pane {
         else clear()
     }
     function clear() {
+        batches = []
+        picked = []
+        anchorIndex = -1
         field.clear()
         query = ""
         onlyUnread = false
@@ -325,7 +409,7 @@ Pane {
             if (failed && live.visible) live.editError = qsTr("Some mail couldn’t sync. Check the account and retry.")
         }
         function onProgress(count) {
-            if (live.syncing || live.operation === "save-part" || (live.operation === "read" && !live.restartRead))
+            if (live.editingBatch || live.syncing || live.operation === "save-part" || (live.operation === "read" && !live.restartRead))
                 live.processed = count
         }
         function onAccountsLoaded() {
@@ -344,6 +428,18 @@ Pane {
         function onMailReady(action, name, arg, result, error) {
             // Saving can synchronously close the composer and start a new list request.
             if (action === "draft" && arg !== "open" && arg !== "list") return
+            if (live.editingBatch && action === live.operation) {
+                const group = live.batches[0]
+                if (name !== group.account || arg !== group.change.generation || error || result.updated !== group.change.ids.length) {
+                    live.finishBatch(true)
+                    return
+                }
+                live.confirmed += result.updated
+                live.batches = live.batches.slice(1)
+                if (live.editingBatch) live.nextBatch()
+                else live.finishBatch(false)
+                return
+            }
             const specific = action === "save-part" || action === "read" || action === "edit" || action === "local-label" || (action === "draft" && arg === "open")
             if (live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation) return
             live.operation = ""
@@ -438,7 +534,32 @@ Pane {
             Ink {
                 Layout.fillWidth: true
                 styleName: "heading"
-                text: live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? live.app.views.find(v => v.key === live.route)?.name ?? "" : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+                text: live.selecting ? qsTr("%1 selected").arg(live.picked.length) : live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? live.app.views.find(v => v.key === live.route)?.name ?? "" : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+            }
+            RowLayout {
+                visible: live.selecting && !live.busy
+                spacing: 4
+                Tool { objectName: "bulkArchive"; iconOnly: true; glyph: "archive"; text: qsTr("Archive"); enabled: live.batchArchive; onClicked: live.bulk("archive") }
+                Tool { objectName: "bulkTrash"; iconOnly: true; glyph: "trash-2"; text: qsTr("Move to Trash"); enabled: live.batchTrash; onClicked: live.bulk("trash") }
+                Tool {
+                    objectName: "bulkRead"
+                    readonly property bool mark: live.picked.some(m => m.unread)
+                    enabled: live.batchWritable
+                    iconOnly: true
+                    glyph: mark ? "mail-open" : "mail"
+                    text: mark ? qsTr("Mark as read") : qsTr("Mark as unread")
+                    onClicked: live.bulk(mark ? "read" : "unread")
+                }
+                Tool {
+                    objectName: "bulkStar"
+                    enabled: live.batchWritable
+                    iconOnly: true
+                    glyph: "star"
+                    current: live.picked.every(m => m.starred)
+                    text: current ? qsTr("Remove star") : qsTr("Star")
+                    onClicked: live.bulk(current ? "unstar" : "star")
+                }
+                Tool { iconOnly: true; glyph: "x"; text: qsTr("Clear selection"); onClicked: live.back() }
             }
             RowLayout {
                 visible: live.canEdit
@@ -479,7 +600,7 @@ Pane {
             }
             Tool {
                 objectName: "liveLabel"
-                visible: live.canLabel
+                visible: live.canLabel || (live.selecting && !live.busy)
                 iconOnly: true
                 text: qsTr("Local label")
                 glyph: "tag"
@@ -493,13 +614,13 @@ Pane {
                             text: modelData.name
                             glyph: "tag"
                             glyphInk: theme.colors["hue-" + modelData.hue]
-                            chosen: live.current?.label === modelData.name
+                            chosen: live.selecting ? live.picked.every(m => m.label === modelData.name) : live.current?.label === modelData.name
                             onTriggered: live.label(modelData.name)
                         }
                     }
                     ActionItem {
                         text: qsTr("Remove local label")
-                        enabled: !!live.current?.label
+                        enabled: live.selecting ? live.picked.some(m => !!m.label) : !!live.current?.label
                         onTriggered: live.label("")
                     }
                 }
@@ -508,7 +629,8 @@ Pane {
                 muted: true
                 objectName: "liveProgress"
                 visible: live.busy
-                text: live.operation === "save-part" ? (live.processed ? qsTr("Saving attachment · %1 KiB").arg(Math.ceil(live.processed / 1024)) : qsTr("Saving attachment…")) :
+                text: live.editingBatch ? qsTr("Saving %1 of %2…").arg(live.confirmed + live.processed).arg(live.picked.length) :
+                      live.operation === "save-part" ? (live.processed ? qsTr("Saving attachment · %1 KiB").arg(Math.ceil(live.processed / 1024)) : qsTr("Saving attachment…")) :
                       live.operation === "edit" ? qsTr("Saving…") :
                       live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
                           live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
@@ -531,7 +653,7 @@ Pane {
             }
             Tool {
                 objectName: "liveDrafts"
-                visible: !!live.generation && !live.busy
+                visible: !live.selecting && !!live.generation && !live.busy
                 iconOnly: true
                 current: live.drafts
                 glyph: live.drafts ? "inbox" : "file"
@@ -541,7 +663,7 @@ Pane {
             Tool {
                 objectName: "liveSync"
                 glyph: "refresh-cw"
-                visible: !live.syncing && !live.unified && !live.drafts
+                visible: !live.selecting && !live.syncing && !live.unified && !live.drafts
                 text: qsTr("Sync")
                 framed: true
                 enabled: !live.busy && !["disconnected", "revoked"].includes(live.status)
@@ -573,6 +695,16 @@ Pane {
                     visible: !live.drafts
                     Layout.fillWidth: true
                     Layout.margins: 10
+                    Tool {
+                        objectName: "liveSelectPage"
+                        visible: list.count > 0
+                        enabled: !live.busy
+                        iconOnly: true
+                        glyph: "check"
+                        current: live.selecting && list.count === live.picked.length
+                        text: current ? qsTr("Clear selection") : qsTr("Select all on this page")
+                        onClicked: live.selectPage()
+                    }
                     Field {
                         id: field
                         objectName: "liveSearch"
@@ -605,8 +737,15 @@ Pane {
                     ScrollBar.vertical: ScrollBar {}
                     Keys.onReturnPressed: live.read(currentIndex)
                     Keys.onEnterPressed: live.read(currentIndex)
-                    Keys.onDownPressed: live.step(1)
-                    Keys.onUpPressed: live.step(-1)
+                    Keys.onPressed: event => {
+                        if (live.drafts) return
+                        if (event.matches(StandardKey.SelectAll)) live.selectPage()
+                        else if (event.key === Qt.Key_Space) live.selectRow(list.currentIndex, event.modifiers)
+                        else return
+                        event.accepted = true
+                    }
+                    Keys.onDownPressed: event => { if (event.modifiers & Qt.ShiftModifier) live.selectRow(list.currentIndex+1,event.modifiers); else live.step(1) }
+                    Keys.onUpPressed: event => { if (event.modifiers & Qt.ShiftModifier) live.selectRow(list.currentIndex-1,event.modifiers); else live.step(-1) }
                     delegate: ConversationRow {
                         required property var modelData
                         required property int index
@@ -621,11 +760,14 @@ Pane {
                                      modelData.recovered ? qsTr("Recovery copy") : live.unified ? modelData.account : ""
                         })
                         accountHue: live.app.providers.accounts.findIndex(a => a.account === modelData.account) % 2 === 1 ? "purple" : "blue"
-                        selected: list.currentIndex === index
-                        listFocused: list.activeFocus
-                        onActivated: {
+                        objectName: "providerRow-" + index
+                        selecting: live.selecting
+                        selected: selecting ? live.isPicked(modelData) : list.currentIndex === index
+                        listFocused: list.activeFocus && list.currentIndex === index
+                        onActivated: modifiers => {
                             list.forceActiveFocus()
-                            live.read(index)
+                            if (!live.drafts && (live.selecting || (modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.ShiftModifier)))) live.selectRow(index, modifiers)
+                            else live.read(index)
                         }
                     }
                     EmptyState {
@@ -668,9 +810,31 @@ Pane {
             EmptyState {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
-                visible: !live.narrow && !live.openedId
+                visible: !live.narrow && !live.openedId && !live.selecting
                 title: live.drafts ? qsTr("Select a draft to edit it.") : qsTr("Select a message to read it.")
                 glyph: "mail"
+            }
+            ColumnLayout {
+                visible: live.selecting && !live.narrow
+                Layout.fillWidth: true
+                Layout.alignment: Qt.AlignVCenter
+                spacing: 8
+                Glyph { Layout.alignment: Qt.AlignHCenter; name: "archive"; size: 32; ink: theme.colors["text-muted"] }
+                Ink { Layout.alignment: Qt.AlignHCenter; styleName: "heading"; text: qsTr("%1 messages selected").arg(live.picked.length) }
+                Ink {
+                    Layout.fillWidth: true
+                    horizontalAlignment: Text.AlignHCenter
+                    muted: true
+                    text: !live.batchWritable ? qsTr("Only local labels are available for this selection.") :
+                        live.picked.every(m => m.account === live.picked[0].account) ? qsTr("Account · %1").arg(live.picked[0]?.account ?? "") : qsTr("Multiple accounts")
+                }
+                RowLayout {
+                    Layout.alignment: Qt.AlignHCenter
+                    enabled: !live.busy
+                    Tool { primary: true; text: qsTr("Archive"); glyph: "archive"; enabled: live.batchArchive; onClicked: live.bulk("archive") }
+                    Tool { framed: true; text: qsTr("Label"); glyph: "tag"; onClicked: labels.open() }
+                    Tool { framed: true; text: qsTr("Mark read"); glyph: "mail-open"; enabled: live.batchWritable; onClicked: live.bulk("read") }
+                }
             }
             ColumnLayout {
                 visible: !!live.openedId

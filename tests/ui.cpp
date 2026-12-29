@@ -2150,6 +2150,83 @@ else if (command === 'draft') {
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void liveBulk() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+ status) echo '{"account":"lab","status":"connected"}'
+         echo '{"account":"two","status":"connected"}' ;;
+ headers|browse)
+ cat >/dev/null
+ echo '{"account":"*","status":"local","offset":0,"total":3,"headers":[
+ {"account":"lab","generation":"v1","id":"same","sender":"Maya Chen","subject":"First proofs","received":1,"unread":true,"writable":true,"inbox":true,"gmail":true},
+ {"account":"lab","generation":"v1","id":"b","sender":"Sam Rivera","subject":"Contact sheets","received":2,"writable":true,"inbox":true,"gmail":true},
+ {"account":"two","generation":"v2","id":"same","sender":"Nora Ellis","subject":"Lunch tomorrow?","received":3,"writable":true,"inbox":true,"gmail":true}]}' ;;
+ edit)
+ data=$(cat)
+ echo "$3 $data" >> changes
+ if test "$3" = lab; then
+   test "$data" = '{"action":"archive","generation":"v1","ids":["same","b"]}'
+   echo '{"updated":1}' >&2
+   echo '{"updated":2,"generation":"v1"}'
+ else
+   echo Stale >&2; exit 1
+ fi ;;
+ *) touch unexpected; exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    app.win->resize(1440,1024);
+    auto *list=app.item("liveList");
+    QTRY_VERIFY(list && list->hasActiveFocus() && list->property("count").toInt()==3);
+    QTest::keyClick(app.win,Qt::Key_Down,Qt::ShiftModifier);
+    QTRY_VERIFY(app.item("bulkArchive")->isVisible());
+    QTest::keyClick(app.win,Qt::Key_Escape);
+    QTRY_VERIFY(!app.item("bulkArchive")->isVisible());
+    QTest::mouseClick(app.win,Qt::LeftButton,Qt::ControlModifier,list->mapToScene(QPointF(60,22)).toPoint());
+    QTRY_VERIFY(app.item("bulkArchive")->isVisible());
+    app.click("liveSelectPage");
+    QTRY_VERIFY(app.item("liveSelectPage")->property("current").toBool());
+    auto capture=[&](QString name) {
+      if (const auto dir=qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(120);
+        QVERIFY(app.win->grabWindow().save(dir+"/"+name+".png"));
+      }
+    };
+    for (int index=0;index<3;++index) {
+      const auto name=QString("providerRow-%1").arg(index).toUtf8();
+      auto *row=visualChild(app.win->contentItem(),name.constData());
+      QVERIFY(row && row->property("selected").toBool());
+    }
+    capture("Bulk-Select");
+    app.click("bulkArchive");
+    QTRY_VERIFY(app.item("liveProblem")->property("text").toString().contains("2 of 3"));
+    capture("Bulk-Progress");
+    QFile changes(app.dir.filePath("changes"));
+    QVERIFY(changes.open(QIODevice::ReadOnly));
+    QCOMPARE(changes.readAll(),QByteArray(R"(lab {"action":"archive","generation":"v1","ids":["same","b"]}
+two {"action":"archive","generation":"v2","ids":["same"]}
+)"));
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
+    app.win->resize(640,480);
+    list->forceActiveFocus();
+    QTest::keyClick(app.win,Qt::Key_A,Qt::ControlModifier);
+    QTRY_VERIFY(app.item("bulkArchive")->isVisible());
+    QCOMPARE(app.item("bulkArchive")->width(),36.);
+    capture("Bulk-Small");
+    QVERIFY2(app.errors.isEmpty(),qPrintable(app.errors.join('\n')));
+  }
+
   void liveMailbox() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
