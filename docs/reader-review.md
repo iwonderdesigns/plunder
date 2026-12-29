@@ -282,3 +282,47 @@ test -x "$probe" && PLUNDER_READER_PROBE="$probe" QSG_RENDER_LOOP=basic \
 ```
 
 Each timing line gives feedback and content in microseconds, in that order.
+
+## Reader interaction checks on Apple Silicon
+
+On macOS 27.2.1 with Qt 6.12.1, pressing Return on the selected message
+after **Show once** started another read, tearing down the approved document.
+In `57cf0f0`, reactivating that account, generation and message preserves the
+view and URL. The synthetic image stayed visible across reordering and final
+refresh. Changing the privacy policy still reloads the document. The test
+also exercises lock, cancellation and another account with the same ID.
+This reproduces one reload path. Loss without any input remains unconfirmed.
+
+The long HTML fixture was 5748 logical pixels high in the offscreen run.
+A synthetic gesture that started above the 4096 px WebEngine limit moved
+the outer reader, then left the inner position at zero despite two additional
+momentum events. In `0a421ed` the reader forwards pixel deltas across the
+boundary as ordinary wheel events when it took the start of the gesture.
+The test checks movement inside the page, another wheel step and the return
+to the top. It passed three consecutive Cocoa runs. Physical momentum,
+reverse swipes and Linux devices that emit no momentum on long pages still
+need verification.
+
+Compared the Cocoa capture with [Html-Dark](../design/wireframes/Html-Dark.html)
+at 1100 × 800 in Mac dark. Both use a white sheet inset by 24 px with the
+permission notice outside. The connected reader retains the 360 px list,
+uses a solid fixture image and says **Some images blocked**. The full-width
+reference shows a landscape with sender approval. Keyboard checks covered
+Return, Space, J/K and Escape, including a return to the list at 800 × 1000.
+
+## Staged WebEngine on Apple Silicon
+
+On 29 December 2026 the first Homebrew deployment left eight absolute Qt
+library paths in the nested WebEngine helper. The two SVG plugins also
+reported an unresolved QtSvg search path. [bin/test-mac-reader](../bin/test-mac-reader)
+makes QtSvg available during deployment and relocates the helper's Qt
+dependencies to the bundled frameworks. It preserves the helper entitlements
+when signing the test copy and checks the signature and executable links.
+
+On macOS 27.2.1 arm64 with Qt 6.12.1 and Homebrew qtwebengine 6.140.1,
+the fresh stage passed both Cocoa tests with no skips. The tests used an
+empty working directory, a temporary home, the bundled helper selected
+explicitly and no sandbox override. The earlier manual stage also passed
+with automatic helper discovery. The test bundle includes QtTest and the
+fixture executables. Verify a distributable app separately on a clean Mac
+without Homebrew, including helper discovery, signing and notarization.
