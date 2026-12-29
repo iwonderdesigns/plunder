@@ -135,7 +135,7 @@ impl Profile {
         }
         let mut known = self
             .db
-            .prepare("SELECT id,unread,EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) FROM headers h WHERE a=?")?
+            .prepare("SELECT id,unread,EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) FROM provider_headers h WHERE a=?")?
             .query_map([a], |r| Ok((r.get(0)?, (r.get(1)?,r.get(2)?))))?
             .collect::<rusqlite::Result<_>>()?;
         let mut reset = false;
@@ -144,7 +144,7 @@ impl Profile {
                 Err(Error::Stale) if !reset => {
                     reset = true;
                     self.db.execute(
-                        "INSERT OR IGNORE INTO reconcile SELECT a,id FROM headers WHERE a=?",
+                        "INSERT OR IGNORE INTO reconcile SELECT a,id FROM provider_headers WHERE a=?",
                         [a],
                     )?;
                     state = State {

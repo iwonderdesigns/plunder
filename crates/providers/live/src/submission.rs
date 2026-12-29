@@ -302,6 +302,62 @@ impl Profile {
             Err(_) => Ok(json!({"id":id,"revision":revision,"submission":"uncertain"})),
         }
     }
+    // Called inside the acceptance transaction while the queued revision
+    // and its files are still locked. Never include the private Bcc envelope
+    // in the reader or Reply all targets.
+    fn index_smtp_copy(&self, a: &str, draft: &str) -> Result<()> {
+        let (saved, sender, received): (String, String, i64) = self.db.query_row(
+            "SELECT d.saved,json_extract(s.recipients,'$[0]'),r.accepted
+             FROM local_drafts d JOIN submissions s USING(a,id)
+             JOIN receipts r USING(a,mid) WHERE d.a=? AND d.id=?",
+            params![a, draft],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )?;
+        let text: Value = serde_json::from_str(&saved).map_err(storage)?;
+        let id = format!("smtp-{}", auth::random()?);
+        self.db.execute(
+            "INSERT INTO headers VALUES(?,?,?,?,?,0,json_array('SENT'))",
+            params![a, id, received, sender, field(&text, "subject")?],
+        )?;
+        self.db
+            .execute("INSERT INTO local_sent VALUES(?,?)", params![a, id])?;
+        self.db.execute(
+            "INSERT INTO reply_headers VALUES(?,?,?,?)",
+            params![
+                a,
+                id,
+                field(&text, "recipient")?,
+                text["cc"].as_str().unwrap_or_default()
+            ],
+        )?;
+        self.db.execute(
+            "INSERT INTO parts VALUES(?,?,0,?)",
+            params![a, id, field(&text, "body")?.as_bytes()],
+        )?;
+        let mut files = vec![];
+        for (i, f) in text["files"]
+            .as_array()
+            .ok_or(Error::Storage)?
+            .iter()
+            .enumerate()
+        {
+            let part = i + 1;
+            if self.db.execute(
+                "INSERT INTO parts SELECT a,?,?,data FROM draft_files
+                  WHERE a=? AND id=? AND token=?",
+                params![id, part, a, draft, field(f, "token")?],
+            )? != 1
+            {
+                return Err(Error::Storage);
+            }
+            files.push(json!({"part":part,"name":f["name"],"size":f["size"]}));
+        }
+        self.db.execute(
+            "INSERT INTO manifests VALUES(?,?,?,0)",
+            params![a, id, json!(files).to_string()],
+        )?;
+        Ok(())
+    }
     fn accept(&self, a: &str, id: &str, revision: i64, receipt: &str) -> Result<Value> {
         let tx = self.db.unchecked_transaction()?;
         if tx.execute("INSERT INTO receipts SELECT a,mid,?,unixepoch(),id FROM submissions WHERE a=? AND id=? AND revision=? AND state='uncertain'",params![receipt,a,id,revision])?!=1{return Err(Error::Stale);}
@@ -312,6 +368,7 @@ impl Profile {
                 "INSERT INTO smtp_copies SELECT a,mid,raw,recipients FROM submissions WHERE a=? AND id=?",
                 params![a, id],
             )?;
+            self.index_smtp_copy(a, id)?;
         }
         tx.execute("DELETE FROM submissions WHERE a=? AND id=?", params![a, id])?;
         if tx.execute(
@@ -386,8 +443,92 @@ mod tests {
         );
     }
     #[test]
+    fn smtp_sent_is_readable_offline_and_never_a_provider_target() {
+        let (p, mut v) = setup();
+        p.db.execute(
+            "UPDATE accounts SET config=? WHERE alias='a'",
+            [
+                json!({"Imap":{"host":"imap.example.invalid","port":993,"user":"test"}})
+                    .to_string(),
+            ],
+        )
+        .unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("notes.txt");
+        std::fs::write(&path, b"private fixture").unwrap();
+        v["action"] = json!("attach");
+        v["path"] = json!(path);
+        let file = p.draft("a", &v).unwrap()["added"].clone();
+        std::fs::remove_file(&path).unwrap();
+        v["revision"] = json!(1);
+        v["content"]["files"] = json!([file]);
+        v["action"] = json!("queue");
+        p.draft("a", &v).unwrap();
+        assert_eq!(p.browse("*", 0, "sent", "", false).unwrap()["total"], 0);
+        p.dispatch_once("a", "draft", 2, || Ok("accepted".into()))
+            .unwrap();
+        // A stale IMAP cursor must not turn local Sent into a remote UID.
+        struct Reset(bool);
+        impl sync::Source for Reset {
+            fn missing(&mut self, _: &[String]) -> Result<Vec<String>> {
+                panic!("local message sent to provider for reconciliation")
+            }
+            fn page(
+                &mut self,
+                _: &mut sync::State,
+                known: &mut std::collections::HashMap<String, (bool, bool)>,
+            ) -> Result<sync::Page> {
+                assert!(known.is_empty());
+                if !self.0 {
+                    self.0 = true;
+                    return Err(Error::Stale);
+                }
+                Ok(sync::Page {
+                    done: true,
+                    ..Default::default()
+                })
+            }
+        }
+        p.pull("a", &mut Reset(false)).unwrap();
+        let page = p.browse("*", 0, "sent", "Hello", false).unwrap();
+        assert_eq!(page["total"], 1);
+        let row = &page["headers"][0];
+        let id = row["id"].as_str().unwrap();
+        assert_eq!(row["account"], "a");
+        assert_eq!(row["subject"], "Résumé");
+        assert_eq!(row["writable"], false);
+        assert_eq!(row["attachment"], true);
+        assert!(!page.to_string().contains("blind@example.invalid"));
+        assert_eq!(p.browse("b", 0, "sent", "", false).unwrap()["total"], 0);
+        assert_eq!(p.browse("*", 0, "inbox", "", false).unwrap()["total"], 0);
+        assert_eq!(p.cached("a", id, 0).unwrap().unwrap(), b"Hello");
+        assert_eq!(
+            p.reply_targets("a", id).unwrap(),
+            ("to@example.invalid".into(), "cc@example.invalid".into())
+        );
+        let generation = p.generation("a").unwrap();
+        p.export_part(
+            "a",
+            &json!({"generation":generation,"id":id,"part":1,"path":path}),
+        )
+        .unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), b"private fixture");
+        assert_eq!(
+            p.edit(
+                "a",
+                &json!({"generation":generation,"action":"star","ids":[id]})
+            ),
+            Err(Error::Stale)
+        );
+        p.db.execute("DELETE FROM accounts WHERE alias='a'", [])
+            .unwrap();
+        assert_eq!(p.browse("*", 0, "sent", "", false).unwrap()["total"], 0);
+        assert!(p.cached("a", id, 1).unwrap().is_none());
+    }
+    #[test]
     fn smtp_envelope_includes_hidden_recipient_without_exposing_header() {
-        let (p, v) = setup();
+        let (p, mut v) = setup();
+        v["content"]["cc"] = json!("");
         p.db.execute(
             "UPDATE accounts SET config=? WHERE alias='a'",
             [

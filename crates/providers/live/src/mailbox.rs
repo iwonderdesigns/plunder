@@ -3,11 +3,15 @@ impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
         db.execute_batch("CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
             PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS local_sent(a TEXT,id TEXT,PRIMARY KEY(a,id),
+                FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TEMP VIEW provider_headers AS SELECT h.* FROM headers h
+                WHERE NOT EXISTS(SELECT 1 FROM local_sent s WHERE s.a=h.a AND s.id=h.id);
             CREATE TEMP VIEW mail_view AS SELECT h.id,received,sender,subject,unread,
              EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a AS owner,c.generation,
              EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) OR
              ((SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AND EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value='STARRED')) AS starred,
-             EXISTS(SELECT 1 FROM edit_grants g JOIN accounts ON g.a=alias WHERE g.a=h.a AND status NOT IN ('disconnected','revoked')),
+             ls.id IS NULL AND EXISTS(SELECT 1 FROM edit_grants g JOIN accounts ON g.a=alias WHERE g.a=h.a AND status NOT IN ('disconnected','revoked')),
              (SELECT json_extract(config,'$')='Gmail' FROM accounts WHERE alias=h.a) AS gmail,
              EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.inbox'),json_extract(d.roles,'$.inbox'),'INBOX')) AS inbox,
              EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.trash'),json_extract(d.roles,'$.trash'),'TRASH')) AS trash,
@@ -21,7 +25,7 @@ impl Profile {
              EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.sent'),json_extract(d.roles,'$.sent'),'SENT')) AS sent,
              coalesce(l.name,'') AS local_label,
              EXISTS(SELECT 1 FROM manifests f WHERE f.a=h.a AND f.id=h.id AND json_array_length(f.files)>0) AS has_file
-             FROM headers h LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
+             FROM headers h LEFT JOIN local_sent ls ON ls.a=h.a AND ls.id=h.id LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
         Ok(())
     }
     pub(super) fn local_label(&self, account: &str, v: &Value) -> Result<Value> {

@@ -321,7 +321,7 @@ impl Profile {
                 Some(d) => d,
                 None => {
                     if !self.db.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM headers WHERE a=? AND id=?)",
+                        "SELECT EXISTS(SELECT 1 FROM provider_headers WHERE a=? AND id=?)",
                         params![a, id],
                         |r| r.get::<_, bool>(0),
                     )? {

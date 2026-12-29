@@ -173,7 +173,9 @@ leaves the message in **Pending** for manual review. Opening it does not restart
 the countdown. If delivery is uncertain, check Sent before taking further
 action. Plunder never automatically repeats the submission. SMTP acceptance
 keeps an encrypted local copy including the private recipient envelope until
-account removal. This copy is not yet browsable in Sent.
+account removal. Newly accepted SMTP messages appear in Sent even offline. The local copy
+supports search, replies and attachment export. It cannot be moved or edited
+on the server. Messages sent from other IMAP clients are not imported.
 
 ## Reading offline
 

@@ -273,7 +273,7 @@ impl Profile {
             if !seen.insert(id) {
                 return Err(Error::Invalid);
             }
-            let available:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM headers WHERE a=?1 AND id=?2 AND NOT EXISTS(SELECT 1 FROM pending_edits WHERE a=?1 AND id=?2))",params![a,id],|r|r.get(0))?;
+            let available:bool=self.db.query_row("SELECT EXISTS(SELECT 1 FROM provider_headers WHERE a=?1 AND id=?2 AND NOT EXISTS(SELECT 1 FROM pending_edits WHERE a=?1 AND id=?2))",params![a,id],|r|r.get(0))?;
             if !available {
                 return Err(Error::Stale);
             }
