@@ -2703,8 +2703,13 @@ version=v1
 test ! -e replaced || version=v2
 case "$2" in
  status)
-   echo '{"account":"lab","status":"connected","generation":"'"$version"'"}'
+   echo '{"account":"lab","status":"connected","policy":{"mode":"poll"},"generation":"'"$version"'"}'
    echo '{"account":"two","status":"connected","generation":"v1"}' ;;
+ tick)
+   test "$3" = --desktop
+   cat >/dev/null
+   echo '{"account":"*","status":"local","offset":0,"total":2,"headers":[{"account":"two","generation":"v1","id":"remote-1","subject":"Two","sender":"Two","received":3},{"account":"lab","generation":"v1","id":"remote-1","subject":"One","sender":"Lab","received":2}]}'
+   while test ! -e finish; do sleep 0.05; done ;;
  browse|headers)
    test "$3" = '*'
    cat >/dev/null
@@ -2771,6 +2776,25 @@ esac
     QVERIFY(web());
     const auto approved = web()->property("url").toUrl();
     QCOMPARE(approved.scheme(), "plunder-mail");
+    // The same ID exists in both accounts. A sync reorders the rows and
+    // the final refresh restores their original order without a new viewing.
+    QPointer<QQuickItem> original = web();
+    QSignalSpy refresh(&app.providers, &ProviderSetup::mailReady);
+    app.providers.poll({{"account","*"},{"folder","inbox"},{"offset",0},{"query",""},{"unread",false}});
+    QTRY_COMPARE(list->property("currentIndex").toInt(), 1);
+    QVERIFY(app.providers.syncing());
+    QVERIFY(original && web() == original && hasFixtureImage(app.win));
+    QCOMPARE(web()->property("url").toUrl(), approved);
+    QFile finish(app.dir.filePath("finish"));
+    QVERIFY(finish.open(QIODevice::WriteOnly));
+    finish.close();
+    QTRY_VERIFY(!refresh.isEmpty() && !app.providers.busy());
+    QCOMPARE(refresh.size(), 1);
+    QCOMPARE(refresh.first().first().toString(), "headers");
+    QCOMPARE(list->property("currentIndex").toInt(), 0);
+    QVERIFY(original && web() == original && hasFixtureImage(app.win));
+    QCOMPARE(web()->property("url").toUrl(), approved);
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("requests")));
     QVERIFY(lock.lock());
     QTRY_VERIFY(!app.win->isVisible() && body->property("text").toString().isEmpty());
     denied(approved);
