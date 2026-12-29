@@ -2692,7 +2692,8 @@ esac
         "cd \"$PLUNDER_RUNTIME_DIR\"\n"
         "test \"$1\" = provider\n"
         "case \"$2\" in\n"
-        " status) echo '{\"account\":\"lab\",\"status\":\"connected\",\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
+        " status) while test -e hold-status; do sleep 0.05; done\n"
+        " echo '{\"account\":\"lab\",\"status\":\"connected\",\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
         " tick) echo '{\"headers\":42,\"arrivals\":0}' >&2; exec sleep 15 ;;\n"
         " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced\n"
         " for page in 1 2; do echo '{\"headers\":1,\"arrivals\":1}' >&2; done ;;\n"
@@ -3027,6 +3028,11 @@ esac
       QVERIFY(app.providers.blockImages() && app.providers.blockPixels());
       QTRY_VERIFY_WITH_TIMEOUT(hasFixtureImage(app.win), 5000);
       capture("Html-Once");
+      // Preferences refreshes accounts on open. Toggle the policy while
+      // that request still owns the provider process.
+      QFile holdStatus(app.dir.filePath("hold-status"));
+      QVERIFY(holdStatus.open(QIODevice::WriteOnly));
+      holdStatus.close();
       app.click("imagePrivacy");
       auto *images = app.item("blockRemoteImages");
       QTRY_VERIFY(images && images->isVisible() && images->isEnabled());
@@ -3034,6 +3040,8 @@ esac
       images->forceActiveFocus(Qt::TabFocusReason);
       QTest::keyClick(app.win, Qt::Key_Space);
       QTRY_VERIFY(!app.providers.blockImages());
+      QVERIFY(app.providers.busy());
+      QVERIFY(holdStatus.remove());
       QTRY_VERIFY(QFileInfo::exists(requestPath) && !app.providers.busy());
       QVERIFY(approval.open(QIODevice::ReadOnly));
       QCOMPARE(QJsonDocument::fromJson(approval.readAll()).object()["once"], QJsonValue(false));

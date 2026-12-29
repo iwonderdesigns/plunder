@@ -474,6 +474,11 @@ Pane {
         if (operation === "read") {
             restartRead = true
             service.cancel()
+        } else if (service.busy) {
+            // Opening Preferences refreshes accounts. Keep the scoped read
+            // queued until onChanged can start it, including policy reloads.
+            operation = "read"
+            restartRead = true
         } else request("read", openedId)
         if (narrow) article.forceActiveFocus(Qt.TabFocusReason)
     }
