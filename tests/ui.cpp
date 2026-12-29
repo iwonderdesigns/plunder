@@ -2246,6 +2246,13 @@ esac
     QTRY_VERIFY(!app.item("bulkArchive")->isVisible());
     QTest::mouseClick(app.win,Qt::LeftButton,Qt::ControlModifier,list->mapToScene(QPointF(60,22)).toPoint());
     QTRY_VERIFY(app.item("bulkArchive")->isVisible());
+    // Wait for the selection toolbar layout before resolving pointer targets.
+    auto frame = [&] {
+      QSignalSpy rendered(app.win, &QQuickWindow::frameSwapped);
+      app.win->update();
+      QTRY_VERIFY(!rendered.isEmpty());
+    };
+    frame();
     app.click("liveSelectPage");
     QTRY_VERIFY(app.item("liveSelectPage")->property("current").toBool());
     auto capture=[&](QString name) {
@@ -2259,6 +2266,7 @@ esac
       auto *row=visualChild(app.win->contentItem(),name.constData());
       QVERIFY(row && row->property("selected").toBool());
     }
+    frame();
     capture("Bulk-Select");
     app.click("bulkArchive");
     QTRY_VERIFY(app.item("liveProblem")->property("text").toString().contains("2 of 3"));
@@ -2270,11 +2278,47 @@ two {"action":"archive","generation":"v2","ids":["same"]}
 )"));
     QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
     app.win->resize(640,480);
+    frame();
     list->forceActiveFocus();
     QTest::keyClick(app.win,Qt::Key_A,Qt::ControlModifier);
     QTRY_VERIFY(app.item("bulkArchive")->isVisible());
     QCOMPARE(app.item("bulkArchive")->width(),36.);
     capture("Bulk-Small");
+    QTest::keyClick(app.win,Qt::Key_Escape);
+    QTRY_VERIFY(!app.item("bulkArchive")->isVisible());
+    app.win->resize(1440,1024);
+    app.win->setProperty("readerPosition","bottom");
+    QTRY_VERIFY(list->width() > 800);
+    QTest::keyClick(app.win,Qt::Key_T,Qt::ControlModifier);
+    QTRY_VERIFY(app.item("connectedTabs")->isVisible() && !app.providers.busy());
+    app.call("navigate","live:stars");
+    app.win->setProperty("readerPosition","right");
+    QTRY_VERIFY(!app.providers.busy() && list->width()<400);
+    capture("Connected-Tabs");
+    QTest::keyClick(app.win,Qt::Key_Tab,Qt::ControlModifier);
+    QTRY_COMPARE(app.win->property("activeView").toString(),QString("provider:*"));
+    QTRY_VERIFY(!app.providers.busy() && list->width()>800);
+    QFile layout(app.layoutPath);
+    QVERIFY(layout.open(QIODevice::ReadOnly));
+    const auto data=layout.readAll();
+    QVERIFY(data.contains("live:stars") && !data.contains("same") && !data.contains("Maya"));
+    {
+      Desktop other;
+      other.layoutPath=app.layoutPath;
+      QVERIFY(QFile::copy(marker.fileName(),other.dir.filePath("readonly.sqlite")));
+      QVERIFY(QFile::copy(runner.fileName(),other.dir.filePath("provider-test")));
+      QVERIFY(other.open());
+      QTRY_VERIFY(other.item("connectedTabs")->isVisible() && !other.providers.busy());
+      QTRY_COMPARE(other.win->property("readerPosition").toString(),QString("bottom"));
+      QTest::keyClick(other.win,Qt::Key_Tab,Qt::ControlModifier);
+      QTRY_COMPARE(other.win->property("activeView").toString(),QString("live:stars"));
+      QTRY_VERIFY(!other.providers.busy());
+      QVERIFY2(other.errors.isEmpty(),qPrintable(other.errors.join('\n')));
+    }
+    app.win->requestActivate();
+    QTRY_VERIFY(app.win->isActive());
+    QTest::keyClick(app.win,Qt::Key_W,Qt::ShiftModifier|Qt::ControlModifier);
+    QTRY_VERIFY(!app.item("connectedTabs")->isVisible() && !app.providers.busy());
     QVERIFY2(app.errors.isEmpty(),qPrintable(app.errors.join('\n')));
   }
 

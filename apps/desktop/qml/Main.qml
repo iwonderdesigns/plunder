@@ -101,7 +101,7 @@ ApplicationWindow {
     readonly property bool bottom: !narrow && readerPosition === "bottom"
     onReaderPositionChanged: {
         if (readerPosition === "hidden") reading = false
-        if (initialized) tabs.remember()
+        if (initialized) { tabs.remember(); mailTabs.remember() }
     }
     onViewChanged: if (initialized) tabs.remember()
     property bool reading: true
@@ -807,6 +807,23 @@ ApplicationWindow {
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
+    function restoreConnectedTabs() { return mailTabs.restore() }
+    function rememberConnectedTab() {
+        // Adding the first account can navigate directly from Preferences.
+        if (mailTabs.restoring && !mailTabs.pages.length) {
+            mailTabs.pages = [{view: live.route, pane: readerPosition}]
+            mailTabs.restoring = false
+        }
+        mailTabs.remember()
+    }
+    WindowTabs {
+        id: mailTabs
+        objectName: "connectedTabs"
+        connectedTabs: true
+        app: win
+        anchors.top: parent.top
+        width: parent.width
+    }
     WindowTabs {
         id: tabs
         app: win
@@ -817,7 +834,7 @@ ApplicationWindow {
     RowLayout {
         visible: !win.locked
         anchors.fill: parent
-        anchors.topMargin: tabs.visible ? tabs.height : 0
+        anchors.topMargin: tabs.visible ? tabs.height : mailTabs.visible ? mailTabs.height : 0
         spacing: 0
         Sidebar {
             app: win

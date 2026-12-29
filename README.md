@@ -56,7 +56,7 @@ cargo test --locked  # Rust tests without Qt
 
 Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
 
-Use **Ctrl+T** to add a sample mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
+Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
 
 In the search palette, press **Tab** to cycle through Mail, Commands and Go to. Type to filter actions or destinations. Use the arrow keys and Return to choose.
 

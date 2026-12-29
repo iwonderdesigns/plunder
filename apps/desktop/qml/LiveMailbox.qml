@@ -280,6 +280,7 @@ Pane {
     }
     function ensure() {
         if (!visible || !app.visible || app.settingsOpen || !service || service.busy || busy || localEditor) return
+        if (!account && service.accounts.length && app.restoreConnectedTabs()) return
         if (!account || (!unified && !service.accounts.some(a => a.account === account))) {
             if (service.accounts.length) begin(service.accounts.length === 1 ? service.accounts[0].account : "*")
         } else if (refreshDue) {
@@ -292,6 +293,7 @@ Pane {
         account = name
         folder = view
         drafts = view === "drafts" || view === "pending"
+        app.rememberConnectedTab()
         refreshDue = true
         ensure()
     }
@@ -723,14 +725,20 @@ Pane {
             color: theme.colors["status-danger"]
             wrapMode: Text.Wrap
         }
-        RowLayout {
+        GridLayout {
+            id: splitPane
+            readonly property bool stacked: live.visible && live.app.bottom && !live.narrow
+            columns: stacked || live.narrow ? 1 : 3
             Layout.fillWidth: true
             Layout.fillHeight: true
-            spacing: 0
+            rowSpacing: 0
+            columnSpacing: 0
             ColumnLayout {
                 Layout.fillHeight: true
+                Layout.preferredHeight: splitPane.stacked ? Math.round(live.app.height * 0.36) : -1
+                Layout.maximumHeight: splitPane.stacked ? Math.round(live.app.height * 0.4) : Infinity
                 Layout.preferredWidth: 359
-                Layout.fillWidth: live.narrow
+                Layout.fillWidth: live.narrow || splitPane.stacked
                 visible: !live.narrow || !live.openedId
                 spacing: 0
                 RowLayout {
@@ -849,7 +857,14 @@ Pane {
                     }
                 }
             }
-            Rectangle { visible: !live.narrow; Layout.fillHeight: true; implicitWidth: 1; color: theme.colors.divider }
+            Rectangle {
+                visible: !live.narrow
+                Layout.fillHeight: !splitPane.stacked
+                Layout.fillWidth: splitPane.stacked
+                implicitWidth: 1
+                implicitHeight: 1
+                color: theme.colors.divider
+            }
             EmptyState {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignVCenter
