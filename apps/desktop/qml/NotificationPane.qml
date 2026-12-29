@@ -21,6 +21,7 @@ ScrollView {
             SettingSwitch {
                 id: master
                 objectName: "mailAlerts"
+                KeyNavigation.tab: quiet.enabled ? quiet : null
                 Accessible.name: parent.label
                 Accessible.description: parent.help
                 checked: pane.alerts.enabled
@@ -33,7 +34,9 @@ ScrollView {
             label: qsTr("Pause notifications overnight")
             help: qsTr("From 10 PM to 7 AM local time. Mail still syncs.")
             SettingSwitch {
+                id: quiet
                 objectName: "quietHours"
+                KeyNavigation.backtab: master
                 Accessible.name: parent.label
                 Accessible.description: parent.help
                 checked: pane.alerts.quiet
