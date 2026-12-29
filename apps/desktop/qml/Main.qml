@@ -24,10 +24,29 @@ ApplicationWindow {
         if (!startHidden) {
             if (locked) shield.present()
             else show()
+        } else if (!locked) {
+            providers?.refresh()
         }
     }
-    // A delayed timer fires once after wake. The service checks persisted
-    // due times, mode, revocation and throttling before contacting providers.
+    // Let the cached inbox open first. Only launch a worker for due mail.
+    // Keep checking in the tray, independently of scheduled sending.
+    Timer {
+        running: win.initialized && !win.locked && win.hasConnections &&
+                 win.providers.accounts.some(a => a.nextSync != null)
+        interval: 15000
+        repeat: true
+        triggeredOnStart: true
+        onTriggered: checkMail.restart()
+    }
+    Timer {
+        id: checkMail
+        interval: 250
+        onTriggered: {
+            if (!win.locked && !prefs.visible && !editor.visible && !live.popupOpen)
+                win.providers?.poll(win.visible ? live.syncView() : {}, true)
+        }
+    }
+    // Scheduled sending remains limited to visible, unlocked windows.
     Timer {
         interval: 60000
         running: win.visible && !win.locked && !!win.providers
@@ -63,7 +82,10 @@ ApplicationWindow {
     readonly property bool connected: awaitingAccounts || (hasConnections && !demoMode)
     readonly property alias connectedMail: live
     readonly property bool settingsOpen: prefs.visible
-    onSettingsOpenChanged: if (!settingsOpen && connected) Qt.callLater(live.ensure)
+    onSettingsOpenChanged: if (!settingsOpen && connected) {
+        Qt.callLater(live.ensure)
+        checkMail.restart()
+    }
     onHasConnectionsChanged: if (!hasConnections) demoMode = false
     title: (connected ? qsTr("Plunder · Mail") : qsTr("Plunder · Sample inbox")) + (profiles && profiles.current !== "default" ? " · " + profiles.current : "")
     color: theme.colors["surface-window"]

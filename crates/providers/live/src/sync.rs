@@ -148,6 +148,7 @@ impl Profile {
         Ok(())
     }
     pub fn sync(&self, a: &str, view: Option<&View>) -> Result<()> {
+        self.defer_poll(a, Utc::now().timestamp())?;
         self.online(a, |s| {
             if let Some(roles) = s.read_roles()? {
                 self.db.execute(

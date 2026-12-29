@@ -4,7 +4,7 @@
 #include <QFileInfo>
 #include <QFileDialog>
 #include <QSaveFile>
-#include <QTime>
+#include <QDateTime>
 #include <QUuid>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -415,13 +415,17 @@ bool ProviderSetup::sync(const QString &account, const QVariantMap &view) {
   return true;
 }
 
-void ProviderSetup::poll(const QVariantMap &view) {
+void ProviderSetup::poll(const QVariantMap &view, bool mailOnly) {
   if (marking || syncPending || (pending && request.value(0) != "read" && request.value(0) != "headers"))
     return;
   for (const auto &row : rows) {
-    const auto mode = row.toMap()["policy"].toMap()["mode"].toString();
-    if (mode == "poll" || mode == "realtime" || row.toMap()["scheduled"].toBool()) {
-      QStringList args{"provider", "tick"};
+    const auto account = row.toMap();
+    const auto next = account.value("nextSync");
+    const auto mode = account.value("policy").toMap().value("mode").toString();
+    const bool due = next.isValid() ? !next.isNull() && next.toLongLong() <= QDateTime::currentSecsSinceEpoch()
+                                    : !mailOnly && (mode == "poll" || mode == "realtime");
+    if (due || (!mailOnly && account.value("scheduled").toBool())) {
+      QStringList args{"provider", mailOnly ? "poll" : "tick"};
       if (!view.isEmpty()) args.append("--desktop");
       startSync(args, view);
       return;

@@ -328,6 +328,7 @@ impl Profile {
         let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO accounts VALUES(?,?,?,'connected') ON CONFLICT(alias) DO UPDATE SET status='connected'",params![a,serde_json::to_string(&c).map_err(invalid)?,id])?;
         tx.execute("UPDATE progress SET retry=0 WHERE a=?", [a])?;
+        tx.execute("UPDATE policies SET due=0 WHERE a=?", [a])?;
         self.access(a, write)?;
         if let Some(roles) = destinations {
             self.db.execute(
@@ -345,6 +346,8 @@ impl Profile {
             ["connect" | "reauthorize", a] if valid(a) => self.setup(a, args[0] == "reauthorize"),
             ["disconnect" | "remove", a] if valid(a) => self.forget(a, args[0] == "remove"),
             ["configure", a, rules] => self.configure(a, rules),
+            ["poll"] => self.poll(None),
+            ["poll", "--desktop"] => self.poll(Some(&sync::View::input()?)),
             ["tick"] => self.tick(None),
             ["tick", "--desktop"] => self.tick(Some(&sync::View::input()?)),
             ["sync", a, "--desktop"] if valid(a) => {
@@ -420,8 +423,8 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         ["viewed", _]
         | ["sync", _]
         | ["sync", _, "--desktop"]
-        | ["tick"]
-        | ["tick", "--desktop"] => Some("readonly-sync.lock"),
+        | ["tick" | "poll"]
+        | ["tick" | "poll", "--desktop"] => Some("readonly-sync.lock"),
         ["desktop-reader"]
         | ["headers", _, _]
         | [
@@ -525,6 +528,7 @@ fn sync_allows_one_reader_but_excludes_writes_and_duplicate_syncs() {
         .unwrap();
     let sync = lock_profile(dir, &["sync", "a", "--desktop"]).unwrap();
     let read = lock_profile(dir, &["desktop-read", "a"]).unwrap();
+    assert!(lock_profile(dir, &["poll", "--desktop"]).is_err());
     assert!(lock_profile(dir, &["tick", "--desktop"]).is_err());
     assert!(lock_profile(dir, &["browse", "*"]).is_err());
     let reader = Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();

@@ -197,8 +197,9 @@ impl Profile {
                     [&account],
                     |r| r.get::<_, bool>(0),
                 )?;
+            let (policy, next_sync) = self.schedule_state(&account)?;
             rows.push(
-                json!({"nextWake":next_wake,"scheduled":scheduled,"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"nextSync":next_sync,"nextWake":next_wake,"scheduled":scheduled,"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":policy,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));

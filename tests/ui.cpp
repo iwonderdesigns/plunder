@@ -2644,6 +2644,37 @@ echo x >> retired
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void automaticTraySync() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+  status)
+    next=0
+    if test -e checked; then next=4102444800; fi
+    echo '{"account":"lab","generation":"v1","status":"connected","policy":{"mode":"poll"},"nextSync":'"$next"'}'
+    echo '{"account":"other","generation":"v1","status":"connected","policy":{"mode":"manual"},"nextSync":null,"scheduled":true}' ;;
+  poll) test -z "${3-}"; touch checked ;;
+  *) touch unexpected; exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open(false, nullptr, true));
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checked")) && !app.providers.busy());
+    QVERIFY(!app.win->isVisible());
+    app.providers.poll({}, true);
+    QVERIFY(!app.providers.syncing());
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void progressiveSync() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
@@ -2673,14 +2704,17 @@ commit_page() {
   echo '{"headers":1,"arrivals":0}' >&2
 }
 case "$2" in
-  status) echo '{"account":"lab","generation":"v1","status":"connected","policy":{"mode":"poll"}}' ;;
+  status)
+    next=0
+    if test -e committed-1; then next=4102444800; fi
+    echo '{"account":"lab","generation":"v1","status":"connected","nextSync":'"$next"',"policy":{"mode":"poll"},"scheduled":true}' ;;
   viewed) cat >> viewed; echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}' ;;
   headers) page ;;
   browse)
     cat >/dev/null
     echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"other","sender":"Studio","subject":"Starred","received":1798479000}]}' ;;
-  sync)
-    test "$3" = lab && test "$4" = --desktop
+  poll)
+    test "$3" = --desktop
     test "$(cat)" = '{"account":"lab","folder":"all","offset":0,"query":"","unread":false}'
     commit_page 1
     while test ! -e next; do sleep 0.05; done
@@ -2712,10 +2746,9 @@ esac
     auto *list = app.item("liveList");
     auto *live = app.win->property("connectedMail").value<QObject *>();
     QVERIFY(list && live);
-    QTRY_VERIFY(list->hasActiveFocus() && !app.providers.busy());
-    QCOMPARE(list->property("count").toInt(), 0);
+    QTRY_VERIFY(list->hasActiveFocus());
     QSignalSpy notices(&app.providers, &ProviderSetup::newMail);
-    app.click("liveSync");
+    // The first pages arrive automatically while the inbox is open.
     QTRY_COMPARE(list->property("count").toInt(), 1);
     QTRY_VERIFY(visualChild(list, "providerRow-0"));
     QVERIFY(app.providers.syncing() && app.item("liveStopSync")->isVisible());
@@ -2775,6 +2808,8 @@ esac
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_COMPARE(live->property("openedId").toString(), "mail-1");
     QTRY_COMPARE(live->property("body").toString(), "First issue");
+    app.providers.poll({}, true);
+    QVERIFY(!app.providers.syncing());
     app.providers.poll({{"account","lab"},{"folder","all"},{"offset",0},{"query",""},{"unread",false}});
     QTRY_COMPARE(list->property("count").toInt(), 3);
     QVERIFY(app.providers.syncing());

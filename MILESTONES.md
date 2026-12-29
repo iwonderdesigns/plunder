@@ -23,7 +23,7 @@ The [read-only alpha](docs/read-only-alpha.md) offers individual accounts and a 
 - M3.2 adds resumable sync, stale cursor recovery and explicit body and attachment fetches.
 - M3.3 adds unified counts, scoped caches, offline reads and new arrival events.
 - M3.4 defaults provider access to reads and checks redaction and token destinations. M4 adds separate opt-in write grants.
-- M3.5 covers the default 90-day range, all history, label overlap and scheduled polling fallback.
+- M3.5 covers the default 90-day range, all history, label overlap and five-minute automatic sync. Accounts without a saved schedule get the default. The unlocked desktop checks for due mail at startup and in the tray. Manual and custom schedules are preserved.
 - M3.6 streams local results before provider IDs and reports partial coverage. Offline searches never open provider sessions.
 
 On macOS arm64, the [Qt tests](tests/ui.cpp) cover account management (fa1aded), scheduled checks (382332e), duplicate IDs and notification coalescing (5b8e25f), scoped reads (4840f0e) and history selection (71d5e07, 3fbd498). The [search tests](crates/providers/live/src/search.rs) exercise delayed synthetic results (93a7027).

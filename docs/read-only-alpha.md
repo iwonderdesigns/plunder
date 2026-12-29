@@ -12,9 +12,9 @@ check before showing the mailbox.
 
 After sign-in, close Preferences to see connected mail. With one connection,
 Plunder opens that account’s cached mail across folders. With multiple
-connections, it opens **Unified inbox**. Choose an account in the sidebar
-and press **Sync** for the first import. Opening a folder alone reads the
-local cache. The list shows up to 50 messages per page. The search field
+connections, it opens **Unified inbox**. The first import starts automatically.
+Headers appear as each page arrives. Choose an account and press **Sync**
+to refresh it at any time. Opening a folder reads the local cache. The list shows up to 50 messages per page. The search field
 matches sender, subject and downloaded plain text in the current view.
 Press Return to search or use the filter button to show only unread mail.
 
@@ -26,7 +26,7 @@ are silent. Under **Preferences → Notifications**, choose all new mail, starre
 
 **Preferences → Accounts → View sample mail** switches to the sample
 workspace for this session. Choose **Return to connected mail** to switch back.
-In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is 90 days. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
+In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is a check every five minutes with 90 days of history. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
 Hover over the rotating icon after the mailbox title to see download progress
 or how many headers sync has checked. The first page appears as soon as it is saved. You can open messages,
 switch accounts or folders, search and page through saved mail while sync
@@ -96,10 +96,10 @@ and rerun to recover committed pages. Gmail replays history after listing,
 JMAP uses Email/changes, and IMAP compares INBOX UID membership and unread
 flags. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
 recheck previously cached IDs missing from the fresh scan. A message
-falling outside a date range alone never authorizes deletion. The desktop checks
-scheduled accounts once a minute while the window is visible and unlocked.
+falling outside a date range alone never authorizes deletion. The unlocked desktop checks
+for due mail at startup and keeps checking while hidden in the tray.
 Manual accounts only sync on request. A standalone CLI needs a scheduler
-to run `tick` for periodic checks.
+to run `poll` for periodic mail checks. Use `tick` to include scheduled sending.
 
 Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
 one-based part (base64url). Transfer byte counts and cache completion are reported on stderr.
@@ -310,8 +310,9 @@ The app password or externally issued token may itself allow broader access.
 
 ## Sync settings
 
-The default is manual with an initial 90-day range. Before the first sync,
-or to restart a scan, supply a complete configuration, for example
+New accounts and existing accounts without saved settings default to five-minute
+polling with an initial 90-day range. Existing manual and custom schedules
+are preserved. To change the schedule and filter, supply a complete configuration.
 
 ```sh
 build/plunderd provider configure lab '{"days":90,"mode":"poll","minutes":15,"exclude":["quiet"]}'
@@ -324,8 +325,9 @@ does not purge existing mail. Use provider label or mailbox IDs in
 that is not excluded. These policies are applied locally during import.
 The IMAP adapter supports INBOX only.
 
-The unlocked, visible desktop checks the schedule every minute, including after wake. Use `tick` from an external scheduler for background checks. It skips
-manual accounts, paused grants, backoff and polls that are not due.
+The desktop checks saved deadlines after wake. Polling skips manual accounts,
+paused grants and accounts in backoff. A small random delay spreads out checks.
+Reauthorizing an automatic account makes it due again.
 `realtime` currently uses the polling fallback. Explicit `sync` works
 independently of the schedule.
 

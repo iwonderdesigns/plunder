@@ -1,10 +1,9 @@
 use super::*;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
-#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "lowercase")]
 enum Mode {
-    #[default]
     Manual,
     Poll,
     Realtime,
@@ -21,8 +20,8 @@ pub struct Policy {
 impl Default for Policy {
     fn default() -> Self {
         Self {
-            mode: Mode::Manual,
-            minutes: 15,
+            mode: Mode::Poll,
+            minutes: 5,
             days: Some(90),
             include: vec![],
             exclude: vec![],
@@ -77,20 +76,59 @@ impl Profile {
         tx.commit()?;
         Ok(())
     }
-    fn due(&self, now: i64) -> Result<Vec<(String, i64)>> {
-        let mut st=self.db.prepare("SELECT policies.a,rules FROM policies JOIN accounts ON alias=policies.a LEFT JOIN progress ON progress.a=alias WHERE due<=?1 AND coalesce(retry,0)<=?1 AND status NOT IN ('revoked','disconnected') ORDER BY alias")?;
+    // Accounts created before scheduling was enabled may have no policy row.
+    // Desktop deadlines are hints. Recheck eligibility under the sync lock.
+    pub(super) fn schedule_state(&self, a: &str) -> Result<(Policy, Option<i64>)> {
+        let (raw, deadline): (String, Option<i64>) = self
+            .db
+            .query_row(
+                "SELECT coalesce(rules,'{}'), CASE WHEN status NOT IN ('revoked','disconnected')
+             THEN max(coalesce(due,0),coalesce(retry,0)) END
+             FROM accounts LEFT JOIN policies ON policies.a=alias
+             LEFT JOIN progress ON progress.a=alias WHERE alias=?",
+                [a],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::Missing)?;
+        let policy = Policy::parse(&raw)?;
+        // Realtime uses polling until the service supports push or IDLE.
+        let next = if policy.mode == Mode::Manual {
+            None
+        } else {
+            deadline
+        };
+        Ok((policy, next))
+    }
+    fn due(&self, now: i64) -> Result<Vec<String>> {
+        let mut st = self
+            .db
+            .prepare("SELECT alias FROM accounts ORDER BY alias")?;
         let mut due = vec![];
-        for item in st.query_map([now], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })? {
-            let (alias, raw) = item?;
-            let p = Policy::parse(&raw)?;
-            // Neither push nor IDLE is active in the one-shot service.
-            if p.mode != Mode::Manual {
-                due.push((alias, p.minutes * 60))
+        for item in st.query_map([], |r| r.get::<_, String>(0))? {
+            let alias = item?;
+            let (_, next) = self.schedule_state(&alias)?;
+            if next.is_some_and(|time| time <= now) {
+                due.push(alias)
             }
         }
         Ok(due)
+    }
+    // A user-initiated sync also satisfies the next automatic check. Record
+    // the deadline before network work so Stop doesn't immediately restart it.
+    pub(super) fn defer_poll(&self, a: &str, now: i64) -> Result<()> {
+        let (policy, next) = self.schedule_state(a)?;
+        if next.is_none() {
+            return Ok(());
+        }
+        let jitter = i64::from(getrandom::u32().map_err(storage)? % 15);
+        let deadline = now + policy.minutes * 60 + jitter;
+        self.db.execute(
+            "INSERT INTO policies(a,rules,due) VALUES(?,'{}',?)
+             ON CONFLICT(a) DO UPDATE SET due=excluded.due",
+            params![a, deadline],
+        )?;
+        Ok(())
     }
     pub fn tick(&self, view: Option<&sync::View>) -> Result<()> {
         let mut failed = false;
@@ -104,12 +142,12 @@ impl Profile {
                 failed = true;
             }
         }
-        for (a, interval) in self.due(Utc::now().timestamp())? {
-            let jitter = i64::from(getrandom::u32().map_err(storage)? % 15);
-            self.db.execute(
-                "UPDATE policies SET due=? WHERE a=?",
-                params![Utc::now().timestamp() + interval + jitter, a],
-            )?;
+        self.poll(view)?;
+        if failed { Err(Error::Offline) } else { Ok(()) }
+    }
+    pub(super) fn poll(&self, view: Option<&sync::View>) -> Result<()> {
+        let mut failed = false;
+        for a in self.due(Utc::now().timestamp())? {
             if let Err(e) = self.sync(&a, view) {
                 failed = true;
                 eprintln!("{a}: {e:?}")
@@ -140,16 +178,28 @@ mod tests {
     #[test]
     fn mixed_schedules_and_fallback() {
         let p = profile();
+        assert_eq!(p.due(1).unwrap(), ["a", "b"]);
+        p.defer_poll("b", 1).unwrap();
+        assert!((301..=315).contains(&p.schedule_state("b").unwrap().1.unwrap()));
         p.configure("a", r#"{"mode":"realtime","minutes":2}"#)
             .unwrap();
-        assert_eq!(p.due(1).unwrap(), [("a".into(), 120)]);
+        assert_eq!(p.due(1).unwrap(), ["a"]);
+        p.defer_poll("a", 1).unwrap();
+        assert!((121..=135).contains(&p.schedule_state("a").unwrap().1.unwrap()));
+        p.configure("a", r#"{"mode":"realtime","minutes":2}"#)
+            .unwrap();
         p.configure("b", r#"{"mode":"poll"}"#).unwrap();
         assert_eq!(p.due(1).unwrap().len(), 2);
         p.db.execute("UPDATE progress SET retry=5 WHERE a='a'", [])
             .unwrap();
-        assert_eq!(p.due(3).unwrap(), [("b".into(), 900)]);
-        p.configure("b", "{}").unwrap();
+        assert_eq!(p.due(3).unwrap(), ["b"]);
+        p.configure("b", r#"{"mode":"manual"}"#).unwrap();
         assert!(p.due(3).unwrap().is_empty());
+        assert_eq!(p.schedule_state("b").unwrap().1, None);
+        assert_eq!(p.schedule_state("a").unwrap().1, Some(5));
+        p.db.execute("UPDATE accounts SET status='disconnected'", [])
+            .unwrap();
+        assert!(p.due(500).unwrap().is_empty());
     }
     #[test]
     fn range_overlap_and_history() {
@@ -213,6 +263,6 @@ fn desktop_schedule_preserves_labels_and_requires_explicit_history() {
     assert_eq!(rules.days, None);
     assert_eq!(rules.include, ["Work"]);
     assert_eq!(rules.exclude, ["Trash"]);
-    assert_eq!(p.due(1).unwrap(), [("a".to_string(), 300)]);
+    assert_eq!(p.due(1).unwrap(), ["a", "b"]);
     assert_eq!(p.policy("b").unwrap().days, Some(90));
 }

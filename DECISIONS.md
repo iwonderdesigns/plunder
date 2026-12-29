@@ -104,7 +104,7 @@ B04 applies after initial storage unlock. A later app lock hides the interface w
 | A01 | Offer automatic discovery by email address, provider setup wizards and advanced manual configuration. |
 | A02 | Profiles have independent accounts, preferences, notifications and plugin configurations. |
 | A03 | Implement scheduled profile switching and notification rules through a bundled automation plugin. |
-| A04 | Configure real-time updates, periodic polling or manual sync per account. Fall back to polling when real-time updates are unavailable. |
+| A04 | Default to automatic sync every five minutes. Preserve explicit per-account choices of real-time updates, periodic polling or manual sync. Fall back to polling when real-time updates are unavailable. |
 | A05 | Default initial header and metadata indexing to **90 days**. Allow per-account changes including full history. Bodies remain on demand. |
 | A06 | Give each folder or label its own sync inclusion and offline retention controls. |
 | A07 | Each sending identity has its own display name, address, signature, reply-to, encryption preferences and composition defaults. |
