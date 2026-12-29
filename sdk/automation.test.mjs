@@ -52,3 +52,20 @@ test('Focus restores the prior rule, unavailable conditions persist and notes st
     assert.deepEqual(quote(kind, { ...source, privateNote: 'private' }), quote(kind, source))
   }
 })
+
+import { preview, arrivals } from './search.mts'
+test('smart folder preview is inert, skips missing operators and suppresses replay', () => {
+  const profile = structuredClone(profiles[0])
+  const folder = { id: 'due', account: 'work', condition: { plugin: 'reminders', field: 'due', value: 'today' } }
+  const hit = { id: '1', account: 'work', source: 'new', fields: { due: 'today' } }
+  const batch = [hit, hit, { ...hit, account: 'home' }, { ...hit, id: '2', source: 'history' },
+    { ...hit, id: '3', source: 'echo' }, { ...hit, id: '4', fields: {} }]
+  assert.deepEqual(preview(profile, folder, batch).map(row => row.result),
+    ['match','match','match','match','unavailable'])
+  const first = arrivals(profile, folder, batch, [])
+  assert.deepEqual(first.alerts, ['1'])
+  assert.deepEqual(arrivals(profile, folder, batch, JSON.parse(JSON.stringify(first.completed))).alerts, [])
+  profile.plugins.reminders.enabled = false
+  assert.ok(preview(profile, folder, batch).every(r => r.result === 'unavailable'))
+  assert.deepEqual(arrivals(profile, folder, batch, []).alerts, [])
+})

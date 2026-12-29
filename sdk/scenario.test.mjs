@@ -100,3 +100,15 @@ test('recurring approval binds a revision and retries only the confirmed follow-
   host.revoke()
   assert.throws(() => step('submit', { at: 2 }), /Scope/)
 })
+
+import { ocrPlan } from './search.mts'
+test('OCR needs separate consent, local content and a fresh grant for decrypted files', () => {
+  const host = new Scenario({ ...work, attachments: true })
+  assert.throws(() => ocrPlan(host, work, parts), /OCR/)
+  const grant = { ...work, attachments: true, ocr: true }
+  assert.deepEqual(ocrPlan(new Scenario(grant), work, parts), ['1'])
+  const expanded = new Scenario({ ...grant, decrypted: true })
+  assert.deepEqual(ocrPlan(expanded, work, parts), ['1', '2'])
+  expanded.revoke()
+  assert.throws(() => ocrPlan(expanded, work, parts), /Scope/)
+})
