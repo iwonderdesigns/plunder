@@ -505,17 +505,10 @@ impl Web {
             .ok_or(Error::Authorization)?;
         Ok(pages::safe_id(field(folder, "id")?)?.to_owned())
     }
-    fn submit_jmap(
-        &self,
-        url: &str,
-        a: &str,
-        from: &str,
-        to: &[String],
-        raw: &[u8],
-    ) -> Result<String> {
-        let identity = self.identity(url, a, from)?;
-        let drafts = self.role(url, a, "drafts")?;
-        let sent = self.role(url, a, "sent")?;
+    fn import_draft(&self, url: &str, a: &str, drafts: &str, raw: &[u8]) -> Result<String> {
+        if !self.editable {
+            return Err(Error::Authorization);
+        }
         let upload = Url::parse(
             &self
                 .upload
@@ -538,8 +531,22 @@ impl Web {
         if blob["accountId"] != a {
             return Err(Error::Invalid);
         }
-        let imported=self.jmap(url,a,"Email/import",json!({"emails":{"mail":{"blobId":field(&blob,"blobId")?,"mailboxIds":{(drafts.clone()):true},"keywords":{"$draft":true,"$seen":true}}}}))?;
+        let imported=self.jmap(url,a,"Email/import",json!({"emails":{"mail":{"blobId":field(&blob,"blobId")?,"mailboxIds":{(drafts):true},"keywords":{"$draft":true,"$seen":true}}}}))?;
         let id = field(&imported["created"]["mail"], "id")?;
+        Ok(pages::safe_id(id)?.to_owned())
+    }
+    fn submit_jmap(
+        &self,
+        url: &str,
+        a: &str,
+        from: &str,
+        to: &[String],
+        raw: &[u8],
+    ) -> Result<String> {
+        let identity = self.identity(url, a, from)?;
+        let drafts = self.role(url, a, "drafts")?;
+        let sent = self.role(url, a, "sent")?;
+        let id = self.import_draft(url, a, &drafts, raw)?;
         let rcpt: Vec<Value> = to.iter().map(|addr| json!({"email":addr})).collect();
         let submitted=self.jmap(url,a,"EmailSubmission/set",json!({
             "create":{"send":{"identityId":identity,"emailId":id,"envelope":{"mailFrom":{"email":from},"rcptTo":rcpt}}},
@@ -549,6 +556,30 @@ impl Web {
     }
 }
 impl Session {
+    pub(super) fn prepare_copy(&mut self, from: &str) -> Result<String> {
+        self.check_sender(from)?;
+        match self {
+            Self::Gmail(_) => Ok(String::new()),
+            Self::Jmap(w, url, a) => w.role(url, a, "drafts"),
+            _ => Err(Error::Invalid),
+        }
+    }
+    pub(super) fn create_copy(&mut self, folder: &str, raw: &[u8]) -> Result<String> {
+        match self {
+            Self::Gmail(w) if w.editable => {
+                let response = response(
+                    agent()
+                        .post(format!("{GMAIL}/drafts"))
+                        .header("Authorization", format!("Bearer {}", w.token.as_str()))
+                        .send_json(json!({"message":{"raw":encode(raw)}}))
+                        .map_err(http)?,
+                )?;
+                Ok(pages::safe_id(field(&response["message"], "id")?)?.to_owned())
+            }
+            Self::Jmap(w, url, a) => w.import_draft(url, a, folder, raw),
+            _ => Err(Error::Authorization),
+        }
+    }
     pub(super) fn check_sender(&mut self, from: &str) -> Result<()> {
         match self {
             Self::Gmail(w) if w.editable => Ok(()),
@@ -573,6 +604,12 @@ impl Session {
         }
     }
     pub(super) fn find_sent(&mut self, mid: &str) -> Result<Option<String>> {
+        self.find_message(mid, false)
+    }
+    pub(super) fn find_draft(&mut self, mid: &str) -> Result<Option<String>> {
+        self.find_message(mid, true)
+    }
+    fn find_message(&mut self, mid: &str, draft: bool) -> Result<Option<String>> {
         let token = mid
             .strip_prefix('<')
             .and_then(|s| s.strip_suffix("@plunder.invalid>"))
@@ -582,8 +619,13 @@ impl Session {
         match self {
             Self::Gmail(w) => {
                 let mut url = Url::parse(&format!("{GMAIL}/messages")).map_err(invalid)?;
-                url.query_pairs_mut()
-                    .append_pair("q", &format!("in:sent rfc822msgid:{mid}"));
+                url.query_pairs_mut().append_pair(
+                    "q",
+                    &format!(
+                        "in:{} rfc822msgid:{mid}",
+                        if draft { "drafts" } else { "sent" }
+                    ),
+                );
                 let result = w.get(url.as_str())?;
                 let Some(id) = result["messages"][0]["id"].as_str() else {
                     return Ok(None);
@@ -597,36 +639,47 @@ impl Session {
                     "{GMAIL}/messages/{}?format=metadata&metadataHeaders=Message-ID",
                     pages::safe_id(id)?
                 ))?;
-                Ok(gmail_receipt(&message, id, mid))
+                Ok(gmail_match(&message, id, mid, draft))
             }
             Self::Jmap(w, url, a) => {
-                let sent = w.role(url, a, "sent")?;
+                let sent = w.role(url, a, if draft { "drafts" } else { "sent" })?;
                 let result = w.call(
                     url,
                     a,
                     "Email/query",
-                    json!({"filter":{"inMailbox":sent,"header":["Message-ID",mid]}}),
+                    json!({"filter":{"inMailbox":sent,"header":["Message-ID",mid]},"calculateTotal":true}),
                 )?;
                 let Some(id) = result["ids"][0].as_str() else {
                     return Ok(None);
                 };
-                if result["ids"].as_array().is_none_or(|ids| ids.len() != 1) {
+                if (draft && result["total"] != 1)
+                    || result["ids"].as_array().is_none_or(|ids| ids.len() != 1)
+                {
                     return Ok(None);
                 }
                 let message = w.call(
                     url,
                     a,
                     "Email/get",
-                    json!({"ids":[id],"properties":["id","messageId","mailboxIds"]}),
+                    json!({"ids":[id],"properties":["id","messageId","mailboxIds","keywords"]}),
                 )?;
+                if draft
+                    && (message["list"][0]["keywords"]["$draft"] != true
+                        || message["list"]
+                            .as_array()
+                            .is_none_or(|rows| rows.len() != 1))
+                {
+                    return Ok(None);
+                }
                 Ok(jmap_receipt(&message["list"][0], id, &sent, mid))
             }
+            Self::Imap(_, _) if draft => Err(Error::Invalid),
             Self::Imap(client, _) => imap_receipt(client.as_mut(), mid),
         }
     }
 }
 
-fn gmail_receipt(m: &Value, id: &str, mid: &str) -> Option<String> {
+fn gmail_match(m: &Value, id: &str, mid: &str, draft: bool) -> Option<String> {
     let mut ids = m["payload"]["headers"].as_array()?.iter().filter(|h| {
         h["name"]
             .as_str()
@@ -634,7 +687,15 @@ fn gmail_receipt(m: &Value, id: &str, mid: &str) -> Option<String> {
     });
     let header = ids.next()?["value"].as_str()?.trim();
     (m["id"] == id
-        && m["labelIds"].as_array()?.iter().any(|v| v == "SENT")
+        && m["labelIds"]
+            .as_array()?
+            .iter()
+            .any(|v| v == if draft { "DRAFT" } else { "SENT" })
+        && (!draft
+            || !m["labelIds"]
+                .as_array()?
+                .iter()
+                .any(|v| v == "SENT" || v == "TRASH"))
         && header == format!("<{mid}>")
         && ids.next().is_none())
     .then(|| id.to_owned())
@@ -697,10 +758,17 @@ fn imap_receipt<T: Read + Write>(
 fn only_exact_sent_receipts_confirm_delivery() {
     let mid = "test@plunder.invalid";
     let mut g = json!({"id":"m","labelIds":["SENT"],"payload":{"headers":[{"name":"Message-ID","value":"<test@plunder.invalid>"}]}});
-    assert_eq!(gmail_receipt(&g, "m", mid).as_deref(), Some("m"));
-    assert!(gmail_receipt(&g, "m", "other").is_none());
+    assert_eq!(gmail_match(&g, "m", mid, false).as_deref(), Some("m"));
+    let mut draft = g.clone();
+    assert_eq!(gmail_match(&draft, "m", mid, true), None);
+    draft["labelIds"] = json!(["DRAFT"]);
+    assert_eq!(gmail_match(&draft, "m", mid, true).as_deref(), Some("m"));
+    assert_eq!(gmail_match(&draft, "m", mid, false), None);
+    draft["labelIds"] = json!(["DRAFT", "TRASH"]);
+    assert_eq!(gmail_match(&draft, "m", mid, true), None);
+    assert!(gmail_match(&g, "m", "other", false).is_none());
     g["labelIds"] = json!(["DRAFT"]);
-    assert!(gmail_receipt(&g, "m", mid).is_none());
+    assert!(gmail_match(&g, "m", mid, false).is_none());
     let j = json!({"id":"m","mailboxIds":{"s":true},"messageId":[mid]});
     assert_eq!(jmap_receipt(&j, "m", "s", mid).as_deref(), Some("m"));
     assert!(jmap_receipt(&j, "m", "draft", mid).is_none());

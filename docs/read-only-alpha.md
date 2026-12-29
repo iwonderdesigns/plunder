@@ -153,8 +153,8 @@ available after the updated sync fetches a message. Review addresses before
 saving, particularly when the login ID differs from the sending address.
 Forwarding quotes the plain text and excludes attachments. Plain, rich
 source and Markdown drafts, Cc and Bcc and recovery copies stay in the
-account’s local encrypted database. They never sync to the provider or
-appear in sample Drafts. Keep a separate copy before deleting a local
+account’s local encrypted database. Local saves and recovery never upload
+a message or appear in sample Drafts. Keep a separate copy before deleting a local
 draft. Account removal is blocked until the local drafts are deleted.
 
 If a save conflicts, use **Save a copy**. A changed connection generation
@@ -187,6 +187,23 @@ anything it reads. Plunder creates no plaintext exchange file.
 Stop, nonzero exit, empty output, invalid UTF-8 or more than 2 MiB leaves the
 original unchanged. Successful output enters the normal revision-checked
 recovery flow. If another window changed the draft, use **Save a copy**.
+
+## Controlled draft copies
+
+Only a debug service with `PLUNDER_TEST_DRAFTS=1` accepts explicit draft
+copies from writable Gmail and JMAP test accounts. JMAP also requires a
+configured test sender and the provider’s upload and submission capabilities.
+The standard release keeps this disabled. A copy requires a saved revision,
+a To address, a subject and a body. It includes Cc, Bcc and saved attachments.
+The account’s provider receives a separate draft. Later edits, deletion or
+sending of the local draft leave the provider copy in place.
+
+The service accepts `publish-copy` and `check-copy` through `provider draft`.
+Supply the generation, ID and revision on standard input. Publishing also
+requires the sender and, for another version, the previous copy revision.
+After a lost response the service only looks up the original Message-ID.
+A missing or changed match stops creation. Check Drafts and Sent before
+taking further action. There is no automatic two-way sync.
 
 ## Controlled sending
 

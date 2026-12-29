@@ -205,6 +205,8 @@ impl Profile {
                 let mode = self.alert_mode(a)?;
                 let identities = self.identities(a)?;
                 let folders = self.smart_folders(a)?;
+                let copy_sender = self.copy_sender(a)?;
+                row["copySender"] = json!(copy_sender);
                 row["smartFolders"] = json!(folders);
                 row["identities"] = json!(identities);
                 row["alerts"] = json!(mode);

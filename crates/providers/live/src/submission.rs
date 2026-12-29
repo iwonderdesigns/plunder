@@ -161,34 +161,19 @@ impl Profile {
             )
             .optional()?)
     }
-    pub(super) fn queue(&self, a: &str, id: &str, revision: i64, v: &Value) -> Result<()> {
-        let sender = field(v, "sender")?.to_string();
-        if !self.identities(a)?.contains(&sender)
-            || v["content"]["identity"]
-                .as_str()
-                .is_some_and(|choice| !choice.is_empty() && choice != sender)
-        {
-            return Err(Error::Stale);
-        }
-        let gmail = matches!(self.account(a)?.ok_or(Error::Missing)?.0, Config::Gmail);
-        let mid = format!("<{}@plunder.invalid>", auth::random()?);
-        let text = &v["content"];
+    pub(super) fn draft_message(
+        &self,
+        a: &str,
+        id: &str,
+        text: &Value,
+        sender: &str,
+        mid: &str,
+        keep_bcc: bool,
+    ) -> Result<Message> {
         let subject = field(text, "subject")?;
-        let delay = self.writing(a)?["undo"].as_u64().ok_or(Error::Storage)?;
-        let now = chrono::Utc::now().timestamp();
-        let (due, state) = match v.get("scheduleAt") {
-            None | Some(Value::Null) => (now + delay as i64, "queued"),
-            Some(value) => {
-                let at = value.as_i64().ok_or(Error::Invalid)?;
-                if !(now + 60..=now + 366 * 86400).contains(&at) {
-                    return Err(Error::Invalid);
-                }
-                (at, "scheduled")
-            }
-        };
         let body = field(text, "body")?;
         let mut builder = Message::builder()
-            .message_id(Some(mid.clone()))
+            .message_id(Some(mid.to_owned()))
             .from(sender.parse().map_err(invalid)?)
             .subject(subject);
         let mut seen = std::collections::HashSet::new();
@@ -208,7 +193,7 @@ impl Profile {
                 };
             }
         }
-        if gmail {
+        if keep_bcc {
             builder = builder.keep_bcc();
         }
         let part = match field(text, "format")? {
@@ -233,7 +218,7 @@ impl Profile {
             .as_array()
             .map(Vec::as_slice)
             .unwrap_or_default();
-        let msg = if files.is_empty() {
+        if files.is_empty() {
             builder.singlepart(part)
         } else {
             let mut parts = MultiPart::mixed().singlepart(part);
@@ -250,7 +235,34 @@ impl Profile {
             }
             builder.multipart(parts)
         }
-        .map_err(invalid)?;
+        .map_err(invalid)
+    }
+
+    pub(super) fn queue(&self, a: &str, id: &str, revision: i64, v: &Value) -> Result<()> {
+        let sender = field(v, "sender")?.to_string();
+        if !self.identities(a)?.contains(&sender)
+            || v["content"]["identity"]
+                .as_str()
+                .is_some_and(|choice| !choice.is_empty() && choice != sender)
+        {
+            return Err(Error::Stale);
+        }
+        let gmail = matches!(self.account(a)?.ok_or(Error::Missing)?.0, Config::Gmail);
+        let mid = format!("<{}@plunder.invalid>", auth::random()?);
+        let text = &v["content"];
+        let delay = self.writing(a)?["undo"].as_u64().ok_or(Error::Storage)?;
+        let now = chrono::Utc::now().timestamp();
+        let (due, state) = match v.get("scheduleAt") {
+            None | Some(Value::Null) => (now + delay as i64, "queued"),
+            Some(value) => {
+                let at = value.as_i64().ok_or(Error::Invalid)?;
+                if !(now + 60..=now + 366 * 86400).contains(&at) {
+                    return Err(Error::Invalid);
+                }
+                (at, "scheduled")
+            }
+        };
+        let msg = self.draft_message(a, id, text, &sender, &mid, gmail)?;
         let raw = msg.formatted();
         let recipients: Vec<_> = msg
             .envelope()

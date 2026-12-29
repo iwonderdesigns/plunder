@@ -3,6 +3,7 @@
 mod auth;
 mod content;
 mod destinations;
+mod draft_copy;
 mod drafts;
 mod edits;
 mod mailbox;
@@ -119,6 +120,8 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS writing(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,settings TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS senders(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,address TEXT NOT NULL,host TEXT,login TEXT);
  CREATE TABLE IF NOT EXISTS sender_aliases(a TEXT REFERENCES senders ON DELETE CASCADE,address TEXT NOT NULL,PRIMARY KEY(a,address));
+ CREATE TABLE IF NOT EXISTS draft_copies(a TEXT,id TEXT,revision INTEGER NOT NULL,mid TEXT UNIQUE NOT NULL,remote TEXT,
+ PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS submissions(a TEXT,id TEXT,revision INTEGER,generation TEXT,mid TEXT UNIQUE,raw BLOB,recipients TEXT,due INTEGER,state TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE RESTRICT);
  CREATE TABLE IF NOT EXISTS receipts(a TEXT REFERENCES accounts ON DELETE CASCADE,mid TEXT,provider_id TEXT,accepted INTEGER,draft_id TEXT,UNIQUE(a,draft_id),PRIMARY KEY(a,mid));
  CREATE TABLE IF NOT EXISTS smtp_copies(a TEXT,mid TEXT,raw BLOB NOT NULL,recipients TEXT NOT NULL,PRIMARY KEY(a,mid),FOREIGN KEY(a,mid) REFERENCES receipts ON DELETE CASCADE);

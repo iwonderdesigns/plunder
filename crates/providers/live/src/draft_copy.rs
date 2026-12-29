@@ -1,0 +1,313 @@
+//! One explicit, append-only provider copy of a saved revision. The local
+//! checkpoint never leaves the device. A lost response permits lookup only.
+use super::*;
+
+trait DraftProvider {
+    fn prepare(&mut self, sender: &str) -> Result<String>;
+    fn create(&mut self, folder: &str, raw: &[u8]) -> Result<String>;
+    fn lookup(&mut self, mid: &str) -> Result<Option<String>>;
+}
+impl DraftProvider for Session {
+    fn prepare(&mut self, sender: &str) -> Result<String> {
+        self.prepare_copy(sender)
+    }
+    fn create(&mut self, folder: &str, raw: &[u8]) -> Result<String> {
+        self.create_copy(folder, raw)
+    }
+    fn lookup(&mut self, mid: &str) -> Result<Option<String>> {
+        self.find_draft(mid)
+    }
+}
+
+impl Profile {
+    pub(super) fn copy_sender(&self, a: &str) -> Result<Option<String>> {
+        if !cfg!(debug_assertions)
+            || std::env::var("PLUNDER_TEST_DRAFTS").as_deref() != Ok("1")
+            || !self.writable(a)?
+        {
+            return Ok(None);
+        }
+        let (config, identity, _) = self.account(a)?.ok_or(Error::Missing)?;
+        match config {
+            Config::Gmail => Ok(Some(identity)),
+            Config::Jmap { .. } => self.sender(a),
+            Config::Imap { .. } => Ok(None),
+        }
+    }
+
+    pub(super) fn provider_copy(&self, a: &str, id: &str, v: &Value) -> Result<Value> {
+        if self.copy_sender(a)?.is_none() {
+            return Err(Error::Authorization);
+        }
+        let mut session = self.ticket(a)?.login()?;
+        session.check_access()?;
+        self.copy_revision(a, id, v, &mut session)
+    }
+
+    fn copy_revision(
+        &self,
+        a: &str,
+        id: &str,
+        v: &Value,
+        provider: &mut impl DraftProvider,
+    ) -> Result<Value> {
+        self.check_generation(a, v)?;
+        if !self.writable(a)? {
+            return Err(Error::Authorization);
+        }
+        let revision = v["revision"].as_i64().ok_or(Error::Invalid)?;
+        let lookup = field(v, "action")? == "check-copy";
+        let (saved,recovering):(Option<String>,bool)=self.db.query_row(
+            "SELECT saved,recovery IS NOT NULL FROM local_drafts WHERE a=? AND id=? AND revision=?
+            AND NOT EXISTS(SELECT 1 FROM submissions WHERE a=local_drafts.a AND id=local_drafts.id)",
+            params![a,id,revision],|r|Ok((r.get(0)?,r.get(1)?))).optional()?.ok_or(Error::Stale)?;
+        let previous: Option<(i64, String, Option<String>)> = self
+            .db
+            .query_row(
+                "SELECT revision,mid,remote FROM draft_copies WHERE a=? AND id=?",
+                params![a, id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let status = |state: &str, source: i64| json!({"id":id,"revision":revision,"copyRevision":source,"copyState":state});
+        if let Some((source, mid, expected)) = &previous {
+            let found = provider.lookup(mid)?;
+            let Some(found) = found else {
+                return Ok(status(
+                    if expected.is_some() {
+                        "conflict"
+                    } else {
+                        "unknown"
+                    },
+                    *source,
+                ));
+            };
+            pages::safe_id(&found)?;
+            if expected.as_ref().is_some_and(|old| old != &found) {
+                return Ok(status("conflict", *source));
+            }
+            if expected.is_none() {
+                self.confirm_copy(a, id, mid, &found)?;
+            }
+            if lookup || *source == revision || expected.is_none() {
+                return Ok(status("confirmed", *source));
+            }
+            if v["previousRevision"].as_i64() != Some(*source) {
+                return Err(Error::Stale);
+            }
+        } else if lookup || !v["previousRevision"].is_null() {
+            return Err(Error::Missing);
+        }
+        if recovering {
+            return Err(Error::Stale);
+        }
+        let saved = saved.ok_or(Error::Stale)?;
+        let text: Value = serde_json::from_str(&saved).map_err(storage)?;
+        let (config, identity, _) = self.account(a)?.ok_or(Error::Missing)?;
+        let sender = field(v, "sender")?;
+        if (config == Config::Gmail && !sender.eq_ignore_ascii_case(&identity))
+            || text["identity"]
+                .as_str()
+                .is_some_and(|from| !from.is_empty() && from != sender)
+        {
+            return Err(Error::Stale);
+        }
+        let mid = format!("<{}@plunder.invalid>", auth::random()?);
+        let raw = self
+            .draft_message(a, id, &text, sender, &mid, true)?
+            .formatted();
+        let folder = provider.prepare(sender)?;
+
+        // The saved text, grant and previous receipt can change during login.
+        // Claim atomically, then release SQLite before any provider write.
+        let tx = self.db.unchecked_transaction()?;
+        self.check_generation(a, v)?;
+        if !self.writable(a)? || !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM local_drafts WHERE a=? AND id=? AND revision=? AND saved=? AND recovery IS NULL)",
+            params![a,id,revision,saved],|r|r.get::<_,bool>(0))? || self.submission_state(a,id)?.is_some(){
+            return Err(Error::Stale);
+        }
+        let claimed = if let Some((_, old, _)) = previous {
+            tx.execute("UPDATE draft_copies SET revision=?,mid=?,remote=NULL WHERE a=? AND id=? AND mid=? AND remote IS NOT NULL",
+                params![revision,mid,a,id,old])?
+        } else {
+            tx.execute(
+                "INSERT OR IGNORE INTO draft_copies VALUES(?,?,?,?,NULL)",
+                params![a, id, revision, mid],
+            )?
+        };
+        if claimed != 1 {
+            return Err(Error::Stale);
+        }
+        tx.commit()?;
+        let Ok(remote) = provider.create(&folder, &raw) else {
+            return Ok(status("unknown", revision));
+        };
+        self.confirm_copy(a, id, &mid, &remote)?;
+        Ok(status("confirmed", revision))
+    }
+
+    fn confirm_copy(&self, a: &str, id: &str, mid: &str, remote: &str) -> Result<()> {
+        pages::safe_id(remote)?;
+        if self.db.execute("UPDATE draft_copies SET remote=? WHERE a=? AND id=? AND mid=? AND (remote IS NULL OR remote=?)",
+            params![remote,a,id,mid,remote])?!=1 {return Err(Error::Stale);}
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[derive(Default)]
+    struct Fake {
+        created: usize,
+        found: Option<String>,
+        lose: bool,
+    }
+    impl DraftProvider for Fake {
+        fn prepare(&mut self, sender: &str) -> Result<String> {
+            assert_eq!(sender, "me@example.invalid");
+            Ok("Drafts".into())
+        }
+        fn create(&mut self, folder: &str, raw: &[u8]) -> Result<String> {
+            assert_eq!(folder, "Drafts");
+            let text = String::from_utf8_lossy(raw);
+            assert!(text.contains("Bcc: private@example.invalid"));
+            assert!(text.contains("Original"));
+            assert!(!text.contains("local only"));
+            self.created += 1;
+            if self.lose {
+                Err(Error::Offline)
+            } else {
+                Ok(format!("mail{}", self.created))
+            }
+        }
+        fn lookup(&mut self, mid: &str) -> Result<Option<String>> {
+            assert!(mid.ends_with("@plunder.invalid>"));
+            Ok(self.found.clone())
+        }
+    }
+    fn save(p: &Profile) -> Value {
+        p.access("a", true).unwrap();
+        p.db.execute(
+            "UPDATE accounts SET identity='me@example.invalid' WHERE alias='a'",
+            [],
+        )
+        .unwrap();
+        let mut v = json!({"id":"draft","generation":p.generation("a").unwrap(),"action":"save",
+            "revision":0,"sender":"me@example.invalid",
+            "content":{"subject":"Original","body":"Test","recipient":"to@example.invalid","bcc":"private@example.invalid","format":"plain"}});
+        p.draft("a", &v).unwrap();
+        v["revision"] = json!(1);
+        v["action"] = json!("publish-copy");
+        v
+    }
+    #[test]
+    fn lost_reply_survives_restart_and_only_an_exact_match_resolves_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("mail.sqlite");
+        let open = || Profile::open_keyed(&path, "test".into(), &[7; 32]).unwrap();
+        let p = open();
+        p.db.execute(
+            "INSERT INTO accounts VALUES('a','\"Gmail\"','a','connected')",
+            [],
+        )
+        .unwrap();
+        let mut v = save(&p);
+        let mut f = Fake {
+            lose: true,
+            ..Default::default()
+        };
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
+            "unknown"
+        );
+        let mut open_request = v.clone();
+        open_request["action"] = json!("open");
+        drop(p);
+        let p = open();
+        assert_eq!(
+            p.draft("a", &open_request).unwrap()["copy"],
+            json!({"revision":1,"confirmed":false})
+        );
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
+            "unknown"
+        );
+        f.found = Some("remote".into());
+        v["action"] = json!("check-copy");
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
+            "confirmed"
+        );
+        f.found = Some("changed".into());
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
+            "conflict"
+        );
+        assert_eq!(f.created, 1);
+        assert_eq!(p.pending_count("a").unwrap(), 0);
+    }
+    #[test]
+    fn edits_during_preflight_prevent_upload() {
+        let p = sync::fixtures::profile();
+        let v = save(&p);
+        struct CompetingWindow<'a>(&'a Profile, Value);
+        impl DraftProvider for CompetingWindow<'_> {
+            fn prepare(&mut self, _: &str) -> Result<String> {
+                self.1["action"] = json!("checkpoint");
+                self.1["content"]["body"] = json!("concurrent edits");
+                self.0.draft("a", &self.1)?;
+                Ok("drafts".into())
+            }
+            fn lookup(&mut self, _: &str) -> Result<Option<String>> {
+                panic!("unexpected lookup")
+            }
+            fn create(&mut self, _: &str, _: &[u8]) -> Result<String> {
+                panic!("stale upload")
+            }
+        }
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut CompetingWindow(&p, v.clone())),
+            Err(Error::Stale)
+        );
+        let open = json!({"action":"open","revision":2,"generation":v["generation"],"id":"draft"});
+        let row = p.draft("a", &open).unwrap();
+        assert_eq!(row["content"]["body"], "concurrent edits");
+        assert!(row["copy"].is_null());
+    }
+
+    #[test]
+    fn recovery_grant_and_revision_are_checked_before_creating_copies() {
+        let p = sync::fixtures::profile();
+        let mut v = save(&p);
+        let mut f = Fake::default();
+        v["content"]["body"] = json!("local only");
+        p.copy_revision("a", "draft", &v, &mut f).unwrap();
+        f.found = Some("mail1".into());
+        p.copy_revision("a", "draft", &v, &mut f).unwrap();
+        v["action"] = json!("checkpoint");
+        p.draft("a", &v).unwrap();
+        v["action"] = json!("publish-copy");
+        assert_eq!(p.copy_revision("a", "draft", &v, &mut f), Err(Error::Stale));
+        v["revision"] = json!(2);
+        v["previousRevision"] = json!(1);
+        assert_eq!(p.copy_revision("a", "draft", &v, &mut f), Err(Error::Stale));
+        v["action"] = json!("save");
+        v["content"]["body"] = json!("Updated");
+        p.draft("a", &v).unwrap();
+        v["action"] = json!("publish-copy");
+        v["revision"] = json!(3);
+        f.found = None;
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
+            "conflict"
+        );
+        assert_eq!(f.created, 1);
+        f.found = Some("mail1".into());
+        p.copy_revision("a", "draft", &v, &mut f).unwrap();
+        p.access("a", false).unwrap();
+        assert_eq!(p.copy_revision("a", "draft", &v, &mut f), Err(Error::Stale));
+        assert_eq!(f.created, 2);
+    }
+}

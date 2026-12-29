@@ -1,4 +1,4 @@
-//! Local connected drafts never cross the sample service or a provider API.
+//! Local saves and checkpoints never contact a provider. Publishing a copy is explicit.
 //! Each checkpoint keeps the last explicit save intact until confirmed discard.
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -188,6 +188,9 @@ impl Profile {
             return Ok(json!({"headers":list,"total":total,"offset":offset}));
         }
         let id = pages::safe_id(field(v, "id")?)?;
+        if matches!(action, "publish-copy" | "check-copy") {
+            return self.provider_copy(a, id, v);
+        }
         if action == "dispatch" || action == "undo-send" || action == "check-send" {
             return self.submission(a, id, v);
         }
@@ -230,8 +233,9 @@ impl Profile {
                     recovery.as_ref().or(saved.as_ref()).ok_or(Error::Missing)?,
                 )
                 .map_err(storage)?;
+                let copy=tx.query_row("SELECT revision,remote IS NOT NULL FROM draft_copies WHERE a=? AND id=?",params![a,id],|r|Ok(json!({"revision":r.get::<_,i64>(0)?,"confirmed":r.get::<_,bool>(1)?}))).optional()?;
                 return Ok(
-                    json!({"id":id,"revision":revision,"content":content,"submission":state,"scheduleAt":self.scheduled_at(a,id)?,"recovered":recovery.is_some()}),
+                    json!({"id":id,"revision":revision,"copy":copy,"content":content,"submission":state,"scheduleAt":self.scheduled_at(a,id)?,"recovered":recovery.is_some()}),
                 );
             }
             "delete" | "discard" if revision > 0 => {
