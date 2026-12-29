@@ -1,6 +1,19 @@
 # Plunder implementation milestones
 
-**Next check · M3 controlled accounts** — Run the [read-only acceptance sequence](docs/read-only-alpha.md#controlled-acceptance-run) on macOS and Linux. Continue M0 packaging and provider registration in parallel.
+## Current checkpoint · 29 December 2026
+
+**Resume at M4.5, connected mail privacy.** See the [session handoff](docs/session-handoff.md) for the latest code, test commands and open checks. Continue with synthetic mail only. The next suggested regression uses two accounts with the same message ID and checks that **Show once** cannot carry over to the other account.
+
+| Milestone | Current evidence | Still needed |
+| --- | --- | --- |
+| M0–M1 | Desktop builds, sample mailbox and bundled Follow-ups pilot | Clean-machine packaging and remaining native platform checks |
+| M2 | Encrypted preview storage, draft recovery, outbox, backups and local search | Remaining recovery and scale acceptance in [the preview checklist](#m2-through-m4--first-usable-mail-preview) |
+| M3 | Synthetic coverage across M3.1–M3.6 | [Controlled account acceptance](docs/read-only-alpha.md#controlled-acceptance-run) on macOS and Linux, plus latency measurements |
+| M4 | Connected work across all eleven sections, including the reader and privacy controls below | Provider acceptance, remaining feature gaps and release-artifact demonstrations |
+| M5 | [Simulator coverage and a bounded service pilot](#m5--plugin-beta-verification) | Production integrations, containment and independent plugin verification |
+| M6 | Release criteria documented | Release candidate and stable v1 remain ahead |
+
+The checkmarks below record individual outcomes. The milestone exit criteria in [PLAN.md](PLAN.md#11-delivery-sequence) remain separate.
 
 ## M3 · Private read-only provider alpha
 
@@ -39,6 +52,16 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - M4.11 shows progress for scheduled and manual sync, with cancellation and a cache reload after stopping. A delayed synthetic poll in `liveMailbox` verifies that the current message remains readable.
 - M3.2 follow-up now has cancellation, status and a delayed Qt regression in `liveMailbox`. Measure real fetch latency and background sync contention separately.
 
+### Latest M4 checks · macOS arm64, synthetic mail
+
+- [x] **M4.1** · `76d9654` verifies grouped Undo against confirmed provider state. [Bulk workflow tests](tests/ui.cpp) include partial completion and cancellation.
+- [x] **M4.5** · `8d9391c` through `65d17d8` add an encrypted HTML alternative, isolated rendering, plain-text fallback and independent HTML refresh. The [reader review](docs/reader-review.md#connected-mail) covers legacy MIME headers and cached mail.
+- [x] **M4.5** · `0eaa9df`, `3a7f3b2` and `05284a7` cover scrolling over long HTML, one-time approval, the privacy shortcut and two independent persistent image settings. [Image worker tests](crates/providers/live/src/images.rs) cover destination filtering, decoding limits and likely tracking pixels.
+- [x] **M4.9** · `7faec4f` and `11bf873` cover explicit [provider draft copies](crates/providers/live/src/draft_copy.rs) and interrupted uploads in the controlled workflow.
+- [x] **M4.11** · `8d11867` adds [bounded feedback](apps/desktop/qml/controls/FeedbackToast.qml) with duplicate counts, error priority and a stable reader layout.
+- [ ] **M4.5** · Verify message-scoped image access across accounts, delayed responses, lock and reopen. Check the packaged WebEngine helper on all three targets. Trusted sender rules, link confirmation, receipts and warning attribution remain open.
+- [ ] **M4.9 / M4.11** · Complete two-way draft conflict handling and activity history. Keep automatic provider writes gated.
+
 ## M4 · Synthetic daily workflow
 
 The sample service never submits to a network provider. These commits exercise parts of each [M4 section](PLAN.md#m4--complete-daily-mail-workflow) on macOS arm64. Controlled provider acceptance, Linux verification and the two release-artifact demonstrations remain open.
@@ -46,16 +69,16 @@ The sample service never submits to a network provider. These commits exercise p
 | Section | Working sample path and evidence | Remaining work |
 | --- | --- | --- |
 | M4.1 | 17a4b76 and f9512d4 add atomic account-scoped bulk actions, stale selection rejection and grouped Undo. [Store tests](crates/store/src/database/tests/edits.rs) | Controlled grant and provider conflict verification |
-| M4.2 | 3abeeda adds CLI composition with Cc, quoted replies, forwards, signatures and bounded file copies in encrypted drafts. | Native attachment management, inline replies and full recipient controls |
-| M4.3 | 53a69c6 tests preflight holds, invalid Cc, lost replies and receipt reconciliation in the [simulated outbox](crates/store/src/database/tests/outbox.rs). | Gmail, SMTP and JMAP submission, actual plugin guards and delivery verification |
-| M4.4 | 4ef904c and 93e20a1 add profile notification controls and keyboard navigation. | Per-account rules, remaining Preferences pages, screen reader and recovery review |
-| M4.5 | 05fd582 covers visual masking over drafts and [inert image and URL policy tests](crates/mail/src/privacy.rs). | OS sharing detection, reader integration, receipt prompts and warning attribution |
+| M4.2 | 3abeeda adds CLI composition with Cc, quoted replies, forwards, signatures and bounded file copies in encrypted drafts. | Remaining attachment actions, compact inline replies and full recipient controls |
+| M4.3 | 53a69c6 tests preflight holds, invalid Cc, lost replies and receipt reconciliation in the [simulated outbox](crates/store/src/database/tests/outbox.rs). | Controlled Gmail, SMTP and JMAP delivery verification and production plugin guards |
+| M4.4 | 4ef904c and 93e20a1 add profile notification controls and keyboard navigation. | Remaining account rules and Preferences pages, screen reader and recovery review |
+| M4.5 | 05fd582 covers visual masking over drafts and [inert image and URL policy tests](crates/mail/src/privacy.rs). | OS sharing detection, trusted senders, original-link review, receipt prompts and warning attribution |
 | M4.6 | e4f401f checks automatic and explicit account selection and independent encrypted profiles with a checkpoint and pending send. | Automatic switching, multiple identities per account and live reconnect |
 | M4.7 | f47daf2 adds local groups, category search, snooze, wake and Favorites across archive and unstar. | Mixed-provider reconciliation, provider snooze, native grouping and category controls |
-| M4.8 | 80bdb06 adds three source formats, emphasis, split preview and recovery format persistence. | Full rich and inline Markdown editing, quote positioning, spell checking and detachable editors |
-| M4.9 | c691ffc tests offline JSON draft exchange, late edits and conflicts after discard or acceptance. | Editor launch, automatic exchange and provider draft reconciliation |
-| M4.10 | e2d5514 and 3815310 cover per-account delays, local schedules, simple templates, attachment checks and [desktop simulation](tests/ui.cpp). | Provider scheduling, advanced rules, template UI and send checks after recipient changes |
-| M4.11 | e5aca8a adds three palette modes, built-in view tabs, reader position restoration, mouse navigation, previews and partial Undo. | Pinned and detachable tabs, independent split views, configurable gestures, cancellation during background work and activity history |
+| M4.8 | 80bdb06 adds three source formats, emphasis, split preview and recovery format persistence. | Full rich and inline Markdown editing, cross-platform spelling review and detachable editors |
+| M4.9 | c691ffc tests offline JSON draft exchange, late edits and conflicts after discard or acceptance. | Automatic exchange and two-way provider draft reconciliation |
+| M4.10 | e2d5514 and 3815310 cover per-account delays, local schedules, simple templates, attachment checks and [desktop simulation](tests/ui.cpp). | Provider scheduling, advanced rules, multiple templates and send checks after recipient changes |
+| M4.11 | e5aca8a adds three palette modes, built-in view tabs, reader position restoration, mouse navigation, previews and partial Undo. | Pinned and detachable tabs, independent split views, configurable gestures, remaining background cancellation and activity history |
 
 The [README](README.md#simulate-an-outgoing-message) explains how to try the simulations with fictional mail.
 
