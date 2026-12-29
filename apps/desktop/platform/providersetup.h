@@ -6,6 +6,8 @@
 // Only the bundled service handles provider connections and keyring access.
 class ProviderSetup final : public QObject {
   Q_OBJECT
+  Q_PROPERTY(QVariantMap alerts READ alerts NOTIFY alertsChanged)
+  Q_PROPERTY(bool alertError READ alertError NOTIFY alertsChanged)
   Q_PROPERTY(bool busy READ busy NOTIFY changed)
   Q_PROPERTY(QVariantList accounts READ accounts NOTIFY changed)
   Q_PROPERTY(QString error READ error NOTIFY changed)
@@ -13,6 +15,10 @@ class ProviderSetup final : public QObject {
 public:
   explicit ProviderSetup(QString profile, QString executable = {});
   ~ProviderSetup() override;
+  QVariantMap alerts() const { return options; }
+  bool alertError() const { return failedSave; }
+  bool notifyAt(int hour) const;
+  Q_INVOKABLE void setAlerts(bool enabled, bool quiet);
   bool busy() const { return pending; }
   QVariantList accounts() const { return rows; }
   QString error() const { return failure; }
@@ -24,6 +30,7 @@ public:
   Q_INVOKABLE bool mail(const QString &operation, const QString &account, const QString &argument, const QString &generation);
 
 signals:
+  void alertsChanged();
   void changed();
   void added();
   void progress(int headers);
@@ -41,6 +48,8 @@ private:
   int processed = 0;
   QVariantList rows;
   QProcess process;
+  QVariantMap options{{"enabled", true}, {"quiet", false}};
+  bool failedSave = false;
   bool notified = false;
   bool pending = false;
   bool canceled = false;

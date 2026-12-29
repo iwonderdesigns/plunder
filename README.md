@@ -217,7 +217,7 @@ Sync is off by default. Choose a local path outside the profile, optionally in a
 
 ### Start at login
 
-On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. The remaining General settings are read-only previews.
+On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. In **Preferences → Notifications**, toggle generic tray alerts for read-only mail or pause alerts from 10 PM to 7 AM. The remaining General settings are read-only previews.
 
 Plunder writes a per-user LaunchAgent (`~/Library/LaunchAgents/org.plunder.preview.plist`) or XDG autostart entry (`$XDG_CONFIG_HOME/autostart/org.plunder.preview.desktop`, normally under `~/.config`). It starts the desktop with `--background` and leaves the window hidden. Without a tray, the desktop exits after connecting to the service.
 
@@ -316,8 +316,8 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
-- A unified live inbox, live search in the desktop, automatic discovery, push sync and native live-account notifications
-- Pause syncing, Linux fingerprint unlock, notification controls and interactive alerts (Tray-Notifications)
+- Live search in the desktop, automatic discovery, push sync and detailed native live-account notifications
+- Pause syncing, Linux fingerprint unlock, per-account notification rules and interactive alerts (Tray-Notifications)
 - General HTML rendering, trusted sender and per-message image controls, and desktop live attachment downloads (section 8, Mail content and trust)
 - Inline replies, separate compose windows, desktop outbox controls, live sending, reopening editor sessions and provider draft sync (section 6, Composer)
 - Desktop smart folder controls, advanced query editing, document text results and search history

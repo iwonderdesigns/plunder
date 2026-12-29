@@ -426,6 +426,34 @@ private slots:
     QVERIFY(lock.locked());
   }
 
+  void notificationPreferences() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.theme.setChoice("tokyo-night");
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    for (int i = 0; i < 6; ++i)
+      QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("mailAlerts")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Tab);
+    QTRY_VERIFY(app.item("quietHours")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    ProviderSetup restored(app.dir.path());
+    QVERIFY(!restored.notifyAt(22) && !restored.notifyAt(6));
+    QVERIFY(restored.notifyAt(7) && restored.notifyAt(21));
+    if (const auto path = qEnvironmentVariable("PLUNDER_ALERT_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    app.win->resize(640, 480);
+    app.item("mailAlerts")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!app.item("quietHours")->isEnabled());
+    QVERIFY(!app.providers.notifyAt(12));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
   void autoLockPreferences() {
     QTemporaryDir profile;
     AppLock lock(profile.path(), [](auto finish) { finish(true); });

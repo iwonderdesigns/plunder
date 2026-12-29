@@ -1,12 +1,22 @@
 #include "providersetup.h"
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QSaveFile>
+#include <QTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QRegularExpression>
 
 ProviderSetup::ProviderSetup(QString profile, QString executable)
     : directory(std::move(profile)), program(std::move(executable)) {
+  QFile saved(directory + "/notifications.json");
+  if (saved.exists()) {
+    const auto data = saved.open(QIODevice::ReadOnly)
+        ? QJsonDocument::fromJson(saved.read(1024)).object() : QJsonObject{};
+    failedSave = !data["enabled"].isBool() || !data["quiet"].isBool();
+    options["enabled"] = !failedSave && data["enabled"].toBool();
+    options["quiet"] = data["quiet"].toBool();
+  }
   if (program.isEmpty())
     program = QCoreApplication::applicationDirPath() + "/plunderd";
   auto env = QProcessEnvironment::systemEnvironment();
@@ -24,7 +34,8 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
       diagnostics.remove(0, end + 1);
       if (!notified && !canceled && row["arrivals"].toInt() > 0) {
         notified = true;
-        emit newMail();
+        if (notifyAt(QTime::currentTime().hour()))
+          emit newMail();
       }
       processed += row["headers"].toInt();
       emit progress(processed);
@@ -42,6 +53,21 @@ ProviderSetup::ProviderSetup(QString profile, QString executable)
 ProviderSetup::~ProviderSetup() {
   process.disconnect(this);
   cancel();
+}
+
+bool ProviderSetup::notifyAt(int hour) const {
+  return options.value("enabled").toBool()
+      && (!options.value("quiet").toBool() || (hour >= 7 && hour < 22));
+}
+
+void ProviderSetup::setAlerts(bool enabled, bool quiet) {
+  QSaveFile file(directory + "/notifications.json");
+  const QJsonObject next{{"enabled", enabled}, {"quiet", quiet}};
+  const auto data = QJsonDocument(next).toJson(QJsonDocument::Compact);
+  failedSave = !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit();
+  if (!failedSave)
+    options = next.toVariantMap();
+  emit alertsChanged();
 }
 
 void ProviderSetup::refresh() {
