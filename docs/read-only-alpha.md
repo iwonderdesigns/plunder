@@ -115,6 +115,17 @@ Plunder processes accounts separately in groups of up to 100 and stops on
 an unconfirmed change. **Stop after batch** skips groups that have not started.
 Earlier changes can already be saved. Sync before retrying.
 
+**Undo** above the list reverses confirmed changes from the last reversible
+batch. Check the action, accounts and count first. Use Unified inbox for a
+batch that spans accounts. Read status and stars are reversible. Gmail
+archive and JMAP archive with an unambiguous original membership can also
+be reversed. Trash, local labels and IMAP moves are excluded.
+
+The encrypted record survives restart. Plunder rechecks access, flags and
+folder membership before each reversal. An unexpected change stops the
+batch. Completed changes stay in place and an unconfirmed reversal requires
+sync before review. The service never automatically repeats it.
+
 For the service CLI, use `provider headers ALIAS 0` to review the generation
 and message IDs. Pipe a JSON object like the following into
 `build/plunderd provider edit ALIAS` in the same runtime directory.

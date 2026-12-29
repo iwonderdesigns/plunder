@@ -61,6 +61,61 @@ Pane {
     property bool stoppingBatch: false
     onPickedChanged: if (!picked.length) snapshot = new Set()
     property int confirmed: 0
+    property int batchSize: 0
+    property string pendingNotice: ""
+    readonly property string latestBatch: reversible[0]?.undo?.batch ?? ""
+    onLatestBatchChanged: if (bulkToast.visible && bulkToast.batch !== latestBatch) bulkToast.hide()
+    onSelectingChanged: if (selecting) bulkToast.hide()
+    Toast {
+        id: bulkToast
+        parent: live
+        z: 5
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        anchors.rightMargin: 24
+        anchors.bottomMargin: 88
+        width: Math.min(implicitWidth, parent.width - 48)
+        property string batch: ""
+        undoText: qsTr("Undo %1").arg(live.undoCount)
+        undoName: "bulkToastUndo"
+        undoEnabled: !live.service?.busy && !live.busy && batch === live.latestBatch
+        onUndo: {
+            hide()
+            live.undoBulk()
+        }
+    }
+    function announceBatch() {
+        const token = pendingNotice
+        pendingNotice = ""
+        if (!token || token !== latestBatch || !visible || !undoCount || !undoLabel || selecting) return
+        bulkToast.batch = token
+        bulkToast.show(qsTr("%1 · %2 of %3 reversible").arg(undoLabel).arg(undoCount).arg(batchSize), true)
+    }
+    readonly property var reversible: (service?.accounts ?? []).filter(row => row.undo?.ids?.length && row.generation)
+    readonly property int undoCount: reversible.reduce((n,row) => n + row.undo.ids.length, 0)
+    readonly property string undoLabel: {
+        switch (reversible[0]?.undo?.action) {
+        case "inbox": return qsTr("Archive")
+        case "unread": return qsTr("Mark as read")
+        case "read": return qsTr("Mark as unread")
+        case "unstar": return qsTr("Star")
+        case "star": return qsTr("Remove star")
+        default: return ""
+        }
+    }
+    function undoBulk() {
+        if (busy || service.busy || selecting || !undoCount || !undoLabel) return
+        const groups = []
+        for (const row of reversible) {
+            const receipt = row.undo
+            if (receipt.batch !== reversible[0].undo.batch || receipt.action !== reversible[0].undo.action) return
+            for (let i = 0; i < receipt.ids.length; i += 100) {
+                groups.push({account: row.account, change: {generation: row.generation,
+                    action: receipt.action, undoBatch: receipt.batch, ids: receipt.ids.slice(i, i + 100)}})
+            }
+        }
+        startBatch(groups, undoCount)
+    }
     property int anchorIndex: -1
     readonly property bool selecting: picked.length > 0
     readonly property bool editingBatch: batches.length > 0
@@ -107,12 +162,16 @@ Pane {
         if (busy || !selecting || service.busy || (action !== "label" && !batchWritable)) return
         if ((action === "archive" && !batchArchive) || (action === "trash" && !batchTrash)) return
         const groups = []
+        const token = service.draftId()
         for (const row of picked) {
             let group = groups.find(g => g.account === row.account && g.change.ids.length < 100)
             if (!group) {
                 group = {account: row.account, change: {generation: row.generation, ids: []}}
                 if (action === "label") group.change.label = tag
-                else group.change.action = action
+                else {
+                    group.change.action = action
+                    group.change.batch = token
+                }
                 groups.push(group)
             }
             if (!row.generation || group.change.generation !== row.generation || (!snapshot.has(targetKey(row)) && !headers.some(m => matches(m,row)))) {
@@ -121,7 +180,12 @@ Pane {
             }
             group.change.ids.push(row.id)
         }
+        startBatch(groups, picked.length)
+    }
+    function startBatch(groups, count) {
         stoppingBatch = false
+        pendingNotice = groups[0].change.batch ?? ""
+        batchSize = count
         batches = groups
         confirmed = 0
         problem = ""
@@ -134,9 +198,9 @@ Pane {
         if (!service.edit(group.account,group.change)) finishBatch(true)
     }
     function finishBatch(failed) {
-        editError = failed ? qsTr("Confirmed %1 of %2. Sync to check the remaining messages before retrying.").arg(confirmed + processed).arg(picked.length) : ""
-        if (!failed && stoppingBatch && confirmed < picked.length)
-            editError = qsTr("Stopped after %1 of %2. Remaining messages were skipped.").arg(confirmed).arg(picked.length)
+        editError = failed ? qsTr("Confirmed %1 of %2. Sync to check the remaining messages before retrying.").arg(confirmed + processed).arg(batchSize) : ""
+        if (!failed && stoppingBatch && confirmed < batchSize)
+            editError = qsTr("Stopped after %1 of %2. Remaining messages were skipped.").arg(confirmed).arg(batchSize)
         batches = []
         picked = []
         operation = ""
@@ -417,6 +481,8 @@ Pane {
         else clear()
     }
     function clear() {
+        pendingNotice = ""
+        bulkToast.hide()
         batches = []
         picked = []
         anchorIndex = -1
@@ -457,6 +523,7 @@ Pane {
         }
         function onAccountsLoaded() {
             live.refreshDue = live.visible
+            if (live.pendingNotice && !live.editingBatch) Qt.callLater(live.announceBatch)
             Qt.callLater(live.ensure)
         }
         function onChanged() {
@@ -710,7 +777,7 @@ Pane {
                 muted: true
                 objectName: "liveProgress"
                 visible: live.busy
-                text: live.editingBatch ? qsTr("Saving %1 of %2…").arg(live.confirmed + live.processed).arg(live.picked.length) :
+                text: live.editingBatch ? qsTr("Saving %1 of %2…").arg(live.confirmed + live.processed).arg(live.batchSize) :
                       live.operation === "save-part" ? (live.processed ? qsTr("Saving attachment · %1 KiB").arg(Math.ceil(live.processed / 1024)) : qsTr("Saving attachment…")) :
                       live.operation === "edit" ? qsTr("Saving…") :
                       live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
@@ -768,6 +835,28 @@ Pane {
                   qsTr("Sign in again to sync. Downloaded mail is still available.") : "")
             color: theme.colors["status-danger"]
             wrapMode: Text.Wrap
+        }
+        RowLayout {
+            visible: !bulkToast.visible && live.undoCount > 0 && !!live.undoLabel && !live.busy && !live.selecting && !live.drafts
+                && (live.unified || live.reversible.every(r => r.account === live.account))
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.minimumHeight: 48
+            Ink {
+                Layout.fillWidth: true
+                text: qsTr("Last reversible batch · %1 · %2").arg(live.undoLabel)
+                    .arg(live.reversible.map(r => r.account).join(", "))
+                wrapMode: Text.Wrap
+                maximumLineCount: 2
+            }
+            Tool {
+                objectName: "undoBulk"
+                enabled: !live.service?.busy
+                text: qsTr("Undo %1").arg(live.undoCount)
+                framed: true
+                onClicked: live.undoBulk()
+            }
         }
         GridLayout {
             id: splitPane

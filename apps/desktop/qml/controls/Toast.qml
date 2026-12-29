@@ -6,6 +6,9 @@ Item {
     id: toast
     property string text: ""
     property bool undoable: false
+    property string undoText: qsTr("Undo")
+    property string undoName: "toastUndo"
+    property bool undoEnabled: true
     signal undo()
     function show(message, canUndo) {
         text = message
@@ -28,6 +31,6 @@ Item {
         anchors.rightMargin: 10
         spacing: 16
         Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: toast.text }
-        Tool { objectName: "toastUndo"; visible: toast.undoable; framed: true; text: qsTr("Undo"); onClicked: toast.undo() }
+        Tool { objectName: toast.undoName; visible: toast.undoable; enabled: toast.undoEnabled; framed: true; text: toast.undoText; onClicked: toast.undo() }
     }
 }

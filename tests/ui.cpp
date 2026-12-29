@@ -2345,7 +2345,9 @@ else if (command === 'draft') {
 set -eu
 cd "$PLUNDER_RUNTIME_DIR"
 case "$2" in
- status) echo '{"account":"lab","status":"connected"}'
+ status) if test -e undoable; then
+            echo '{"account":"lab","status":"connected","generation":"v1","undo":{"batch":"'"$(cat group)"'","action":"inbox","ids":["same","b"]}}'
+         else echo '{"account":"lab","status":"connected"}'; fi
          echo '{"account":"two","status":"connected"}' ;;
  headers|browse)
  data=$(cat)
@@ -2359,9 +2361,22 @@ case "$2" in
  {"account":"two","generation":"v2","id":"same","sender":"Nora Ellis","subject":"Lunch tomorrow?","received":3,"writable":true,"inbox":true,"gmail":true}'"$extra"']}' ;;
  edit)
  data=$(cat)
+ case "$data" in
+   *'"undoBatch":'*)
+      test "$3" = lab
+      test "$data" = '{"action":"inbox","generation":"v1","ids":["same","b"],"undoBatch":"'"$(cat group)"'"}'
+      mv undoable reversed
+      echo '{"updated":2,"generation":"v1"}'
+      exit 0 ;;
+ esac
+ batch=$(printf '%s' "$data" | sed -n 's/.*"batch":"\([a-f0-9-]*\)".*/\1/p')
+ test -n "$batch"
+ if test "$3" = lab; then echo "$batch" > group; else test "$(cat group)" = "$batch"; fi
+ data=$(printf '%s' "$data" | sed 's/"batch":"[a-f0-9-]*",//')
  echo "$3 $data" >> changes
  if test "$3" = lab; then
    test "$data" = '{"action":"archive","generation":"v1","ids":["same","b"]}'
+   touch undoable
    echo '{"updated":1}' >&2
    if test -e slowbatch; then sleep 1; fi
    echo '{"updated":2,"generation":"v1"}'
@@ -2414,7 +2429,15 @@ esac
     app.click("bulkArchive");
     QTRY_VERIFY2(app.item("liveProblem")->property("text").toString().contains("2 of 4"),
                  qPrintable(app.item("liveProblem")->property("text").toString()));
+    auto *undo=app.item("bulkToastUndo");
+    QTRY_VERIFY(undo->isVisible() && undo->isEnabled());
+    QCOMPARE(undo->property("text").toString(),QString("Undo 2"));
     capture("Bulk-Progress");
+    undo->forceActiveFocus();
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("reversed")) && !app.providers.busy());
+    QTRY_VERIFY(!undo->isVisible() && !app.item("undoBulk")->isVisible() && list->property("count").toInt()==3);
+    frame();
     QFile changes(app.dir.filePath("changes"));
     QVERIFY(changes.open(QIODevice::ReadOnly));
     QCOMPARE(changes.readAll(),QByteArray(R"(lab {"action":"archive","generation":"v1","ids":["same","b"]}

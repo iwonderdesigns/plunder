@@ -21,7 +21,35 @@ pub(super) struct Flags {
     state: String,
 }
 
+impl Flags {
+    fn snapshot(&self, action: &Action, reversing: bool) -> String {
+        let mut labels = self.labels.clone();
+        labels.sort_unstable();
+        // A change in discovered mailbox roles must not redirect an Undo.
+        let route = match action {
+            Action::Move { from, to } if reversing => json!([to, from]),
+            Action::Move { from, to } => json!([from, to]),
+            _ => Value::Null,
+        };
+        json!([self.unread, self.starred, labels, route]).to_string()
+    }
+}
+
 impl Action {
+    fn inverse(&self, before: &Flags) -> Option<&'static str> {
+        match self {
+            Self::Unread(true) => Some("read"),
+            Self::Unread(false) => Some("unread"),
+            Self::Star(true) => Some("unstar"),
+            Self::Star(false) => Some("star"),
+            Self::Inbox(false) => Some("inbox"),
+            // A JMAP move is reversible only when the target membership
+            // was absent. IMAP moves lose the source UID and have no receipt.
+            Self::Move { to, .. } if !before.labels.contains(to) => Some("inbox"),
+            _ => None,
+        }
+    }
+
     fn parse(v: &Value, gmail: bool) -> Result<Self> {
         let name = field(v, "action")?;
         Ok(match name {
@@ -186,7 +214,42 @@ impl MailEdits for Session {
 }
 
 impl Profile {
-    fn save_flags(&self, a: &str, id: &str, f: &Flags) -> Result<()> {
+    pub(super) fn undo_targets(&self, a: &str) -> Result<Option<Value>> {
+        if !self.writable(a)? {
+            return Ok(None);
+        }
+        let mut q = self.db.prepare(
+            "SELECT u.batch,u.inverse,u.id FROM edit_undo u JOIN connections c
+            ON c.a=u.a AND c.generation=u.generation WHERE u.a=? ORDER BY u.rowid",
+        )?;
+        let mut rows = q.query([a])?;
+        let mut ids = vec![];
+        let mut info = Value::Null;
+        while let Some(row) = rows.next()? {
+            let batch: String = row.get(0)?;
+            let action: String = row.get(1)?;
+            if info.is_null() {
+                info = json!({"batch":batch,"action":action});
+            }
+            if info["batch"] != batch || info["action"] != action || ids.len() >= 5000 {
+                return Ok(None);
+            }
+            ids.push(row.get::<_, String>(2)?);
+        }
+        if ids.is_empty() {
+            return Ok(None);
+        }
+        info["ids"] = json!(ids);
+        Ok(Some(info))
+    }
+
+    fn save_flags(
+        &self,
+        a: &str,
+        id: &str,
+        f: &Flags,
+        undo: Option<(&str, &str, &str, &Action)>,
+    ) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         if tx.execute(
             "UPDATE headers SET unread=?,labels=? WHERE a=? AND id=?",
@@ -196,6 +259,18 @@ impl Profile {
             return Err(Error::Missing);
         }
         Self::set_star(&tx, a, id, f.starred)?;
+        if let Some((batch, inverse, generation, action)) = undo
+            && self.generation(a)? == generation
+            && self.writable(a)?
+        {
+            // Keep one confirmed group for the profile, including successful
+            // operations from earlier accounts when a later account fails.
+            tx.execute("DELETE FROM edit_undo WHERE batch<>?", [batch])?;
+            tx.execute(
+                "INSERT INTO edit_undo VALUES(?,?,?,?,?,?)",
+                params![a, id, generation, batch, inverse, f.snapshot(action, false)],
+            )?;
+        }
         if !f.unread {
             tx.execute("DELETE FROM arrivals WHERE a=? AND id=?", params![a, id])?;
         }
@@ -214,7 +289,7 @@ impl Profile {
             .collect::<rusqlite::Result<Vec<String>>>()?;
         for id in ids {
             match s.flags(&id) {
-                Ok(f) => self.save_flags(a, &id, &f)?,
+                Ok(f) => self.save_flags(a, &id, &f, None)?,
                 Err(Error::Missing) => {
                     self.db
                         .execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
@@ -281,19 +356,68 @@ impl Profile {
         }
         Ok(plan)
     }
-    fn apply_edit(&self, a: &str, s: &mut impl MailEdits, id: &str, action: &Action) -> Result<()> {
+    fn apply_edit(
+        &self,
+        a: &str,
+        s: &mut impl MailEdits,
+        id: &str,
+        action: &Action,
+        request: &Value,
+    ) -> Result<()> {
+        let batch = request
+            .get("batch")
+            .map(|_| safe_id(field(request, "batch")?))
+            .transpose()?;
+        let undo = request
+            .get("undoBatch")
+            .map(|_| safe_id(field(request, "undoBatch")?))
+            .transpose()?;
+        if batch.is_some() && undo.is_some() {
+            return Err(Error::Invalid);
+        }
         let before = s.flags(id)?;
+        let generation = field(request, "generation")?;
+        self.check_generation(a, request)?;
+        if !self.writable(a)? {
+            return Err(Error::Authorization);
+        }
+        if let Some(token) = undo {
+            let expected:String=self.db.query_row(
+                "SELECT expected FROM edit_undo WHERE a=? AND id=? AND generation=? AND batch=? AND inverse=?",
+                params![a,id,generation,token,field(request,"action")?],|r|r.get(0)).optional()?.ok_or(Error::Stale)?;
+            if before.snapshot(action, true) != expected {
+                self.db.execute(
+                    "DELETE FROM edit_undo WHERE a=? AND id=? AND batch=?",
+                    params![a, id, token],
+                )?;
+                return Err(Error::Stale);
+            }
+        }
         if action.matches(&before) {
-            return self.save_flags(a, id, &before);
+            return self.save_flags(a, id, &before, None);
         }
         if let Action::Move { from, .. } = action
             && !before.labels.contains(from)
         {
-            self.save_flags(a, id, &before)?;
+            self.save_flags(a, id, &before, None)?;
             return Err(Error::Stale);
         }
-        self.db
-            .execute("INSERT INTO pending_edits VALUES(?,?)", params![a, id])?;
+        // Consume the reversal before transport so a lost acknowledgement
+        // goes through normal readback and cannot submit the inverse twice.
+        let tx = self.db.unchecked_transaction()?;
+        self.check_generation(a, request)?;
+        if !self.writable(a)? {
+            return Err(Error::Authorization);
+        }
+        let consumed = tx.execute(
+            "DELETE FROM edit_undo WHERE a=? AND id=? AND (?3 IS NULL OR batch=?3)",
+            params![a, id, undo],
+        )?;
+        if undo.is_some() && consumed != 1 {
+            return Err(Error::Stale);
+        }
+        tx.execute("INSERT INTO pending_edits VALUES(?,?)", params![a, id])?;
+        tx.commit()?;
         s.change(id, action, &before)?;
         let after = match s.flags(id) {
             Err(Error::Missing)
@@ -309,7 +433,20 @@ impl Profile {
             }
             result => result?,
         };
-        self.save_flags(a, id, &after)?;
+        let receipt = batch
+            .filter(|_| {
+                action.matches(&after)
+                    && matches!(
+                        request["action"].as_str(),
+                        Some("star" | "unstar" | "read" | "unread" | "archive")
+                    )
+            })
+            .and_then(|b| {
+                action
+                    .inverse(&before)
+                    .map(|inverse| (b, inverse, generation, action))
+            });
+        self.save_flags(a, id, &after, receipt)?;
         if !action.matches(&after) {
             return Err(Error::Stale);
         }
@@ -325,7 +462,7 @@ impl Profile {
                 return Err(Error::Stale);
             }
             for (index, (id, action)) in plan.iter().enumerate() {
-                self.apply_edit(a, s, id, action)?;
+                self.apply_edit(a, s, id, action, v)?;
                 if plan.len() > 1 {
                     eprintln!("{}", json!({"updated":index+1}));
                 }
@@ -367,6 +504,165 @@ mod tests {
             }
         }
     }
+    #[derive(Default)]
+    struct StarMailbox {
+        starred: bool,
+        calls: usize,
+        moved: bool,
+        lose: bool,
+    }
+    impl MailEdits for StarMailbox {
+        fn flags(&mut self, _: &str) -> Result<Flags> {
+            Ok(Flags {
+                starred: self.starred,
+                labels: if self.moved {
+                    vec!["OTHER".into()]
+                } else {
+                    vec!["INBOX".into()]
+                },
+                ..Default::default()
+            })
+        }
+        fn change(&mut self, _: &str, action: &Action, _: &Flags) -> Result<()> {
+            let Action::Star(value) = action else {
+                panic!("unexpected action")
+            };
+            self.calls += 1;
+            self.starred = *value;
+            if self.lose {
+                Err(Error::Offline)
+            } else {
+                Ok(())
+            }
+        }
+    }
+
+    #[test]
+    fn only_confirmed_changes_are_reversible_across_accounts() {
+        let p = profile();
+        let mut a = StarMailbox::default();
+        let mut b = StarMailbox {
+            lose: true,
+            ..Default::default()
+        };
+        for name in ["a", "b"] {
+            p.pull(name, &mut complete("fixture")).unwrap();
+            p.access(name, true).unwrap();
+        }
+        let request = |name: &str| json!({"action":"star","batch":"selection","generation":p.generation(name).unwrap()});
+        p.apply_edit("a", &mut a, "same", &Action::Star(true), &request("a"))
+            .unwrap();
+        assert_eq!(
+            p.apply_edit("b", &mut b, "same", &Action::Star(true), &request("b")),
+            Err(Error::Offline)
+        );
+        assert_eq!(
+            p.undo_targets("a").unwrap().unwrap(),
+            json!({"batch":"selection","action":"unstar","ids":["same"]})
+        );
+        assert!(p.undo_targets("b").unwrap().is_none());
+        let undo = json!({"action":"unstar","undoBatch":"selection","generation":p.generation("a").unwrap()});
+        p.apply_edit("a", &mut a, "same", &Action::Star(false), &undo)
+            .unwrap();
+        assert_eq!(
+            p.apply_edit("a", &mut a, "same", &Action::Star(false), &undo),
+            Err(Error::Stale)
+        );
+        assert!(!a.starred && b.starred);
+        assert_eq!((a.calls, b.calls), (2, 1));
+        assert!(p.undo_targets("a").unwrap().is_none());
+    }
+
+    #[test]
+    fn lost_undo_is_reconciled_without_replaying_the_change() {
+        let p = profile();
+        p.pull("a", &mut complete("fixture")).unwrap();
+        p.access("a", true).unwrap();
+        let mut s = StarMailbox::default();
+        let edit =
+            json!({"action":"star","batch":"selection","generation":p.generation("a").unwrap()});
+        p.apply_edit("a", &mut s, "same", &Action::Star(true), &edit)
+            .unwrap();
+        s.lose = true;
+        let undo =
+            json!({"action":"unstar","undoBatch":"selection","generation":edit["generation"]});
+        assert_eq!(
+            p.apply_edit("a", &mut s, "same", &Action::Star(false), &undo),
+            Err(Error::Offline)
+        );
+        assert!(p.undo_targets("a").unwrap().is_none());
+        p.reconcile_edits("a", &mut s).unwrap();
+        assert_eq!(
+            p.apply_edit("a", &mut s, "same", &Action::Star(false), &undo),
+            Err(Error::Stale)
+        );
+        assert_eq!(s.calls, 2);
+    }
+
+    #[test]
+    fn archive_requires_a_unique_reversible_move() {
+        let flags = Flags {
+            labels: vec!["archive".into()],
+            ..Default::default()
+        };
+        let archive = Action::Move {
+            from: "inbox".into(),
+            to: "archive".into(),
+        };
+        let undo = Action::Move {
+            from: "archive".into(),
+            to: "inbox".into(),
+        };
+        let changed = Action::Move {
+            from: "archive".into(),
+            to: "new".into(),
+        };
+        assert!(archive.inverse(&flags).is_none());
+        assert_eq!(flags.snapshot(&archive, false), flags.snapshot(&undo, true));
+        assert_ne!(
+            flags.snapshot(&archive, false),
+            flags.snapshot(&changed, true)
+        );
+    }
+
+    #[test]
+    fn undo_skips_noops_moved_mail_and_revoked_accounts() {
+        let p = profile();
+        p.pull("a", &mut complete("fixture")).unwrap();
+        p.access("a", true).unwrap();
+        let mut a = StarMailbox {
+            starred: true,
+            ..Default::default()
+        };
+        let edit =
+            json!({"action":"star","batch":"selection","generation":p.generation("a").unwrap()});
+        let undo =
+            json!({"action":"unstar","undoBatch":"selection","generation":edit["generation"]});
+        p.apply_edit("a", &mut a, "same", &Action::Star(true), &edit)
+            .unwrap();
+        assert!(p.undo_targets("a").unwrap().is_none());
+        a.starred = false;
+        p.apply_edit("a", &mut a, "same", &Action::Star(true), &edit)
+            .unwrap();
+        a.moved = true;
+        assert_eq!(
+            p.apply_edit("a", &mut a, "same", &Action::Star(false), &undo),
+            Err(Error::Stale)
+        );
+        assert_eq!(a.calls, 1);
+        assert!(p.undo_targets("a").unwrap().is_none());
+        a.starred = false;
+        p.apply_edit("a", &mut a, "same", &Action::Star(true), &edit)
+            .unwrap();
+        p.access("a", false).unwrap();
+        assert!(p.undo_targets("a").unwrap().is_none());
+        assert_eq!(
+            p.apply_edit("a", &mut a, "same", &Action::Star(false), &undo),
+            Err(Error::Stale)
+        );
+        assert_eq!(a.calls, 2);
+    }
+
     #[test]
     fn validate_entire_selection_before_login() {
         let p = profile();
@@ -399,7 +695,13 @@ mod tests {
             }
             p.access("a", true).unwrap();
             let mut s = FakeMail { changes: 0, lose };
-            let result = p.apply_edit("a", &mut s, "same", &Action::Star(true));
+            let result = p.apply_edit(
+                "a",
+                &mut s,
+                "same",
+                &Action::Star(true),
+                &json!({"generation":p.generation("a").unwrap()}),
+            );
             let row = |a: &str| p.headers(a, 0).unwrap()["headers"][0].clone();
             if lose {
                 assert_eq!(result, Err(Error::Offline));
@@ -413,12 +715,24 @@ mod tests {
             assert_eq!(row("a")["starred"], true);
             assert_eq!(row("b")["starred"], false);
             assert_eq!(row("b")["writable"], false);
-            p.apply_edit("a", &mut s, "same", &Action::Star(true))
-                .unwrap();
+            p.apply_edit(
+                "a",
+                &mut s,
+                "same",
+                &Action::Star(true),
+                &json!({"generation":p.generation("a").unwrap()}),
+            )
+            .unwrap();
             assert_eq!(s.changes, 1);
             s.lose = false;
             assert_eq!(
-                p.apply_edit("a", &mut s, "same", &Action::Unread(true)),
+                p.apply_edit(
+                    "a",
+                    &mut s,
+                    "same",
+                    &Action::Unread(true),
+                    &json!({"generation":p.generation("a").unwrap()})
+                ),
                 Err(Error::Stale)
             );
             assert_eq!(row("a")["unread"], false);
