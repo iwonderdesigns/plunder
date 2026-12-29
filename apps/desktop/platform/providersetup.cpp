@@ -36,6 +36,13 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
   connect(&readerIdle, &QTimer::timeout, this, &ProviderSetup::closeReader);
   process.setProcessEnvironment(env);
   syncProcess.setProcessEnvironment(env);
+  viewProcess.setProcessEnvironment(env);
+  connect(&viewProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+    finishView(status == QProcess::NormalExit && code == 0);
+  });
+  connect(&viewProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) finishView(false);
+  });
   connect(&syncProcess, &QProcess::readyReadStandardOutput, this, [this] {
     if (!syncing()) return;
     // QProcess may split a line or deliver multiple committed pages together.
@@ -83,6 +90,11 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
 }
 
 ProviderSetup::~ProviderSetup() {
+  viewProcess.disconnect(this);
+  if (marking) {
+    viewProcess.kill();
+    viewProcess.waitForFinished(1000);
+  }
   syncProcess.disconnect(this);
   stopSync();
   // Idle readers may still be exiting after their pipe was closed. Reap
@@ -277,6 +289,39 @@ bool ProviderSetup::draft(const QString &account, const QVariantMap &input) {
   return true;
 }
 
+// Use the writer slot, leaving the reader pipe free for navigation.
+bool ProviderSetup::markViewed(const QString &account, const QString &generation, const QString &id) {
+  if (busy() || account.isEmpty() || generation.isEmpty() || id.isEmpty()) return false;
+  viewAccount = account;
+  viewGeneration = generation;
+  marking = true;
+  emit changed();
+  viewProcess.start(program, {"provider", "viewed", account});
+  viewProcess.write(QJsonDocument(QJsonObject{{"generation", generation}, {"id", id}}).toJson(QJsonDocument::Compact));
+  viewProcess.closeWriteChannel();
+  return true;
+}
+
+void ProviderSetup::finishView(bool success) {
+  const auto result = QJsonDocument::fromJson(viewProcess.readAllStandardOutput()).object();
+  viewProcess.readAllStandardError();
+  success = success && result["generation"].toString() == viewGeneration &&
+            result["badges"].isObject() && result["unread"].isDouble();
+  if (success) {
+    for (auto &row : rows) {
+      auto counts = row.toMap();
+      if (counts["account"] != viewAccount || counts["generation"] != viewGeneration) continue;
+      counts["unread"] = result["unread"].toInt();
+      counts["badges"] = result["badges"].toVariant();
+      counts["inboxUnread"] = result["badges"].toObject()["inbox"].toInt();
+      row = counts;
+    }
+  }
+  marking = false;
+  emit viewSaved(success);
+  emit changed();
+}
+
 bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   if (busy() || account.isEmpty() || account == "*")
     return false;
@@ -358,7 +403,7 @@ bool ProviderSetup::sync(const QString &account, const QVariantMap &view) {
 }
 
 void ProviderSetup::poll(const QVariantMap &view) {
-  if (syncPending || (pending && request.value(0) != "read" && request.value(0) != "headers"))
+  if (marking || syncPending || (pending && request.value(0) != "read" && request.value(0) != "headers"))
     return;
   for (const auto &row : rows) {
     const auto mode = row.toMap()["policy"].toMap()["mode"].toString();
@@ -495,7 +540,7 @@ void ProviderSetup::finish(bool success, QByteArray out, QByteArray err) {
     result.remove("refreshHtml");
 #endif
     if (imageRequest) result["imageResult"] = true;
-    if (completed[0] == "read") result["shown"] = images.size();
+    if (imageRequest || !images.isEmpty()) result["shown"] = images.size();
     if (success && problem.isEmpty() && completed[0] == "read" && !document.isEmpty()
         && (!imageRequest || !images.isEmpty()))
       result["htmlUrl"] = stageHtml(renderer, this, document, images);

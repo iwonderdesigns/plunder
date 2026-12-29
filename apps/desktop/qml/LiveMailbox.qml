@@ -278,6 +278,7 @@ Pane {
     property int savedPart: 0
     property bool picking: false
     onBodyChanged: if (!body) {
+        awaitingDisplay = false
         files = []
         releaseDocument()
         newsletterData = null
@@ -320,7 +321,10 @@ Pane {
         })
     }
     property string openedId: ""
-    readonly property var current: headers[list.currentIndex] ?? null
+    readonly property var current: {
+        const row = headers[list.currentIndex]
+        return row?.unread && viewed(row) ? Object.assign({}, row, {unread: false}) : row ?? null
+    }
     readonly property bool narrow: app.narrow
     readonly property bool syncing: !!service?.syncing
     readonly property bool busy: !!operation
@@ -467,6 +471,32 @@ Pane {
             problem = qsTr("Another account operation is running. Try again shortly.")
         }
     }
+    // Wait until the body is visible. A replacement clears awaitingDisplay
+    // before a timer for the previous message can mark the new one.
+    property bool awaitingDisplay: false
+    property var viewQueue: []
+    property var confirmedViews: []
+    function viewed(row) {
+        return viewQueue.some(v => matches(v, row)) || confirmedViews.some(v => matches(v, row))
+    }
+    function saveNextView() {
+        if (!viewQueue.length || service.busy || app.locked) return
+        const first = viewQueue[0]
+        service.markViewed(first.account, first.generation, first.id)
+    }
+    Timer {
+        interval: 100
+        running: live.awaitingDisplay && !!live.body && readerPane.visible &&
+                 live.app.visible && live.app.mailActive && !live.selecting
+        onTriggered: {
+            live.awaitingDisplay = false
+            const row = live.current
+            if (!row?.unread || row.pending || !row.generation ||
+                !live.matches(row, {account: live.openedAccount, id: live.openedId, generation: live.openedGeneration})) return
+            live.viewQueue = live.viewQueue.concat([{account: row.account, generation: row.generation, id: row.id}])
+            live.saveNextView()
+        }
+    }
     function read(index) {
         if ((busy && operation !== "read") || index < 0 || index >= headers.length) return
         if (selecting) { selectRow(index, 0); return }
@@ -572,6 +602,7 @@ Pane {
         drafts = false
         generation = ""
         editError = ""
+        confirmedViews = []
         headers = []
         total = 0
         offset = 0
@@ -590,6 +621,7 @@ Pane {
         // A full page of newer arrivals can displace the row being opened.
         // Let the download finish before the final cache refresh reconciles it.
         if (partial && index < 0 && operation === "read") return
+        confirmedViews = []
         headers = result.headers
         if (index < 0) {
             body = ""
@@ -601,6 +633,13 @@ Pane {
     }
     Connections {
         target: live.service
+        function onViewSaved(success) {
+            const row = live.viewQueue[0]
+            if (success && live.headers.some(m => live.matches(m, row)))
+                live.confirmedViews = live.confirmedViews.concat([row])
+            live.viewQueue = live.viewQueue.slice(1)
+            if (!success && live.visible) feedback.post(qsTr("Couldn’t mark the message as read."), true)
+        }
         function onImagePolicyChanged() {
             if (!live.visible || !live.htmlUrl || live.service.imagePolicyError || live.selecting) return
             const index = live.headers.findIndex(row => row.account === live.openedAccount &&
@@ -624,6 +663,7 @@ Pane {
             Qt.callLater(live.ensure)
         }
         function onChanged() {
+            if (!live.service.busy && live.viewQueue.length) Qt.callLater(live.saveNextView)
             if (live.restartRead && live.visible && !live.service.foregroundBusy) {
                 live.restartRead = false
                 live.operation = ""
@@ -744,6 +784,7 @@ Pane {
                 live.extracted = !!result.html
                 live.legacy = !!result.legacy
                 live.body = result.text || qsTr("This message has no readable text.")
+                if (!checked) live.awaitingDisplay = !!live.current?.unread
                 if (checked) {
                     if (live.htmlUrl) feedback.reset()
                     else feedback.post(qsTr("No displayable HTML found. Showing plain text."), false)
@@ -787,7 +828,7 @@ Pane {
                 Tool { objectName: "bulkTrash"; iconOnly: true; glyph: "trash-2"; text: qsTr("Move to Trash"); enabled: live.batchTrash; onClicked: live.bulk("trash") }
                 Tool {
                     objectName: "bulkRead"
-                    readonly property bool mark: live.picked.some(m => m.unread)
+                    readonly property bool mark: live.picked.some(m => m.unread && !live.viewed(m))
                     enabled: live.batchWritable
                     iconOnly: true
                     glyph: mark ? "mail-open" : "mail"
@@ -1074,6 +1115,7 @@ Pane {
                         app: live.app
                         width: list.width
                         message: Object.assign({}, modelData, {
+                            unread: !!modelData.unread && !live.viewed(modelData),
                             attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
                                 modelData.id === live.openedId && live.files.length > 0),
                             time: Qt.formatDateTime(new Date(modelData.received * 1000), "MMM d"),

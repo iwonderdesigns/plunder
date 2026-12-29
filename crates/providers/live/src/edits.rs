@@ -251,6 +251,7 @@ impl Profile {
         undo: Option<(&str, &str, &str, &Action)>,
     ) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
+        tx.execute("DELETE FROM local_seen WHERE a=? AND id=?", params![a, id])?;
         if tx.execute(
             "UPDATE headers SET unread=?,labels=? WHERE a=? AND id=?",
             params![f.unread, json!(f.labels).to_string(), a, id],
@@ -452,7 +453,7 @@ impl Profile {
         }
         Ok(())
     }
-    pub fn edit(&self, a: &str, v: &Value) -> Result<()> {
+    pub fn edit(&self, a: &str, v: &Value) -> Result<Value> {
         let plan = self.plan(a, v)?;
         self.online(a, |s| {
             s.check_access()?;
@@ -469,11 +470,7 @@ impl Profile {
             }
             Ok(())
         })?;
-        println!(
-            "{}",
-            json!({"updated":plan.len(),"generation":v["generation"]})
-        );
-        Ok(())
+        Ok(json!({"updated":plan.len(),"generation":v["generation"]}))
     }
 }
 

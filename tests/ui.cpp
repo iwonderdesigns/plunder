@@ -2563,12 +2563,19 @@ if test "$2" = status; then
   echo '{"account":"lab","generation":"v1","status":"connected"}'
   exit
 fi
+if test "$2" = viewed; then
+  test "$3" = lab
+  test "$(cat)" = '{"generation":"v1","id":"m"}'
+  touch viewed
+  echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}'
+  exit
+fi
 test "$2" = desktop-reader
 echo x >> starts
 while IFS= read -r frame; do
   case "$frame" in
     *'"method":"headers"'*|*'"method":"browse"'*)
-      echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"m","sender":"Lab","subject":"First","received":1}]}' ;;
+      echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"m","sender":"Lab","subject":"First","unread":true,"received":1}]}' ;;
     *'"id":"slow"'*) echo '{"receivedBytes":8192}' >&2; exec sleep 30 ;;
     *'"id":"lost"'*) printf 'partial'; exit 1 ;;
     *'"generation":"v1","id":"m"'*)
@@ -2586,9 +2593,18 @@ echo x >> retired
     auto *list = app.item("liveList");
     QTRY_VERIFY(list && list->hasActiveFocus() && !app.providers.busy());
     const auto starts = [&] { return QFileInfo(app.dir.filePath("starts")).size(); };
+    QTRY_VERIFY(visualChild(list, "providerRow-0"));
+    const auto unread = [&] {
+      return visualChild(list, "providerRow-0")->property("message").value<QJSValue>().property("unread");
+    };
+    QTRY_VERIFY(unread().toBool());
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("viewed")));
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_COMPARE(app.item("liveBody")->property("text").toString(), "Reused reader");
     QCOMPARE(starts(), 2);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("viewed")) && !app.providers.busy());
+    QVERIFY(unread().isBool() && !unread().toBool());
+    QCOMPARE(app.providers.accounts().first().toMap()["inboxUnread"].toInt(), 0);
     QVERIFY(lock.lock());
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("retired")));
     lock.unlock();
@@ -2641,6 +2657,7 @@ commit_page() {
 }
 case "$2" in
   status) echo '{"account":"lab","generation":"v1","status":"connected","policy":{"mode":"poll"}}' ;;
+  viewed) cat >> viewed; echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}' ;;
   headers) page ;;
   browse)
     cat >/dev/null
@@ -2699,6 +2716,8 @@ esac
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_COMPARE(live->property("body").toString(), "First issue");
     QVERIFY(app.providers.syncing());
+    QTRY_COMPARE(visualChild(list, "providerRow-0")->property("message").value<QJSValue>().property("unread").toVariant(), QVariant(false));
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("viewed")));
     capture("Sync-Reading");
     QFile next(app.dir.filePath("next"));
     QVERIFY(next.open(QIODevice::WriteOnly));
@@ -2728,7 +2747,10 @@ esac
     QVERIFY(finish.open(QIODevice::WriteOnly));
     finish.close();
     QTRY_VERIFY(labHeadersReady(refreshed));
-    QTRY_VERIFY(!app.providers.busy() && list->hasActiveFocus());
+    QFile views(app.dir.filePath("viewed"));
+    QTRY_VERIFY(views.exists() && !app.providers.busy() && list->hasActiveFocus());
+    QVERIFY(views.open(QIODevice::ReadOnly));
+    QCOMPARE(views.readAll(), QByteArray(R"({"generation":"v1","id":"mail-1"})"));
     QCOMPARE(list->property("currentIndex").toInt(), 1);
     QCOMPARE(notices.count(), 0);
     app.win->resize(1440, 1024);
@@ -2981,6 +3003,7 @@ esac
         "\"headers\":[{\"generation\":\"v1\",\"id\":\"remote-1\",\"account\":\"lab\",\"sender\":\"Maya Chen\","
         "\"label\":\"'\"$label\"'\",\"starred\":'\"$star\"',\"writable\":true,\"gmail\":true,\"inbox\":true,\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
         " else echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":0,\"headers\":[]}' ; fi ;;\n"
+        " viewed) cat >> viewed; echo '{\"generation\":\"v1\",\"unread\":0,\"badges\":{\"inbox\":0}}' ;;\n"
         " manage) test \"$3\" = lab; data=$(cat); echo \"$data\" > snoozed; echo '{}' ;;\n"
         " local-label) test \"$3\" = lab; test \"$(cat)\" = '{\"generation\":\"v1\",\"id\":\"remote-1\",\"label\":\"Studio\"}'\n"
         " touch tagged; echo '{\"generation\":\"v1\"}' ;;\n"

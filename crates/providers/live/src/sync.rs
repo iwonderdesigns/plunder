@@ -255,6 +255,10 @@ impl Profile {
                     }
                 }
                 if !h.unread {
+                    tx.execute(
+                        "DELETE FROM local_seen WHERE a=? AND id=?",
+                        params![a, h.id],
+                    )?;
                     tx.execute("DELETE FROM arrivals WHERE a=? AND id=?", params![a, h.id])?;
                 }
             }

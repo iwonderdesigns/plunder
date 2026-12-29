@@ -41,7 +41,7 @@ public:
   bool syncing() const { return syncPending; }
   int checkedHeaders() const { return processed; }
   bool foregroundBusy() const { return pending; }
-  bool busy() const { return pending || syncPending; }
+  bool busy() const { return pending || syncPending || marking; }
   QVariantList accounts() const { return rows; }
   QString error() const { return failure; }
   Q_INVOKABLE void refresh();
@@ -54,6 +54,7 @@ public:
   Q_INVOKABLE void manage(const QString &account, const QVariantMap &settings);
   Q_INVOKABLE QString draftId() const;
   Q_INVOKABLE bool draft(const QString &account, const QVariantMap &input);
+  Q_INVOKABLE bool markViewed(const QString &account, const QString &generation, const QString &id);
   Q_INVOKABLE bool edit(const QString &account, const QVariantMap &change);
   Q_INVOKABLE QString pickAttachment();
   Q_INVOKABLE QString exportPath(const QString &name);
@@ -62,6 +63,7 @@ public:
   Q_INVOKABLE bool mail(const QString &operation, const QString &account, const QString &argument, const QString &generation);
 
 signals:
+  void viewSaved(bool success);
   void imagePolicyChanged();
   void alertsChanged();
   void changed();
@@ -90,6 +92,10 @@ private:
   QByteArray reply;
   void startSync(const QStringList &args, const QVariantMap &view);
   void finishSync(bool success);
+  QProcess viewProcess;
+  bool marking = false;
+  QString viewAccount, viewGeneration;
+  void finishView(bool success);
   QProcess syncProcess;
   bool syncPending = false;
   bool syncCanceled = false;

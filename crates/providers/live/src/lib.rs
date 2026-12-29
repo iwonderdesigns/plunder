@@ -359,7 +359,14 @@ impl Profile {
                 println!("{}", self.draft(a, &Self::bounded_input(4 * 1024 * 1024)?)?);
                 Ok(())
             }
-            ["edit", a] if valid(a) => self.edit(a, &Self::input()?),
+            ["edit", a] if valid(a) => {
+                println!("{}", self.edit(a, &Self::input()?)?);
+                Ok(())
+            }
+            ["viewed", a] if valid(a) => {
+                println!("{}", self.viewed(a, &Self::input()?)?);
+                Ok(())
+            }
             ["local-label", a] if valid(a) => {
                 println!("{}", self.local_label(a, &Self::input()?)?);
                 Ok(())
@@ -410,9 +417,11 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
     let busy = |_| io::Error::other("Plunder service already running");
     let lock = open("readonly.lock")?;
     let worker = match args {
-        ["sync", _] | ["sync", _, "--desktop"] | ["tick"] | ["tick", "--desktop"] => {
-            Some("readonly-sync.lock")
-        }
+        ["viewed", _]
+        | ["sync", _]
+        | ["sync", _, "--desktop"]
+        | ["tick"]
+        | ["tick", "--desktop"] => Some("readonly-sync.lock"),
         ["desktop-reader"]
         | ["headers", _, _]
         | [

@@ -35,6 +35,12 @@ views load from the cache and refresh when sync ends. An open message stays
 readable while it remains on that page. Bodies and attachments download
 on demand. Edits, drafts and account changes wait until sync ends.
 
+Displaying the message body marks the message as read. Selecting a row or
+canceling the download before the body appears leaves it unread. Plunder
+saves this change locally for read-only accounts and asks the provider to
+mark it read for accounts with edit access. During sync the row updates
+immediately and the change waits for sync to finish. No read receipt is sent.
+
 **Stop sync** ends the current run, including any remaining
 accounts in a scheduled run. Committed pages stay on disk. The next sync
 resumes from the saved cursor. Stopping a run leaves the schedule unchanged
@@ -44,9 +50,9 @@ In Preferences, open the account’s More menu to disconnect, sign in again or r
 ordinary desktop profile, run
 `PLUNDER_RUNTIME_DIR="$HOME/.plunder/preview" build/plunderd provider status`
 to see the same account list. For other profiles use their absolute private
-directory. The provider profile allows one sync and one desktop
-reader at a time. Setup and changes to mail or accounts require exclusive
-access. Provider commands can run alongside the desktop mailbox service.
+directory. Sync and automatic read updates take turns while one desktop
+reader can continue browsing. Setup and other changes to mail or accounts
+require exclusive access. Provider commands can run alongside the desktop mailbox service.
 
 The desktop reuses an encrypted database connection for listing, filtering and
 opening messages. It releases the operation lock after each request. The reader

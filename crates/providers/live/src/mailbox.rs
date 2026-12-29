@@ -13,6 +13,11 @@ impl Profile {
                 FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TEMP VIEW provider_headers AS SELECT h.* FROM headers h
                 WHERE NOT EXISTS(SELECT 1 FROM local_sent s WHERE s.a=h.a AND s.id=h.id);
+            CREATE TABLE IF NOT EXISTS local_seen(a TEXT,id TEXT,generation TEXT NOT NULL,PRIMARY KEY(a,id),
+                FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TEMP VIEW visible_headers AS SELECT h.a,h.id,h.received,h.sender,h.subject,
+                h.unread AND NOT EXISTS(SELECT 1 FROM local_seen s JOIN connections USING(a,generation)
+                    WHERE s.a=h.a AND s.id=h.id) AS unread,h.labels FROM headers h;
             CREATE TEMP VIEW mail_view AS SELECT h.id,received,sender,subject,unread,
              EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a AS owner,c.generation,
              EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) OR
@@ -32,7 +37,7 @@ impl Profile {
              coalesce(l.name,'') AS local_label,
              EXISTS(SELECT 1 FROM manifests f WHERE f.a=h.a AND f.id=h.id AND json_array_length(f.files)>0) AS has_file,
              coalesce((SELECT due FROM snoozes z WHERE z.a=h.a AND z.id=h.id AND due>unixepoch()),0) AS wake
-             FROM headers h LEFT JOIN local_sent ls ON ls.a=h.a AND ls.id=h.id LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
+             FROM visible_headers h LEFT JOIN local_sent ls ON ls.a=h.a AND ls.id=h.id LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
         Ok(())
     }
     pub(super) fn local_label(&self, account: &str, v: &Value) -> Result<Value> {
@@ -102,6 +107,40 @@ impl Profile {
         tx.commit()?;
         Ok(())
     }
+    pub(super) fn viewed(&self, a: &str, v: &Value) -> Result<Value> {
+        self.check_generation(a, v)?;
+        let id = field(v, "id")?;
+        let unread: bool = self
+            .db
+            .query_row(
+                "SELECT unread FROM visible_headers JOIN parts USING(a,id)
+             WHERE a=?1 AND id=?2 AND part=0 AND NOT EXISTS(
+                SELECT 1 FROM pending_edits WHERE a=?1 AND id=?2)",
+                params![a, id],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or(Error::Missing)?;
+        if unread && self.writable(a)? {
+            self.edit(
+                a,
+                &json!({"generation":v["generation"],"action":"read","ids":[id]}),
+            )?;
+        } else if unread {
+            // Keep the provider's raw flags for incremental synchronization.
+            self.db.execute(
+                "INSERT OR REPLACE INTO local_seen VALUES(?,?,?)",
+                params![a, id, field(v, "generation")?],
+            )?;
+        }
+        let count: i64 = self.db.query_row(
+            "SELECT count(*) FROM visible_headers WHERE a=? AND unread",
+            [a],
+            |r| r.get(0),
+        )?;
+        Ok(json!({"generation":v["generation"],"unread":count,"badges":self.badges(a)?}))
+    }
+
     fn badges(&self, account: &str) -> Result<Value> {
         Ok(self.db.query_row("SELECT count(*) FILTER(WHERE inbox AND NOT trash AND wake=0),
             count(*) FILTER(WHERE starred AND NOT trash),count(*) FILTER(WHERE sent AND NOT trash),
@@ -117,7 +156,7 @@ impl Profile {
     }
 
     fn counts(&self) -> Result<Vec<Value>> {
-        let mut st=self.db.prepare("SELECT alias,status,count(id),coalesce(sum(unread),0),min(received) FROM accounts LEFT JOIN headers ON a=alias GROUP BY alias ORDER BY alias")?;
+        let mut st=self.db.prepare("SELECT alias,status,count(id),coalesce(sum(unread),0),min(received) FROM accounts LEFT JOIN visible_headers ON a=alias GROUP BY alias ORDER BY alias")?;
         let mut rows = Vec::new();
         let mut total = 0;
         let mut unread = 0;
@@ -313,7 +352,7 @@ impl Profile {
     }
 
     pub fn hits(&self, query: &str) -> Result<Vec<Value>> {
-        let mut stmt=self.db.prepare("SELECT h.a,h.id,sender,subject,received,unread,data FROM headers h LEFT JOIN parts p ON h.a=p.a AND h.id=p.id AND p.part=0 ORDER BY received DESC,h.a,h.id")?;
+        let mut stmt=self.db.prepare("SELECT h.a,h.id,sender,subject,received,unread,data FROM visible_headers h LEFT JOIN parts p ON h.a=p.a AND h.id=p.id AND p.part=0 ORDER BY received DESC,h.a,h.id")?;
         let mut rows = stmt.query([])?;
         let mut matches = vec![];
         let q = query.to_lowercase();
@@ -353,6 +392,40 @@ mod tests {
         sync::{fixtures::*, *},
         *,
     };
+    #[test]
+    fn viewing_requires_a_cached_body_and_preserves_provider_flags() {
+        let p = profile();
+        for a in ["a", "b"] {
+            p.pull(a, &mut complete("shared")).unwrap();
+        }
+        let v = json!({"generation":p.generation("a").unwrap(),"id":"same"});
+        assert_eq!(p.viewed("a", &v), Err(Error::Missing));
+        p.db.execute("INSERT INTO parts VALUES('a','same',0,x'41')", [])
+            .unwrap();
+        assert_eq!(p.viewed("a", &v).unwrap()["unread"], 0);
+        p.pull("a", &mut complete("shared")).unwrap();
+        assert_eq!(p.counts().unwrap()[2]["unread"], 1);
+        assert_eq!(
+            p.browse("*", 0, "all", "", true).unwrap()["headers"][0]["account"],
+            "b"
+        );
+        assert!(
+            p.db.query_row("SELECT unread FROM provider_headers WHERE a='a'", [], |r| r
+                .get::<_, bool>(0))
+                .unwrap()
+        );
+        // After seeing a provider read, a later provider unread wins.
+        let mut seen = complete("shared");
+        seen.0[0].as_mut().unwrap().rows[0].unread = false;
+        p.pull("a", &mut seen).unwrap();
+        p.pull("a", &mut complete("shared")).unwrap();
+        assert_eq!(p.counts().unwrap()[2]["unread"], 2);
+        assert_eq!(p.viewed("a", &v).unwrap()["unread"], 0);
+        p.db.execute("UPDATE connections SET generation='new' WHERE a='a'", [])
+            .unwrap();
+        assert_eq!(p.viewed("a", &v), Err(Error::Stale));
+        assert_eq!(p.counts().unwrap()[2]["unread"], 2);
+    }
     #[test]
     fn identical_ids_are_independent_even_when_revoked() {
         let p = profile();
