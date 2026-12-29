@@ -3044,6 +3044,30 @@ two {"action":"archive","generation":"v2","ids":["same"]}
     QCOMPARE(body->property("text").toString(),QString("- First\n- Second"));
     app.click("draftList");
     QCOMPARE(body->property("text").toString(),QString("First\nSecond"));
+    if (app.formats.spellingAvailable()) {
+      if (QGuiApplication::platformName() == "cocoa") {
+        QSignalSpy ready(&app.formats, &DraftFormats::spellingReady);
+        app.formats.checkSpelling("👋 qzzzzxxxyyy", 3, -1);
+        QTRY_VERIFY(!ready.isEmpty());
+        QCOMPARE(ready.first().at(1).toInt(), 3);
+      }
+      body->setProperty("text", "👋 wrng");
+      app.click("draftSpell");
+      auto *editor = app.win->findChild<QObject *>("draftEditor");
+      const int request = editor->property("spellRequest").toInt();
+      emit app.formats.spellingReady(request, 3, 4, {"wrong"});
+      QCOMPARE(body->property("selectedText").toString(),QString("wrng"));
+      auto *guess = visualChild(app.win->contentItem(),"suggestion-0");
+      QVERIFY(guess);
+      guess->forceActiveFocus();
+      QTest::keyClick(app.win,Qt::Key_Space);
+      QCOMPARE(body->property("text").toString(),QString("👋 wrong"));
+      const int stale = editor->property("spellRequest").toInt();
+      body->setProperty("text","Changed");
+      emit app.formats.spellingReady(stale, 3, 4, {"wrong"});
+      QVERIFY(!app.item("skipWord")->isVisible());
+      QCOMPARE(body->property("text").toString(),QString("Changed"));
+    }
     body->setProperty("text","**Hello**");
     app.click("draftSplit");
     QTRY_VERIFY(app.item("draftPreview")->isVisible());

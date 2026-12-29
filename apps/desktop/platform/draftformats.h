@@ -8,6 +8,7 @@
 // The scratch document must never load files or network resources.
 class DraftFormats final : public QObject {
   Q_OBJECT
+  Q_PROPERTY(bool spellingAvailable READ spellingAvailable CONSTANT)
   Q_PROPERTY(bool externalAvailable READ externalAvailable CONSTANT)
   const QString program;
   QProcess external;
@@ -30,6 +31,9 @@ class DraftFormats final : public QObject {
     QVariant loadResource(int, const QUrl &) override { return {}; }
   };
 public:
+  bool spellingAvailable() const;
+  Q_INVOKABLE void checkSpelling(const QString &text, int start, int request);
+  Q_SIGNAL void spellingReady(int request, int offset, int length, QStringList guesses);
   explicit DraftFormats(QString path = qEnvironmentVariable("PLUNDER_DRAFT_EDITOR"))
       : program(std::move(path)) {
     external.setStandardErrorFile(QProcess::nullDevice());

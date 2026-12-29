@@ -9,6 +9,28 @@ Sheet {
     property var files: []
     property bool externalEditing: false
     property string externalError: ""
+    property int spellRequest: 0
+    property var spelling: null
+    function clearSpelling() {
+        ++spellRequest
+        spelling = null
+    }
+    function checkNext(start) {
+        spelling = {offset: -3}
+        app.formats.checkSpelling(body.text, start, ++spellRequest)
+    }
+    function correctWord(word) {
+        if (!spelling || spelling.offset < 0 || body.readOnly || app.locked || app.masked) return
+        const start = spelling.offset
+        const end = start + spelling.length
+        if (word) {
+            body.remove(start, end)
+            body.insert(start, word)
+        }
+        checkNext(word ? start + word.length : end)
+    }
+    onFrozenChanged: if (frozen) clearSpelling()
+    onExternalEditingChanged: if (externalEditing) clearSpelling()
     function externalEdit() {
         if (!connectedDraft || !canSave || conflict || recovery !== wanted || app.locked || app.masked) return
         showQuote()
@@ -18,6 +40,15 @@ Sheet {
     }
     Connections {
         target: editor.app.formats
+        function onSpellingReady(request, offset, length, guesses) {
+            if (editor.spellRequest !== request) return
+            if (!editor.visible || editor.app.masked || editor.app.locked || body.readOnly) {
+                editor.clearSpelling()
+                return
+            }
+            editor.spelling = {offset, length, guesses}
+            if (offset >= 0) body.select(offset, offset + length)
+        }
         function onExternalFinished(ok, text) {
             if (!editor.externalEditing) return
             editor.externalEditing = false
@@ -369,6 +400,7 @@ Sheet {
         else discard()
     }
     onClosed: {
+        clearSpelling()
         if (externalEditing) { externalEditing = false; app.formats.stopExternal() }
         externalError = ""
         replying = false
@@ -570,6 +602,7 @@ Sheet {
                     persistentSelection: true
                     readOnly: editor.frozen || editor.externalEditing
                     objectName: "draftBody"
+                    onTextChanged: editor.clearSpelling()
                     padding: 16
                     leftPadding: 16
                     wrapMode: TextEdit.Wrap
@@ -662,6 +695,40 @@ Sheet {
             }
         }
         RowLayout {
+            visible: !!editor.spelling && !editor.app.masked && !editor.app.locked
+            Layout.leftMargin: 16
+            Layout.rightMargin: 12
+            Ink {
+                Layout.fillWidth: true
+                text: editor.spelling?.offset === -3 ? qsTr("Checking spelling…")
+                    : editor.spelling?.offset === -2 ? qsTr("No dictionary available")
+                    : editor.spelling?.offset === -1 ? qsTr("Spelling check complete")
+                    : qsTr("Check selected word")
+            }
+            Repeater {
+                model: editor.spelling?.guesses ?? []
+                Tool {
+                    required property int index
+                    required property string modelData
+                    Layout.maximumWidth: editor.width * 0.17
+                    objectName: "suggestion-" + index
+                    text: modelData
+                    framed: true
+                    onClicked: editor.correctWord(modelData)
+                }
+            }
+            Tool {
+                visible: editor.spelling?.offset >= 0
+                objectName: "skipWord"
+                text: qsTr("Skip")
+                onClicked: editor.correctWord("")
+            }
+            Tool {
+                text: qsTr("Done")
+                onClicked: { editor.clearSpelling(); body.forceActiveFocus() }
+            }
+        }
+        RowLayout {
             visible: !editor.frozen && !editor.externalEditing
             Layout.leftMargin: 12
             Tool {
@@ -703,6 +770,15 @@ Sheet {
             Tool { objectName: "draftBold"; iconOnly: true; glyph: "bold"; text: qsTr("Bold"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(true) }
             Tool { iconOnly: true; glyph: "italic"; text: qsTr("Italic"); enabled: editor.format !== "plain"; onClicked: editor.emphasize(false) }
             Tool { objectName: "draftList"; iconOnly: true; glyph: "list"; text: qsTr("Toggle list"); onClicked: editor.toggleList() }
+            Tool {
+                objectName: "draftSpell"
+                visible: editor.app.formats.spellingAvailable
+                enabled: body.length > 0 && !editor.spelling
+                text: qsTr("Check spelling")
+                iconOnly: true
+                glyph: "check"
+                onClicked: editor.checkNext(0)
+            }
             Tool {
                 objectName: "draftSplit"
                 text: editor.split ? qsTr("Source only") : qsTr("Split preview")
