@@ -387,7 +387,7 @@ impl Profile {
         }
     }
     #[cfg(test)]
-    fn dispatch_once(
+    pub(super) fn dispatch_once(
         &self,
         a: &str,
         id: &str,

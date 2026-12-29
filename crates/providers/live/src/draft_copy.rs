@@ -297,7 +297,7 @@ mod tests {
         assert_eq!(p.pending_count("a").unwrap(), 0);
     }
     #[test]
-    fn delayed_lookup_cannot_confirm_after_an_edit_or_deletion() {
+    fn delayed_lookup_cannot_confirm_after_an_edit_deletion_or_acceptance() {
         struct Delayed<'a>(&'a Profile, Value);
         impl DraftProvider for Delayed<'_> {
             fn prepare(&mut self, _: &str) -> Result<String> {
@@ -308,14 +308,22 @@ mod tests {
             }
             fn lookup(&mut self, _: &str) -> Result<Option<String>> {
                 self.0.draft("a", &self.1)?;
+                if self.1["action"] == "queue" {
+                    self.0
+                        .dispatch_once("a", "draft", 2, || Ok("synthetic-receipt".into()))?;
+                }
                 Ok(Some("mail1".into()))
             }
         }
-        for action in ["checkpoint", "delete"] {
+        for action in ["checkpoint", "delete", "queue"] {
             let p = sync::fixtures::profile();
             let mut v = save(&p);
             p.copy_revision("a", "draft", &v, &mut Fake::default())
                 .unwrap();
+            if action == "queue" {
+                p.configure_sender("a", &json!({"address":"me@example.invalid"}))
+                    .unwrap();
+            }
             v["action"] = json!("check-copy");
             let mut edit = v.clone();
             edit["action"] = json!(action);
@@ -329,6 +337,18 @@ mod tests {
                 v["revision"] = json!(2);
                 assert_eq!(p.draft("a", &v).unwrap()["content"]["body"], "Newer text");
             } else {
+                assert_eq!(p.draft_count("a").unwrap(), 0);
+                if action == "queue" {
+                    assert_eq!(
+                        p.db.query_row(
+                            "SELECT count(*) FROM receipts WHERE draft_id='draft'",
+                            [],
+                            |r| r.get::<_, i64>(0)
+                        )
+                        .unwrap(),
+                        1
+                    );
+                }
                 assert_eq!(
                     p.db.query_row("SELECT count(*) FROM draft_copies", [], |r| r
                         .get::<_, i64>(0))
@@ -440,4 +460,21 @@ mod tests {
         assert_eq!(p.copy_revision("a", "draft", &v, &mut f), Err(Error::Stale));
         assert_eq!(f.created, 2);
     }
+}
+
+#[test]
+fn local_only_account_can_save_but_cannot_request_a_copy() {
+    let p = sync::fixtures::profile();
+    let mut v = json!({"id":"local","action":"save","generation":p.generation("a").unwrap(),
+        "revision":0,"content":{"subject":"Local","recipient":"","body":"Unsent","format":"plain"}});
+    p.draft("a", &v).unwrap();
+    v["revision"] = json!(1);
+    for action in ["publish-copy", "check-copy"] {
+        v["action"] = json!(action);
+        assert_eq!(p.draft("a", &v), Err(Error::Authorization));
+    }
+    v["action"] = json!("open");
+    let saved = p.draft("a", &v).unwrap();
+    assert_eq!(saved["content"]["body"], "Unsent");
+    assert!(saved["copy"].is_null());
 }
