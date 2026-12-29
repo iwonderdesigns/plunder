@@ -57,25 +57,8 @@ fn gmail_files(v: &Value, files: &mut Vec<Value>) {
         }
     }
 }
-fn imap_files(b: &BodyStructure, files: &mut Vec<Value>) {
-    let (common, other) = match b {
-        BodyStructure::Multipart { bodies, .. } => {
-            for sub in bodies {
-                imap_files(sub, files);
-            }
-            return;
-        }
-        BodyStructure::Basic { common, other, .. }
-        | BodyStructure::Text { common, other, .. }
-        | BodyStructure::Message { common, other, .. } => (common, other),
-    };
-    if common.ty.ty.eq_ignore_ascii_case("text")
-        && common.ty.subtype.eq_ignore_ascii_case("plain")
-        && common.disposition.is_none()
-    {
-        return;
-    }
-    let name = common
+fn imap_name<'a>(common: &'a imap_proto::BodyContentCommon<'_>) -> Option<&'a str> {
+    common
         .disposition
         .as_ref()
         .and_then(|d| d.params.as_ref())
@@ -83,8 +66,63 @@ fn imap_files(b: &BodyStructure, files: &mut Vec<Value>) {
         .flatten()
         .chain(common.ty.params.iter().flatten())
         .find(|(k, _)| k.eq_ignore_ascii_case("filename") || k.eq_ignore_ascii_case("name"))
-        .map(|(_, n)| n.as_ref());
-    file(files, name, Some(other.octets.into()));
+        .map(|(_, n)| n.as_ref())
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum ImapKind {
+    Plain,
+    Html,
+    File,
+}
+
+fn imap_kind(common: &imap_proto::BodyContentCommon<'_>, legacy: bool) -> ImapKind {
+    if !common.ty.ty.eq_ignore_ascii_case("text") {
+        return ImapKind::File;
+    }
+    // Older manifests counted HTML and inline text as numbered downloads.
+    // Preserve that mapping for exports even if a part isn't cached yet.
+    if legacy {
+        return if common.ty.subtype.eq_ignore_ascii_case("plain") && common.disposition.is_none() {
+            ImapKind::Plain
+        } else {
+            ImapKind::File
+        };
+    }
+    if imap_name(common).is_some()
+        || common
+            .disposition
+            .as_ref()
+            .is_some_and(|d| !d.ty.eq_ignore_ascii_case("inline"))
+    {
+        ImapKind::File
+    } else if common.ty.subtype.eq_ignore_ascii_case("plain") {
+        ImapKind::Plain
+    } else if common.ty.subtype.eq_ignore_ascii_case("html") {
+        ImapKind::Html
+    } else {
+        ImapKind::File
+    }
+}
+
+fn imap_files(b: &BodyStructure, files: &mut Vec<Value>, legacy: bool) {
+    let (common, other) = match b {
+        BodyStructure::Multipart { bodies, .. } => {
+            for sub in bodies {
+                imap_files(sub, files, legacy);
+            }
+            return;
+        }
+        BodyStructure::Basic { common, other, .. }
+        | BodyStructure::Text { common, other, .. }
+        | BodyStructure::Message { common, other, .. } => (common, other),
+    };
+    if imap_kind(common, legacy) == ImapKind::File && files.len() < 128 {
+        file(files, imap_name(common), Some(other.octets.into()));
+        if !legacy {
+            files.last_mut().unwrap()["imapVersion"] = json!(2);
+        }
+    }
 }
 fn gmail_html(v: &Value) -> Option<&Value> {
     if v["filename"].as_str().is_some_and(|n| !n.is_empty()) {
@@ -117,15 +155,15 @@ fn gmail_part<'a>(v: &'a Value, part: &mut usize, body: bool) -> Option<&'a Valu
 fn imap_part(
     b: &BodyStructure,
     part: &mut usize,
-    body: bool,
+    kind: ImapKind,
     path: &mut Vec<u32>,
-    html: bool,
+    legacy: bool,
 ) -> Result<Option<(&'static str, usize)>> {
     let (common, other) = match b {
         BodyStructure::Multipart { bodies, .. } => {
             for (i, sub) in bodies.iter().enumerate() {
                 path.push(i as u32 + 1);
-                if let Some(enc) = imap_part(sub, part, body, path, html)? {
+                if let Some(enc) = imap_part(sub, part, kind, path, legacy)? {
                     return Ok(Some(enc));
                 }
                 path.pop();
@@ -136,20 +174,10 @@ fn imap_part(
         | BodyStructure::Text { common, other, .. }
         | BodyStructure::Message { common, other, .. } => (common, other),
     };
-    let plain = common.ty.ty.eq_ignore_ascii_case("text")
-        && common.ty.subtype.eq_ignore_ascii_case("plain")
-        && common.disposition.is_none();
-    if html {
-        if !common.ty.ty.eq_ignore_ascii_case("text")
-            || !common.ty.subtype.eq_ignore_ascii_case("html")
-            || common.disposition.is_some()
-        {
-            return Ok(None);
-        }
-    } else if body != plain {
+    if imap_kind(common, legacy && kind == ImapKind::File) != kind {
         return Ok(None);
     }
-    if !body {
+    if kind == ImapKind::File {
         *part -= 1;
         if *part != 0 {
             return Ok(None);
@@ -177,6 +205,7 @@ impl Session {
         mut part: usize,
         files: &mut Vec<Value>,
         html: &mut bool,
+        legacy: bool,
     ) -> Result<Vec<u8>> {
         let body = part == 0;
         match self {
@@ -254,12 +283,23 @@ impl Session {
                     .and_then(|f| f.bodystructure())
                     .ok_or(Error::Missing)?;
                 let mut path = vec![];
-                imap_files(b, files);
-                let (encoding, size) = match imap_part(b, &mut part, body, &mut path, false)? {
+                imap_files(b, files, legacy);
+                let (encoding, size) = match imap_part(
+                    b,
+                    &mut part,
+                    if body {
+                        ImapKind::Plain
+                    } else {
+                        ImapKind::File
+                    },
+                    &mut path,
+                    legacy,
+                )? {
                     Some(data) => data,
                     None if body => {
                         *html = true;
-                        imap_part(b, &mut part, true, &mut path, true)?.ok_or(Error::Missing)?
+                        imap_part(b, &mut part, ImapKind::Html, &mut path, false)?
+                            .ok_or(Error::Missing)?
                     }
                     _ => return Err(Error::Missing),
                 };
@@ -311,6 +351,17 @@ impl Profile {
             )
             .optional()?)
     }
+    fn legacy_parts(&self, a: &str, id: &str, part: usize) -> Result<bool> {
+        // Direct CLI downloads can precede a manifest. Preserve their numbering
+        // when the body is subsequently fetched and the manifest is written.
+        Ok(self.db.query_row(
+            "SELECT coalesce((SELECT json_extract(files,'$[0].imapVersion') IS NOT 2
+                FROM manifests WHERE a=?1 AND id=?2),
+                ?3 OR EXISTS(SELECT 1 FROM parts WHERE a=?1 AND id=?2 AND part>0))",
+            params![a, id, part > 0],
+            |r| r.get(0),
+        )?)
+    }
     fn part_bytes(&self, a: &str, id: &str, part: usize, refresh: bool) -> Result<Vec<u8>> {
         Ok(
             match if refresh {
@@ -330,7 +381,9 @@ impl Profile {
                     eprintln!("Fetching requested part");
                     let mut files = vec![];
                     let mut html = false;
-                    let result = self.online(a, |s| s.content(id, part, &mut files, &mut html));
+                    let legacy = self.legacy_parts(a, id, part)?;
+                    let result =
+                        self.online(a, |s| s.content(id, part, &mut files, &mut html, legacy));
                     let d = match result {
                         Err(Error::Missing) if part == 0 && !files.is_empty() => vec![],
                         other => other?,
@@ -434,6 +487,66 @@ impl Profile {
         }
         Ok(())
     }
+}
+
+#[test]
+fn imap_separates_inline_alternatives_from_named_files() {
+    let wire = concat!(
+        "* 1 FETCH (BODYSTRUCTURE (",
+        "(\"TEXT\" \"PLAIN\" (\"NAME\" \"notes.txt\") NIL NIL \"7BIT\" 7 1)",
+        "(\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 12 1 NIL (\"INLINE\" NIL))",
+        "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 11 1 NIL (\"INLINE\" NIL))",
+        "(\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 8 1 NIL (\"ATTACHMENT\" (\"FILENAME\" \"page.html\")))",
+        " \"MIXED\"))\r\n"
+    );
+    let (_, imap_proto::Response::Fetch(_, attrs)) =
+        imap_proto::parser::parse_response(wire.as_bytes()).unwrap()
+    else {
+        panic!()
+    };
+    let imap_proto::AttributeValue::BodyStructure(b) = &attrs[0] else {
+        panic!()
+    };
+    let mut files = vec![];
+    imap_files(b, &mut files, false);
+    assert_eq!(files.len(), 2);
+    assert_eq!(files[0]["name"], "notes.txt");
+    assert_eq!(files[1]["name"], "page.html");
+    for (mut part, html, section) in [(0, false, 3), (0, true, 2), (1, false, 1), (2, false, 4)] {
+        let mut path = vec![];
+        let kind = if part > 0 {
+            ImapKind::File
+        } else if html {
+            ImapKind::Html
+        } else {
+            ImapKind::Plain
+        };
+        assert!(
+            imap_part(b, &mut part, kind, &mut path, false)
+                .unwrap()
+                .is_some()
+        );
+        assert_eq!(path, [section]);
+    }
+    let mut path = vec![];
+    imap_part(b, &mut 1, ImapKind::File, &mut path, true)
+        .unwrap()
+        .unwrap();
+    assert_eq!(path, [2]);
+    let p = sync::fixtures::profile();
+    p.db.execute("INSERT INTO headers VALUES('a','m',0,'','',0,'[]')", [])
+        .unwrap();
+    assert!(!p.legacy_parts("a", "m", 0).unwrap());
+    assert!(p.legacy_parts("a", "m", 1).unwrap());
+    p.db.execute(
+        "INSERT INTO manifests VALUES('a','m',?,0)",
+        [json!(files).to_string()],
+    )
+    .unwrap();
+    assert!(!p.legacy_parts("a", "m", 1).unwrap());
+    p.db.execute("UPDATE manifests SET files='[{}]'", [])
+        .unwrap();
+    assert!(p.legacy_parts("a", "m", 1).unwrap());
 }
 
 #[test]
