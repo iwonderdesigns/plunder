@@ -60,6 +60,15 @@ impl Service {
             .map_err(|_| io::Error::other("mailbox unavailable"))
     }
 
+    fn edit(&self, edit: ipc::MailEdit) -> Reply {
+        let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
+        if state.edit(edit)? {
+            self.changes.send_replace(());
+        }
+        let latest = state.latest();
+        Ok(json!({"revision": latest["revision"], "moveRevision": latest["moveRevision"]}))
+    }
+
     fn apply(&self, command: Command, session: Option<i64>) -> Reply {
         let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
         state.apply_for(command, session)?;
@@ -144,6 +153,17 @@ impl Service {
                     }
                 }
                 result
+            }
+            Operation::Edit(edit) => {
+                // Deterministic races for the disposable Qt fixture only.
+                if std::env::var("PLUNDER_DISPOSABLE_SAMPLE").as_deref() == Ok("1")
+                    && let Some(ms) = std::env::var("PLUNDER_FAKE_EDIT_DELAY_MS")
+                        .ok()
+                        .and_then(|s| s.parse::<u64>().ok())
+                {
+                    sleep(Duration::from_millis(ms.min(2000))).await;
+                }
+                self.edit(edit)
             }
             Operation::Apply { command } => self.apply(command, None),
             Operation::SaveDraft { session, command } => self.apply(command, Some(session)),

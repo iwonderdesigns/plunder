@@ -294,6 +294,7 @@ impl Database {
 mod tests {
     mod attachments;
     mod backups;
+    mod edits;
     mod paging;
     mod search;
     mod upgrades;

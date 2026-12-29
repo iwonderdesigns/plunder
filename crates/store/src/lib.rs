@@ -1,6 +1,7 @@
 //! The preview publishes a mailbox revision only after its encrypted commit.
 mod attachments;
 mod database;
+mod edits;
 mod follow_ups;
 mod window;
 use database::Database;
@@ -107,7 +108,7 @@ impl Store {
     fn metadata(&self) -> Value {
         json!({"revision": self.revision, "unread": self.unified_unread(), "moveRevision": self.mailbox.move_revision(),
             "undo": self.mailbox.can_undo(), "accounts": self.mailbox.accounts(),
-            "windowed": self.mailbox.messages().len() > window::LIMIT,
+            "supportsEdits": true, "windowed": self.mailbox.messages().len() > window::LIMIT,
             "defaultSender": self.mailbox.default_sender()})
     }
 

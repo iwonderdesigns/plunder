@@ -144,7 +144,7 @@ Item {
         commandId: "mailbox.undo"
         text: qsTr("Undo last move")
         defaultSequence: "Ctrl+Z"
-        enabled: registry.app.ready && !!registry.app.state.undo
+        enabled: registry.app.ready && (registry.app.pendingMove || !!registry.app.state.undo)
         // The toast keeps the revision it announced, even if selection changed.
         onTriggered: source => registry.app.perform("undo", {revision: source?.revision ?? registry.app.state.moveRevision})
     }

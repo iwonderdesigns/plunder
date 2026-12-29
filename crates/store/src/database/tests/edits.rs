@@ -1,0 +1,83 @@
+use super::paging::{fixture, seeded};
+use super::*;
+use plunder_domain::{EditChange, Folder, MailEdit};
+
+fn intent(change: EditChange) -> MailEdit {
+    MailEdit {
+        token: 1,
+        base: 0,
+        target: TARGET,
+        content_revision: 0,
+        change,
+    }
+}
+
+#[test]
+fn reconcile_against_newer_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seeded(dir.path(), fixture(2, 2));
+    store.apply(Command::Star { target: TARGET }).unwrap();
+    assert!(!store.edit(intent(EditChange::Starred(true))).unwrap());
+    assert_eq!(store.revision, 1);
+    assert!(store.edit(intent(EditChange::Unread(true))).unwrap());
+    let label = |name: &str| {
+        intent(EditChange::Label {
+            from: String::new(),
+            to: name.into(),
+        })
+    };
+    assert!(store.edit(label("Studio")).unwrap());
+    assert!(store.edit(label("Personal")).is_err());
+    store.apply(Command::Trash { target: TARGET }).unwrap();
+    let before = store.latest().clone();
+    assert!(
+        store
+            .edit(intent(EditChange::Move {
+                from: Folder::Inbox,
+                to: Folder::Archive
+            }))
+            .is_err()
+    );
+    assert!(
+        store
+            .edit(MailEdit {
+                content_revision: 1,
+                ..intent(EditChange::Starred(false))
+            })
+            .is_err()
+    );
+    assert_eq!(store.latest(), &before);
+    drop(store);
+    let store = open(dir.path(), 7).unwrap();
+    let row = store.detail(TARGET).unwrap();
+    assert_eq!(row["starred"], true);
+    assert_eq!(row["unread"], true);
+    assert_eq!(row["folder"], "trash");
+    assert_eq!(row["label"], "Studio");
+}
+
+#[test]
+fn failed_edit_leaves_no_revision_or_undo() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seeded(dir.path(), fixture(2, 2));
+    let before = store.page(0, None).unwrap();
+    store
+        .database
+        .connection
+        .execute_batch(
+            "CREATE TEMP TRIGGER reject_edit BEFORE UPDATE ON personal.headers
+         BEGIN SELECT RAISE(ABORT,'test'); END;",
+        )
+        .unwrap();
+    assert!(
+        store
+            .edit(intent(EditChange::Move {
+                from: Folder::Inbox,
+                to: Folder::Archive
+            }))
+            .is_err()
+    );
+    assert_eq!(store.page(0, None).unwrap(), before);
+    drop(store);
+    assert_eq!(open(dir.path(), 7).unwrap().page(0, None).unwrap(), before);
+}

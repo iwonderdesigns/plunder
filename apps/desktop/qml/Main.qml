@@ -145,7 +145,11 @@ ApplicationWindow {
     readonly property bool disconnected: backend.disconnected
     function checkpoint(draft) { return backend.checkpoint(JSON.stringify(draft)) }
     function reconnect() { backend.start() }
-    property var state: ({messages: []})
+    property var committed: ({messages: []})
+    MailboxEdits { id: edits; app: win; service: backend; feedback: toast }
+    readonly property var state: edits.project(committed)
+    readonly property int pendingCount: edits.pending.length
+    readonly property bool pendingMove: !!edits.move
     readonly property bool ready: state.revision !== undefined
     onReadyChanged: if (ready && appLock) appLock.watchProfile()
     // Small profiles fit in one window. Larger profiles keep the total
@@ -192,7 +196,7 @@ ApplicationWindow {
         if (JSON.stringify(accounts) !== JSON.stringify(update.accounts)) accounts = update.accounts
         position = update.position
         selectedKey = messageKey(update.selected)
-        state = update
+        committed = update
         changingView = false
         if (!rowCount) reading = false
         installing = false
@@ -205,18 +209,18 @@ ApplicationWindow {
         }
         if (update.header) {
             const key = messageKey(update.header)
-            const messages = state.messages.filter(m => messageKey(m) !== key)
+            const messages = committed.messages.filter(m => messageKey(m) !== key)
             messages.splice(update.index, 0, update.header)
             update.messages = messages
         }
         if (JSON.stringify(accounts) !== JSON.stringify(update.accounts)) accounts = update.accounts
         if (!update.messages) {
             // Account changes don't fetch message bodies or alter message keys.
-            update.messages = state.messages.map(m => Object.assign({}, m, {
+            update.messages = committed.messages.map(m => Object.assign({}, m, {
                 account: accounts.find(a => a.accountId === m.accountId).name
             }))
         }
-        state = update
+        committed = update
     }
     property var accounts: []
     readonly property var labels: [
@@ -268,7 +272,10 @@ ApplicationWindow {
         if (windowed) requestWindow()
         else refreshSearch()
     }
-    onStateChanged: if (!windowed) refreshSearch()
+    onCommittedChanged: {
+        edits.reconcile()
+        if (!windowed) refreshSearch()
+    }
     function search(text) {
         const wanted = text.trim()
         const hits = results[wanted]
@@ -336,6 +343,7 @@ ApplicationWindow {
         objectName: "mailbox"
         Component.onCompleted: start()
         onStopped: Qt.quit()
+        onEdited: (token, accepted, revision, movement) => edits.receipt(token, accepted, revision, movement)
         onHeaders: payload => win.updateHeaders(JSON.parse(payload))
         onWindowReady: (token, payload) => win.installWindow(token, JSON.parse(payload))
         onHits: (token, payload) => {
@@ -369,7 +377,8 @@ ApplicationWindow {
                 ++win.windowToken
                 win.pendingWindow = false
                 win.changingView = false
-                win.state = {messages: []}
+                win.committed = {messages: []}
+                edits.pending = []
                 win.windowed = false
                 win.results = Object.create(null)
                 win.detail = null
@@ -420,12 +429,16 @@ ApplicationWindow {
                 win.showSavedDraft()
                 return
             }
-            const moved = {trash: qsTr("Moved to trash"), archive: qsTr("Archived"), restore: qsTr("Restored")}[action]
-            if (moved && (win.state.moveRevision ?? 0) <= revision) {
-                toast.revision = revision
-                toast.show(moved, revision > 0)
-            } else if (action === "undo") toast.hide()
+            win.reportMove(action, revision)
         }
+    }
+
+    function reportMove(action, revision) {
+        const moved = {trash: qsTr("Moved to trash"), archive: qsTr("Archived"), restore: qsTr("Restored")}[action]
+        if (moved && (win.state.moveRevision ?? 0) <= revision) {
+            toast.revision = revision
+            toast.show(moved, revision > 0)
+        } else if (action === "undo") toast.hide()
     }
 
     function navigate(key) {
@@ -523,6 +536,11 @@ ApplicationWindow {
     }
     function perform(action, args = {}) {
         if (!current && action !== "undo") return
+        if (action !== "undo" && state.supportsEdits) return edits.enqueue(action, args)
+        if (action === "undo" && edits.move) {
+            edits.move.undo = true
+            return
+        }
         if (action === "undo" && args.revision === undefined) args.revision = state.moveRevision
         args.action = action
         if (action !== "undo") args.target = target(current)

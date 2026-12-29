@@ -1799,6 +1799,57 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void optimisticEdits() {
+    service.reset();
+    qputenv("PLUNDER_FAKE_EDIT_DELAY_MS", "400");
+    const bool started = service.emplace().start();
+    qunsetenv("PLUNDER_FAKE_EDIT_DELAY_MS");
+    QVERIFY(started);
+    Desktop app;
+    QVERIFY(app.open());
+    auto pending = [&] { return app.win->property("pendingCount").toInt(); };
+    const bool starred = app.current("starred").toBool();
+    QTest::keyClick(app.win, Qt::Key_S);
+    QCOMPARE(app.current("starred").toBool(), !starred);
+    QCOMPARE(pending(), 1);
+    QVERIFY(plunder({"star", "work:1"}));
+    QTRY_COMPARE(pending(), 0);
+    QCOMPARE(app.current("starred").toBool(), !starred);
+
+    const bool unread = app.current("unread").toBool();
+    QVERIFY(QMetaObject::invokeMethod(app.win, "perform", Q_ARG(QVariant, "read"),
+                                      Q_ARG(QVariant, QVariantMap())));
+    QCOMPARE(app.current("unread").toBool(), !unread);
+    QVERIFY(QMetaObject::invokeMethod(app.win, "perform", Q_ARG(QVariant, "read"),
+                                      Q_ARG(QVariant, QVariantMap())));
+    QCOMPARE(app.current("unread").toBool(), unread);
+    QCOMPARE(pending(), 2);
+    QTRY_COMPARE(pending(), 0);
+    QCOMPARE(app.current("unread").toBool(), unread);
+
+    QTest::keyClick(app.win, Qt::Key_E);
+    QCOMPARE(app.current("id").toInt(), 2);
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(app.win->property("position").toInt(), 1);
+    QCOMPARE(app.current("id").toInt(), 2);
+    QTest::keyClick(app.win, Qt::Key_K);
+    QCOMPARE(app.current("id").toInt(), 1);
+
+    // A competing move must not inherit the queued Undo.
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    app.call("navigate", "archive");
+    QVERIFY(app.ids().contains("1"));
+    QVERIFY(plunder({"trash", "work:1"}));
+    QTRY_COMPARE(pending(), 0);
+    QTRY_VERIFY(!app.ids().contains("1"));
+    QTRY_VERIFY(app.item("moveToast")->isVisible());
+    QVERIFY(!app.item("toastUndo")->isVisible());
+    app.call("navigate", "trash");
+    QTRY_VERIFY(app.ids().contains("1"));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
   void windowedNavigation() {
     service.reset();
     qputenv("PLUNDER_LARGE_SAMPLE", "1");
@@ -1813,6 +1864,14 @@ private slots:
     };
     QCOMPARE(count(), 267);
     QCOMPARE(app.ids().size(), 96);
+    QCOMPARE(app.current("id").toInt(), 1);
+    QTest::keyClick(app.win, Qt::Key_E);
+    QCOMPARE(count(), 266);
+    QCOMPARE(app.current("id").toInt(), 2);
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(count(), 267);
+    QTRY_COMPARE(app.win->property("position").toInt(), 1);
+    QTest::keyClick(app.win, Qt::Key_K);
     QCOMPARE(app.current("id").toInt(), 1);
     auto *list = app.item("conversations");
     QVERIFY(list);
@@ -2286,19 +2345,21 @@ private slots:
       QTRY_VERIFY(window->property("ready").toBool());
       // The service outlives each window. An earlier archive can already
       // be visible when the next window subscribes.
-      auto selected = [window] {
-        return window->property("current")
-            .value<QJSValue>()
-            .property("id")
-            .toInt();
+      auto selected = [window] { return window->property("selectedKey").toString(); };
+      auto revision = [window] {
+        return window->property("committed").value<QJSValue>().property("revision").toInt();
       };
-      const int before = selected();
-      QVERIFY(before > 0);
+      const int initialRevision = revision();
+      const auto before = selected();
+      QVERIFY(!before.isEmpty());
       auto *archive = window->findChild<QQuickItem *>("archive");
       QVERIFY(archive);
       QVERIFY(QMetaObject::invokeMethod(archive, "click", Qt::DirectConnection));
-      // The GUI cannot apply the asynchronous update without an event loop.
-      QCOMPARE(selected(), before);
+      // Selection advances immediately, while the service reply still
+      // needs the event loop. Destroy the window with this edit pending.
+      QVERIFY(selected() != before);
+      QCOMPARE(window->property("pendingCount").toInt(), 1);
+      QCOMPARE(revision(), initialRevision);
     }
     QCoreApplication::processEvents();
   }

@@ -95,6 +95,8 @@ build/plunder attachment evict work:1
 
 The first fetch on a cache miss reports `provider`. Later fetches report `cache`, including after a normal profile restart. The CLI reports the actual byte count of the small [sample JPEG](fixtures/cover.jpg). The reader's 2.4 MB label is fictional. Eviction removes the cached copy and leaves the preview, message and drafts available. These commands never open or export the file.
 
+Read, star, label and move changes appear immediately in the desktop. The service confirms each change after saving it to the encrypted mailbox. If an edit fails, the desktop shows the latest confirmed state with any remaining edits applied. Pressing **Undo** while a move is pending queues it for that specific move. A later move by another client supersedes it.
+
 To exercise a longer list after building, run `QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests windowedNavigation`. This test uses an isolated disposable service with 267 inbox conversations.
 
 To try a slow read, start a fresh sample service with `PLUNDER_FAKE_DELAY_MS=2000 build/plunderd`, then launch the desktop. Press **J** twice to select Linear and once more for Nora Ellis. Both messages have ID 3. Nora’s message should stay visible when Linear’s reply arrives.

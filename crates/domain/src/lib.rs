@@ -130,3 +130,24 @@ pub struct HeaderWindow {
     pub center: Option<usize>,
     pub preview: Option<String>,
 }
+
+/// Absolute desktop intent. A repeated flag request must never toggle the
+/// flag back if another client already applied the requested state.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MailEdit {
+    pub token: u32,
+    pub base: u32,
+    pub target: MessageKey,
+    pub content_revision: u32,
+    pub change: EditChange,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum EditChange {
+    Starred(bool),
+    Unread(bool),
+    Label { from: String, to: String },
+    Move { from: Folder, to: Folder },
+}

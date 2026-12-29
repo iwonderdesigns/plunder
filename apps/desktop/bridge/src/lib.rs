@@ -36,6 +36,10 @@ mod ffi {
         #[qinvokable]
         fn dispatch(&self, payload: &QString) -> bool;
         #[qinvokable]
+        fn edit(&self, payload: &QString) -> bool;
+        #[qsignal]
+        fn edited(self: Pin<&mut Self>, token: u32, accepted: bool, revision: u32, movement: u32);
+        #[qinvokable]
         fn shutdown(&self) -> bool;
         #[qinvokable]
         fn fetch(&self, token: u32, key: &QString);
@@ -234,7 +238,12 @@ impl ffi::Mailbox {
                 };
                 let requests = async {
                     while let Some(op) = receive.recv().await {
+                        let token = match &op {
+                            Operation::Edit(edit) => Some(edit.token),
+                            _ => None,
+                        };
                         let action = match &op {
+                            Operation::Edit(_) => "",
                             Operation::Checkpoint { draft: Some(_), .. } => "checkpoint",
                             Operation::Checkpoint { draft: None, .. } => "clear",
                             Operation::SaveDraft { .. } => "save",
@@ -262,7 +271,21 @@ impl ffi::Mailbox {
                             Err(e) if e.kind() == io::ErrorKind::InvalidInput => None,
                             Err(e) => return Err(e),
                         };
-                        if let Some(reply) = result {
+                        if let Some(token) = token {
+                            // A reply corresponds to exactly one queued request. Watch
+                            // updates may arrive either before or after this signal.
+                            let accepted = result.is_some();
+                            let reply = result.unwrap_or_default();
+                            let revision = reply["revision"].as_u64().unwrap_or_default() as u32;
+                            let movement =
+                                reply["moveRevision"].as_u64().unwrap_or_default() as u32;
+                            if gui
+                                .queue(move |obj| obj.edited(token, accepted, revision, movement))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        } else if let Some(reply) = result {
                             if !action.is_empty() {
                                 let revision = reply["moveRevision"]
                                     .as_u64()
@@ -362,6 +385,15 @@ impl ffi::Mailbox {
         self.commands
             .as_ref()
             .is_some_and(|tx| tx.try_send(op).is_ok())
+    }
+
+    fn edit(&self, payload: &QString) -> bool {
+        let Ok(edit) = serde_json::from_str(&payload.to_string()) else {
+            return false;
+        };
+        self.commands
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(Operation::Edit(edit)).is_ok())
     }
 
     fn dispatch(&self, payload: &QString) -> bool {
