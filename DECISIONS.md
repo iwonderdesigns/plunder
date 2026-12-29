@@ -15,6 +15,12 @@ This log records product choices for the [implementation plan](PLAN.md). Confirm
 | P07 | Offer optional tracking pixel detection and suppression. | Control independently from remote image loading. Enabled by default. |
 | P08 | Offer optional removal of tracking parameters from links. | Preserve the original message. Enabled by default. |
 
+## Confirmed by the owner · 29 December 2026
+
+| ID | Decision | Implication |
+| --- | --- | --- |
+| P09 | Show messages as they arrive during sync, especially the first sync. | Display the newest inbox page as soon as it is stored. Update the list as more headers arrive while sync continues. Bodies and attachments remain on demand under P03. |
+
 ## Round 1 · Background behavior
 
 | ID | Decision | Expected behavior |

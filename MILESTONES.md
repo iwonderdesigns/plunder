@@ -28,6 +28,7 @@ The [read-only alpha](docs/read-only-alpha.md) offers individual accounts and a 
 
 On macOS arm64, the [Qt tests](tests/ui.cpp) cover account management (fa1aded), scheduled checks (382332e), duplicate IDs and notification coalescing (5b8e25f), scoped reads (4840f0e) and history selection (71d5e07, 3fbd498). The [search tests](crates/providers/live/src/search.rs) exercise delayed synthetic results (93a7027).
 
+- [ ] **M3.2 · Show mail during sync (P09).** Prioritize first sync. With a synthetic provider holding the second page, verify the newest messages are already visible while progress continues. Release the next page and verify the list updates without losing selection. Repeat during incremental sync.
 - [ ] **M3.2 follow-up · Slow content downloads.** A user reported that the read-only mailbox appears frozen during long downloads and gives no visible feedback. The delayed synthetic Qt test now covers feedback, cancellation and selection changes. Measure time to first feedback and display for cached and uncached messages on controlled accounts. Investigate download latency separately.
 
 ## M4 · Connected mail progress

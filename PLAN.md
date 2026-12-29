@@ -266,7 +266,7 @@ Use a small application registry and one encrypted SQLite database plus content 
 
 ### Initial and incremental sync
 
-- On authorization fetch identity, supported capabilities, labels and a starting change cursor. Persist account setup before loading mail. Load the newest inbox page first, then backfill the chosen range. Expose cancellation, progress and per-account errors.
+- On authorization fetch identity, supported capabilities, labels and a starting change cursor. Persist account setup before loading mail. Display the newest inbox page as soon as it is stored, then backfill the chosen range. During initial and later syncs, update the list as each batch of headers is committed (P09). Expose cancellation, progress and per-account errors.
 - Use provider message identifiers for upserts. Persist page completion with writes. Keep the starting cursor while backfill runs. Replay changes from that point before declaring the account current. If restart invalidates a page token, restart the scan idempotently.
 - For Gmail, page through history changes. Resolve added messages and label changes against current provider state. Apply deletion tombstones. Commit the final history cursor after the last page. A stale history ID returning 404 triggers a new full reconciliation of the configured range. Preserve pending mutations, drafts and outbox state.
 - During reconciliation track records seen in the scan. Verify apparent deletions before removal. Absence from a limited-range query alone is insufficient. Keep initial imports, historical backfills and rebuilds out of new-mail notifications and automation. Preserve high-water marks for genuinely new arrivals during a scan.
