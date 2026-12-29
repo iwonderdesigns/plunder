@@ -171,6 +171,40 @@ Use the clock on an Inbox message to snooze for an hour, a day or a week.
 from Inbox and the unfiltered account list. Search can still find it.
 Plunder checks wake times every 30 seconds while the mailbox is visible and idle.
 
+## Connected edit history
+
+Use the existing controlled profile’s `PLUNDER_RUNTIME_DIR`. Pipe a JSON
+filter to `provider activity` with an account alias or a quoted `'*'` for
+all accounts. This reads the encrypted local profile without contacting a
+provider. For example, to review a batch with a lost acknowledgement, run
+
+```sh
+printf '%s\n' '{"outcome":"uncertain"}' | build/plunderd provider activity lab
+printf '%s\n' '{"batch":"fixtureBatch"}' | build/plunderd provider activity '*'
+```
+
+Use `{}` for the newest entries. Each page returns up to 50 entries in
+descending sequence order. Pass a non-null `next` as `before` with the same
+filters to read the next page. Use `since` (inclusive) and `until` (exclusive)
+for Unix seconds. Exact filters are `source` (user or core), `action`,
+`outcome` and `batch`. The `query` field matches literal text in the source,
+action, outcome or the word “undo” for a reversal. For example, use
+`{"query":"undo","source":"user"}` to review user reversals.
+
+An entry starts when an edit is claimed for transport. Readback records
+`confirmed` or `conflict`. An interrupted request stays `uncertain` even
+if later sync observes the desired state. Check current mail before
+deciding what to do. A recorded reversal shares its original batch token.
+Use opaque batch identifiers and keep personal information out of them.
+The history command cannot replay a change. Existing Undo checks current
+provider state and the saved receipt.
+
+The profile retains up to 10,000 edit attempts in total. Removing an
+account also removes its entries. Automatic read changes use source
+`core`. No-op edits, preflight failures, local-only operations, drafts
+and sending are outside this history. It stores no message text, provider
+error details, label names or search terms.
+
 ## Drafts and downloads
 
 With multiple accounts, choose **From** before typing a new draft. Compose
@@ -181,7 +215,9 @@ stay with the account that received the message.
 
 Choose **Drafts** in the sidebar to see saved and recovered local drafts across
 connections. Each opens in its original account. In an individual account,
-choose **New local draft** or **Local drafts**.
+choose **New local draft** or **Local drafts**. Explicit deletion retires
+the draft ID in that account so a delayed save cannot recreate it. Clearing
+an unsaved recovery checkpoint leaves the open editor usable.
 Reply and forward from an open message. Reply all uses the recipient headers
 available after the updated sync fetches a message. Review addresses before
 saving, particularly when the login ID differs from the sending address.

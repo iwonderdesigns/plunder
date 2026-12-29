@@ -1,6 +1,6 @@
 //! A pending row survives process death. Sync reads
 //! back the provider's result and never repeats the mutation.
-use super::{auth::GMAIL, pages::safe_id, *};
+use super::{activity::Source, auth::GMAIL, pages::safe_id, *};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Action {
@@ -267,6 +267,7 @@ impl Profile {
         id: &str,
         f: &Flags,
         undo: Option<(&str, &str, &str, &Action)>,
+        activity: Option<(i64, bool)>,
     ) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         tx.execute("DELETE FROM local_seen WHERE a=? AND id=?", params![a, id])?;
@@ -290,6 +291,9 @@ impl Profile {
                 params![a, id, generation, batch, inverse, f.snapshot(action, false)],
             )?;
         }
+        if let Some((seq, matched)) = activity {
+            self.finish_edit(a, seq, matched)?;
+        }
         if !f.unread {
             tx.execute("DELETE FROM arrivals WHERE a=? AND id=?", params![a, id])?;
         }
@@ -308,7 +312,7 @@ impl Profile {
             .collect::<rusqlite::Result<Vec<String>>>()?;
         for id in ids {
             match s.flags(&id) {
-                Ok(f) => self.save_flags(a, &id, &f, None)?,
+                Ok(f) => self.save_flags(a, &id, &f, None, None)?,
                 Err(Error::Missing) => {
                     self.db
                         .execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
@@ -341,7 +345,14 @@ impl Profile {
         s.check_write_access()?;
         let request = json!({"action":"read","generation":generation});
         for id in ids {
-            self.apply_edit(a, s, safe_id(&id)?, &Action::Unread(false), &request)?;
+            self.apply_edit_as(
+                a,
+                s,
+                safe_id(&id)?,
+                &Action::Unread(false),
+                &request,
+                Source::Core,
+            )?;
         }
         Ok(())
     }
@@ -403,6 +414,7 @@ impl Profile {
         }
         Ok(plan)
     }
+    #[cfg(test)]
     fn apply_edit(
         &self,
         a: &str,
@@ -410,6 +422,17 @@ impl Profile {
         id: &str,
         action: &Action,
         request: &Value,
+    ) -> Result<()> {
+        self.apply_edit_as(a, s, id, action, request, Source::User)
+    }
+    fn apply_edit_as(
+        &self,
+        a: &str,
+        s: &mut impl MailEdits,
+        id: &str,
+        action: &Action,
+        request: &Value,
+        source: Source,
     ) -> Result<()> {
         let batch = request
             .get("batch")
@@ -441,12 +464,12 @@ impl Profile {
             }
         }
         if action.matches(&before) {
-            return self.save_flags(a, id, &before, None);
+            return self.save_flags(a, id, &before, None, None);
         }
         if let Action::Move { from, .. } = action
             && !before.labels.contains(from)
         {
-            self.save_flags(a, id, &before, None)?;
+            self.save_flags(a, id, &before, None, None)?;
             return Err(Error::Stale);
         }
         // Consume the reversal before transport so a lost acknowledgement
@@ -464,6 +487,7 @@ impl Profile {
             return Err(Error::Stale);
         }
         tx.execute("INSERT INTO pending_edits VALUES(?,?)", params![a, id])?;
+        let seq = self.begin_edit(a, source, field(request, "action")?, batch, undo)?;
         tx.commit()?;
         s.change(id, action, &before)?;
         let after = match s.flags(id) {
@@ -474,8 +498,10 @@ impl Profile {
                         Config::Imap { .. }
                     ) =>
             {
-                self.db
-                    .execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
+                let tx = self.db.unchecked_transaction()?;
+                tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
+                self.finish_edit(a, seq, true)?;
+                tx.commit()?;
                 return Ok(());
             }
             result => result?,
@@ -493,13 +519,16 @@ impl Profile {
                     .inverse(&before)
                     .map(|inverse| (b, inverse, generation, action))
             });
-        self.save_flags(a, id, &after, receipt)?;
+        self.save_flags(a, id, &after, receipt, Some((seq, action.matches(&after))))?;
         if !action.matches(&after) {
             return Err(Error::Stale);
         }
         Ok(())
     }
     pub fn edit(&self, a: &str, v: &Value) -> Result<Value> {
+        self.edit_as(a, v, Source::User)
+    }
+    pub(super) fn edit_as(&self, a: &str, v: &Value, source: Source) -> Result<Value> {
         let plan = self.plan(a, v)?;
         self.online(a, |s| {
             s.check_access()?;
@@ -509,7 +538,7 @@ impl Profile {
                 return Err(Error::Stale);
             }
             for (index, (id, action)) in plan.iter().enumerate() {
-                self.apply_edit(a, s, id, action, v)?;
+                self.apply_edit_as(a, s, id, action, v, source)?;
                 if plan.len() > 1 {
                     eprintln!("{}", json!({"updated":index+1}));
                 }
@@ -619,6 +648,29 @@ mod tests {
         );
         assert!(!a.starred && b.starred);
         assert_eq!((a.calls, b.calls), (2, 1));
+        let history = p
+            .activity("*", json!({"batch":"selection","source":"user"}))
+            .unwrap();
+        let rows = history["entries"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0]["action"], "unstar");
+        assert_eq!(rows[0]["reversal"], true);
+        assert_eq!(rows[0]["outcome"], "confirmed");
+        assert_eq!(rows[1]["account"], "b");
+        assert_eq!(rows[1]["outcome"], "uncertain");
+        assert_eq!(rows[2]["reversal"], false);
+        assert_eq!(rows[2]["outcome"], "confirmed");
+        assert!(!history.to_string().contains("same"));
+        assert!(
+            p.activity("a", json!({"outcome":"uncertain"})).unwrap()["entries"]
+                .as_array()
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(
+            p.activity("a", json!({"query":"UNDO"})).unwrap()["entries"],
+            json!([rows[0]])
+        );
         assert!(p.undo_targets("a").unwrap().is_none());
     }
 
@@ -868,6 +920,11 @@ mod tests {
         p.flush_views("a", &mut s).unwrap();
         p.flush_views("a", &mut s).unwrap();
         assert_eq!(s.changes, 1);
+        let history = p
+            .activity("a", json!({"source":"core","action":"read"}))
+            .unwrap();
+        assert_eq!(history["entries"].as_array().unwrap().len(), 1);
+        assert_eq!(history["entries"][0]["outcome"], "confirmed");
         assert_eq!(p.headers("a", 0).unwrap()["headers"][0]["unread"], false);
     }
 
@@ -917,7 +974,7 @@ mod tests {
                 &mut s,
                 "same",
                 &Action::Star(true),
-                &json!({"generation":p.generation("a").unwrap()}),
+                &json!({"generation":p.generation("a").unwrap(),"action":"star"}),
             );
             let row = |a: &str| p.headers(a, 0).unwrap()["headers"][0].clone();
             if lose {
@@ -937,7 +994,7 @@ mod tests {
                 &mut s,
                 "same",
                 &Action::Star(true),
-                &json!({"generation":p.generation("a").unwrap()}),
+                &json!({"generation":p.generation("a").unwrap(),"action":"star"}),
             )
             .unwrap();
             assert_eq!(s.changes, 1);
@@ -948,11 +1005,18 @@ mod tests {
                     &mut s,
                     "same",
                     &Action::Unread(true),
-                    &json!({"generation":p.generation("a").unwrap()})
+                    &json!({"generation":p.generation("a").unwrap(),"action":"unread"})
                 ),
                 Err(Error::Stale)
             );
             assert_eq!(row("a")["unread"], false);
+            let history = p.activity("a", json!({})).unwrap();
+            assert_eq!(history["entries"].as_array().unwrap().len(), 2);
+            assert_eq!(history["entries"][0]["outcome"], "conflict");
+            assert_eq!(
+                history["entries"][1]["outcome"],
+                if lose { "uncertain" } else { "confirmed" }
+            );
         }
     }
     #[test]

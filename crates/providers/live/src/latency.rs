@@ -286,3 +286,34 @@ fn imap_miss_then_cached_read() {
     p.test_imap = Some(|| panic!("repeated the download"));
     assert_eq!(result, p.desktop_read("a", &input).unwrap());
 }
+
+#[test]
+#[ignore = "release timing probe for bounded activity searches"]
+fn activity_search() {
+    let tmp = tempfile::tempdir().unwrap();
+    let path = tmp.path().join("readonly.sqlite");
+    let open = || Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
+    let writer = open();
+    seed_inbox(&writer);
+    writer
+        .db
+        .execute_batch(
+            "WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+         INSERT INTO activity(a,source,action,outcome,reversal)
+         SELECT 'a','user','star','confirmed',n=1 FROM seq;",
+        )
+        .unwrap();
+    let reader = open();
+    let measure = |phase: &str| {
+        let mut samples = Vec::new();
+        for _ in 0..30 {
+            let start = Instant::now();
+            let page = reader.activity("a", json!({"query":"undo"})).unwrap();
+            samples.push(start.elapsed());
+            assert_eq!(page["entries"][0]["seq"], 1);
+        }
+        report(phase, samples);
+    };
+    measure("idle");
+    during_sync(writer, || measure("sync"));
+}

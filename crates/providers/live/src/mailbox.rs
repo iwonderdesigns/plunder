@@ -136,7 +136,7 @@ impl Profile {
             let mut local = true;
             if self.writable(a)? {
                 let request = json!({"generation":v["generation"],"action":"read","ids":[id]});
-                match self.edit(a, &request) {
+                match self.edit_as(a, &request, activity::Source::Core) {
                     Ok(_) => local = false,
                     Err(Error::Offline | Error::Throttled(_)) => (),
                     Err(error) => return Err(error),

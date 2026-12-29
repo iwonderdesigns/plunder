@@ -1,5 +1,6 @@
 //! Connected mail defaults to read-only. A separate profile namespace prevents sample commands,
 //! extensions and exports from acquiring access to controlled mail.
+mod activity;
 mod auth;
 mod content;
 mod destinations;
@@ -149,6 +150,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Self::install_views(&db)?;
+        Self::install_activity(&db)?;
         Ok(Self {
             db,
             namespace,
@@ -372,6 +374,10 @@ impl Profile {
                 println!("{}", self.draft(a, &Self::bounded_input(4 * 1024 * 1024)?)?);
                 Ok(())
             }
+            ["activity", a] if valid(a) || *a == "*" => {
+                println!("{}", self.activity(a, Self::input()?)?);
+                Ok(())
+            }
             ["edit", a] if valid(a) => {
                 println!("{}", self.edit(a, &Self::input()?)?);
                 Ok(())
@@ -438,7 +444,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         ["desktop-reader"]
         | ["headers", _, _]
         | [
-            "browse" | "desktop-read" | "desktop-images" | "save-part",
+            "browse" | "desktop-read" | "desktop-images" | "save-part" | "activity",
             _,
         ]
         | ["status", "--desktop"] => Some("readonly-reader.lock"),
@@ -549,9 +555,16 @@ fn sync_allows_one_reader_but_excludes_writes_and_duplicate_syncs() {
         reader.headers("a", 0).unwrap()["headers"][0]["subject"],
         "First page"
     );
+    assert!(lock_profile(dir, &["activity", "a"]).is_err());
+    drop(read);
+    let history = lock_profile(dir, &["activity", "a"]).unwrap();
+    assert_eq!(
+        reader.activity("a", json!({})).unwrap()["entries"],
+        json!([])
+    );
     drop(sync);
     assert!(lock_profile(dir, &["remove", "a"]).is_err());
-    drop(read);
+    drop(history);
     assert!(lock_profile(dir, &["remove", "a"]).is_ok());
 }
 

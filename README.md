@@ -346,7 +346,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Full sender styling, clickable links, trusted sender and domain controls, and inline attachment previews (section 8, Mail content and trust)
 - In-place rich rendering, continuous spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
 - Multi-account smart folders, advanced query editing, document text results and search history
-- Pinned and detachable tabs, independent split views, configurable gestures and full activity history
+- Pinned and detachable tabs, independent split views, configurable gestures and a desktop activity view. The [connected edit history](docs/read-only-alpha.md#connected-edit-history) is available through the service command
 - Inline mail result rows and provider matches in the palette (section 6, Search and command palette)
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)
