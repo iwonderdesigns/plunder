@@ -115,6 +115,7 @@ impl Profile {
  CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
  CREATE TABLE IF NOT EXISTS reply_headers(a TEXT,id TEXT,reply_to TEXT,recipients TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS local_drafts(a TEXT REFERENCES accounts ON DELETE RESTRICT,id TEXT,revision INTEGER NOT NULL,saved TEXT,recovery TEXT,modified INTEGER NOT NULL,PRIMARY KEY(a,id));
+ CREATE TABLE IF NOT EXISTS writing(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,settings TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS senders(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,address TEXT NOT NULL,host TEXT,login TEXT);
  CREATE TABLE IF NOT EXISTS submissions(a TEXT,id TEXT,revision INTEGER,generation TEXT,mid TEXT UNIQUE,raw BLOB,recipients TEXT,due INTEGER,state TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE RESTRICT);
  CREATE TABLE IF NOT EXISTS receipts(a TEXT REFERENCES accounts ON DELETE CASCADE,mid TEXT,provider_id TEXT,accepted INTEGER,draft_id TEXT,UNIQUE(a,draft_id),PRIMARY KEY(a,mid));
@@ -245,6 +246,7 @@ impl Profile {
         self.check_generation(a, v)?;
         match field(v, "action")? {
             "configure" => self.schedule(a, v),
+            "writing" => self.set_writing(a, v),
             "sender" => self.configure_sender(a, v),
             "remove" => self.forget(a, true),
             "disconnect" => self.forget(a, false),
@@ -324,7 +326,8 @@ impl Profile {
             ["desktop-read", a] if valid(a) => self.desktop_read(a, &Self::input()?),
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
-            ["status"] => self.status(),
+            ["status"] => self.status(false),
+            ["status", "--desktop"] => self.status(true),
             ["browse", a] if valid(a) || *a == "*" => {
                 let v = Self::input()?;
                 let result = self.browse(

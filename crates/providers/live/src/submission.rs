@@ -133,6 +133,7 @@ impl Profile {
         let mid = format!("<{}@plunder.invalid>", auth::random()?);
         let text = &v["content"];
         let subject = field(text, "subject")?;
+        let delay = self.writing(a)?["undo"].as_u64().ok_or(Error::Storage)?;
         let body = field(text, "body")?;
         let mut builder = Message::builder()
             .message_id(Some(mid.clone()))
@@ -163,7 +164,17 @@ impl Profile {
             "markdown" => SinglePart::builder()
                 .header(ContentType::parse("text/markdown; charset=utf-8").map_err(invalid)?)
                 .body(body.to_owned()),
-            "rich" => SinglePart::html(body.to_owned()),
+            "rich" => {
+                let mut safe = body
+                    .replace('&', "&amp;")
+                    .replace('<', "&lt;")
+                    .replace('>', "&gt;")
+                    .replace('\n', "<br>");
+                for tag in ["b", "/b", "i", "/i"] {
+                    safe = safe.replace(&format!("&lt;{tag}&gt;"), &format!("<{tag}>"));
+                }
+                SinglePart::html(safe)
+            }
             _ => return Err(Error::Invalid),
         };
         let files = text["files"]
@@ -196,7 +207,7 @@ impl Profile {
             .map(ToString::to_string)
             .collect();
         self.db.execute(
-            "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,unixepoch()+10,'queued')",
+            "INSERT INTO submissions VALUES(?,?,?,?,?,?,?,unixepoch()+?,'queued')",
             params![
                 a,
                 id,
@@ -204,7 +215,8 @@ impl Profile {
                 self.generation(a)?,
                 mid,
                 raw,
-                json!([sender, recipients]).to_string()
+                json!([sender, recipients]).to_string(),
+                delay
             ],
         )?;
         Ok(())

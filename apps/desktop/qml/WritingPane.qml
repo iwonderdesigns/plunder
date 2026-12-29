@@ -1,0 +1,143 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "controls"
+
+ScrollView {
+    id: pane
+    required property var service
+    required property bool signatures
+    property var row: null
+    property string feedback: ""
+    property bool saving: false
+    readonly property var formats: ["rich", "markdown", "plain"]
+    readonly property var delays: [5,10,20,30]
+    clip: true
+    contentWidth: availableWidth
+    function select(index) {
+        row = service?.accounts[index] ?? null
+        const prefs = row?.writing
+        format.currentIndex = formats.indexOf(prefs?.format ?? "plain")
+        delay.currentIndex = delays.indexOf(prefs?.undo ?? 10)
+        warning.checked = prefs?.warn ?? true
+        signature.text = prefs?.signature ?? ""
+        feedback = ""
+    }
+    function reset() {
+        if (!visible) { row = null; signature.clear(); return }
+        account.currentIndex = 0
+        select(0)
+        account.forceActiveFocus(Qt.TabFocusReason)
+    }
+    onVisibleChanged: reset()
+    onSignaturesChanged: if (visible) select(account.currentIndex)
+    Connections {
+        target: pane.service
+        function onMailReady(action, name, arg, result, failure) {
+            if (action !== "manage" || arg !== "writing" || !pane.saving) return
+            pane.saving = false
+            pane.feedback = failure ? qsTr("Couldn’t save. Check the account and reopen Preferences.") : qsTr("Saved")
+        }
+        function onAccountsLoaded() {
+            if (!pane.visible) return
+            const i = pane.service.accounts.findIndex(a => a.account === pane.row?.account)
+            if (i < 0) pane.reset()
+            else if (pane.feedback === qsTr("Saved")) {
+                account.currentIndex = i
+                pane.select(i)
+                pane.feedback = qsTr("Saved")
+            }
+        }
+    }
+    ColumnLayout {
+        x: 24
+        width: pane.availableWidth - 48
+        spacing: 8
+        enabled: !pane.saving
+        SettingRow {
+            label: qsTr("Account")
+            Select {
+                id: account
+                objectName: "writingAccount"
+                model: pane.service?.accounts ?? []
+                textRole: "account"
+                Accessible.name: parent.label
+                onActivated: index => pane.select(index)
+            }
+        }
+        Divider {}
+        Ink { styleName: "heading"; text: pane.signatures ? qsTr("New message signature") : qsTr("Writing") }
+        SettingRow {
+            visible: !pane.signatures
+            label: qsTr("Default format")
+            Select {
+                id: format
+                objectName: "writingFormat"
+                model: [qsTr("Rich text"),qsTr("Markdown"),qsTr("Plain text")]
+                Accessible.name: parent.label
+            }
+        }
+        SettingRow {
+            visible: !pane.signatures
+            label: qsTr("Undo send")
+            help: qsTr("Applies when sending is enabled.")
+            Select {
+                id: delay
+                objectName: "writingDelay"
+                model: pane.delays.map(n => qsTr("%1 seconds").arg(n))
+                Accessible.name: parent.label
+            }
+        }
+        SettingRow {
+            visible: !pane.signatures
+            label: qsTr("Warn about missing attachments")
+            SettingSwitch { id: warning; Accessible.name: parent.label }
+        }
+        Ink {
+            visible: pane.signatures
+            text: qsTr("Plunder adds this text to new messages. Leave blank for no signature.")
+            muted: true
+            Layout.fillWidth: true
+            wrapMode: Text.Wrap
+        }
+        ScrollView {
+            visible: pane.signatures
+            Layout.fillWidth: true
+            Layout.preferredHeight: 160
+            TextArea {
+                id: signature
+                objectName: "signatureText"
+                textFormat: TextEdit.PlainText
+                wrapMode: TextEdit.Wrap
+                padding: 12
+                color: theme.colors["text-primary"]
+                Accessible.name: qsTr("Signature")
+                background: Rectangle {
+                    color: "transparent"
+                    border.color: theme.colors[signature.activeFocus ? "focus" : "control-border"]
+                    radius: theme.assets.sizes["radius-md"]
+                }
+            }
+        }
+        RowLayout {
+            Ink { Layout.fillWidth: true; text: pane.feedback; wrapMode: Text.Wrap }
+            Tool {
+                objectName: "saveWriting"
+                primary: true
+                text: qsTr("Save")
+                enabled: !!pane.row && !pane.service?.busy
+                onClicked: {
+                    const settings = {action: "writing", generation: pane.row.generation, revision: pane.row.writing?.revision ?? 0}
+                    if (pane.signatures) settings.signature = signature.text
+                    else {
+                        settings.format = pane.formats[format.currentIndex]
+                        settings.undo = pane.delays[delay.currentIndex]
+                        settings.warn = warning.checked
+                    }
+                    pane.saving = true
+                    pane.service.manage(pane.row.account, settings)
+                }
+            }
+        }
+    }
+}

@@ -83,8 +83,12 @@ impl Profile {
         rows.push(json!({"unified":true,"total":total,"unread":unread}));
         Ok(rows)
     }
-    pub fn status(&self) -> Result<()> {
-        for row in self.counts()? {
+    pub fn status(&self, desktop: bool) -> Result<()> {
+        for mut row in self.counts()? {
+            if desktop && let Some(a) = row["account"].as_str() {
+                let writing = self.writing(a)?;
+                row["writing"] = writing;
+            }
             println!("{row}")
         }
         Ok(())

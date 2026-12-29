@@ -81,6 +81,49 @@ fn validate_files(
 }
 
 impl Profile {
+    pub(super) fn writing(&self, a: &str) -> Result<Value> {
+        let data: Option<String> = self
+            .db
+            .query_row("SELECT settings FROM writing WHERE a=?", [a], |r| r.get(0))
+            .optional()?;
+        match data {
+            Some(v) => serde_json::from_str(&v).map_err(storage),
+            None => Ok(json!({"format":"plain","signature":"","undo":10,"warn":true,"revision":0})),
+        }
+    }
+    pub(super) fn set_writing(&self, a: &str, v: &Value) -> Result<()> {
+        let mut current = self.writing(a)?;
+        let rev = current["revision"].as_u64().ok_or(Error::Storage)?;
+        if v["revision"] != rev {
+            return Err(Error::Stale);
+        }
+        if let Some(sig) = v["signature"].as_str() {
+            if sig.len() > 4096
+                || sig
+                    .chars()
+                    .any(|c| c.is_control() && c != '\n' && c != '\t')
+            {
+                return Err(Error::Invalid);
+            }
+            current["signature"] = json!(sig);
+        } else {
+            if !matches!(field(v, "format")?, "plain" | "rich" | "markdown")
+                || !matches!(v["undo"].as_u64(), Some(5 | 10 | 20 | 30))
+                || !v["warn"].is_boolean()
+            {
+                return Err(Error::Invalid);
+            }
+            for key in ["format", "undo", "warn"] {
+                current[key] = v[key].clone();
+            }
+        }
+        current["revision"] = json!(rev + 1);
+        self.db.execute(
+            "INSERT OR REPLACE INTO writing VALUES(?,?)",
+            params![a, current.to_string()],
+        )?;
+        Ok(())
+    }
     pub fn draft_count(&self, a: &str) -> Result<i64> {
         Ok(self.db.query_row(
             "SELECT count(*) FROM local_drafts WHERE ?1='*' OR a=?1",
@@ -241,7 +284,7 @@ impl Profile {
             UNION SELECT json_extract(value,'$.token') FROM local_drafts,json_each(recovery,'$.files') WHERE a=?1 AND local_drafts.id=?2)",params![a,id])?;
         tx.commit()?;
         Ok(
-            json!({"id":id,"revision":next,"added":added,"submission":if action=="queue"{Some("queued")}else{None}}),
+            json!({"id":id,"revision":next,"added":added,"undo":self.writing(a)?["undo"],"submission":if action=="queue"{Some("queued")}else{None}}),
         )
     }
 }
@@ -416,4 +459,18 @@ fn attachment_is_private_and_discard_restores_saved_bytes() {
             .unwrap(),
         0
     );
+}
+
+#[test]
+fn writing_settings_are_scoped_and_reject_stale_edits() {
+    let p = sync::fixtures::profile();
+    let mut v = json!({"generation":p.generation("a").unwrap(),"action":"writing","revision":0,"format":"markdown","undo":20,"warn":false});
+    p.manage("a", &v).unwrap();
+    v["signature"] = json!("Synthetic");
+    assert_eq!(p.manage("a", &v), Err(Error::Stale));
+    v["revision"] = json!(1);
+    p.manage("a", &v).unwrap();
+    assert_eq!(p.writing("a").unwrap()["undo"], 20);
+    assert_eq!(p.writing("a").unwrap()["signature"], "Synthetic");
+    assert_eq!(p.writing("b").unwrap()["signature"], "");
 }

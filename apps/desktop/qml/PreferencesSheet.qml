@@ -7,8 +7,9 @@ Sheet {
     id: sheet
     required property var app
     property bool failed: false
-    readonly property var panes: ["inbox", "paintbrush", "keyboard", "settings", "shield", "clock", "bell"]
-    readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts"), qsTr("General"), qsTr("Privacy and security"), qsTr("Follow-ups"), qsTr("Notifications")]
+    readonly property var panes: ["inbox", "paintbrush", "keyboard", "settings", "shield", "clock", "bell",
+        ...(app.connected && app.hasConnections ? ["square-pen", "signature"] : [])]
+    readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts"), qsTr("General"), qsTr("Privacy and security"), qsTr("Follow-ups"), qsTr("Notifications"), qsTr("Composing"), qsTr("Signatures")].slice(0, panes.length)
     property int page: 0
     readonly property bool compact: width < 940
     width: Math.min(1100, parent.width)
@@ -134,6 +135,13 @@ Sheet {
                 }
             }
             Divider {}
+            WritingPane {
+                service: sheet.app.providers
+                signatures: sheet.page === 8
+                visible: sheet.page === 7 || sheet.page === 8
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
             NotificationPane {
                 provider: sheet.app.providers
                 visible: sheet.page === 6

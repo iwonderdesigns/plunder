@@ -116,7 +116,7 @@ Sheet {
             visible: !!dialog.action && !dialog.configuring
             wrapMode: Text.Wrap
             text: dialog.sending ? (dialog.account.sender ? qsTr("Disable sending from %1?").arg(dialog.account.sender) :
-                      qsTr("Use an approved test identity. Send will submit real mail after a 10-second countdown.")) :
+                      qsTr("Use an approved test identity. Send will submit real mail after the countdown.")) :
                   dialog.removing && dialog.account.drafts > 0 ? qsTr("Delete or copy your local drafts before removing this account.") :
                   dialog.removing ? qsTr("Downloaded mail, local settings and credentials for this account will be deleted. Mail on the server won’t change.") :
                   dialog.disabling ? qsTr("This stops edits in Plunder. To revoke provider access, change your provider settings.") :

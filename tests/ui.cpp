@@ -1954,13 +1954,20 @@ if (provider !== 'provider') process.exit(1)
 const emit = v => console.log(JSON.stringify(v))
 if (command === 'status') {
   emit({account:'another',generation:'v2',status:'connected'})
-  emit({account:'lab',generation:'v1',status:'connected',sender:'lab@example.invalid'})
+  emit({account:'lab',generation:'v1',status:'connected',sender:'lab@example.invalid',
+    writing:fs.existsSync('writing') ? JSON.parse(fs.readFileSync('writing','utf8')) : undefined})
 } else if (command === 'browse' && account === '*') {
   const filter = JSON.parse(fs.readFileSync(0,'utf8'))
   if (filter.folder !== 'inbox') process.exit(1)
   emit({account,status:'local',total:0,offset:0,headers:[]})
 }
 else if (account !== 'lab' && account !== '*') process.exit(1)
+else if (command === 'manage') {
+  const v = JSON.parse(fs.readFileSync(0,'utf8'))
+  if (v.action !== 'writing' || account !== 'lab' || v.generation !== 'v1') process.exit(1)
+  fs.writeFileSync('writing', JSON.stringify({signature:v.signature,revision:1,format:'plain',undo:10,warn:true}))
+  emit({})
+}
 else if (command === 'headers') emit({account, generation:'v1', status:'connected', total:0, offset:0, headers:[]})
 else if (command === 'draft') {
   const v = JSON.parse(fs.readFileSync(0,'utf8'))
@@ -2064,8 +2071,10 @@ else if (command === 'draft') {
     QTRY_VERIFY(body->isVisible());
     app.item("draftTo")->setProperty("text","to@example.invalid");
     app.item("draftSubject")->setProperty("text","Synthetic");
-    body->setProperty("text","Test only");
+    body->setProperty("text","See attached");
     QTRY_VERIFY(app.item("sendConnected")->isEnabled());
+    app.click("sendConnected");
+    QVERIFY(app.item("draftStatus")->property("text").toString().contains("No file attached"));
     app.click("sendConnected");
     QTRY_VERIFY(app.item("undoConnectedSend")->isVisible());
     QVERIFY(body->property("readOnly").toBool());
@@ -2107,6 +2116,33 @@ else if (command === 'draft') {
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 1);
     QCOMPARE(app.ids(), sample);
+    app.win->resize(1100,800);
+    app.call("preferences");
+    auto *prefs=app.win->findChild<QObject *>("preferencesSheet");
+    QTRY_VERIFY(!app.providers.busy());
+    QVERIFY(prefs && prefs->setProperty("page",7));
+    QTRY_VERIFY(app.item("writingFormat")->isVisible());
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      QVERIFY(app.win->grabWindow().save(dir+"/Prefs-Composing.png"));
+    }
+    prefs->setProperty("page",8);
+    auto *account=app.item("writingAccount");
+    account->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win,Qt::Key_Down);
+    QTRY_COMPARE(account->property("currentText").toString(),QString("lab"));
+    app.item("signatureText")->setProperty("text","Lab signature");
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      QVERIFY(app.win->grabWindow().save(dir+"/Prefs-Signatures.png"));
+    }
+    app.click("saveWriting");
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("writing")) && !app.providers.busy());
+    QTest::keyClick(app.win,Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("preferencesSheet") && !app.providers.busy());
+    app.click("liveCompose");
+    QTRY_VERIFY(body->isVisible());
+    QCOMPARE(body->property("text").toString(),QString("\n\nLab signature"));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 

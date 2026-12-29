@@ -9,6 +9,9 @@ Sheet {
     property var files: []
     readonly property string sender: connectedDraft ? app.providers.accounts.find(row =>
         row.account === fromId && row.generation === connectedDraft.generation)?.sender ?? "" : ""
+    readonly property var writingSettings: connectedDraft ? app.providers.accounts.find(row =>
+        row.account === fromId && row.generation === connectedDraft.generation)?.writing : null
+    property string confirmedContent: ""
     property string submission: ""
     property string sendProblem: ""
     property int seconds: 0
@@ -16,6 +19,13 @@ Sheet {
     function sendAction(action, immediate = false) {
         if (!visible || !connectedDraft || writing || saving || discarding || app.locked || !app.visible) return
         if (action === "queue" && (!canSave || !sender || conflict)) return
+        if (action === "queue" && writingSettings?.warn !== false && !files.length &&
+                /\battach(?:ed|ing|ments?)?\b/i.test(subject.text + " " + body.text.split("\n>").shift()) &&
+                confirmedContent !== contents()) {
+            confirmedContent = contents()
+            sendProblem = qsTr("No file attached. Attach a file or press Send again to continue.")
+            return
+        }
         seconds = 0
         sendProblem = ""
         saving = writeLocal(action, "", immediate)
@@ -125,7 +135,7 @@ Sheet {
                     editor.app.notifyAccepted()
                     editor.close()
                 } else if (action === "queue" && editor.submission === "queued") {
-                    editor.seconds = 10
+                    editor.seconds = result.undo ?? 10
                     undoSend.forceActiveFocus(Qt.TabFocusReason)
                 }
                 return
@@ -162,6 +172,7 @@ Sheet {
         seconds = 0
         sendProblem = ""
         submission = draft?.submission ?? ""
+        confirmedContent = ""
         choosingAccount = !draft && app.providers.accounts.length > 1
         const value = draft?.content
         files = value?.files ?? []
@@ -176,8 +187,9 @@ Sheet {
         bcc.text = value?.bcc ?? ""
         showCopies = !!cc.text || !!bcc.text
         subject.text = value?.subject ?? ""
-        format = value?.format ?? "plain"
-        body.text = value?.body ?? ""
+        format = value?.format ?? writingSettings?.format ?? "plain"
+        body.text = value?.body ?? (writingSettings?.signature ? "\n\n" + writingSettings.signature : "")
+        body.cursorPosition = 0
         previousFormat = null
         split = false
         deleting = false

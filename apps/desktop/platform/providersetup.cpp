@@ -97,7 +97,7 @@ void ProviderSetup::refresh() {
   }
   // An unreadable profile is different from a confirmed empty profile.
   unresolved = rows.isEmpty();
-  start({"provider", "status"});
+  start({"provider", "status", "--desktop"});
 }
 
 void ProviderSetup::add(const QString &alias, const QVariantMap &settings) {
