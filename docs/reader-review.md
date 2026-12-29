@@ -291,7 +291,7 @@ In `57cf0f0`, reactivating that account, generation and message preserves the
 view and URL. The synthetic image stayed visible across reordering and final
 refresh. Changing the privacy policy still reloads the document. The test
 also exercises lock, cancellation and another account with the same ID.
-This reproduces one reload path. Loss without any input remains unconfirmed.
+This reproduces one reload path. The [later page displacement test](#keeping-the-open-message-across-pages) reproduced a separate loss without input.
 
 The long HTML fixture was 5748 logical pixels high in the offscreen run.
 A synthetic gesture that started above the 4096 px WebEngine limit moved
@@ -406,3 +406,40 @@ Both idle timeouts retired the worker. Each restart row is a single
 observation. The next read after the first restart took 46.1 ms to submit
 the body frame. These virtualized software timings exclude Wayland
 presentation, physical display latency, keyring access and network misses.
+
+## Uncached IMAP body frames on Apple Silicon
+
+In `77eb07e`, the [encrypted reader probe](#encrypted-reader-frames-on-macos)
+can start without cached parts. On macOS 27.2.1 arm64, Qt 6.12.1 offscreen
+with software rendering, the basic loop and the light theme, the reader
+opened a different synthetic 8 KiB plain-text message on each request.
+A fresh loopback TCP connection handled login, EXAMINE, BODYSTRUCTURE and
+BODY.PEEK. The fixture held the body for 250 ms before replying. The test
+uses the production IMAP parser, encrypted cache and desktop pipe. It
+bypasses credential lookup, TLS, provider authentication and the public
+network. No provider account is required.
+
+| Cache miss | First feedback | Body frame |
+| --- | ---: | ---: |
+| First after loading headers | 18.6 ms | 307.6 ms |
+| Warm worker, idle (20 reads, median / p95) | 8.4 / 11.7 ms | 313.1 / 318.6 ms |
+| Warm worker, syncing (20 reads, median / p95) | 4.6 / 5.8 ms | 281.9 / 284.2 ms |
+| First after one minute idle | 22.7 ms | 402.7 ms |
+| First after another minute idle, syncing | 8.0 ms | 385.8 ms |
+
+Every miss submitted a progress frame before the content frame. The
+writer committed 178 pages. The two phases ran sequentially on a shared
+development machine. The difference between them does not establish a
+speedup from sync. Each restart is a single observation. Physical display
+latency and real network stalls remain unmeasured.
+
+Use the build and probe selection commands from the Mac section above, then run
+
+```sh
+PLUNDER_READER_PROBE="$probe" PLUNDER_READER_MISSES=1 PLUNDER_THEME=light \
+  QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QSG_RENDER_LOOP=basic \
+  QT_QUICK_CONTROLS_STYLE=Basic PLUNDER_REQUIRE_WEBENGINE=1 build/plunder_tests persistentReader
+cargo test --locked -p plunder-live latency::imap_miss_then_cached_read -- --ignored
+```
+
+The second test reopens the same message and fails if it connects again.
