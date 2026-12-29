@@ -1,4 +1,4 @@
-//! Explicit changes only. A pending row survives process death. Sync reads
+//! A pending row survives process death. Sync reads
 //! back the provider's result and never repeats the mutation.
 use super::{auth::GMAIL, pages::safe_id, *};
 use imap::types::Flag;
@@ -118,10 +118,14 @@ fn uid(id: &str, epoch: u32) -> Result<u32> {
     Ok(n)
 }
 pub(super) trait MailEdits {
+    fn check_write_access(&mut self) -> Result<()>;
     fn flags(&mut self, id: &str) -> Result<Flags>;
     fn change(&mut self, id: &str, action: &Action, before: &Flags) -> Result<()>;
 }
 impl MailEdits for Session {
+    fn check_write_access(&mut self) -> Result<()> {
+        self.check_access()
+    }
     fn flags(&mut self, id: &str) -> Result<Flags> {
         let id = safe_id(id)?;
         match self {
@@ -300,6 +304,34 @@ impl Profile {
         }
         Ok(())
     }
+    // Reconcile uncertain outcomes before delivering unsent views. Never
+    // submit a second mutation for a message with an outstanding edit.
+    pub(super) fn flush_views(&self, a: &str, s: &mut impl MailEdits) -> Result<()> {
+        if !self.writable(a)? {
+            return Ok(());
+        }
+        let generation = self.generation(a)?;
+        let ids = self
+            .db
+            .prepare(
+                "SELECT v.id FROM local_seen v JOIN provider_headers h USING(a,id)
+             WHERE v.a=? AND v.generation=? AND h.unread AND NOT EXISTS(
+                SELECT 1 FROM pending_edits e WHERE e.a=v.a AND e.id=v.id)
+             ORDER BY v.rowid LIMIT 100",
+            )?
+            .query_map(params![a, generation], |r| r.get(0))?
+            .collect::<rusqlite::Result<Vec<String>>>()?;
+        if ids.is_empty() {
+            return Ok(());
+        }
+        s.check_write_access()?;
+        let request = json!({"action":"read","generation":generation});
+        for id in ids {
+            self.apply_edit(a, s, safe_id(&id)?, &Action::Unread(false), &request)?;
+        }
+        Ok(())
+    }
+
     fn plan(&self, a: &str, v: &Value) -> Result<Vec<(String, Action)>> {
         self.check_generation(a, v)?;
         if !self.writable(a)? {
@@ -483,6 +515,9 @@ mod tests {
         lose: bool,
     }
     impl MailEdits for FakeMail {
+        fn check_write_access(&mut self) -> Result<()> {
+            Ok(())
+        }
         fn flags(&mut self, _: &str) -> Result<Flags> {
             let changed = self.changes != 0;
             Ok(Flags {
@@ -509,6 +544,9 @@ mod tests {
         lose: bool,
     }
     impl MailEdits for StarMailbox {
+        fn check_write_access(&mut self) -> Result<()> {
+            Ok(())
+        }
         fn flags(&mut self, _: &str) -> Result<Flags> {
             Ok(Flags {
                 starred: self.starred,
@@ -683,6 +721,63 @@ mod tests {
             assert!(p.plan("a", &v).is_err());
         }
     }
+    #[test]
+    fn cached_views_during_backoff_stay_read() {
+        let p = profile();
+        p.pull("a", &mut complete("fixture")).unwrap();
+        p.access("a", true).unwrap();
+        p.db.execute("INSERT INTO parts VALUES('a','same',0,x'41')", [])
+            .unwrap();
+        p.record::<()>("a", &Err(Error::Throttled(600))).unwrap();
+        let v = json!({"generation":p.generation("a").unwrap(),"id":"same"});
+        assert_eq!(p.viewed("a", &v).unwrap()["unread"], 0);
+        assert_eq!(p.viewed("a", &v).unwrap()["unread"], 0);
+        assert_eq!(p.headers("a", 0).unwrap()["headers"][0]["unread"], false);
+        assert!(matches!(p.ticket("a"), Err(Error::Throttled(_))));
+        p.db.execute("UPDATE progress SET retry=0", []).unwrap();
+        let mut s = FakeMail {
+            changes: 0,
+            lose: false,
+        };
+        p.pull("a", &mut complete("fixture")).unwrap();
+        p.flush_views("a", &mut s).unwrap();
+        p.flush_views("a", &mut s).unwrap();
+        assert_eq!(s.changes, 1);
+        assert_eq!(p.headers("a", 0).unwrap()["headers"][0]["unread"], false);
+    }
+
+    #[test]
+    fn deferred_views_require_the_original_grant_and_never_repeat_uncertain_writes() {
+        let p = profile();
+        for a in ["a", "b"] {
+            p.pull(a, &mut complete("fixture")).unwrap();
+            p.access(a, true).unwrap();
+            p.db.execute("INSERT INTO parts VALUES(?,'same',0,x'41')", [a])
+                .unwrap();
+            p.record::<()>(a, &Err(Error::Offline)).unwrap();
+            let input = json!({"generation":p.generation(a).unwrap(),"id":"same"});
+            p.viewed(a, &input).unwrap();
+            p.db.execute("UPDATE progress SET retry=0 WHERE a=?", [a])
+                .unwrap();
+        }
+        let mut mail = FakeMail {
+            changes: 0,
+            lose: true,
+        };
+        p.access("b", false).unwrap();
+        p.flush_views("b", &mut mail).unwrap();
+        p.access("b", true).unwrap();
+        p.flush_views("b", &mut mail).unwrap();
+        assert_eq!(mail.changes, 0);
+        assert_eq!(p.flush_views("a", &mut mail), Err(Error::Offline));
+        p.flush_views("a", &mut mail).unwrap();
+        p.reconcile_edits("a", &mut mail).unwrap();
+        p.flush_views("a", &mut mail).unwrap();
+        assert_eq!(mail.changes, 1);
+        assert_eq!(p.headers("a", 0).unwrap()["headers"][0]["unread"], false);
+        assert_eq!(p.headers("b", 0).unwrap()["headers"][0]["unread"], true);
+    }
+
     #[test]
     fn confirmed_lost_and_conflicting_edits_reconcile_without_replay() {
         for lose in [true, false] {

@@ -121,7 +121,7 @@ fn reuse_releases_locks_and_rechecks_connection_and_file() {
         .execute_batch(
             r#"
         INSERT INTO accounts VALUES('lab','"Gmail"','lab','connected');
-        INSERT INTO headers VALUES('lab','m',11,'','First',0,'[]');
+        INSERT INTO headers VALUES('lab','m',11,'','First',1,'["INBOX"]');
         INSERT INTO parts VALUES('lab','m',0,CAST('Synthetic' AS BLOB));
     "#,
         )
@@ -160,7 +160,18 @@ fn reuse_releases_locks_and_rechecks_connection_and_file() {
         reader.request(dir, &read, reuse).unwrap()["text"],
         "Synthetic"
     );
+    assert!(lock_profile(dir, &["viewed", "lab"]).is_err());
     drop(sync);
+    {
+        let _view = lock_profile(dir, &["viewed", "lab"]).unwrap();
+        let result = open(dir).unwrap().viewed("lab", &read["input"]).unwrap();
+        assert_eq!(result["badges"]["inbox"], 0);
+        assert_eq!(result["unread"], 0);
+    }
+    assert_eq!(
+        reader.request(dir, &headers, reuse).unwrap()["headers"][0]["unread"],
+        false
+    );
     writer
         .db
         .execute("UPDATE connections SET generation='replacement'", [])

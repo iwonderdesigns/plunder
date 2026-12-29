@@ -39,7 +39,10 @@ Displaying the message body marks the message as read. Selecting a row or
 canceling the download before the body appears leaves it unread. Plunder
 saves this change locally for read-only accounts and asks the provider to
 mark it read for accounts with edit access. During sync the row updates
-immediately and the change waits for sync to finish. No read receipt is sent.
+immediately and the change waits for sync to finish. If the account is offline
+or rate limited, the read flag stays local until sync can deliver it. Each sync
+checks uncertain changes with the provider before sending up to 100 unsent
+read updates for the same connection. No read receipt is sent.
 
 **Stop sync** ends the current run, including any remaining
 accounts in a scheduled run. Committed pages stay on disk. The next sync
@@ -117,8 +120,7 @@ IMAP needs a writable inbox and JMAP needs a token with write access.
 Revoke credentials at the provider to withdraw its grant. Normal sign-in
 without the explicit edit request restores read-only mode.
 
-Open a message to change its read status or star. Opening alone leaves
-the read status unchanged. Gmail supports archive, return to Inbox, trash
+After opening a message you can mark it unread again or change its star. Gmail supports archive, return to Inbox, trash
 and restore. The account view lists cached mail across labels, so a moved
 message can remain visible. JMAP moves require writable inbox and destination
 roles and a matching Email state. IMAP requires MOVE and an unambiguous

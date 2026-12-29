@@ -121,17 +121,24 @@ impl Profile {
             )
             .optional()?
             .ok_or(Error::Missing)?;
-        if unread && self.writable(a)? {
-            self.edit(
-                a,
-                &json!({"generation":v["generation"],"action":"read","ids":[id]}),
-            )?;
-        } else if unread {
-            // Keep the provider's raw flags for incremental synchronization.
-            self.db.execute(
-                "INSERT OR REPLACE INTO local_seen VALUES(?,?,?)",
-                params![a, id, field(v, "generation")?],
-            )?;
+        if unread {
+            let mut local = true;
+            if self.writable(a)? {
+                let request = json!({"generation":v["generation"],"action":"read","ids":[id]});
+                match self.edit(a, &request) {
+                    Ok(_) => local = false,
+                    Err(Error::Offline | Error::Throttled(_)) => (),
+                    Err(error) => return Err(error),
+                }
+            }
+            if local {
+                // Keep raw provider flags for incremental sync. A read-only
+                // connection never gets an edit grant under this generation.
+                self.db.execute(
+                    "INSERT OR REPLACE INTO local_seen VALUES(?,?,?)",
+                    params![a, id, field(v, "generation")?],
+                )?;
+            }
         }
         let count: i64 = self.db.query_row(
             "SELECT count(*) FROM visible_headers WHERE a=? AND unread",

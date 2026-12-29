@@ -160,7 +160,8 @@ impl Profile {
                     println!("{page}");
                 }
             })?;
-            self.reconcile_edits(a, s)
+            self.reconcile_edits(a, s)?;
+            self.flush_views(a, s)
         })
     }
     pub(super) fn alert_mode(&self, a: &str) -> Result<String> {
