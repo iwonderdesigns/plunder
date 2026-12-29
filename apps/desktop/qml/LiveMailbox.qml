@@ -15,6 +15,8 @@ Sheet {
     property var headers: []
     property int offset: 0
     property int total: 0
+    property bool writable: false
+    property string editError: ""
     property string operation: ""
     property int processed: 0
     property bool refreshDue: false
@@ -42,6 +44,16 @@ Sheet {
         processed = 0
         operation = action
         if (!service.mail(action, action === "read" ? openedAccount : account, arg, openedGeneration)) {
+            operation = ""
+            problem = qsTr("Another account operation is running. Try again shortly.")
+        }
+    }
+    function edit(action) {
+        if (busy || !current?.writable || current.pending || !openedId ||
+                current.account !== openedAccount || current.id !== openedId || current.generation !== openedGeneration) return
+        problem = ""
+        operation = "edit"
+        if (!service.edit(openedAccount, {action, ids: [openedId], generation: openedGeneration})) {
             operation = ""
             problem = qsTr("Another account operation is running. Try again shortly.")
         }
@@ -94,6 +106,8 @@ Sheet {
         body = ""
         openedId = ""
         status = ""
+        writable = false
+        editError = ""
         headers = []
         total = 0
         offset = 0
@@ -111,8 +125,14 @@ Sheet {
             }
         }
         function onMailReady(action, name, arg, result, error) {
-            if (!live.visible || name !== (action === "read" ? live.openedAccount : live.account) || action !== live.operation) return
+            if (!live.visible || name !== (action === "read" || action === "edit" ? live.openedAccount : live.account) || action !== live.operation) return
             live.operation = ""
+            if (action === "edit") {
+                if (arg !== live.openedGeneration) return
+                live.editError = error ? qsTr("Change not confirmed. Sync the account to check the result.") : ""
+                live.request("headers", String(live.offset))
+                return
+            }
             if (error) {
                 live.problem = live.describe(error)
                 return
@@ -121,6 +141,9 @@ Sheet {
                 live.request("headers", "0")
             } else if (action === "headers") {
                 const previous = live.openedId
+                live.writable = !!result.writable
+                live.problem = live.editError
+                live.editError = ""
                 live.status = result.status
                 live.total = result.total
                 live.offset = result.offset
@@ -157,12 +180,14 @@ Sheet {
             Ink {
                 Layout.fillWidth: true
                 styleName: "heading"
-                text: live.unified ? qsTr("All read-only mail") : qsTr("%1 · Read-only").arg(live.account)
+                text: live.unified ? qsTr("All connected mail") : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
             }
             Ink {
                 muted: true
                 visible: live.busy
-                text: live.operation === "sync" ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
+                text: live.operation === "edit" ? qsTr("Saving…") :
+                      live.operation === "read" ? qsTr("Loading message…") :
+                      live.operation === "sync" ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
             }
             Tool {
                 objectName: "liveSync"
@@ -306,6 +331,49 @@ Sheet {
                             Ink { Layout.fillWidth: true; styleName: "small"; muted: true; text: live.openedAccount }
                         }
                         Ink { muted: true; text: live.current ? Qt.formatDateTime(new Date(live.current.received * 1000), "MMM d, hh:mm") : "" }
+                    }
+                    RowLayout {
+                        visible: !!live.current?.writable && !live.current?.pending
+                        enabled: !live.busy
+                        spacing: 4
+                        Tool {
+                            objectName: "liveArchive"
+                            visible: !!live.current?.gmail && !live.current?.trash
+                            iconOnly: true
+                            glyph: live.current?.inbox ? "archive" : "inbox"
+                            text: live.current?.inbox ? qsTr("Archive") : qsTr("Move to Inbox")
+                            onClicked: live.edit(live.current.inbox ? "archive" : "inbox")
+                        }
+                        Tool {
+                            objectName: "liveTrash"
+                            visible: !!live.current?.gmail
+                            iconOnly: true
+                            glyph: live.current?.trash ? "undo-2" : "trash-2"
+                            text: live.current?.trash ? qsTr("Remove from Trash") : qsTr("Move to Trash")
+                            onClicked: live.edit(live.current.trash ? "untrash" : "trash")
+                        }
+                        Tool {
+                            objectName: "liveReadState"
+                            iconOnly: true
+                            glyph: live.current?.unread ? "mail-open" : "mail"
+                            text: live.current?.unread ? qsTr("Mark as read") : qsTr("Mark as unread")
+                            onClicked: live.edit(live.current.unread ? "read" : "unread")
+                        }
+                        Tool {
+                            objectName: "liveStar"
+                            iconOnly: true
+                            glyph: "star"
+                            current: !!live.current?.starred
+                            filled: current
+                            text: current ? qsTr("Remove star") : qsTr("Star")
+                            onClicked: live.edit(current ? "unstar" : "star")
+                        }
+                    }
+                    Ink {
+                        visible: !!live.current?.pending && !live.problem
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Waiting for confirmation. Sync %1 to check this change.").arg(live.openedAccount)
                     }
                     Divider {}
                     Ink {

@@ -132,7 +132,7 @@ ScrollView {
                 Ink {
                     muted: true
                     styleName: "small"
-                    text: parent.modelData.status === "connected" ? qsTr("Connected · Read-only") :
+                    text: parent.modelData.status === "connected" ? (parent.modelData.writable ? qsTr("Edits allowed") : qsTr("Connected · Read-only")) :
                           parent.modelData.status === "revoked" ? qsTr("Sign in needed") :
                           parent.modelData.status === "disconnected" ? qsTr("Disconnected") : qsTr("Check connection")
                 }

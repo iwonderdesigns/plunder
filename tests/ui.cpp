@@ -1800,14 +1800,17 @@ private slots:
         "case \"$2\" in\n"
         "status) echo '{\"account\":\"other\",\"status\":\"connected\"}'\n"
         "test ! -e removed || exit 0\n"
+        "write=false; test ! -e editable || write=true\n"
         "state=connected; test ! -e paused || state=disconnected\n"
-        "echo '{\"account\":\"lab\",\"provider\":\"imap\",\"policy\":{\"days\":90,\"minutes\":15,\"mode\":\"manual\"},\"generation\":\"v1\",\"status\":\"'\"$state\"'\"}' ;;\n"
+        "echo '{\"account\":\"lab\",\"writable\":'\"$write\"',\"provider\":\"imap\",\"policy\":{\"days\":90,\"minutes\":15,\"mode\":\"manual\"},\"generation\":\"v1\",\"status\":\"'\"$state\"'\"}' ;;\n"
         "manage) test \"$3\" = lab; data=$(cat)\n"
         "case \"$data\" in *'\"generation\":\"v1\"'*) ;; *) exit 1;; esac\n"
         "case \"$data\" in\n"
         "*'\"action\":\"configure\"'*'\"days\":null'*'\"mode\":\"poll\"'*) touch configured ;;\n"
         "*'\"action\":\"disconnect\"'*) touch paused ;;\n"
         "*'\"action\":\"reauthorize\"'*'\"secret\":\"test\"'*) mv paused resumed ;;\n"
+        "*'\"action\":\"enable-edits\"'*'\"secret\":\"test\"'*) touch editable ;;\n"
+        "*'\"action\":\"disable-edits\"'*) mv editable disabled ;;\n"
         "*'\"action\":\"remove\"'*) touch removed ;;\n"
         "*) exit 1 ;; esac ;;\n"
         "*) exit 1 ;; esac\n");
@@ -1849,6 +1852,20 @@ private slots:
     app.item("confirmManage")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("configured")));
+    choose("editAccess");
+    QTRY_VERIFY(app.item("reauthorizeSecret")->hasActiveFocus());
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      QVERIFY(app.win->grabWindow().save(dir + "/Prefs-Accounts.png"));
+    }
+    app.item("reauthorizeSecret")->setProperty("text", "test");
+    app.click("confirmManage");
+    QTRY_VERIFY(app.providers.accounts().last().toMap()["writable"].toBool());
+    choose("editAccess");
+    QTRY_VERIFY(!app.item("reauthorizeSecret")->isVisible());
+    app.item("confirmManage")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!app.providers.accounts().last().toMap()["writable"].toBool());
     choose("disconnectAccount");
     app.click("confirmManage");
     QTRY_COMPARE(app.providers.accounts().last().toMap()["status"].toString(), QString("disconnected"));
@@ -1892,11 +1909,15 @@ private slots:
         "{\"account\":\"lab\",\"generation\":\"v1\",\"id\":\"remote-1\",\"subject\":\"One\",\"sender\":\"Lab\",\"received\":1},"
         "{\"account\":\"two\",\"generation\":\"v1\",\"id\":\"remote-1\",\"subject\":\"Two\",\"sender\":\"Two\",\"received\":1}]}' ; exit 0; fi\n"
         " test \"$3\" = lab; test \"$4\" = 0\n"
+        " star=false; test ! -e starred || star=true\n"
         " if test -e synced; then\n"
-        " echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":1,\"unread\":1,"
+        " echo '{\"account\":\"lab\",\"writable\":true,\"status\":\"connected\",\"offset\":0,\"total\":1,\"unread\":1,"
         "\"headers\":[{\"generation\":\"v1\",\"id\":\"remote-1\",\"account\":\"lab\",\"sender\":\"Maya Chen\","
-        "\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
+        "\"starred\":'\"$star\"',\"writable\":true,\"gmail\":true,\"inbox\":true,\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
         " else echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":0,\"headers\":[]}' ; fi ;;\n"
+        " edit) test \"$3\" = lab; data=$(cat)\n"
+        " test \"$data\" = '{\"action\":\"star\",\"generation\":\"v1\",\"ids\":[\"remote-1\"]}'\n"
+        " touch starred; echo '{\"updated\":1,\"generation\":\"v1\"}' ;;\n"
         " desktop-read) test \"$#\" = 3; data=$(cat)\n"
         " test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
         " if test \"$3\" = two; then echo '{\"text\":\"Second account\"}'; exit 0; fi\n"
@@ -1932,6 +1953,13 @@ private slots:
     QTest::keyClick(app.win, Qt::Key_E);
     QCOMPARE(app.ids(), sample);
     QCOMPARE(notices.size(), 1);
+    QTRY_VERIFY(app.item("liveStar")->isVisible());
+    QCOMPARE(app.item("liveStar")->width(), 36);
+    app.item("liveStar")->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.item("liveStar")->property("current").toBool());
+    QVERIFY(QFileInfo::exists(app.dir.filePath("starred")));
+    QCOMPARE(app.ids(), sample);
     capture("Main");
     app.click("liveSync");
     QTRY_VERIFY(app.item("liveProblem")->isVisible());
@@ -1955,6 +1983,7 @@ private slots:
     QTest::keyClick(app.win, Qt::Key_Down);
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_COMPARE(body->property("text").toString(), "Second account");
+    QVERIFY(!app.item("liveStar")->isVisible());
     app.win->hide();
     QTRY_VERIFY(body->property("text").toString().isEmpty());
     QCOMPARE(list->property("count").toInt(), 0);

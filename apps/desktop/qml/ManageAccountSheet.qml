@@ -10,7 +10,9 @@ Sheet {
     property string action: ""
     property string error: ""
     readonly property bool configuring: action === "configure"
-    readonly property bool signing: action === "reauthorize"
+    readonly property bool enabling: action === "enable-edits"
+    readonly property bool disabling: action === "disable-edits"
+    readonly property bool signing: action === "reauthorize" || enabling
     readonly property bool removing: action === "remove"
     readonly property bool busy: service?.busy ?? false
     width: Math.min(496, parent.width - 64)
@@ -87,6 +89,8 @@ Sheet {
             styleName: "heading"
             wrapMode: Text.Wrap
             text: (dialog.configuring ? qsTr("Sync settings for %1") : dialog.removing ? qsTr("Remove %1 from this computer?") :
+                   dialog.enabling ? qsTr("Allow edits for %1?") :
+                   dialog.disabling ? qsTr("Make %1 read-only?") :
                    dialog.signing ? qsTr("Sign in to %1") :
                    dialog.action === "disconnect" ? qsTr("Disconnect %1?") :
                    qsTr("Manage %1")).arg(dialog.account.account ?? "")
@@ -96,7 +100,11 @@ Sheet {
             visible: !!dialog.action && !dialog.configuring
             wrapMode: Text.Wrap
             text: dialog.removing ? qsTr("Downloaded mail, local settings and credentials for this account will be deleted. Mail on the server won’t change.") :
-                  dialog.signing ? qsTr("Use the same account to resume syncing your downloaded mail.") :
+                  dialog.disabling ? qsTr("This stops edits in Plunder. To revoke provider access, change your provider settings.") :
+                  dialog.enabling ? (dialog.account.provider === "gmail" ?
+                      qsTr("Sign in to change read status, stars and labels, archive mail or move it to Trash. Google’s modify permission also allows sending. Plunder won’t send mail.") :
+                      qsTr("Sign in with write access to change read status and stars on the server.")) :
+                  dialog.signing ? qsTr("Sign in to the same account to resume syncing in read-only mode.") :
                   qsTr("This removes the saved credential and stops sync. You can still read downloaded mail.")
         }
         ColumnLayout {
@@ -113,6 +121,12 @@ Sheet {
                 Layout.fillWidth: true
                 text: qsTr("Sign in again…")
                 onClicked: dialog.choose("reauthorize")
+            }
+            Tool {
+                objectName: "editAccess"
+                Layout.fillWidth: true
+                text: dialog.account.writable ? qsTr("Make read-only…") : qsTr("Allow mailbox edits…")
+                onClicked: dialog.choose(dialog.account.writable ? "disable-edits" : "enable-edits")
             }
             Tool {
                 objectName: "disconnectAccount"
@@ -220,6 +234,7 @@ Sheet {
                 objectName: "confirmManage"
                 visible: !!dialog.action
                 text: dialog.busy ? qsTr("Working…") : dialog.removing ? qsTr("Remove account") :
+                      dialog.disabling ? qsTr("Make read-only") : dialog.enabling ? qsTr("Sign in and allow edits") :
                       dialog.configuring ? qsTr("Save") : dialog.signing ? qsTr("Sign in") : qsTr("Disconnect")
                 enabled: !dialog.busy
                 framed: true

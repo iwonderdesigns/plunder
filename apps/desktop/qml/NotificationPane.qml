@@ -14,7 +14,7 @@ ScrollView {
         x: 24
         width: pane.availableWidth - 48
         spacing: 0
-        Ink { Layout.topMargin: 16; styleName: "heading"; text: qsTr("Read-only accounts") }
+        Ink { Layout.topMargin: 16; styleName: "heading"; text: qsTr("Connected accounts") }
         SettingRow {
             label: qsTr("New mail notifications")
             help: qsTr("Show a generic alert after sync when the system tray is active. Message details stay hidden.")

@@ -255,10 +255,10 @@ ApplicationWindow {
         {key: "archive", name: qsTr("Archive"), icon: "archive"},
         {key: "trash", name: qsTr("Trash"), icon: "trash-2"},
         ...section(accounts, qsTr("Accounts")),
-        ...(providers?.accounts?.length > 1 ? [{key: "provider:*", name: qsTr("All read-only mail"), icon: "inbox", section: qsTr("Read-only accounts")}] : []),
+        ...(providers?.accounts?.length > 1 ? [{key: "provider:*", name: qsTr("All connected mail"), icon: "inbox", section: qsTr("Connected accounts")}] : []),
         ...(providers?.accounts ?? []).map((row,i) => ({
             key: "provider:" + row.account, name: row.account, icon: "mail", hue: "blue",
-            section: i === 0 && providers.accounts.length === 1 ? qsTr("Read-only accounts") : ""
+            section: i === 0 && providers.accounts.length === 1 ? qsTr("Connected accounts") : ""
         })),
         ...section(labels, qsTr("Labels")),
         ...(agenda ? agendaViews : [])
