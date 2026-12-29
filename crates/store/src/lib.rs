@@ -224,6 +224,22 @@ impl Store {
         self.publish(next, target, session, false, None)
     }
 
+    pub fn compose_as(
+        &mut self,
+        choice: Option<plunder_domain::AccountId>,
+        request: plunder_domain::Composition,
+    ) -> Result<MessageKey, &'static str> {
+        let account = choice
+            .or_else(|| {
+                request
+                    .reply_all
+                    .or(request.forward)
+                    .map(|key| key.account_id)
+            })
+            .unwrap_or(self.mailbox.default_sender());
+        self.compose(account, request)
+    }
+
     pub fn compose(
         &mut self,
         account: plunder_domain::AccountId,

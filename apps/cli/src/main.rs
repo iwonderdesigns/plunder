@@ -26,7 +26,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   follow-ups disable work   Revoke access and erase Work reminders
   receive-sample         Deliver the fictional reply once per profile
   attachment status|fetch|evict work:1  Manage the sample attachment cache
-  compose work|personal [FILE ...]    Save a sample draft from JSON on stdin
+  compose auto|work|personal [FILE ...]    Save a sample draft from JSON on stdin
   show ID                Read one sample message
   archive ID | trash ID | restore ID
   star ID | read ID      Toggle starred or read status
@@ -275,8 +275,9 @@ async fn run() -> io::Result<()> {
         ["compose", name, files @ ..] => {
             use std::io::Read;
             let account = match *name {
-                "work" => AccountId::Work,
-                "personal" => AccountId::Personal,
+                "auto" => None,
+                "work" => Some(AccountId::Work),
+                "personal" => Some(AccountId::Personal),
                 _ => return Err(io::Error::other(USAGE)),
             };
             let mut data = Vec::new();

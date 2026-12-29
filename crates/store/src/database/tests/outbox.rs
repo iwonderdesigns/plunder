@@ -240,3 +240,76 @@ fn guard_hold_and_invalid_cc_never_reach_the_transport() {
         assert_eq!(count, 0);
     }
 }
+
+#[test]
+fn distinct_profiles_restore_pending_drafts_and_sender_choices_independently() {
+    use plunder_domain::{AccountChange, Composition};
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let mut a = seed(first.path());
+    let mut b = seed(second.path());
+    a.apply(Command::Account {
+        account: AccountId::Personal,
+        change: AccountChange::DefaultSender,
+    })
+    .unwrap();
+    let pending = start(&mut a, Simulation::Accept);
+    a.checkpoint(44, Some(save())).unwrap();
+    assert_eq!(
+        b.compose_as(None, Composition::default())
+            .unwrap()
+            .account_id,
+        AccountId::Work
+    );
+    assert_eq!(
+        b.compose_as(
+            None,
+            Composition {
+                reply_all: Some(TARGET),
+                ..Default::default()
+            }
+        )
+        .unwrap()
+        .account_id,
+        AccountId::Personal
+    );
+    assert!(b.outbox(Outbox::Now(pending.clone()), 1).is_err());
+    assert!(!b.recover(44).unwrap());
+    drop(a);
+    let mut a = open(first.path(), 7).unwrap();
+    assert_eq!(
+        a.compose_as(None, Composition::default())
+            .unwrap()
+            .account_id,
+        AccountId::Personal
+    );
+    assert_eq!(
+        a.compose_as(
+            Some(AccountId::Work),
+            Composition {
+                reply_all: Some(TARGET),
+                ..Default::default()
+            }
+        )
+        .unwrap()
+        .account_id,
+        AccountId::Work
+    );
+    assert_eq!(
+        a.outbox(Outbox::Cancel(pending), 1).unwrap()["accountId"],
+        "personal"
+    );
+    assert!(
+        a.mailbox
+            .messages()
+            .iter()
+            .any(|m| m.subject == "test" && m.key.account_id == AccountId::Personal)
+    );
+    assert!(
+        b.outbox(Outbox::List, 1)
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .is_empty()
+    );
+}

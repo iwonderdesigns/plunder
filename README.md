@@ -152,7 +152,7 @@ OS credential storage is the default. For a separate new password profile, set a
 
 ### Simulate an outgoing message
 
-Save a synthetic draft with `build/plunder compose work [FILE ...]` or substitute `personal`. Supply JSON on standard input, for example:
+Save a synthetic draft with `build/plunder compose work [FILE ...]` or substitute `personal`. Use `auto` to follow the source account for replies and forwards, or the profile default for new drafts. Supply JSON on standard input, for example:
 
 ```json
 {"to":"team@example.invalid","subject":"Proofs","body":"Please review.","signature":"Alex","envelope":{"format":"markdown","cc":["studio@example.invalid"]}}

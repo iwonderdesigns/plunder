@@ -226,7 +226,7 @@ impl Service {
             }
             Operation::Compose(account, request) => self
                 .mailbox()?
-                .compose(account, *request)
+                .compose_as(account, *request)
                 .map(|key| {
                     self.changes.send_replace(());
                     json!(key)

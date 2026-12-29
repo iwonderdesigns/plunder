@@ -65,7 +65,7 @@ pub enum Operation {
     Offline(plunder_domain::AccountId, plunder_domain::Offline),
     Outbox(Outbox),
     Edit(MailEdit),
-    Compose(AccountId, Box<plunder_domain::Composition>),
+    Compose(Option<AccountId>, Box<plunder_domain::Composition>),
     Bulk {
         base: u32,
         targets: Vec<MessageKey>,
