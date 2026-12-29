@@ -225,7 +225,23 @@ Pane {
         localEditor = true
         composer.local(sender.account, sender.generation, null)
     }
-    readonly property bool popupOpen: labels.visible || picking
+    readonly property bool popupOpen: labels.visible || later.visible || picking
+    Timer {
+        interval: 30000
+        running: live.visible && live.app.visible && !live.app.locked
+        repeat: true
+        onTriggered: {
+            if (live.busy || live.service.busy || live.localEditor || live.selecting || live.popupOpen) return
+            if (live.service.accounts.some(a => a.nextWake && a.nextWake <= Date.now()/1000))
+                live.service.refresh()
+        }
+    }
+    function snooze(seconds) {
+        if (!canLabel || !current.inbox || current.trash) return
+        operation = "manage"
+        service.manage(openedAccount,{action:"snooze",generation:openedGeneration,id:openedId,
+            previous:current.wake ?? 0, due: seconds ? Math.floor(Date.now()/1000)+seconds : 0})
+    }
     readonly property bool canLabel: !!openedId && !busy && !service?.busy && !!current &&
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     function label(name) {
@@ -444,6 +460,11 @@ Pane {
                 else live.finishBatch(false)
                 return
             }
+            if (action === "manage" && arg === "snooze" && live.operation === "manage" && name === live.openedAccount) {
+                live.operation = ""
+                if (error) live.problem = live.describe(error)
+                return
+            }
             const specific = action === "save-part" || action === "read" || action === "edit" || action === "local-label" || (action === "draft" && arg === "open")
             if (live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation) return
             live.operation = ""
@@ -604,6 +625,22 @@ Pane {
                 }
             }
             Tool {
+                objectName: "liveSnooze"
+                visible: live.canLabel && !!live.current?.inbox && !live.current?.trash
+                iconOnly: true
+                glyph: "clock"
+                current: !!live.current?.wake
+                text: current ? qsTr("Change snooze") : qsTr("Snooze locally")
+                onClicked: later.open()
+                ActionMenu {
+                    id: later
+                    ActionItem { text: qsTr("In one hour"); onTriggered: live.snooze(3600) }
+                    ActionItem { text: qsTr("In 24 hours"); onTriggered: live.snooze(86400) }
+                    ActionItem { text: qsTr("In one week"); onTriggered: live.snooze(604800) }
+                    ActionItem { text: qsTr("Return to Inbox now"); enabled: !!live.current?.wake; onTriggered: live.snooze(0) }
+                }
+            }
+            Tool {
                 objectName: "liveLabel"
                 visible: live.canLabel || (live.selecting && !live.busy)
                 iconOnly: true
@@ -760,7 +797,8 @@ Pane {
                             attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
                                 modelData.id === live.openedId && live.files.length > 0),
                             time: Qt.formatDateTime(new Date(modelData.received * 1000), "MMM d"),
-                            preview: modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
+                            preview: modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, hh:mm")) :
+                                     modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
                                      modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :
                                      modelData.recovered ? qsTr("Recovery copy") : live.unified ? modelData.account : ""
                         })

@@ -2282,6 +2282,7 @@ two {"action":"archive","generation":"v2","ids":["same"]}
         "\"headers\":[{\"generation\":\"v1\",\"id\":\"remote-1\",\"account\":\"lab\",\"sender\":\"Maya Chen\","
         "\"label\":\"'\"$label\"'\",\"starred\":'\"$star\"',\"writable\":true,\"gmail\":true,\"inbox\":true,\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
         " else echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":0,\"headers\":[]}' ; fi ;;\n"
+        " manage) test \"$3\" = lab; data=$(cat); echo \"$data\" > snoozed; echo '{}' ;;\n"
         " local-label) test \"$3\" = lab; test \"$(cat)\" = '{\"generation\":\"v1\",\"id\":\"remote-1\",\"label\":\"Studio\"}'\n"
         " touch tagged; echo '{\"generation\":\"v1\"}' ;;\n"
         " edit) test \"$3\" = lab; data=$(cat)\n"
@@ -2347,6 +2348,15 @@ two {"action":"archive","generation":"v2","ids":["same"]}
     QVERIFY(app.item("liveAddressDetails")->property("text").toString().contains("studio@example.invalid"));
     app.click("liveAddresses");
     capture("Main");
+    app.click("liveSnooze");
+    QTest::keyClick(app.win,Qt::Key_Return);
+    QFile snoozed(app.dir.filePath("snoozed"));
+    QTRY_VERIFY(snoozed.exists() && !app.providers.busy());
+    QVERIFY(snoozed.open(QIODevice::ReadOnly));
+    const auto request=QJsonDocument::fromJson(snoozed.readAll()).object();
+    QCOMPARE(request["action"].toString(),QString("snooze"));
+    QCOMPARE(request["id"].toString(),QString("remote-1"));
+    QVERIFY(request["due"].toInteger()>QDateTime::currentSecsSinceEpoch()+3500);
     auto *field = app.item("liveSearch");
     field->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_S);

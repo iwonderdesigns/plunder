@@ -3,6 +3,8 @@ impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
         db.execute_batch("CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
             PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS snoozes(a TEXT,id TEXT,due INTEGER NOT NULL,PRIMARY KEY(a,id),
+                FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS local_sent(a TEXT,id TEXT,PRIMARY KEY(a,id),
                 FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TEMP VIEW provider_headers AS SELECT h.* FROM headers h
@@ -24,7 +26,8 @@ impl Profile {
              EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value IN ('SPAM','DRAFT','SENT')) AS special,
              EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.sent'),json_extract(d.roles,'$.sent'),'SENT')) AS sent,
              coalesce(l.name,'') AS local_label,
-             EXISTS(SELECT 1 FROM manifests f WHERE f.a=h.a AND f.id=h.id AND json_array_length(f.files)>0) AS has_file
+             EXISTS(SELECT 1 FROM manifests f WHERE f.a=h.a AND f.id=h.id AND json_array_length(f.files)>0) AS has_file,
+             coalesce((SELECT due FROM snoozes z WHERE z.a=h.a AND z.id=h.id AND due>unixepoch()),0) AS wake
              FROM headers h LEFT JOIN local_sent ls ON ls.a=h.a AND ls.id=h.id LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
         Ok(())
     }
@@ -65,17 +68,47 @@ impl Profile {
         tx.commit()?;
         Ok(json!({"id":v["id"],"updated":ids.len(),"generation":v["generation"]}))
     }
+    pub(super) fn snooze(&self, a: &str, v: &Value) -> Result<()> {
+        let id = field(v, "id")?;
+        let due = v["due"].as_i64().ok_or(Error::Invalid)?;
+        let now = chrono::Utc::now().timestamp();
+        if due != 0 && !(now + 1..=now + 366 * 86400).contains(&due) {
+            return Err(Error::Invalid);
+        }
+        let tx = self.db.unchecked_transaction()?;
+        self.check_generation(a, v)?;
+        let old = tx
+            .query_row(
+                "SELECT wake FROM mail_view WHERE owner=? AND id=? AND inbox AND NOT trash",
+                params![a, id],
+                |r| r.get::<_, i64>(0),
+            )
+            .optional()?;
+        if old.is_none() || old != v["previous"].as_i64() {
+            return Err(Error::Stale);
+        }
+        if due == 0 {
+            tx.execute("DELETE FROM snoozes WHERE a=? AND id=?", params![a, id])?;
+        } else {
+            tx.execute(
+                "INSERT OR REPLACE INTO snoozes VALUES(?,?,?)",
+                params![a, id, due],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
     fn badges(&self, account: &str) -> Result<Value> {
-        Ok(self.db.query_row("SELECT count(*) FILTER(WHERE inbox AND NOT trash),
+        Ok(self.db.query_row("SELECT count(*) FILTER(WHERE inbox AND NOT trash AND wake=0),
             count(*) FILTER(WHERE starred AND NOT trash),count(*) FILTER(WHERE sent AND NOT trash),
             count(*) FILTER(WHERE NOT trash AND (archived OR (gmail AND NOT inbox AND NOT special))),
             count(*) FILTER(WHERE trash), count(*) FILTER(WHERE NOT trash AND local_label='Studio'),
             count(*) FILTER(WHERE NOT trash AND local_label='Travel'),
-            count(*) FILTER(WHERE NOT trash AND local_label='Receipts')
+            count(*) FILTER(WHERE NOT trash AND local_label='Receipts'),count(*) FILTER(WHERE inbox AND NOT trash AND wake>0)
             FROM mail_view WHERE owner=? AND unread", [account], |r| {
             Ok(json!({"inbox":r.get::<_,i64>(0)?,"stars":r.get::<_,i64>(1)?,
                 "sent":r.get::<_,i64>(2)?,"archive":r.get::<_,i64>(3)?,"trash":r.get::<_,i64>(4)?,
-                "label:Studio":r.get::<_,i64>(5)?,"label:Travel":r.get::<_,i64>(6)?,"label:Receipts":r.get::<_,i64>(7)?}))
+                "label:Studio":r.get::<_,i64>(5)?,"label:Travel":r.get::<_,i64>(6)?,"label:Receipts":r.get::<_,i64>(7)?,"snoozed":r.get::<_,i64>(8)?}))
         })?)
     }
 
@@ -102,8 +135,13 @@ impl Profile {
                 Config::Jmap { .. } => "jmap",
             };
             let badges = self.badges(&account)?;
+            let next_wake: Option<i64> = self.db.query_row(
+                "SELECT min(due) FROM snoozes WHERE a=? AND due>unixepoch()",
+                [&account],
+                |r| r.get(0),
+            )?;
             rows.push(
-                json!({"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"nextWake":next_wake,"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":self.policy(&account)?,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));
@@ -149,8 +187,10 @@ impl Profile {
         // Both counts and pages use the same predicate. Search text stays in
         // bound parameters and never becomes a provider request or argv.
         let filter = match folder {
+            "all" if query.is_empty() => "NOT inbox OR trash OR wake=0",
             "all" => "1",
-            "inbox" => "inbox AND NOT trash",
+            "inbox" => "inbox AND NOT trash AND wake=0",
+            "snoozed" => "inbox AND NOT trash AND wake>0",
             "sent" => "sent AND NOT trash",
             "label:Studio" => "local_label='Studio' AND NOT trash",
             "label:Travel" => "local_label='Travel' AND NOT trash",
@@ -176,7 +216,7 @@ impl Profile {
                 Ok(json!({
                     "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,"received":r.get::<_,i64>(1)?,
                     "sender":r.get::<_,String>(2)?.chars().take(512).collect::<String>(), "subject":r.get::<_,String>(3)?.chars().take(1024).collect::<String>(),
-                    "label":r.get::<_,String>(19)?,"attachment":r.get::<_,bool>(20)?,
+                    "wake":r.get::<_,i64>(21)?,"label":r.get::<_,String>(19)?,"attachment":r.get::<_,bool>(20)?,
                     "canArchive":r.get::<_,bool>(14)?,"canTrash":r.get::<_,bool>(15)?,
                     "pending":r.get::<_,bool>(13)?,"starred":r.get::<_,bool>(8)?,"writable":r.get::<_,bool>(9)?,"gmail":r.get::<_,bool>(10)?,
                     "inbox":r.get::<_,bool>(11)?,"trash":r.get::<_,bool>(12)?,
@@ -390,4 +430,36 @@ fn labels_and_badges_are_local_and_scoped() {
     v["label"] = json!("");
     p.local_label("a", &v).unwrap();
     assert_eq!(p.badges("a").unwrap()["label:Travel"], 0);
+}
+
+#[test]
+fn local_snooze_survives_resync_and_expires_without_writing_to_provider() {
+    let p = sync::fixtures::profile();
+    for a in ["a", "b"] {
+        p.pull(a, &mut sync::fixtures::complete("Snooze")).unwrap();
+    }
+    p.db.execute("UPDATE headers SET labels=json_array('INBOX'),unread=1", [])
+        .unwrap();
+    let due = chrono::Utc::now().timestamp() + 3600;
+    let mut v = json!({"action":"snooze","generation":p.generation("a").unwrap(),"id":"same","due":due,"previous":0});
+    p.manage("a", &v).unwrap();
+    assert_eq!(p.manage("a", &v), Err(Error::Stale));
+    assert_eq!(p.browse("*", 0, "inbox", "", false).unwrap()["total"], 1);
+    assert_eq!(p.badges("a").unwrap()["snoozed"], 1);
+    assert_eq!(
+        p.browse("*", 0, "snoozed", "", false).unwrap()["headers"][0]["account"],
+        "a"
+    );
+    assert_eq!(p.browse("a", 0, "all", "", false).unwrap()["total"], 0);
+    p.pull("a", &mut sync::fixtures::complete("Changed"))
+        .unwrap();
+    p.db.execute("UPDATE headers SET labels=json_array('INBOX')", [])
+        .unwrap();
+    assert_eq!(p.browse("*", 0, "snoozed", "", false).unwrap()["total"], 1);
+    v["previous"] = json!(due);
+    v["due"] = json!(0);
+    p.manage("a", &v).unwrap();
+    p.db.execute("INSERT INTO snoozes VALUES('a','same',unixepoch()-1)", [])
+        .unwrap();
+    assert_eq!(p.browse("*", 0, "inbox", "", false).unwrap()["total"], 2);
 }

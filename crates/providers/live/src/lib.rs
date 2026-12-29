@@ -250,6 +250,7 @@ impl Profile {
         self.check_generation(a, v)?;
         match field(v, "action")? {
             "configure" => self.schedule(a, v),
+            "snooze" => self.snooze(a, v),
             "alerts" => {
                 let mode = field(v, "mode")?;
                 if !matches!(mode, "all" | "starred" | "off") {

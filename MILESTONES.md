@@ -31,7 +31,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - M4.5 adds address disclosure, reply actions, structured newsletter sheets, HTML fallback as inert text and attachment export. Remote images and full HTML rendering remain unavailable.
 - M4.4 adds a retry screen for an unavailable account store. The startup test checks that a failed account lookup keeps sample commands disabled.
 - M4.6 lets users choose the connected account before composing. The desktop test saves a checkpoint and reopens the draft under the chosen account. The debug sender supports verified JMAP identity selection persisted with the draft. Profile switching and Gmail and SMTP aliases remain open.
-- M4.7 uses connected accounts in the main sidebar, with cached Unified inbox, Starred, Sent, Archive and Trash, unread counts, local labels, local text search and unread filtering. The sample workspace is a separate session choice. Provider coverage depends on folder sync and role discovery.
+- M4.7 uses connected accounts in the main sidebar, with cached Unified inbox, Starred, Sent, Archive and Trash, unread counts, local labels, local text search and unread filtering. Local snoozes survive sync and hide mail until the saved wake time without moving provider mail. The sample workspace is a separate session choice. Provider coverage depends on folder sync and role discovery.
 - M4.11 shows progress for scheduled and manual sync, with cancellation and a cache reload after stopping. A delayed synthetic poll in `liveMailbox` verifies that the current message remains readable.
 - M3.2 follow-up now has cancellation, status and a delayed Qt regression in `liveMailbox`. Measure real fetch latency and background sync contention separately.
 

@@ -261,6 +261,7 @@ ApplicationWindow {
         {key: "live:drafts", name: qsTr("Drafts"), icon: "file"},
         ...(providers.accounts.some(a => a.sender || a.pendingCount) ?
             [{key: "live:pending", name: qsTr("Pending"), icon: "clock"}] : []),
+        {key: "live:snoozed", name: qsTr("Snoozed"), icon: "clock"},
         {key: "live:sent", name: qsTr("Sent"), icon: "send"},
         {key: "live:archive", name: qsTr("Archive"), icon: "archive"},
         {key: "live:trash", name: qsTr("Trash"), icon: "trash-2"},

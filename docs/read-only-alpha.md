@@ -128,6 +128,11 @@ changes can already be committed. Sync the individual account to reconcile
 a lost reply before reviewing the remaining rows. Sync reads back uncertain
 changes without reissuing them.
 
+Use the clock on an Inbox message to snooze for an hour, a day or a week.
+**Snoozed** lets you bring it back early. Snoozing hides the message locally
+from Inbox and the unfiltered account list. Search can still find it.
+Plunder checks wake times every 30 seconds while the mailbox is visible and idle.
+
 ## Drafts and downloads
 
 With multiple accounts, choose **From** before typing a new draft. Compose
