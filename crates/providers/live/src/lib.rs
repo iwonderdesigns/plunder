@@ -12,6 +12,7 @@ mod latency;
 mod mailbox;
 mod pages;
 mod policy;
+mod reader;
 mod search;
 mod submission;
 mod sync;
@@ -250,12 +251,12 @@ impl Profile {
         }
         Ok(())
     }
-    fn desktop_read(&self, a: &str, v: &Value) -> Result<()> {
+    fn desktop_read(&self, a: &str, v: &Value) -> Result<Value> {
         self.check_generation(a, v)?;
         if v["refresh"] == true {
             self.refresh_body(a, field(v, "id")?)?;
         }
-        self.output_part(a, field(v, "id")?, 0, true)
+        self.part_result(a, field(v, "id")?, 0, true)
     }
     fn manage(&self, a: &str, v: &Value) -> Result<()> {
         self.check_generation(a, v)?;
@@ -360,22 +361,16 @@ impl Profile {
                 Ok(())
             }
             ["desktop-images", a] if valid(a) => self.desktop_images(a, &Self::input()?),
-            ["desktop-read", a] if valid(a) => self.desktop_read(a, &Self::input()?),
+            ["desktop-read", a] if valid(a) => {
+                println!("{}", self.desktop_read(a, &Self::input()?)?);
+                Ok(())
+            }
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
             ["status"] => self.status(false),
             ["status", "--desktop"] => self.status(true),
             ["browse", a] if valid(a) || *a == "*" => {
-                let v = Self::input()?;
-                let result = self.browse_rows(
-                    a,
-                    v["offset"].as_i64().ok_or(Error::Invalid)?,
-                    field(&v, "folder")?,
-                    v["query"].as_str().ok_or(Error::Invalid)?,
-                    v["unread"].as_bool().ok_or(Error::Invalid)?,
-                    v["selection"] == true,
-                )?;
-                println!("{result}");
+                println!("{}", self.desktop_browse(a, &Self::input()?)?);
                 Ok(())
             }
             ["headers", a, offset] => {
@@ -409,7 +404,8 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         ["sync", _] | ["sync", _, "--desktop"] | ["tick"] | ["tick", "--desktop"] => {
             Some("readonly-sync.lock")
         }
-        ["headers", _, _]
+        ["desktop-reader"]
+        | ["headers", _, _]
         | [
             "browse" | "desktop-read" | "desktop-images" | "save-part",
             _,
@@ -442,6 +438,9 @@ pub fn run(dir: &Path, args: &[std::path::PathBuf]) -> io::Result<()> {
         .iter()
         .map(|v| v.to_str().unwrap_or_default())
         .collect();
+    if args == ["desktop-reader"] {
+        return reader::serve(dir);
+    }
     let _locks = lock_profile(dir, &args)?;
     Profile::open(dir)
         .and_then(|p| p.command(&args))

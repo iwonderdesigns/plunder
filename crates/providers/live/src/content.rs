@@ -724,9 +724,16 @@ impl Profile {
         Ok(())
     }
     pub fn read(&self, a: &str, id: &str, part: usize) -> Result<()> {
-        self.output_part(a, id, part, false)
+        println!("{}", self.part_result(a, id, part, false)?);
+        Ok(())
     }
-    pub(super) fn output_part(&self, a: &str, id: &str, part: usize, desktop: bool) -> Result<()> {
+    pub(super) fn part_result(
+        &self,
+        a: &str,
+        id: &str,
+        part: usize,
+        desktop: bool,
+    ) -> Result<Value> {
         let data = self.part_bytes(a, id, part, false)?;
         if part == 0 {
             let data = text_part(&data, "text/plain");
@@ -754,17 +761,12 @@ impl Profile {
                 |r| r.get(0),
             )?;
             let (reply, cc) = self.reply_targets(a, id)?;
-            println!(
-                "{}",
-                json!({"imageCount":count.unwrap_or(-1),"document":document,"refreshHtml":desktop && remote && document.is_none(),"sheet":self.reader_sheet(a,id)?,"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc})
+            Ok(
+                json!({"imageCount":count.unwrap_or(-1),"document":document,"refreshHtml":desktop && remote && document.is_none(),"sheet":self.reader_sheet(a,id)?,"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc}),
             )
         } else {
-            println!(
-                "{}",
-                json!({"bytes":data.len(),"base64url":auth::encode(&data)})
-            )
+            Ok(json!({"bytes":data.len(),"base64url":auth::encode(&data)}))
         }
-        Ok(())
     }
 }
 

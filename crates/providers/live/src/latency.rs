@@ -34,10 +34,21 @@ fn encrypted_reader() {
         .unwrap();
     let input = json!({"generation":writer.generation("a").unwrap(),"id":"body"});
     let measure = |label: &str| {
+        let mut session = reader::Reader::default();
+        let frame = json!({"method":"desktop-read","account":"a","input":input});
+        session.request(dir, &frame, |_| Ok(open())).unwrap();
+        let mut reused = Vec::new();
         let mut startup = Vec::new();
         let mut first = Vec::new();
         let mut warm = Vec::new();
         for _ in 0..30 {
+            let start = Instant::now();
+            let result = session
+                .request(dir, &frame, |_| panic!("reopened"))
+                .unwrap();
+            let encoded = serde_json::to_vec(&result).unwrap();
+            reused.push(start.elapsed());
+            assert!(encoded.len() >= 8192);
             let start = Instant::now();
             let _lock = lock_profile(dir, &["desktop-read", "a"]).unwrap();
             let reader = open();
@@ -50,6 +61,7 @@ fn encrypted_reader() {
                 assert_eq!(body.len(), 8192);
             }
         }
+        report(&format!("{label} reused desktop response"), reused);
         report(&format!("{label} lock and open"), startup);
         report(&format!("{label} first cached read"), first);
         report(&format!("{label} repeat cached read"), warm);
