@@ -19,6 +19,7 @@ Sheet {
     property string editError: ""
     property string operation: ""
     property int processed: 0
+    property bool restartRead: false
     property bool refreshDue: false
     property string problem: ""
     property string status: ""
@@ -59,18 +60,30 @@ Sheet {
         }
     }
     function read(index) {
-        if (busy || index < 0 || index >= headers.length) return
+        if ((busy && operation !== "read") || index < 0 || index >= headers.length) return
         list.currentIndex = index
         openedAccount = current.account
         openedGeneration = current.generation ?? ""
         openedId = current.id
         body = ""
         article.contentItem.contentY = 0
-        request("read", openedId)
+        if (operation === "read") {
+            restartRead = true
+            service.cancel()
+        } else request("read", openedId)
         if (narrow) article.forceActiveFocus(Qt.TabFocusReason)
     }
+    function stopReading() {
+        restartRead = false
+        operation = ""
+        service.cancel()
+        openedId = ""
+        body = ""
+        list.forceActiveFocus(Qt.TabFocusReason)
+    }
     function back() {
-        if (narrow && openedId && !busy) {
+        if (operation === "read") stopReading()
+        else if (narrow && openedId && !busy) {
             openedId = ""
             body = ""
             problem = ""
@@ -96,6 +109,7 @@ Sheet {
     }
     onOpened: list.forceActiveFocus(Qt.TabFocusReason)
     onClosed: {
+        restartRead = false
         refreshDue = false
         if (busy) service.cancel()
         operation = ""
@@ -119,13 +133,19 @@ Sheet {
         function onProgress(count) { if (live.operation === "sync") live.processed = count }
         function onPolled() { live.refreshDue = live.visible }
         function onChanged() {
+            if (live.restartRead && live.visible && !live.service.busy) {
+                live.restartRead = false
+                live.operation = ""
+                live.request("read", live.openedId)
+                return
+            }
             if (live.refreshDue && !live.service.busy && !live.busy && live.visible) {
                 live.refreshDue = false
                 live.request("headers", String(live.offset))
             }
         }
         function onMailReady(action, name, arg, result, error) {
-            if (!live.visible || name !== (action === "read" || action === "edit" ? live.openedAccount : live.account) || action !== live.operation) return
+            if (live.restartRead || !live.visible || name !== (action === "read" || action === "edit" ? live.openedAccount : live.account) || action !== live.operation) return
             live.operation = ""
             if (action === "edit") {
                 if (arg !== live.openedGeneration) return
@@ -172,7 +192,7 @@ Sheet {
             spacing: 8
             Tool {
                 objectName: "liveBack"
-                text: live.narrow && live.openedId && !live.busy ? qsTr("Back to list") : qsTr("Back to mail")
+                text: live.operation === "read" ? qsTr("Cancel download") : live.narrow && live.openedId && !live.busy ? qsTr("Back to list") : qsTr("Back to mail")
                 plain: true
                 glyph: "chevron-left"
                 onClicked: live.back()
@@ -182,11 +202,49 @@ Sheet {
                 styleName: "heading"
                 text: live.unified ? qsTr("All connected mail") : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
             }
+            RowLayout {
+                visible: !!live.openedId && !!live.current?.writable && !live.busy && !live.current?.pending
+                enabled: !live.busy
+                spacing: 4
+                Tool {
+                    objectName: "liveArchive"
+                    visible: !!live.current?.gmail && !live.current?.trash
+                    iconOnly: true
+                    glyph: live.current?.inbox ? "archive" : "inbox"
+                    text: live.current?.inbox ? qsTr("Archive") : qsTr("Move to Inbox")
+                    onClicked: live.edit(live.current.inbox ? "archive" : "inbox")
+                }
+                Tool {
+                    objectName: "liveTrash"
+                    visible: !!live.current?.gmail
+                    iconOnly: true
+                    glyph: live.current?.trash ? "undo-2" : "trash-2"
+                    text: live.current?.trash ? qsTr("Remove from Trash") : qsTr("Move to Trash")
+                    onClicked: live.edit(live.current.trash ? "untrash" : "trash")
+                }
+                Tool {
+                    objectName: "liveReadState"
+                    iconOnly: true
+                    glyph: live.current?.unread ? "mail-open" : "mail"
+                    text: live.current?.unread ? qsTr("Mark as read") : qsTr("Mark as unread")
+                    onClicked: live.edit(live.current.unread ? "read" : "unread")
+                }
+                Tool {
+                    objectName: "liveStar"
+                    iconOnly: true
+                    glyph: "star"
+                    current: !!live.current?.starred
+                    filled: current
+                    text: current ? qsTr("Remove star") : qsTr("Star")
+                    onClicked: live.edit(current ? "unstar" : "star")
+                }
+            }
             Ink {
                 muted: true
+                objectName: "liveProgress"
                 visible: live.busy
                 text: live.operation === "edit" ? qsTr("Saving…") :
-                      live.operation === "read" ? qsTr("Loading message…") :
+                      live.operation === "read" ? (live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
                       live.operation === "sync" ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
             }
             Tool {
@@ -331,43 +389,6 @@ Sheet {
                             Ink { Layout.fillWidth: true; styleName: "small"; muted: true; text: live.openedAccount }
                         }
                         Ink { muted: true; text: live.current ? Qt.formatDateTime(new Date(live.current.received * 1000), "MMM d, hh:mm") : "" }
-                    }
-                    RowLayout {
-                        visible: !!live.current?.writable && !live.current?.pending
-                        enabled: !live.busy
-                        spacing: 4
-                        Tool {
-                            objectName: "liveArchive"
-                            visible: !!live.current?.gmail && !live.current?.trash
-                            iconOnly: true
-                            glyph: live.current?.inbox ? "archive" : "inbox"
-                            text: live.current?.inbox ? qsTr("Archive") : qsTr("Move to Inbox")
-                            onClicked: live.edit(live.current.inbox ? "archive" : "inbox")
-                        }
-                        Tool {
-                            objectName: "liveTrash"
-                            visible: !!live.current?.gmail
-                            iconOnly: true
-                            glyph: live.current?.trash ? "undo-2" : "trash-2"
-                            text: live.current?.trash ? qsTr("Remove from Trash") : qsTr("Move to Trash")
-                            onClicked: live.edit(live.current.trash ? "untrash" : "trash")
-                        }
-                        Tool {
-                            objectName: "liveReadState"
-                            iconOnly: true
-                            glyph: live.current?.unread ? "mail-open" : "mail"
-                            text: live.current?.unread ? qsTr("Mark as read") : qsTr("Mark as unread")
-                            onClicked: live.edit(live.current.unread ? "read" : "unread")
-                        }
-                        Tool {
-                            objectName: "liveStar"
-                            iconOnly: true
-                            glyph: "star"
-                            current: !!live.current?.starred
-                            filled: current
-                            text: current ? qsTr("Remove star") : qsTr("Star")
-                            onClicked: live.edit(current ? "unstar" : "star")
-                        }
                     }
                     Ink {
                         visible: !!live.current?.pending && !live.problem

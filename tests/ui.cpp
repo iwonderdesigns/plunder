@@ -1922,6 +1922,7 @@ private slots:
         " test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
         " if test \"$3\" = two; then echo '{\"text\":\"Second account\"}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
+        " if test -e delay; then touch downloading; exec sleep 10; fi\n"
         " echo '{\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
         " *) exit 1 ;;\n"
         "esac\n");
@@ -1980,8 +1981,20 @@ private slots:
     QTRY_VERIFY(!list->isVisible());
     app.call("navigate", "provider:*");
     QTRY_COMPARE(list->property("count").toInt(), 2);
-    QTest::keyClick(app.win, Qt::Key_Down);
+    QFile delay(app.dir.filePath("delay"));
+    QVERIFY(delay.open(QIODevice::WriteOnly));
+    delay.close();
     QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("downloading")));
+    QVERIFY(app.item("liveProgress")->isVisible());
+    QCOMPARE(app.item("liveBack")->property("text").toString(), QString("Cancel download"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.providers.busy() && list->hasActiveFocus());
+    app.win->resize(1440, 1024);
+    QTRY_VERIFY(list->width() < 400);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(app.providers.busy());
+    QTest::keyClick(app.win, Qt::Key_Down);
     QTRY_COMPARE(body->property("text").toString(), "Second account");
     QVERIFY(!app.item("liveStar")->isVisible());
     app.win->hide();
