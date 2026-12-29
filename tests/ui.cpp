@@ -2855,7 +2855,17 @@ esac
       const auto center=app.win->contentItem()->boundingRect().center().toPoint();
       QVERIFY(app.win->grabWindow().copy(QRect(center-QPoint(400,340),QSize(800,680))).save(dir+"/Smart-Folder.png"));
     }
+    // Both saving a folder and closing a composer refresh accounts before
+    // posting the headers request. Busy can be false between the two.
+    const auto labHeadersReady = [](const QSignalSpy &events) {
+      return std::any_of(events.cbegin(), events.cend(), [](const auto &event) {
+        return event.at(0).toString() == "headers" && event.at(1).toString() == "lab"
+            && event.at(4).toString().isEmpty();
+      });
+    };
+    QSignalSpy refreshAfterSave(&app.providers, &ProviderSetup::mailReady);
     QTest::keyClick(app.win,Qt::Key_Return);
+    QTRY_VERIFY(labHeadersReady(refreshAfterSave));
     QTRY_VERIFY(!smartName->isVisible() && !app.providers.busy());
     snoozed.close();
     QVERIFY(snoozed.open(QIODevice::ReadOnly));
@@ -2867,7 +2877,7 @@ esac
     app.click("smartFolders");
     QTRY_VERIFY(smartName->hasActiveFocus());
     auto *savedFolder=visualChild(app.win->contentItem(),"openSmart-0");
-    QVERIFY(savedFolder);
+    QVERIFY(savedFolder && savedFolder->isEnabled());
     savedFolder->forceActiveFocus();
     QTest::keyClick(app.win,Qt::Key_Space);
     QTRY_COMPARE(field->property("text").toString(),QString("Studio"));
@@ -2895,12 +2905,7 @@ esac
     QTRY_VERIFY(app.item("discardDraft")->isVisible());
     QSignalSpy refreshAfterDiscard(&app.providers, &ProviderSetup::mailReady);
     app.click("discardDraft");
-    // Closing the composer refreshes accounts and then posts a headers
-    // request. Busy can be false between those two operations.
-    QTRY_VERIFY(std::any_of(refreshAfterDiscard.cbegin(), refreshAfterDiscard.cend(),
-        [](const auto &event) {
-          return event.at(0).toString() == "headers" && event.at(1).toString() == "lab";
-        }));
+    QTRY_VERIFY(labHeadersReady(refreshAfterDiscard));
     auto *syncButton = app.item("liveSync");
     QTRY_VERIFY(!app.item("draftBody")->isVisible() && !app.providers.busy() &&
                 syncButton->isVisible() && syncButton->isEnabled());
