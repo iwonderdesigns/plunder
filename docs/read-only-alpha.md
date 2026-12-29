@@ -179,7 +179,10 @@ delay by account. Save a template here and choose **Insert template** in the edi
 Use the paperclip to attach up to 32 files totaling 16 MiB. Plunder copies them
 into encrypted storage. Moving the original does not affect a saved draft.
 
-For new HTML-only downloads, supported newsletters show a white reading sheet with a plain-text toggle. Other layouts use inert text. Images remain blocked. Use **Save as…** on
+With Qt WebEngine Quick, new downloads can show [formatted HTML](reader-review.md#connected-mail)
+on a white reading sheet. Choose **Show plain text** to read the alternative.
+For older cached bodies, **Check for HTML…** fetches the body again.
+Images remain blocked and links are inert. Use **Save as…** on
 an attachment to export to a new file outside encrypted storage. Plunder
 will not overwrite a file. For older cached messages, check for attachments
 to retrieve the file list. Sidebar labels are local to Plunder. Sent depends

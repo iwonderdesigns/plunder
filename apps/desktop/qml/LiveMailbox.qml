@@ -232,6 +232,14 @@ Pane {
     property string body: ""
     property var files: []
     property var newsletterData: null
+    property string htmlUrl: ""
+    property bool refreshHtml: false
+    function releaseDocument() {
+        if (htmlUrl) service.releaseHtml(htmlUrl)
+        htmlUrl = ""
+        refreshHtml = false
+    }
+    Component.onDestruction: if (service) releaseDocument()
     property bool extracted: false
     property bool legacy: false
     property int savingPart: 0
@@ -239,6 +247,7 @@ Pane {
     property bool picking: false
     onBodyChanged: if (!body) {
         files = []
+        releaseDocument()
         newsletterData = null
         extracted = false
         legacy = false
@@ -572,7 +581,10 @@ Pane {
                 return
             }
             const specific = action === "save-part" || action === "read" || action === "edit" || action === "local-label" || (action === "draft" && arg === "open")
-            if (live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation) return
+            const stale = live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation
+            if (action === "read" && result.htmlUrl && (stale || arg !== live.openedId || error))
+                live.service.releaseHtml(result.htmlUrl)
+            if (stale) return
             live.operation = ""
             if (action === "save-part") {
                 if (arg !== live.openedId) return
@@ -632,6 +644,9 @@ Pane {
                 live.replyAddress = result.reply ?? ""
                 live.copies = result.cc ?? ""
                 live.files = result.files ?? []
+                live.releaseDocument()
+                live.htmlUrl = result.htmlUrl ?? ""
+                live.refreshHtml = !!result.refreshHtml
                 live.newsletterData = result.sheet ?? null
                 live.extracted = !!result.html
                 live.legacy = !!result.legacy
@@ -1136,10 +1151,12 @@ Pane {
                             id: news
                             objectName: "connectedNewsletter"
                             Layout.fillWidth: true
-                            active: !!live.newsletterData
+                            active: !!live.newsletterData || !!live.htmlUrl
                             visible: active
                             sourceComponent: Newsletter {
                                 sheet: live.newsletterData
+                                documentUrl: live.htmlUrl
+                                service: live.service
                                 messageSize: live.app.messageSize
                             }
                         }
@@ -1152,7 +1169,7 @@ Pane {
                         }
                         Ink {
                             objectName: "liveBody"
-                            visible: !news.active || !!news.item?.plain
+                            visible: !news.active || !!news.item?.showText
                             Layout.fillWidth: true
                             Layout.maximumWidth: 640
                             text: live.body
@@ -1163,8 +1180,8 @@ Pane {
                             styleName: "reading"
                         }
                         Tool {
-                            visible: live.legacy && !live.busy
-                            text: qsTr("Check for attachments…")
+                            visible: (live.legacy || live.refreshHtml) && !live.busy
+                            text: live.legacy ? qsTr("Check for attachments…") : qsTr("Check for HTML…")
                             onClicked: {
                                 live.problem = ""
                                 live.processed = 0

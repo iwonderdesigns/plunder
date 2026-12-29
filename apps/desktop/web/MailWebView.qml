@@ -1,0 +1,36 @@
+import QtQuick
+import QtWebEngine
+
+WebEngineView {
+    id: view
+    objectName: "mailWebView"
+    required property url documentUrl
+    property bool ready: false
+    signal failed()
+    url: documentUrl
+    settings.javascriptEnabled: false
+    settings.javascriptCanOpenWindows: false
+    settings.pluginsEnabled: false
+    settings.localStorageEnabled: false
+    settings.localContentCanAccessFileUrls: false
+    settings.localContentCanAccessRemoteUrls: false
+    settings.autoLoadImages: false
+    settings.errorPageEnabled: false
+    settings.fullScreenSupportEnabled: false
+    settings.navigateOnDropEnabled: false
+    settings.dnsPrefetchEnabled: false
+    settings.webGLEnabled: false
+    settings.focusOnNavigationEnabled: false
+    onContextMenuRequested: request => request.accepted = true
+    onNavigationRequested: request => {
+        if (request.url.toString() !== documentUrl.toString())
+            request.reject()
+    }
+    onLoadingChanged: info => {
+        if (info.status === WebEngineView.LoadSucceededStatus)
+            ready = true
+        else if (info.status === WebEngineView.LoadFailedStatus)
+            failed()
+    }
+    onRenderProcessTerminated: failed()
+}

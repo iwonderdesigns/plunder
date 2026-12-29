@@ -2,12 +2,30 @@ import QtQuick
 import QtQuick.Layouts
 import "controls"
 
-// All content is inert text. No sender markup, URL, CSS or image binding.
+// Only the desktop adapter can issue a document URL.
 ColumnLayout {
     id: pane
     required property var sheet
     required property int messageSize
     property bool plain: false
+    property string documentUrl: ""
+    property var service
+    property bool failed: false
+    readonly property bool showText: plain || failed
+    function loadDocument() {
+        failed = false
+        browser.source = ""
+        if (documentUrl && !plain)
+            browser.setSource("qrc:/web/MailWebView.qml",
+                {profile: service.htmlProfile(), documentUrl: documentUrl})
+    }
+    property bool initialized: false
+    Component.onCompleted: {
+        initialized = true
+        loadDocument()
+    }
+    onPlainChanged: loadDocument()
+    onDocumentUrlChanged: if (initialized) loadDocument()
     spacing: 16
     Rectangle {
         Layout.fillWidth: true
@@ -26,25 +44,38 @@ ColumnLayout {
                 objectName: "imageNotice"
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: pane.sheet?.imagesBlocked ? qsTr("Remote images blocked") : qsTr("Local preview")
+                text: pane.failed ? qsTr("Showing plain text. HTML unavailable.") : pane.documentUrl || pane.sheet?.imagesBlocked ? qsTr("Remote images blocked") : qsTr("Local preview")
             }
             Tool {
                 objectName: "togglePlain"
+                visible: !pane.failed
                 plain: true
-                text: pane.plain ? qsTr("Show newsletter") : qsTr("Show plain text")
+                text: pane.plain ? (pane.documentUrl ? qsTr("Show HTML") : qsTr("Show newsletter")) : qsTr("Show plain text")
                 onClicked: pane.plain = !pane.plain
             }
         }
     }
     Rectangle {
         objectName: "newsletterSheet"
-        visible: !pane.plain
+        visible: !pane.showText
         Layout.fillWidth: true
-        implicitHeight: article.implicitHeight + 48
+        implicitHeight: (pane.documentUrl ? browser.height : article.implicitHeight) + 48
         radius: theme.assets.sizes["radius-md"]
         color: theme.assets.palettes.light["surface-window"]
+        Loader {
+            id: browser
+            anchors.centerIn: parent
+            width: Math.max(1, parent.width - 48)
+            height: Math.min(10000, Math.max(80, Math.ceil(item?.contentsSize?.height ?? 0)))
+            onStatusChanged: if (status === Loader.Error) pane.failed = true
+            onLoaded: {
+                item.failed.connect(() => pane.failed = true)
+                item.zoomFactor = Qt.binding(() => pane.messageSize / 16)
+            }
+        }
         ColumnLayout {
             id: article
+            visible: !pane.documentUrl
             width: parent.width - 48
             anchors.centerIn: parent
             spacing: 12

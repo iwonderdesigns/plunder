@@ -46,6 +46,8 @@ While connected, the editor requests a local recovery copy every 500 ms while ed
 
 Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, Widgets, Network, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
 
+For formatted mail in connected inboxes, install Qt WebEngine Quick alongside the same Qt version before running `bin/build` (Homebrew `qtwebengine` or Arch `qt6-webengine`). Builds without this module keep the text and structured newsletter previews.
+
 On Omarchy or Arch Linux with Rust installed via rustup, install the build and check packages with `sudo pacman -S --needed base-devel git cmake nodejs npm dbus openssl pam qt6-base qt6-declarative qt6-svg noto-fonts`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
 
 ```sh
@@ -92,6 +94,8 @@ Preview with `build/plunder bulk-preview archive work:3 personal:3`. Stop there 
 For the sample mailbox, use **bulk** with 1–100 distinct account-qualified IDs. For example, `build/plunder bulk archive work:3 personal:3` moves both messages together. One `build/plunder undo` restores the group, even after restart. Other actions are `trash`, `star`, `unstar`, `read`, `unread`, `label Studio` (also Travel or Receipts) and `unlabel`. Flags and labels set an explicit value. Use `bulk --revision N` with the revision from `--json status` before reviewing a selection to reject intervening edits. If the mailbox changes during submission, review the selection and retry. Connected mail has a separate [account-scoped edit command](docs/read-only-alpha.md#editing-a-connected-mailbox).
 
 The CLI reads up to eight headers per page from encrypted account tables. The [paging benchmark](docs/paging-review.md) measures the store with 100,032 synthetic messages. `build/plunder --json list` includes previews and omits full bodies and earlier messages. Use `build/plunder --json show work:1` for detail. The desktop keeps small profiles local. Above 96 messages, it requests [windows of up to 96 headers](docs/paging-review.md#desktop-navigation) as you scroll, with the current selection available even outside that range. The reader and draft editor still fetch details on demand. Desktop search uses [encrypted FTS5 indexes](docs/paging-review.md#encrypted-search) and returns up to 50 matching account and message keys per page. It looks for literal, case-insensitive substrings in sender names, addresses, subjects, local bodies, labels, account names and attachment filenames. For example, search for `Paris` or `Cover.jpg`. Short queries of one or two characters can take longer. Searching never fetches attachments or remote content.
+
+Connected inboxes display [sanitized HTML](docs/reader-review.md#connected-mail) on a white sheet when available. Select **Show plain text** to switch views. For mail cached before HTML support, use **Check for HTML…** to download the body again. Images remain blocked and links appear as text.
 
 Open **The winter issue** in Personal to see the local newsletter with remote images blocked. Choose **Show plain text** to read its alternative. **Winter field notes** in Work has a bundled attachment preview. The [offline reader review](docs/reader-review.md) explains the limits and network test.
 
@@ -335,7 +339,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)
-- General HTML rendering, trusted sender and per-message image controls, and inline attachment previews (section 8, Mail content and trust)
+- Full sender styling, clickable links, trusted sender and per-message image controls, and inline attachment previews (section 8, Mail content and trust)
 - In-place rich rendering, continuous spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
 - Multi-account smart folders, advanced query editing, document text results and search history
 - Pinned and detachable tabs, independent split views, configurable gestures and full activity history

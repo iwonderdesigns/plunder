@@ -1,3 +1,4 @@
+#include "mailrenderer.h"
 #include "providersetup.h"
 #include <QCoreApplication>
 #include <QFileInfo>
@@ -316,6 +317,14 @@ void ProviderSetup::finish(bool success) {
     }
     const auto problem = std::exchange(failure, {});
     emit changed();
+    // Only opaque, short-lived URLs cross the QML boundary.
+    const auto document = result.take("document").toString();
+    result.remove("htmlUrl");
+#ifndef PLUNDER_WEBENGINE
+    result.remove("refreshHtml");
+#endif
+    if (success && problem.isEmpty() && completed[0] == "read" && !document.isEmpty())
+      result["htmlUrl"] = stageHtml(renderer, this, document);
     emit mailReady(completed[0], completed[1], completed[2], result.toVariantMap(), problem);
     if (completed[0] == "manage" && (success || problem == "stale"))
       refresh();

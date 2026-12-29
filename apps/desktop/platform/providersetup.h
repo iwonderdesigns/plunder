@@ -15,6 +15,8 @@ class ProviderSetup final : public QObject {
   Q_PROPERTY(QString error READ error NOTIFY changed)
 
 public:
+  Q_INVOKABLE QObject *htmlProfile() const;
+  Q_INVOKABLE void releaseHtml(const QString &url);
   explicit ProviderSetup(QString profile, QString executable = {});
   ~ProviderSetup() override;
   QVariantMap alerts() const { return options; }
@@ -54,6 +56,7 @@ signals:
                  const QString &argument, const QVariantMap &result, const QString &error);
 
 private:
+  class MailRenderer *renderer = nullptr;
   void start(const QStringList &args, QByteArray payload = {});
   void finish(bool success);
   QString directory, program, failure, adding;

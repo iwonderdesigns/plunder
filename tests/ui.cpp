@@ -1,3 +1,5 @@
+#include "mailrenderer.h"
+#include <QApplication>
 #include "profiles.h"
 #include "autolock.h"
 #include "applock.h"
@@ -2545,7 +2547,7 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
         " touch starred; echo '{\"updated\":1,\"generation\":\"v1\"}' ;;\n"
         " desktop-read) test \"$#\" = 3; data=$(cat)\n"
         " test \"$data\" = '{\"generation\":\"v1\",\"id\":\"remote-1\"}'\n"
-        " if test \"$3\" = two; then echo '{\"text\":\"Second account\",\"html\":true,\"sheet\":{\"heading\":\"The winter issue is here\",\"paragraphs\":[\"New fiction, poetry and interviews.\"],\"imagesBlocked\":true}}'; exit 0; fi\n"
+        " if test \"$3\" = two; then echo '{\"text\":\"Second account\",\"document\":\"<center><h1>The winter issue is here</h1><p>New fiction, poetry and interviews, for the long evenings.</p><table><tr><td style=\\\"background:#16181d;color:#fff;padding:8px 20px;\\\">Read the issue</td></tr></table></center>\",\"html\":true,\"sheet\":{\"heading\":\"The winter issue is here\",\"paragraphs\":[\"New fiction, poetry and interviews.\"],\"imagesBlocked\":true}}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
         " if test -e delay; then echo 'Fetching requested part' >&2; echo '{\"receivedBytes\":32768}' >&2; touch downloading; exec sleep 10; fi\n"
         " echo '{\"files\":[{\"name\":\"Proof.pdf\",\"size\":8192,\"part\":1}],\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
@@ -2727,12 +2729,56 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     auto *news=app.item("connectedNewsletter");
     QTRY_VERIFY(news->isVisible() && !body->isVisible());
     app.win->resize(1100,800);
+    app.theme.setChoice("mac-dark");
+#ifdef PLUNDER_WEBENGINE
+    if (!qEnvironmentVariableIsSet("QTWEBENGINE_DISABLE_SANDBOX") &&
+        !qgetenv("QTWEBENGINE_CHROMIUM_FLAGS").contains("--no-sandbox") &&
+        !qEnvironmentVariableIsSet("QTWEBENGINE_REMOTE_DEBUGGING")) {
+      QVERIFY(app.providers.htmlProfile());
+      QVERIFY(app.providers.htmlProfile()->property("offTheRecord").toBool());
+      auto *web = visualChild(news, "mailWebView");
+      QVERIFY(web);
+      QTRY_VERIFY_WITH_TIMEOUT(web->property("ready").toBool(), 15000);
+      QVERIFY(web->property("url").toUrl().scheme() == "plunder-mail");
+      QTRY_VERIFY(web->width() > 100 && web->height() > 80);
+      const auto painted = [&] {
+        const auto frame = app.win->grabWindow();
+        const auto scale = frame.devicePixelRatio();
+        const auto area = web->mapRectToScene(web->boundingRect()).adjusted(3, 3, -3, -3);
+        const auto pixels = QRectF(area.topLeft() * scale, area.size() * scale).toRect().intersected(frame.rect());
+        int dark = 0;
+        for (int y = pixels.top(); y <= pixels.bottom(); ++y)
+          for (int x = pixels.left(); x <= pixels.right(); ++x)
+            if (frame.pixelColor(x, y).lightness() < 100 && ++dark > 300)
+              return true;
+        return false;
+      };
+      QTRY_VERIFY_WITH_TIMEOUT(painted(), 5000);
+    }
+#endif
     capture("Html-Dark");
     auto *toggle=visualChild(news,"togglePlain");
     QVERIFY(toggle);
     toggle->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win,Qt::Key_Space);
     QTRY_VERIFY(body->isVisible());
+    if (app.providers.htmlProfile()) {
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTRY_VERIFY(!body->isVisible());
+      auto *web = visualChild(news, "mailWebView");
+      QVERIFY(web);
+      QTRY_VERIFY(web->property("ready").toBool());
+      // Deliberately bypass the view's expected URL check. Even a top-level
+      // navigation must fail at the profile interceptor, before any socket.
+      QTcpServer listener;
+      QVERIFY(listener.listen(QHostAddress::LocalHost));
+      QSignalSpy connections(&listener, &QTcpServer::newConnection);
+      const QUrl probe(QString("http://127.0.0.1:%1/").arg(listener.serverPort()));
+      QVERIFY(web->setProperty("documentUrl", probe));
+      QTRY_VERIFY(body->isVisible());
+      QCOMPARE(connections.count(), 0);
+      QCOMPARE(body->property("text").toString(), QString("Second account"));
+    }
     QVERIFY(!app.item("liveStar")->isVisible());
     app.call("preferences");
     QTRY_VERIFY(app.item("demoMode")->isVisible() && !app.providers.busy());
@@ -3734,5 +3780,10 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QVERIFY(theme.colors()["surface-window"] != "#010203");
   }
 };
-QTEST_MAIN(DesktopTest)
+int main(int argc, char *argv[]) {
+  initializeMailRenderer();
+  QApplication app(argc, argv);
+  DesktopTest test;
+  return QTest::qExec(&test, argc, argv);
+}
 #include "ui.moc"
