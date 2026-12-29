@@ -347,12 +347,13 @@ impl Profile {
             ["status", "--desktop"] => self.status(true),
             ["browse", a] if valid(a) || *a == "*" => {
                 let v = Self::input()?;
-                let result = self.browse(
+                let result = self.browse_rows(
                     a,
                     v["offset"].as_i64().ok_or(Error::Invalid)?,
                     field(&v, "folder")?,
                     v["query"].as_str().ok_or(Error::Invalid)?,
                     v["unread"].as_bool().ok_or(Error::Invalid)?,
+                    v["selection"] == true,
                 )?;
                 println!("{result}");
                 Ok(())

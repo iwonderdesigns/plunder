@@ -331,7 +331,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- Release delivery, provider draft synchronization, server-side IMAP Sent sync, all-results selection and grouped provider Undo
+- Release delivery, provider draft synchronization, server-side IMAP Sent sync, selections over 5,000 results and grouped provider Undo
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)

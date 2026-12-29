@@ -2307,17 +2307,22 @@ case "$2" in
  status) echo '{"account":"lab","status":"connected"}'
          echo '{"account":"two","status":"connected"}' ;;
  headers|browse)
- cat >/dev/null
- echo '{"account":"*","status":"local","offset":0,"total":3,"headers":[
+ data=$(cat)
+ extra=
+ case "$data" in
+  *'"selection":true'*) extra=',{"account":"two","generation":"v2","id":"offpage","writable":true,"inbox":true,"gmail":true}' ;;
+ esac
+ echo '{"account":"*","status":"local","offset":0,"total":4,"headers":[
  {"account":"lab","generation":"v1","id":"same","sender":"Maya Chen","subject":"First proofs","received":1,"unread":true,"writable":true,"inbox":true,"gmail":true},
  {"account":"lab","generation":"v1","id":"b","sender":"Sam Rivera","subject":"Contact sheets","received":2,"writable":true,"inbox":true,"gmail":true},
- {"account":"two","generation":"v2","id":"same","sender":"Nora Ellis","subject":"Lunch tomorrow?","received":3,"writable":true,"inbox":true,"gmail":true}]}' ;;
+ {"account":"two","generation":"v2","id":"same","sender":"Nora Ellis","subject":"Lunch tomorrow?","received":3,"writable":true,"inbox":true,"gmail":true}'"$extra"']}' ;;
  edit)
  data=$(cat)
  echo "$3 $data" >> changes
  if test "$3" = lab; then
    test "$data" = '{"action":"archive","generation":"v1","ids":["same","b"]}'
    echo '{"updated":1}' >&2
+   if test -e slowbatch; then sleep 1; fi
    echo '{"updated":2,"generation":"v1"}'
  else
    echo Stale >&2; exit 1
@@ -2360,13 +2365,19 @@ esac
     }
     frame();
     capture("Bulk-Select");
+    QVERIFY(app.item("selectMatches")->isVisible());
+    app.item("selectMatches")->forceActiveFocus();
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_VERIFY(!app.providers.busy() && !app.item("selectMatches")->isVisible());
+    frame();
     app.click("bulkArchive");
-    QTRY_VERIFY(app.item("liveProblem")->property("text").toString().contains("2 of 3"));
+    QTRY_VERIFY2(app.item("liveProblem")->property("text").toString().contains("2 of 4"),
+                 qPrintable(app.item("liveProblem")->property("text").toString()));
     capture("Bulk-Progress");
     QFile changes(app.dir.filePath("changes"));
     QVERIFY(changes.open(QIODevice::ReadOnly));
     QCOMPARE(changes.readAll(),QByteArray(R"(lab {"action":"archive","generation":"v1","ids":["same","b"]}
-two {"action":"archive","generation":"v2","ids":["same"]}
+two {"action":"archive","generation":"v2","ids":["same","offpage"]}
 )"));
     QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
     app.win->resize(640,480);
@@ -2376,8 +2387,16 @@ two {"action":"archive","generation":"v2","ids":["same"]}
     QTRY_VERIFY(app.item("bulkArchive")->isVisible());
     QCOMPARE(app.item("bulkArchive")->width(),36.);
     capture("Bulk-Small");
-    QTest::keyClick(app.win,Qt::Key_Escape);
-    QTRY_VERIFY(!app.item("bulkArchive")->isVisible());
+    QFile slowBatch(app.dir.filePath("slowbatch"));
+    QVERIFY(slowBatch.open(QIODevice::WriteOnly));
+    slowBatch.close();
+    app.click("bulkArchive");
+    QTRY_VERIFY(app.item("stopBatch")->isVisible());
+    app.item("stopBatch")->forceActiveFocus();
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_VERIFY(!app.item("stopBatch")->isEnabled());
+    QTRY_VERIFY(app.item("liveProblem")->property("text").toString().contains("Stopped after 2 of 3"));
+    QCOMPARE(changes.readAll().count('\n'),1);
     app.win->resize(1440,1024);
     app.win->setProperty("readerPosition","bottom");
     QTRY_VERIFY(list->width() > 800);

@@ -177,7 +177,7 @@ bool ProviderSetup::savePart(const QString &account, const QVariantMap &options)
 bool ProviderSetup::browse(const QString &account, const QVariantMap &filters) {
   if (pending || account.isEmpty())
     return false;
-  request = {"headers", account, "filtered"};
+  request = {"headers", account, filters.value("selection").toBool() ? "selection" : "filtered"};
   start({"provider", "browse", account},
         QJsonDocument(QJsonObject::fromVariantMap(filters)).toJson(QJsonDocument::Compact));
   return true;
@@ -285,7 +285,7 @@ void ProviderSetup::finish(bool success) {
     if (success && completed[0] == "headers") {
       if (result["account"].toString() != completed[1] || !result["headers"].isArray()) {
         failure = "invalid";
-      } else if (completed[2] != "filtered") {
+      } else if (completed[2] != "filtered" && completed[2] != "selection") {
         for (auto &row : rows) {
           if (row.toMap()["account"].toString() == completed[1]) {
             auto counts = row.toMap();

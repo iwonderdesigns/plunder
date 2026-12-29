@@ -56,6 +56,10 @@ Pane {
     property bool writable: false
     property var picked: []
     property var batches: []
+    property var snapshot: new Set()
+    function targetKey(m) { return JSON.stringify([m.account, m.generation, m.id]) }
+    property bool stoppingBatch: false
+    onPickedChanged: if (!picked.length) snapshot = new Set()
     property int confirmed: 0
     property int anchorIndex: -1
     readonly property bool selecting: picked.length > 0
@@ -84,13 +88,19 @@ Pane {
         list.positionViewAtIndex(index,ListView.Contain)
         reveal()
     }
+    function selectMatches() {
+        if (busy || service.busy || drafts || !selecting || total > 5000) return
+        problem = ""
+        if (service.browse(account, {folder, query, unread: onlyUnread, offset: 0, selection: true}))
+            operation = "selection"
+    }
     function selectPage() {
         if (busy || drafts) return
         openedId = ""
         body = ""
         problem = ""
         anchorIndex = list.currentIndex
-        picked = picked.length === headers.length ? [] : headers.slice()
+        picked = headers.every(m => isPicked(m)) ? [] : headers.slice()
         reveal()
     }
     function bulk(action, tag = "") {
@@ -98,19 +108,20 @@ Pane {
         if ((action === "archive" && !batchArchive) || (action === "trash" && !batchTrash)) return
         const groups = []
         for (const row of picked) {
-            let group = groups.find(g => g.account === row.account)
+            let group = groups.find(g => g.account === row.account && g.change.ids.length < 100)
             if (!group) {
                 group = {account: row.account, change: {generation: row.generation, ids: []}}
                 if (action === "label") group.change.label = tag
                 else group.change.action = action
                 groups.push(group)
             }
-            if (!row.generation || group.change.generation !== row.generation || !headers.some(m => matches(m,row))) {
+            if (!row.generation || group.change.generation !== row.generation || (!snapshot.has(targetKey(row)) && !headers.some(m => matches(m,row)))) {
                 problem = qsTr("Selection changed. Reload the list and select again.")
                 return
             }
             group.change.ids.push(row.id)
         }
+        stoppingBatch = false
         batches = groups
         confirmed = 0
         problem = ""
@@ -124,6 +135,8 @@ Pane {
     }
     function finishBatch(failed) {
         editError = failed ? qsTr("Confirmed %1 of %2. Sync to check the remaining messages before retrying.").arg(confirmed + processed).arg(picked.length) : ""
+        if (!failed && stoppingBatch && confirmed < picked.length)
+            editError = qsTr("Stopped after %1 of %2. Remaining messages were skipped.").arg(confirmed).arg(picked.length)
         batches = []
         picked = []
         operation = ""
@@ -412,7 +425,7 @@ Pane {
         onlyUnread = false
         restartRead = false
         refreshDue = false
-        if (operation === "read" || operation === "headers") service.cancel()
+        if (operation === "read" || operation === "headers" || operation === "selection") service.cancel()
         operation = ""
         problem = ""
         account = ""
@@ -458,6 +471,22 @@ Pane {
         function onMailReady(action, name, arg, result, error) {
             // Saving can synchronously close the composer and start a new list request.
             if (action === "draft" && arg !== "open" && arg !== "list") return
+            if (action === "headers" && arg === "selection") {
+                if (live.operation !== "selection" || name !== live.account) return
+                live.operation = ""
+                const rows = result.headers ?? []
+                const keys = new Set(rows.map(m => live.targetKey(m)))
+                if (error || keys.size !== rows.length || rows.length !== live.total || result.total !== live.total ||
+                    !live.headers.every((m,i) => rows[live.offset+i] && live.matches(m, rows[live.offset+i]))) {
+                    live.problem = qsTr("Results changed. Reload and select again.")
+                    live.picked = []
+                } else {
+                    live.snapshot = keys
+                    live.picked = rows.slice()
+                    live.reveal()
+                }
+                return
+            }
             if (live.editingBatch && action === live.operation) {
                 const group = live.batches[0]
                 if (name !== group.account || arg !== group.change.generation || error || result.updated !== group.change.ids.length) {
@@ -466,7 +495,7 @@ Pane {
                 }
                 live.confirmed += result.updated
                 live.batches = live.batches.slice(1)
-                if (live.editingBatch) live.nextBatch()
+                if (live.editingBatch && !live.stoppingBatch) live.nextBatch()
                 else live.finishBatch(false)
                 return
             }
@@ -689,6 +718,13 @@ Pane {
                       live.syncing ? (live.processed ? qsTr("Checked %1 headers").arg(live.processed) : qsTr("Syncing…")) : qsTr("Loading…")
             }
             Tool {
+                objectName: "stopBatch"
+                visible: live.batches.length > 1
+                enabled: !live.stoppingBatch
+                text: live.stoppingBatch ? qsTr("Stopping…") : qsTr("Stop after batch")
+                onClicked: live.stoppingBatch = true
+            }
+            Tool {
                 objectName: "liveStopSync"
                 visible: live.syncing
                 framed: true
@@ -759,7 +795,7 @@ Pane {
                         enabled: !live.busy
                         iconOnly: true
                         glyph: "check"
-                        current: live.selecting && list.count === live.picked.length
+                        current: live.selecting && live.headers.every(m => live.isPicked(m))
                         text: current ? qsTr("Clear selection") : qsTr("Select all on this page")
                         onClicked: live.selectPage()
                     }
@@ -789,6 +825,25 @@ Pane {
                         current: live.onlyUnread
                         enabled: !live.busy
                         onClicked: live.filter(!live.onlyUnread)
+                    }
+                }
+                RowLayout {
+                    visible: live.selecting && live.total > live.headers.length && !live.busy
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    Ink {
+                        Layout.fillWidth: true
+                        muted: true
+                        styleName: "small"
+                        text: live.total > 5000 ? qsTr("Narrow results to 5,000 or fewer to select all")
+                            : qsTr("%1 of %2 selected").arg(live.picked.length).arg(live.total)
+                    }
+                    Tool {
+                        objectName: "selectMatches"
+                        visible: live.total <= 5000 && live.picked.length < live.total
+                        text: qsTr("Select all %1").arg(live.total)
+                        plain: true
+                        onClicked: live.selectMatches()
                     }
                 }
                 ListView {

@@ -227,7 +227,19 @@ impl Profile {
         query: &str,
         unread_only: bool,
     ) -> Result<Value> {
-        if offset < 0 || query.len() > 1024 {
+        self.browse_rows(account, offset, folder, query, unread_only, false)
+    }
+
+    pub(super) fn browse_rows(
+        &self,
+        account: &str,
+        offset: i64,
+        folder: &str,
+        query: &str,
+        unread_only: bool,
+        selection: bool,
+    ) -> Result<Value> {
+        if offset < 0 || query.len() > 1024 || (selection && offset != 0) {
             return Err(Error::Invalid);
         }
         // "*" cannot be an account alias. The combined view is cache-only
@@ -256,25 +268,39 @@ impl Profile {
         let source = "SELECT * FROM mail_view h WHERE (?1='*' OR h.owner=?1) AND (NOT ?2 OR unread)
              AND (?3='' OR instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0
              OR EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0))";
+        // Keep the count and target IDs on one SQLite snapshot. Large
+        // selections fail closed instead of silently editing the first page.
+        let _snapshot = self.db.unchecked_transaction()?;
         let (total, unread): (i64, i64) = self.db.query_row(
             &format!("SELECT count(*),coalesce(sum(unread),0) FROM ({source}) WHERE {filter}"),
             params![account, unread_only, query],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        const SIZE: i64 = 50;
-        let offset = offset.min((total - 1).max(0) / SIZE * SIZE);
+        if selection && total > 5000 {
+            return Err(Error::Invalid);
+        }
+        let size = if selection { 5001 } else { 50 };
+        let offset = offset.min((total - 1).max(0) / size * size);
         let mut statement=self.db.prepare(&format!("SELECT * FROM ({source}) WHERE {filter} ORDER BY received DESC,owner,id LIMIT ?4 OFFSET ?5"))?;
         let rows = statement
-            .query_map(params![account, unread_only, query, SIZE, offset], |r| {
-                Ok(json!({
-                    "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,"received":r.get::<_,i64>(1)?,
-                    "sender":r.get::<_,String>(2)?.chars().take(512).collect::<String>(), "subject":r.get::<_,String>(3)?.chars().take(1024).collect::<String>(),
-                    "wake":r.get::<_,i64>(21)?,"label":r.get::<_,String>(19)?,"attachment":r.get::<_,bool>(20)?,
+            .query_map(params![account, unread_only, query, size, offset], |r| {
+                let mut row=json!({
+                    "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,
+                    "label":r.get::<_,String>(19)?,
                     "canArchive":r.get::<_,bool>(14)?,"canTrash":r.get::<_,bool>(15)?,
                     "pending":r.get::<_,bool>(13)?,"starred":r.get::<_,bool>(8)?,"writable":r.get::<_,bool>(9)?,"gmail":r.get::<_,bool>(10)?,
                     "inbox":r.get::<_,bool>(11)?,"trash":r.get::<_,bool>(12)?,
-                    "unread":r.get::<_,bool>(4)?, "cached":r.get::<_,bool>(5)?
-                }))
+                    "unread":r.get::<_,bool>(4)?
+                });
+                if !selection {
+                    row["sender"]=json!(r.get::<_,String>(2)?.chars().take(512).collect::<String>());
+                    row["subject"]=json!(r.get::<_,String>(3)?.chars().take(1024).collect::<String>());
+                    row["received"]=json!(r.get::<_,i64>(1)?);
+                    row["wake"]=json!(r.get::<_,i64>(21)?);
+                    row["attachment"]=json!(r.get::<_,bool>(20)?);
+                    row["cached"]=json!(r.get::<_,bool>(5)?);
+                }
+                Ok(row)
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
         Ok(
@@ -398,6 +424,16 @@ fn desktop_pages_are_scoped_and_never_include_cached_bodies() {
         [b"private text".as_slice()],
     )
     .unwrap();
+    let targets = p.browse_rows("*", 0, "all", "", true, true).unwrap();
+    assert_eq!(targets["headers"].as_array().unwrap().len(), 102);
+    assert!(targets["headers"][0].get("sender").is_none());
+    assert!(targets["headers"][0].get("subject").is_none());
+    assert!(!targets.to_string().contains("private text"));
+    let filtered = p
+        .browse_rows("a", 0, "all", "private text", true, true)
+        .unwrap();
+    assert_eq!(filtered["headers"].as_array().unwrap().len(), 1);
+    assert_eq!(filtered["headers"][0]["id"], "51");
     let page = p.headers("a", 0).unwrap();
     assert_eq!(page["total"], 51);
     assert_eq!(page["headers"].as_array().unwrap().len(), 50);
