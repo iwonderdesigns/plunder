@@ -1,5 +1,10 @@
 """Exercise connected sends on a disposable, loopback-only Stalwart 0.15.5."""
 import argparse
+import base64
+import http.client
+import imaplib
+import json
+import ssl
 from contextlib import contextmanager
 from pathlib import Path
 import secrets
@@ -94,6 +99,38 @@ authentication.fallback-admin.secret = "{admin}"
                 process.kill()
 
 
+SENDER = "sender@example.invalid"
+RECIPIENT = "recipient@example.invalid"
+
+
+def provision(port, admin, tls, password):
+    token = base64.b64encode(f"admin:{admin}".encode()).decode()
+    for principal in [
+        {"type": "domain", "name": "example.invalid"},
+        *({"type": "individual", "name": email, "emails": [email],
+           "roles": ["user"], "secrets": [password]} for email in (SENDER, RECIPIENT)),
+    ]:
+        conn = http.client.HTTPSConnection("127.0.0.1", port, context=tls, timeout=10)
+        try:
+            conn.request("POST", "/api/principal", json.dumps(principal), {
+                "Authorization": f"Basic {token}", "Content-Type": "application/json",
+            })
+            response = conn.getresponse()
+            if response.status != 200 or "data" not in json.load(response):
+                raise RuntimeError(f"Could not provision test {principal['type']}")
+        finally:
+            conn.close()
+
+
+def inbox_count(port, tls, password):
+    with imaplib.IMAP4_SSL("127.0.0.1", port, ssl_context=tls, timeout=10) as client:
+        client.login(RECIPIENT, password)
+        status, counts = client.select("INBOX", readonly=True)
+        if status != "OK":
+            raise RuntimeError("Cannot inspect test INBOX")
+        return int(counts[0])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stalwart", type=Path)
@@ -101,7 +138,11 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         with server(args.stalwart.resolve(), root) as (http, imap, smtp, admin):
-            print("Disposable server ready")
+            tls = ssl.create_default_context(cafile=str(root / "ca.pem"))
+            password = secrets.token_hex(24)
+            provision(http, admin, tls, password)
+            if inbox_count(imap, tls, password):
+                raise RuntimeError("Expected a fresh test mailbox")
 
 
 if __name__ == "__main__":
