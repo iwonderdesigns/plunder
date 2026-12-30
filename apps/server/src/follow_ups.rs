@@ -263,6 +263,12 @@ fn validate(output: &str) -> Option<Value> {
 // Apply the same account boundary before and after the callback. Corrupt
 // persisted state must never be projected into another account's worker.
 fn valid_items(items: &Value) -> bool {
+    // Older reminders may be past due. Their timestamps must still
+    // round-trip exactly through JS Date and the four-digit calendar.
+    let timestamp = |v: &Value| {
+        v.as_i64()
+            .is_some_and(|ms| (-62_135_596_800_000..253_402_300_800_000).contains(&ms))
+    };
     items.as_array().is_some_and(|rows| {
         let mut ids = std::collections::HashSet::new();
         rows.iter().all(|row| {
@@ -275,8 +281,8 @@ fn valid_items(items: &Value) -> bool {
                 && row["contact"].is_string()
                 && row["subtitle"] == row["contact"]
                 && row["title"].is_string()
-                && row["since"].is_i64()
-                && row["time"].is_i64()
+                && timestamp(&row["since"])
+                && timestamp(&row["time"])
                 && row["cancel"].is_boolean()
                 && row["done"].is_boolean()
                 && serde_json::to_string(&("work", &row["thread"], &row["contact"]))
@@ -687,6 +693,9 @@ mod tests {
             ("thread", json!("other")),
             ("cancel", json!("true")),
             ("time", json!(null)),
+            ("time", json!(253_402_300_800_000_i64)),
+            ("since", json!(-62_135_596_800_001_i64)),
+            ("since", json!(i64::MAX)),
             ("contact", json!("other")),
         ] {
             let mut corrupt = valid.clone();
