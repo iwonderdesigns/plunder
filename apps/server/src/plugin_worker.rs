@@ -31,7 +31,7 @@ impl Worker {
             Self::FollowUps => crate::follow_ups::SOURCE,
             Self::Subject => crate::subject_check::SOURCE,
         };
-        evaluate(source, input)
+        evaluate(self, source, input)
     }
 }
 
@@ -147,7 +147,7 @@ pub fn child(kind: Worker) -> io::Result<()> {
     io::stdout().write_all(output.as_bytes())
 }
 
-fn evaluate(source: &str, input: String) -> Option<String> {
+fn evaluate(worker: Worker, source: &str, input: String) -> Option<String> {
     if input.len() > LIMIT {
         return None;
     }
@@ -156,7 +156,15 @@ fn evaluate(source: &str, input: String) -> Option<String> {
     runtime.set_max_stack_size(512 * 1024);
     let deadline = Instant::now() + Duration::from_millis(250);
     runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
-    let context = Context::full(&runtime).ok()?;
+    // Keep the synchronous scripts on their required built-ins only.
+    use rquickjs::context::intrinsic::{Date, Eval, Json, RegExp, RegExpCompiler};
+    let context = match worker {
+        Worker::Subject => Context::custom::<(Eval, Json)>(&runtime),
+        Worker::FollowUps => {
+            Context::custom::<(Eval, Json, Date, RegExpCompiler, RegExp)>(&runtime)
+        }
+    }
+    .ok()?;
     let output = context
         .with(|ctx| {
             let run: Function = ctx.eval(source)?;
@@ -169,6 +177,24 @@ fn evaluate(source: &str, input: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn workers_only_expose_required_builtins() {
+        let probe = "() => [typeof Date,typeof RegExp,typeof Promise,typeof Proxy,typeof Uint8Array,typeof WeakRef,typeof performance].join(',')";
+        for (worker, expected) in [
+            (Worker::Subject, "undefined,undefined"),
+            (Worker::FollowUps, "function,function"),
+        ] {
+            assert_eq!(
+                evaluate(worker, probe, String::new()).unwrap(),
+                format!("{expected},undefined,undefined,undefined,undefined,undefined")
+            );
+        }
+        assert_eq!(
+            Worker::Subject.run(r#""Résumé""#.into()).as_deref(),
+            Some("allow")
+        );
+    }
 
     #[test]
     fn worker_flags_select_only_one_bundled_script() {
@@ -240,8 +266,11 @@ mod tests {
 
     #[test]
     fn interrupted_script_does_not_poison_the_next_runtime() {
-        assert!(evaluate("() => { while (true) {} }", String::new()).is_none());
-        assert_eq!(evaluate("x => x", "ready".into()).as_deref(), Some("ready"));
+        assert!(evaluate(Worker::Subject, "() => { while (true) {} }", String::new()).is_none());
+        assert_eq!(
+            evaluate(Worker::Subject, "x => x", "ready".into()).as_deref(),
+            Some("ready")
+        );
     }
 
     #[tokio::test]
