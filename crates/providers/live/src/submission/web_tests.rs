@@ -700,6 +700,52 @@ fn crash_during_required_check_never_releases_a_schedule() {
 }
 
 #[test]
+fn sender_replacement_during_check_requires_review_after_restart() {
+    for replace in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            Profile::open_keyed(&dir.path().join("readonly.sqlite"), String::new(), &[7; 32])
+                .unwrap()
+        };
+        let p = open();
+        let mut v = seed(&p, true, dir.path());
+        p.manage(
+            "a",
+            &json!({"action":"subject-check","generation":v["generation"],
+          "required":true,"permissions":["mail.headers","send.cancel"]}),
+        )
+        .unwrap();
+        let mid: String =
+            p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
+                .unwrap();
+        let result = p.claim("a", "draft", 2, &mid, |_| {
+            let other = open();
+            for address in ["other@example.invalid", "sender@example.invalid"] {
+                let sql = if replace {
+                    "INSERT OR REPLACE INTO senders VALUES('a',?,NULL,NULL)"
+                } else {
+                    "UPDATE senders SET address=? WHERE a='a'"
+                };
+                other.db.execute(sql, [address]).unwrap();
+            }
+            Some(true)
+        });
+        assert_eq!(result, Err(Error::Stale));
+        drop(p);
+        let p = open();
+        v["action"] = json!("open");
+        let draft = p.draft("a", &v).unwrap();
+        assert_eq!(draft["submission"], "held");
+        assert_eq!(draft["content"]["identity"], v["sender"]);
+        assert_eq!(draft["content"]["files"], v["content"]["files"]);
+        assert_eq!(
+            p.dispatch_once("a", "draft", 2, || panic!("late transport")),
+            Err(Error::Stale)
+        );
+    }
+}
+
+#[test]
 fn a_late_allow_cannot_override_undo_or_reapproval_from_another_window() {
     for revoke in [false, true] {
         let dir = tempfile::tempdir().unwrap();

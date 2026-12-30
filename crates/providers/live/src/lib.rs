@@ -136,6 +136,15 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS draft_copy_conflicts(mid TEXT PRIMARY KEY REFERENCES draft_copies(mid) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS draft_conflict_versions(mid TEXT PRIMARY KEY REFERENCES draft_copy_conflicts(mid) ON DELETE CASCADE,version TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS submissions(a TEXT,id TEXT,revision INTEGER,generation TEXT,mid TEXT UNIQUE,raw BLOB,recipients TEXT,due INTEGER,state TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE RESTRICT);
+ -- REPLACE does not reliably fire DELETE triggers. A newly installed
+ -- sender must never inherit work reserved under earlier credentials.
+ CREATE TRIGGER IF NOT EXISTS hold_replaced_sender AFTER INSERT ON senders BEGIN
+    UPDATE submissions SET state='held' WHERE a=new.a AND state IN ('queued','scheduled','checking');
+ END;
+ CREATE TRIGGER IF NOT EXISTS hold_changed_sender AFTER UPDATE ON senders
+ WHEN old.address IS NOT new.address OR old.host IS NOT new.host OR old.login IS NOT new.login BEGIN
+    UPDATE submissions SET state='held' WHERE a=old.a AND state IN ('queued','scheduled','checking');
+ END;
  CREATE TRIGGER IF NOT EXISTS hold_removed_sender AFTER DELETE ON senders BEGIN
     UPDATE submissions SET state='held' WHERE a=old.a AND state IN ('queued','scheduled','checking');
  END;

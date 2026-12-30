@@ -914,8 +914,9 @@ mod tests {
         v["scheduleAt"] = json!(chrono::Utc::now().timestamp() + 3600);
         p.draft("a", &v).unwrap();
         p.db.execute_batch(
-            "UPDATE submissions SET due=0;
-            UPDATE senders SET address='other@example.invalid'",
+            // Simulate a legacy schedule from before sender-change triggers.
+            "UPDATE senders SET address='other@example.invalid';
+            UPDATE submissions SET due=0,state='scheduled'",
         )
         .unwrap();
         assert!(p.due_schedules().unwrap().is_empty());
@@ -981,7 +982,9 @@ mod tests {
                     p.dispatch_once("a", "draft", 1, || panic!("transport after {change}")),
                     Err(Error::Stale)
                 );
-                let expected = if change == "DELETE FROM edit_grants" {
+                let expected = if change == "DELETE FROM edit_grants"
+                    || change.starts_with("UPDATE senders")
+                {
                     "held"
                 } else if scheduled {
                     "scheduled"
