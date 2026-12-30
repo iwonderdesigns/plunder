@@ -196,6 +196,16 @@ fn only_granted_work_acceptance_queues_one_frozen_header() {
         }
         if account_id == AccountId::Personal {
             assert!(store.follow_up_job().unwrap().is_none());
+        } else {
+            let pending = store.follow_up_job().unwrap().unwrap();
+            assert_eq!(pending.header["sent"], id);
+            assert!(!store.fail_follow_up(pending.id).unwrap());
+            drop(store);
+            store = open(dir.path(), 7).unwrap();
+            let replay = store.follow_up_job().unwrap().unwrap();
+            assert_eq!(replay.id, pending.id);
+            assert_eq!(replay.header, pending.header);
+            assert_eq!(replay.items, pending.items);
         }
     }
     assert!(
@@ -209,7 +219,12 @@ fn only_granted_work_acceptance_queues_one_frozen_header() {
     assert!(!job.header.to_string().contains(BODY));
     assert_eq!(job.header["settings"]["automatic"], true);
     assert!(job.header["sent"].is_string());
-    store.finish_follow_up(job.id, &json!([])).unwrap();
+    assert!(store.finish_follow_up(job.id, &json!([])).unwrap());
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    let receipt = job.header["sent"].as_str().unwrap();
+    store.outbox(Outbox::Check(receipt.into()), 0).unwrap();
+    assert!(!store.finish_follow_up(job.id, &json!([])).unwrap());
     assert!(store.follow_up_job().unwrap().is_none());
     assert_eq!(store.follow_up_status().unwrap()["delivered"], 0);
 }
