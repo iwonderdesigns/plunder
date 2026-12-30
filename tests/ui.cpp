@@ -2180,6 +2180,8 @@ esac
     QTest::addColumn<QString>("refreshFailure");
     QTest::newRow("disable") << false << QString();
     QTest::newRow("offline") << true << QString("offline");
+    QTest::newRow("partial") << true << QString("partial");
+    QTest::newRow("duplicate") << false << QString("duplicate");
     QTest::newRow("enable-smtp") << true << QString();
   }
 
@@ -2207,6 +2209,10 @@ cd "$PLUNDER_RUNTIME_DIR"
 case "$2" in
 status)
   if test -e changed && test -e fail-status; then
+    case "$(cat fail-status)" in
+      partial) echo '{"account":"other","generation":"v2"}'; echo '{'; exit 0 ;;
+      duplicate) echo '{"account":"lab","generation":"v2"}'; echo '{"account":"lab","generation":"v3"}'; exit 0 ;;
+    esac
     echo Offline >&2
     exit 1
   fi
@@ -2262,6 +2268,8 @@ esac
     } else {
       QTRY_VERIFY(!app.providers.error().isEmpty());
       QCOMPARE(app.providers.staleAccounts(), QStringList{"lab"});
+      QCOMPARE(app.providers.accounts().size(), 1);
+      QCOMPARE(app.providers.accounts().first().toMap()["generation"].toString(), "v1");
     }
     QTRY_VERIFY(!app.providers.busy());
     QVERIFY(!confirm->isEnabled());

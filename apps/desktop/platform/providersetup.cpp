@@ -569,11 +569,24 @@ void ProviderSetup::finish(bool success, QByteArray out, QByteArray err) {
   } else {
     QVariantList updated;
     bool summary = false;
+    QStringList names;
     for (const auto &line : out.split('\n')) {
+      if (line.trimmed().isEmpty())
+        continue;
       const auto row = QJsonDocument::fromJson(line).object();
-      summary |= row.value("unified").toBool();
-      if (row.contains("account"))
-        updated.append(row.toVariantMap());
+      if (row.value("unified").toBool() && !row.contains("account") && !summary) {
+        summary = true;
+        continue;
+      }
+      const auto name = row.value("account").toString();
+      if (name.isEmpty() || names.contains(name) ||
+          (stale.contains(name) && row.value("generation").toString().isEmpty())) {
+        failure = "invalid";
+        emit changed();
+        return;
+      }
+      names.append(name);
+      updated.append(row.toVariantMap());
     }
     if (updated.isEmpty() && !summary) {
       failure = "invalid";
