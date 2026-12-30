@@ -2613,6 +2613,15 @@ else if (command === 'draft') {
         QVERIFY(old.win->grabWindow().save(dir + "/Pending-removed.png"));
       QVERIFY(!QFileInfo::exists(old.dir.filePath("accepted")));
       QVERIFY(!QFileInfo::exists(old.dir.filePath("unexpected")));
+      QVERIFY(removedSender.remove());
+      old.providers.refresh();
+      QTRY_VERIFY(old.item("checkConnectedSend")->isVisible() && !old.providers.busy());
+      QVERIFY(!QFileInfo::exists(old.dir.filePath("accepted")));
+      old.item("checkConnectedSend")->forceActiveFocus();
+      QTest::keyClick(old.win, Qt::Key_Space);
+      QTRY_COMPARE(list->property("count").toInt(), 0);
+      QVERIFY(QFileInfo::exists(old.dir.filePath("accepted")));
+      QVERIFY(!QFileInfo::exists(old.dir.filePath("unexpected")));
       return;
     }
     QTRY_VERIFY(old.item("checkConnectedSend")->hasActiveFocus());
