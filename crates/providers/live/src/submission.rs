@@ -138,13 +138,17 @@ impl Profile {
         ).optional()?)
     }
 
-    pub(super) fn subject_policy(&self, a: &str) -> Result<&'static str> {
-        let grant = self.subject_grant(a)?;
-        Ok(match grant {
-            None => "off",
-            Some(g) if g.current(&self.generation(a)?) => "required",
-            Some(_) => "review",
+    pub(super) fn subject_status(&self, a: &str) -> Result<(&'static str, Option<String>)> {
+        Ok(match self.subject_grant(a)? {
+            None => ("off", None),
+            Some(g) if g.current(&self.generation(a)?) => ("required", g.approval),
+            Some(g) => ("review", g.approval),
         })
+    }
+
+    #[cfg(test)]
+    fn subject_policy(&self, a: &str) -> Result<&'static str> {
+        Ok(self.subject_status(a)?.0)
     }
 
     pub(super) fn configure_subject_check(&self, a: &str, v: &Value) -> Result<()> {
@@ -153,7 +157,13 @@ impl Profile {
         }
         let tx = self.db.unchecked_transaction()?;
         self.check_generation(a, v)?;
-        let replacing = self.subject_grant(a)?.is_some();
+        let (status, approval) = self.subject_status(a)?;
+        let replacing = status != "off";
+        if let Some(expected) = v.get("expectedApproval")
+            && *expected != json!(approval)
+        {
+            return Err(Error::Stale);
+        }
         if v["required"].as_bool().ok_or(Error::Invalid)? {
             if !self.writable(a)? || v["permissions"] != json!(["mail.headers", "send.cancel"]) {
                 return Err(Error::Authorization);
@@ -167,6 +177,9 @@ impl Profile {
                 params![a, subject_scope(), auth::random()?],
             )?;
         } else {
+            if status != "required" || v["expectedApproval"].as_str() != approval.as_deref() {
+                return Err(Error::Stale);
+            }
             tx.execute("DELETE FROM subject_checks WHERE a=?", [a])?;
         }
         if replacing {
@@ -1217,6 +1230,21 @@ mod tests {
     }
 
     #[test]
+    fn old_dialog_cannot_revoke_a_replacement_guard() {
+        let (p, v) = setup();
+        let mut policy = json!({"action":"subject-check","generation":v["generation"],
+            "required":true,"permissions":["mail.headers","send.cancel"]});
+        p.manage("a", &policy).unwrap();
+        let original = p.subject_status("a").unwrap().1;
+        p.manage("a", &policy).unwrap();
+        policy["required"] = json!(false);
+        assert_eq!(p.manage("a", &policy), Err(Error::Stale));
+        policy["expectedApproval"] = json!(original);
+        assert_eq!(p.manage("a", &policy), Err(Error::Stale));
+        assert_eq!(p.subject_policy("a").unwrap(), "required");
+    }
+
+    #[test]
     fn subject_grants_are_scoped_and_revocation_never_releases_queued_mail() {
         let (mut p, mut v) = setup();
         let mut grant = json!({"action":"subject-check","generation":v["generation"],
@@ -1227,8 +1255,10 @@ mod tests {
         assert_eq!(p.subject_policy("b").unwrap(), "off");
         p.draft("a", &v).unwrap();
         grant["required"] = json!(false);
+        grant["expectedApproval"] = json!(p.subject_status("a").unwrap().1);
         p.manage("a", &grant).unwrap();
         grant["required"] = json!(true);
+        grant["expectedApproval"] = Value::Null;
         p.manage("a", &grant).unwrap();
         assert_eq!(
             p.submission_state("a", "draft").unwrap().as_deref(),

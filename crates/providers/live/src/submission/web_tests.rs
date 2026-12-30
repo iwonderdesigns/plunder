@@ -858,8 +858,10 @@ fn a_late_allow_cannot_override_undo_or_reapproval_from_another_window() {
                 Err(Error::Stale)
             );
             if revoke {
+                policy["expectedApproval"] = json!(other.subject_status("a").unwrap().1);
                 policy["required"] = json!(false);
                 other.manage("a", &policy).unwrap();
+                policy["expectedApproval"] = Value::Null;
                 policy["required"] = json!(true);
                 other.manage("a", &policy).unwrap();
             } else {

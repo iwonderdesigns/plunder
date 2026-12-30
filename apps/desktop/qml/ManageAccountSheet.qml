@@ -54,6 +54,7 @@ Sheet {
             data.enabled = !filesSent
             if (data.enabled) data.sender = account.sender
         } else if (subjectCheck) {
+            data.expectedApproval = account.subjectApproval ?? null
             data.required = !revokeCheck
             if (data.required) data.permissions = ["mail.headers", "send.cancel"]
         } else if (sending) {

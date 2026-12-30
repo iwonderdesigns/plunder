@@ -464,8 +464,9 @@ and explicitly send or schedule a new revision.
 The service reports `subjectCheck` as `off`, `required` or `review` in
 `provider status`. For synthetic tests, `provider manage ALIAS` takes
 `{"action":"subject-check","generation":"CURRENT","required":true,"permissions":["mail.headers","send.cancel"]}`
-on stdin. Supply the account's current generation. To revoke, set
-`required` to false and omit `permissions`.
+on stdin. Supply the account's current generation. Echo the status row’s `subjectApproval` as `expectedApproval` (null on first use).
+To revoke, set `required` to false, include the current approval and omit
+`permissions`. An obsolete confirmation cannot disable a replacement check.
 
 ## Reading offline
 

@@ -209,8 +209,9 @@ impl Profile {
                     |r| r.get::<_, bool>(0),
                 )?;
             let (policy, next_sync) = self.schedule_state(&account)?;
+            let (subject_check, approval) = self.subject_status(&account)?;
             rows.push(
-                json!({"imapFiling":self.filing_status(&account)?,"subjectCheck":self.subject_policy(&account)?,"nextSync":next_sync,"nextWake":next_wake,"scheduled":scheduled,"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":policy,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"imapFiling":self.filing_status(&account)?,"subjectCheck":subject_check,"subjectApproval":approval,"nextSync":next_sync,"nextWake":next_wake,"scheduled":scheduled,"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":policy,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));
