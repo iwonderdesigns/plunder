@@ -93,12 +93,15 @@ Sheet {
         if (signing && busy) service.cancel()
         credential.clear()
         client.clear()
+        clearSender()
+        account = ({})
+        action = ""
+    }
+    function clearSender() {
         sendAddress.clear()
         smtpLogin.clear()
         smtpHost.clear()
         smtpSecret.clear()
-        account = ({})
-        action = ""
     }
     Connections {
         target: dialog.service
@@ -107,6 +110,7 @@ Sheet {
             if (!failure) dialog.close()
             else if (failure === "stale") {
                 dialog.stale = true
+                dialog.clearSender()
                 dialog.error = qsTr("This account changed. Close this dialog and select it again.")
             }
             else if (failure === "authorization") dialog.error = qsTr("Sign in with the original account. Your downloaded mail is still here.")
@@ -209,7 +213,7 @@ Sheet {
         }
         ColumnLayout {
             visible: dialog.sending && !dialog.account.sender
-            enabled: !dialog.busy
+            enabled: !dialog.busy && !dialog.stale
             Field {
                 id: sendAddress
                 objectName: "senderAddress"
@@ -219,6 +223,7 @@ Sheet {
             }
             Field {
                 id: smtpHost
+                objectName: "smtpHost"
                 visible: dialog.smtp
                 Layout.fillWidth: true
                 placeholderText: qsTr("SMTP server (TLS, port 465)")
@@ -226,6 +231,7 @@ Sheet {
             }
             Field {
                 id: smtpLogin
+                objectName: "smtpLogin"
                 visible: dialog.smtp
                 Layout.fillWidth: true
                 placeholderText: qsTr("SMTP username")
@@ -233,6 +239,7 @@ Sheet {
             }
             Field {
                 id: smtpSecret
+                objectName: "smtpSecret"
                 visible: dialog.smtp
                 Layout.fillWidth: true
                 placeholderText: qsTr("SMTP app password")

@@ -2175,11 +2175,22 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void staleSenderSetup_data() {
+    QTest::addColumn<bool>("smtp");
+    QTest::newRow("disable") << false;
+    QTest::newRow("enable-smtp") << true;
+  }
+
   void staleSenderSetup() {
+    QFETCH(bool, smtp);
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
     marker.close();
+    if (smtp) {
+      QFile empty(app.dir.filePath("empty"));
+      QVERIFY(empty.open(QIODevice::WriteOnly));
+    }
     QFile runner(app.dir.filePath("provider-test"));
     QVERIFY(runner.open(QIODevice::WriteOnly));
     runner.write(R"SH(#!/bin/sh
@@ -2188,6 +2199,7 @@ cd "$PLUNDER_RUNTIME_DIR"
 case "$2" in
 status)
   sender=old@example.invalid
+  if test -e empty; then sender=; fi
   if test -e changed; then sender=new@example.invalid; fi
   echo '{"account":"lab","provider":"imap","status":"connected","writable":true,"sendSetup":true,"generation":"v1","sender":"'"$sender"'"}' ;;
 manage)
@@ -2201,6 +2213,7 @@ esac
 )SH");
     runner.close();
     QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("tokyo-night");
     QVERIFY(app.open(QGuiApplication::platformName() == "cocoa"));
     app.win->resize(1100, 800);
     app.call("preferences");
@@ -2222,11 +2235,22 @@ esac
       QVERIFY(app.win->grabWindow().save(dir + "/Accounts.png"));
     setup();
     auto *confirm = app.item("confirmManage");
+    const auto fields = {"senderAddress", "smtpHost", "smtpLogin", "smtpSecret"};
+    if (smtp) {
+      QTRY_VERIFY(app.item("senderAddress")->hasActiveFocus());
+      for (auto field : fields) app.item(field)->setProperty("text", "synthetic");
+    }
     confirm->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_COMPARE(app.providers.accounts().first().toMap()["sender"].toString(), "new@example.invalid");
     QTRY_VERIFY(!app.providers.busy());
     QVERIFY(!confirm->isEnabled());
+    if (smtp) {
+      for (auto field : fields) {
+        QVERIFY(app.item(field)->property("text").toString().isEmpty());
+        QVERIFY(!app.item(field)->isEnabled());
+      }
+    }
     QTRY_VERIFY(app.item("cancelManage")->hasActiveFocus());
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
       QTest::qWait(100);
