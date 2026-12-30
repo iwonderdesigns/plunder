@@ -8,6 +8,7 @@ Sheet {
     required property var service
     property var account: ({})
     property string action: ""
+    property bool stale: false
     property string error: ""
     readonly property bool sending: action === "sender"
     readonly property bool filing: action === "imap-filing"
@@ -26,6 +27,7 @@ Sheet {
     closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape
 
     function begin(row) {
+        stale = false
         account = row
         action = ""
         error = ""
@@ -46,7 +48,7 @@ Sheet {
         else cancel.forceActiveFocus(Qt.TabFocusReason)
     }
     function submit() {
-        if (busy) return
+        if (busy || stale) return
         const data = {action, generation: account.generation}
         if (filing) {
             data.enabled = !filesSent
@@ -101,9 +103,12 @@ Sheet {
     Connections {
         target: dialog.service
         function onMailReady(operation, name, arg, result, failure) {
-            if (!dialog.visible || operation !== "manage" || name !== dialog.account.account) return
+            if (!dialog.visible || operation !== "manage" || name !== dialog.account.account || arg !== dialog.action) return
             if (!failure) dialog.close()
-            else if (failure === "stale") dialog.error = qsTr("This account changed. Close this dialog and select it again.")
+            else if (failure === "stale") {
+                dialog.stale = true
+                dialog.error = qsTr("This account changed. Close this dialog and select it again.")
+            }
             else if (failure === "authorization") dialog.error = qsTr("Sign in with the original account. Your downloaded mail is still here.")
             else dialog.error = qsTr("Couldn’t update the account. Check your connection and credential store.")
         }
@@ -318,7 +323,8 @@ Sheet {
             Tool {
                 id: cancel
                 objectName: "cancelManage"
-                text: qsTr("Cancel")
+                text: dialog.stale ? qsTr("Close") : qsTr("Cancel")
+                onEnabledChanged: if (enabled && dialog.stale && dialog.visible) forceActiveFocus(Qt.TabFocusReason)
                 framed: true
                 enabled: !dialog.busy || dialog.signing
                 onClicked: dialog.close()
@@ -332,7 +338,7 @@ Sheet {
                       dialog.subjectCheck ? (dialog.revokeCheck ? qsTr("Disable check") : qsTr("Allow and require check")) :
                       dialog.sending ? (dialog.account.sender ? qsTr("Disable sending") : qsTr("Enable sending")) :
                       dialog.configuring ? qsTr("Save") : dialog.signing ? qsTr("Sign in") : qsTr("Disconnect")
-                enabled: !dialog.busy && !(dialog.removing && dialog.account.drafts > 0)
+                enabled: !dialog.busy && !dialog.stale && !(dialog.removing && dialog.account.drafts > 0)
                 framed: true
                 ink: dialog.removing ? theme.colors["status-danger"] : theme.colors["accent-text"]
                 onClicked: dialog.submit()

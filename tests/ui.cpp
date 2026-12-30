@@ -2175,6 +2175,72 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void staleSenderSetup() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+status)
+  sender=old@example.invalid
+  if test -e changed; then sender=new@example.invalid; fi
+  echo '{"account":"lab","provider":"imap","status":"connected","writable":true,"sendSetup":true,"generation":"v1","sender":"'"$sender"'"}' ;;
+manage)
+  data=$(cat)
+  if test -e changed; then touch replay; exit 1; fi
+  touch changed
+  echo Stale >&2
+  exit 1 ;;
+*) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa"));
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    QTRY_COMPARE(app.providers.accounts().size(), 1);
+    auto setup = [&] {
+      QTRY_VERIFY(!app.providers.busy());
+      auto *button = visualChild(app.win->contentItem(), "manage-lab");
+      QVERIFY(button);
+      QTest::mouseClick(app.win, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
+      QTRY_VERIFY(app.item("outgoingSettings")->isVisible());
+      QSignalSpy rendered(app.win, &QQuickWindow::frameSwapped);
+      app.win->update();
+      QTRY_VERIFY(!rendered.isEmpty());
+      app.click("outgoingSettings");
+      QTRY_VERIFY(app.item("confirmManage")->isVisible());
+    };
+    QTest::qWait(150);
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty())
+      QVERIFY(app.win->grabWindow().save(dir + "/Accounts.png"));
+    setup();
+    auto *confirm = app.item("confirmManage");
+    confirm->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_COMPARE(app.providers.accounts().first().toMap()["sender"].toString(), "new@example.invalid");
+    QTRY_VERIFY(!app.providers.busy());
+    QVERIFY(!confirm->isEnabled());
+    QTRY_VERIFY(app.item("cancelManage")->hasActiveFocus());
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(100);
+      QVERIFY(app.win->grabWindow().save(dir + "/StaleSender.png"));
+    }
+    app.click("confirmManage");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!confirm->isVisible());
+    setup();
+    QTRY_VERIFY(confirm->isEnabled());
+    QCOMPARE(confirm->property("text").toString(), "Disable sending");
+    QVERIFY(!QFile::exists(app.dir.filePath("replay")));
+  }
+
   void manageAccount() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
