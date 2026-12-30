@@ -1,4 +1,5 @@
 #pragma once
+#include <utility>
 #include <QTextBlock>
 #include <QProcess>
 #include <QFileInfo>
@@ -106,6 +107,16 @@ public:
         auto text = fragment.text().replace(QChar::LineSeparator, '\n');
         if (preview)
           text = text.toHtmlEscaped();
+        if (to == "markdown") {
+          // Escape literal delimiters before adding our own emphasis markers.
+          QString literal;
+          for (const auto c : std::as_const(text)) {
+            if (QStringLiteral("\\`*_[]~<>|&").contains(c))
+              literal += '\\';
+            literal += c;
+          }
+          text = literal;
+        }
         const auto style = fragment.charFormat();
         if (style.fontItalic())
           text = to == "markdown" ? "_" + text + "_" : "<i>" + text + "</i>";

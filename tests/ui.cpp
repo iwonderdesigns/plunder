@@ -4515,6 +4515,9 @@ esac
     for (const auto &from : {"rich", "plain", "markdown"})
       for (const auto &to : {"rich", "plain", "markdown"})
         QCOMPARE(convert("Hello", from, to), "Hello");
+    const auto literal = QStringLiteral("**literal** [name](url) _x_ \\path");
+    for (const auto &from : {"plain", "rich"})
+      QCOMPARE(convert(convert(literal, from, "markdown"), "markdown", "plain"), literal);
     QCOMPARE(convert("**proof**", "markdown", "rich"), "<b>proof</b>");
     QCOMPARE(convert("<b>proof</b>", "rich", "markdown"), "**proof**");
     QVERIFY(!convert("<img src='file:///tmp/ignore'>", "rich", "preview").contains("<img"));
