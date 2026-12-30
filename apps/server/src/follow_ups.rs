@@ -191,14 +191,7 @@ fn execute(job: FollowUpJob) -> Option<Value> {
 }
 
 fn request(job: FollowUpJob) -> Option<String> {
-    if job.header["account"] != "work" || !valid_items(&job.items) {
-        return None;
-    }
-    // The worker must be able to return unchanged state on a no-op.
-    // Check persisted data against the smaller reply budget before dispatch.
-    if serde_json::to_vec(&job.items).ok()?.len()
-        > crate::plugin_worker::Worker::FollowUps.reply_limit()
-    {
+    if job.header["account"] != "work" || !valid_storage(&job.items) {
         return None;
     }
     // Validate the captured options before any persisted data crosses the pipe.
@@ -257,6 +250,21 @@ fn request(job: FollowUpJob) -> Option<String> {
     }
     .to_string();
     Some(input)
+}
+
+// The standalone worker can also be invoked without the service broker.
+pub(super) fn valid_worker_storage(input: &str) -> bool {
+    let Ok(request) = serde_json::from_str::<Value>(input) else {
+        return false;
+    };
+    valid_storage(&request["items"])
+}
+
+fn valid_storage(items: &Value) -> bool {
+    // A no-op must be able to return unchanged state.
+    valid_items(items)
+        && serde_json::to_vec(items)
+            .is_ok_and(|bytes| bytes.len() <= crate::plugin_worker::Worker::FollowUps.reply_limit())
 }
 
 fn validate(output: &str) -> Option<Value> {
@@ -737,6 +745,13 @@ mod tests {
             cases.push(corrupt);
         }
         for items in cases {
+            let mut input: Value = serde_json::from_str(&request(event(true)).unwrap()).unwrap();
+            input["items"] = items.clone();
+            assert!(
+                crate::plugin_worker::Worker::FollowUps
+                    .run(input.to_string())
+                    .is_none()
+            );
             let mut job = event(true);
             job.items = items.clone();
             assert!(request(job).is_none());

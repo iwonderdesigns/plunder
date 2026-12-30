@@ -41,6 +41,11 @@ impl Worker {
     }
 
     pub fn run(self, input: String) -> Option<String> {
+        if input.len() > LIMIT
+            || (self == Self::FollowUps && !crate::follow_ups::valid_worker_storage(&input))
+        {
+            return None;
+        }
         let source = match self {
             Self::FollowUps => crate::follow_ups::SOURCE,
             Self::Subject => crate::subject_check::SOURCE,
