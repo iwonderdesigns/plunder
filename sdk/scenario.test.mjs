@@ -127,11 +127,13 @@ test('editor proposals bind the original content, revision, account and command 
   assert.throws(() => open(new Scenario(approval)), /Draft access/)
   const session = open(host)
   const text = session.text + ' edited'
-  assert.deepEqual(session.apply(draft, text), { ...draft, revision: 5, body: text })
   for (const patch of [{ account: 'home' }, { id: '2' }, { body: 'replacement' }, { revision: 5 }])
     assert.throws(() => session.apply({ ...draft, ...patch }, text), /Stale/)
+  assert.deepEqual(session.apply(draft, text), { ...draft, revision: 5, body: text })
+  assert.throws(() => session.apply(draft, 'replayed'), /Stale/)
+  const pending = open(host)
   host.revoke()
-  assert.throws(() => session.apply(draft, text), /Scope/)
+  assert.throws(() => pending.apply(draft, text), /Scope/)
 })
 
 test('macro previews recheck permissions, choose one route and remove commands on disable', () => {

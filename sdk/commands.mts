@@ -5,16 +5,20 @@ type Step = { kind: 'archive' | 'markRead' } | { kind: 'script'; executable: str
 
 export function editor(host: Scenario, scope: Scope, draft: Draft, executable: string, args: string[]) {
   const original = structuredClone(draft)
-  const command = host.command(scope, executable, args)
-  if (original.account !== scope.account || !host.check(scope).draftRead) throw Error('Draft access denied')
+  const owner = structuredClone(scope)
+  let applied = false
+  const command = host.command(owner, executable, args)
+  if (original.account !== owner.account || !host.check(owner).draftRead) throw Error('Draft access denied')
   return {
     command: structuredClone(command), text: original.body,
     apply(current: Draft, text: string) {
-      host.command(scope, command.executable, command.args)
-      if (!host.check(scope).draftWrite) throw Error('Edit denied')
-      if (current.account !== original.account || current.id !== original.id ||
+      host.command(owner, command.executable, command.args)
+      if (!host.check(owner).draftWrite) throw Error('Edit denied')
+      if (applied || !Number.isSafeInteger(original.revision + 1) || original.revision < 0 ||
+          current.account !== original.account || current.id !== original.id ||
           current.revision !== original.revision || current.body !== original.body) throw Error('Stale draft')
-      return { ...current, body: text, revision: current.revision + 1 }
+      applied = true
+      return { ...original, body: text, revision: original.revision + 1 }
     }
   }
 }
