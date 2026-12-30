@@ -16,6 +16,23 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 The Mac app needs at least the macOS it was built on, because it bundles Homebrew's Qt. The workflow uses `macos-latest`, so the minimum rises when GitHub moves that label to a newer version. The app and the release notes pick it up automatically.
 
+## macOS preview runner
+
+Scheduled and manually dispatched Desktop preview runs on Plunder’s `main`
+branch use a runner with all three labels `self-hosted`, `macOS` and `ARM64`.
+This includes the preview run started by `bin/release`. Other refs and the
+separate release workflow still use GitHub-hosted Macs. If a preview queues,
+check [runner availability](https://github.com/iwonderdesigns/plunder/settings/actions/runners)
+and the labels. GitHub waits for a matching runner.
+
+Use an isolated runner account with Xcode command line tools, Homebrew in
+`/opt/homebrew`, CMake, Rust stable via rustup and Homebrew Qt including
+Qt WebEngine. The job selects Node 24 and uses the existing toolchain.
+Keep personal credentials and release signing keys off the runner.
+For this public repository, restrict the runner group to the trusted
+`iwonderdesigns/plunder/.github/workflows/preview.yml@refs/heads/main`
+workflow where available. Labels alone do not restrict access.
+
 ## One version
 
 `[workspace.package] version` in `Cargo.toml` is the only copy. The Rust programs inherit it and CMake reads it for the desktop app, the Mac bundle and the Arch package. `plunder`, `plunderd`, `plunder-dev` and `plunder-desktop` print it with `--version`. `plunder status` shows the version of the running service, which can be older until Plunder restarts after an upgrade. Tests compare all of them.

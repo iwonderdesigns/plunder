@@ -47,16 +47,31 @@ jobs:
         run: bin/check
   macos:
     name: macOS (Apple Silicon)
-    runs-on: macos-latest
+    # Keep branch and tag dispatches off the persistent Mac.
+    runs-on: >-
+      ${{ fromJSON(github.repository == 'iwonderdesigns/plunder' &&
+                   github.ref == 'refs/heads/main' &&
+                   (github.event_name == 'workflow_dispatch' || github.event_name == 'schedule') &&
+                   '["self-hosted","macOS","ARM64"]' || '["macos-latest"]') }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
     steps:
       - name: Check runner architecture
         run: test "$(uname -m)" = arm64
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: rustup default stable
-      - run: brew install qt qtwebengine
+          package-manager-cache: false
+      - name: Use preinstalled tools on the self-hosted Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - if: runner.environment == 'github-hosted'
+        run: brew install qt qtwebengine
       - name: Record macOS build environment
         run: |
           uname -sm
@@ -70,4 +85,4 @@ jobs:
       - name: Test build tree and installed app bundle
         env:
           PLUNDER_REQUIRE_WEBENGINE: "1"
-        run: CMAKE_PREFIX_PATH="$(brew --prefix qt):$(brew --prefix qtwebengine)" bin/test -V
+        run: CMAKE_PREFIX_PATH="$(brew --prefix qtbase):$(brew --prefix qtwebengine)" bin/test -V
