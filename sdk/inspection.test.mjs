@@ -66,6 +66,8 @@ test('source archives check test syntax without executing either module', t => {
   assert.equal(preview.status, 0, preview.stderr)
   assert.deepEqual(JSON.parse(preview.stdout), JSON.parse(run('preview', '.').stdout))
   assert.ok(!('preferences' in JSON.parse(checked.stdout)))
+  assert.deepEqual(JSON.parse(preview.stdout).translationKeys, { en: ['name'] })
+  assert.ok(!('translationKeys' in JSON.parse(checked.stdout)))
   const mismatch = run('inspect', path, '--preview', '--sha256', '0'.repeat(64))
   assert.notEqual(mismatch.status, 0)
   assert.equal(mismatch.stdout, '')
@@ -90,6 +92,9 @@ test('source archives check test syntax without executing either module', t => {
     return JSON.parse(result.stdout).path
   }
   const update = pack()
+  const translated = run('inspect', update, '--preview')
+  assert.deepEqual(JSON.parse(translated.stdout).translationKeys, { en: ['name'], fr: ['name'] })
+  assert.doesNotMatch(translated.stdout, /Updated translation|Suivis/)
   assert.match(run('inspect', update, '--sha256', sha256).stderr, /reviewed SHA-256/)
   const diff = run('inspect', update, '--compare-to', path)
   assert.equal(diff.status, 0, diff.stderr)

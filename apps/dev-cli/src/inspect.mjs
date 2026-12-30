@@ -104,6 +104,8 @@ try {
   if (options.length) throw Error('Unexpected inspection option')
   const { result, files, manifest } = inspect(target, pin, command === 'inspect')
   if (command === 'preview' || preview) {
+    result.translationKeys = Object.fromEntries(Object.keys(manifest.strings).sort()
+      .map(locale => [locale, Object.keys(manifest.strings[locale]).sort()]))
     Object.assign(result, { actions: manifest.messageActions, views: manifest.views, preferences: manifest.preferences })
   }
   if (baselinePath !== undefined) {

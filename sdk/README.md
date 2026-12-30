@@ -165,7 +165,9 @@ A mismatch stops packaging before it creates an archive.
 
 To preview a packaged plugin without extracting it, run
 `build/plunder-dev plugin inspect FILE --preview --sha256 DIGEST`.
-The result includes declared message actions, views and preferences. Treat
+The result includes declared message actions, views and preferences.
+Both directory and archive previews list sorted translation keys by locale
+in `translationKeys` without printing translated text. Treat
 labels and defaults as untrusted text. The command never runs the plugin.
 
 To compare local edits with an existing archive before packaging, run
