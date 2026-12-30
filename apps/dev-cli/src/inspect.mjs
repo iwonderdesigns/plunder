@@ -1,6 +1,7 @@
 // The validator is embedded by Rust. Never import code from the inspected folder.
 import { stripTypeScriptTypes } from 'node:module'
-import { openSync, closeSync, readFileSync, writeFileSync, fstatSync, constants } from 'node:fs'
+import { isUtf8 } from 'node:buffer'
+import { openSync, closeSync, readSync, writeFileSync, fstatSync, constants } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
@@ -13,7 +14,18 @@ function read(path, limit) {
   try {
     const stat = fstatSync(fd)
     if (!stat.isFile() || stat.size > limit) throw Error('Expected bounded regular file')
-    return readFileSync(fd, 'utf8')
+    // Detect growth without reading an unbounded stream after the stat.
+    const bytes = Buffer.alloc(stat.size + 1)
+    let size = 0
+    while (size < bytes.length) {
+      const count = readSync(fd, bytes, size, bytes.length - size)
+      if (!count) break
+      size += count
+    }
+    if (size !== stat.size) throw Error('File size changed during inspection')
+    const source = bytes.subarray(0, size)
+    if (!isUtf8(source)) throw Error('Invalid UTF-8')
+    return source.toString('utf8')
   } finally { closeSync(fd) }
 }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -28,7 +40,7 @@ try {
     'test.mjs': read(join(target, 'test.mjs'), 524288)
   }
   if (Object.keys(files).sort().join() !== 'index.mts,manifest.json,test.mjs' ||
-      Object.values(files).some(value => typeof value !== 'string' || !value.trim() ||
+      Object.values(files).some(value => typeof value !== 'string' || !value.isWellFormed() || !value.trim() ||
         Buffer.byteLength(value) > 524288) || Buffer.byteLength(files['manifest.json']) > 65536)
     throw Error('Invalid source files')
   const m = parseManifest(files['manifest.json'], host)

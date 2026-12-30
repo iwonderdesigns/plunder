@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,6 +25,14 @@ test('source archives check test syntax without executing either module', t => {
   const checked = run('inspect', path)
   assert.equal(checked.status, 0, checked.stderr)
   assert.equal(JSON.parse(checked.stdout).sha256, sha256)
+  // Invalid bytes inside comments would otherwise silently become replacement characters.
+  writeFileSync(join(cwd, 'test.mjs'), Buffer.from([47, 47, 255]))
+  assert.match(run('check', '.').stderr, /Invalid UTF-8/)
+  const archive = JSON.parse(readFileSync(join(cwd, path), 'utf8'))
+  archive.files['test.mjs'] = '// \ud800'
+  archive.sha256 = createHash('sha256').update(JSON.stringify(archive.files)).digest('hex')
+  writeFileSync(join(cwd, path), JSON.stringify(archive))
+  assert.match(run('inspect', path).stderr, /Invalid source files/)
   writeFileSync(join(cwd, 'test.mjs'), 'const broken = ;')
   assert.notEqual(run('check', '.').status, 0)
 })
