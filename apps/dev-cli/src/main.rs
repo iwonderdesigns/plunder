@@ -14,6 +14,8 @@ const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin preview (DIRECTORY | draft-tools --fixture FILE.json) --watch
        plunder-dev plugin check|preview plugins/my-tool [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
        plunder-dev plugin package plugins/my-tool [--executable] [--sha256 DIGEST]
+       plunder-dev plugin list
+       plunder-dev plugin remove ID
        plunder-dev plugin install FILE.plunder-plugin --sha256 DIGEST
        plunder-dev plugin inspect FILE.plunder-plugin [--sha256 DIGEST]
        plunder-dev plugin inspect FILE.plunder-source [--preview] [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
@@ -52,10 +54,16 @@ fn run() -> io::Result<ExitCode> {
         }
         [
             "plugin",
-            command @ ("check" | "preview" | "package" | "inspect" | "install"),
-            path,
-            rest @ ..,
+            command @ ("list" | "remove" | "install" | "check" | "preview" | "package" | "inspect"),
+            tail @ ..,
         ] => {
+            let (path, rest) = match (*command, tail) {
+                ("list", []) => ("", &[][..]),
+                ("remove", [id]) => (*id, &[][..]),
+                ("list" | "remove", _) => return Err(io::Error::other(USAGE)),
+                (_, [path, rest @ ..]) => (*path, rest),
+                _ => return Err(io::Error::other(USAGE)),
+            };
             if *command == "package"
                 && !matches!(
                     rest,

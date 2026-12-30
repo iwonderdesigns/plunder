@@ -5,7 +5,7 @@ import { isUtf8 } from 'node:buffer'
 import { openSync, closeSync, readSync, writeFileSync, fstatSync, constants } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
-import { mkdirSync } from 'node:fs'
+import { mkdirSync, existsSync, readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 
@@ -139,6 +139,18 @@ function installedPath(id) {
 }
 
 function run() {
+  if (command === 'list') {
+    if (!existsSync(library)) return []
+    return readdirSync(library).filter(name => name.endsWith('.plunder-plugin')).sort()
+      .map(name => executableArchive(join(library, name)).result)
+  }
+  if (command === 'remove') {
+    const path = installedPath(target)
+    const { result } = executableArchive(path)
+    if (result.id !== target) throw Error('Installed plugin ID mismatch')
+    unlinkSync(path)
+    return { removed: target, sha256: result.sha256 }
+  }
   function take(flag) {
     if (options[0] !== flag) return
     options.shift()
