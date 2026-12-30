@@ -155,7 +155,8 @@ Before reviewing an update, run
 `build/plunder-dev plugin inspect NEW --compare-to OLD`. Both paths must
 contain valid source archives for the same plugin ID. The JSON shows the
 baseline version and digest alongside added and removed permissions and
-events. Review source changes even if these lists are empty. This command
+events. The `changes.files` list names every changed source file, including
+same-version replacements. Review the contents separately. This command
 grants no access.
 
 This single-file prototype accepts manifest.json, index.mts and test.mjs.

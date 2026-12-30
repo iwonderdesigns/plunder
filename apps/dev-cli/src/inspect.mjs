@@ -62,13 +62,13 @@ function inspect(target, pin) {
       { flag: 'wx', mode: 0o600 })
   }
   if (command === 'preview') Object.assign(result, { actions: m.messageActions, views: m.views, preferences: m.preferences })
-  return result
+  return { result, files }
 }
 
 try {
-  const result = inspect(target, option === '--sha256' ? expected : undefined)
+  const { result, files } = inspect(target, option === '--sha256' ? expected : undefined)
   if (option === '--compare-to') {
-    const baseline = inspect(expected)
+    const { result: baseline, files: previous } = inspect(expected)
     if (result.id !== baseline.id) throw Error('Cannot compare different plugin IDs')
     const delta = key => ({
       added: result[key].filter(name => !baseline[key].includes(name)).sort(),
@@ -76,6 +76,7 @@ try {
     })
     result.changes = {
       fromVersion: baseline.version, fromSha256: baseline.sha256,
+      files: Object.keys(files).filter(key => files[key] !== previous[key]).sort(),
       permissions: delta('permissions'), events: delta('events')
     }
   }

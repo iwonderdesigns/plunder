@@ -40,10 +40,19 @@ test('source archives check test syntax without executing either module', t => {
   const diff = run('inspect', update, '--compare-to', path)
   assert.equal(diff.status, 0, diff.stderr)
   assert.deepEqual(JSON.parse(diff.stdout).changes, {
-    fromVersion: '1.0.0', fromSha256: sha256,
+    fromVersion: '1.0.0', fromSha256: sha256, files: ['manifest.json'],
     permissions: { added: ['send.cancel'], removed: ['storage'] },
     events: { added: ['beforeSend'], removed: ['afterReceive', 'afterSend'] }
   })
+  // A repack can change executable source without bumping the manifest version.
+  const repack = JSON.parse(readFileSync(join(cwd, path), 'utf8'))
+  repack.files['index.mts'] += '\nthrow Error("never import")'
+  repack.sha256 = createHash('sha256').update(JSON.stringify(repack.files)).digest('hex')
+  writeFileSync(join(cwd, 'repack'), JSON.stringify(repack))
+  const sameVersion = run('inspect', 'repack', '--compare-to', path)
+  assert.equal(sameVersion.status, 0, sameVersion.stderr)
+  assert.deepEqual(JSON.parse(sameVersion.stdout).changes.files, ['index.mts'])
+  assert.doesNotMatch(sameVersion.stdout, /never import/)
   manifest.id = 'example.other'
   assert.match(run('inspect', pack(), '--compare-to', path).stderr, /different plugin IDs/)
   // Invalid bytes inside comments would otherwise silently become replacement characters.
