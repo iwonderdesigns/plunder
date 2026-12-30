@@ -4,6 +4,7 @@ import base64
 import http.client
 import imaplib
 import json
+import os
 import ssl
 from contextlib import contextmanager
 from pathlib import Path
@@ -143,6 +144,14 @@ def main():
             provision(http, admin, tls, password)
             if inbox_count(imap, tls, password):
                 raise RuntimeError("Expected a fresh test mailbox")
+            ca = str(root / "ca.pem")
+            env = dict(os.environ, SSL_CERT_FILE=ca, PLUNDER_JMAP_CA_FILE=ca,
+                       PLUNDER_TEST_GUARD_BIN=str(Path("build/plunderd").resolve()),
+                       PLUNDER_LAB_HTTP=str(http), PLUNDER_LAB_IMAP=str(imap),
+                       PLUNDER_LAB_SMTP=str(smtp), PLUNDER_LAB_PASSWORD=password)
+            subprocess.run(["cargo", "test", "--locked", "-p", "plunder-live",
+                            "submission::delivery::controlled", "--", "--ignored"],
+                           env=env, check=True, timeout=300)
 
 
 if __name__ == "__main__":

@@ -73,6 +73,8 @@ struct Profile {
     #[cfg(test)]
     test_imap: Option<fn() -> Session<std::net::TcpStream>>,
     #[cfg(test)]
+    test_password: Option<Zeroizing<String>>,
+    #[cfg(test)]
     test_web: Option<std::net::SocketAddr>,
 }
 impl Profile {
@@ -200,6 +202,8 @@ impl Profile {
             subject_check: |_| None,
             #[cfg(test)]
             test_imap: None,
+            #[cfg(test)]
+            test_password: None,
             #[cfg(test)]
             test_web: None,
         })

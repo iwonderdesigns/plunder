@@ -126,7 +126,9 @@ impl Profile {
         let password = || self.entry(a)?.get_text().map_err(storage);
         #[cfg(test)]
         let password = || {
-            if self.test_web.is_some() {
+            if let Some(secret) = &self.test_password {
+                Ok(secret.to_string())
+            } else if self.test_web.is_some() {
                 Ok(String::new())
             } else {
                 password()

@@ -1718,3 +1718,6 @@ mod web_tests;
 
 #[cfg(test)]
 mod after_send_tests;
+
+#[cfg(test)]
+mod delivery;
