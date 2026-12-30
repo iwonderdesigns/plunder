@@ -35,15 +35,38 @@ pub fn draft(file: &str) -> io::Result<ExitCode> {
 // Reuse one-shot preview, including its diagnostics. Keep watching through
 // invalid intermediate saves and editor replacements of the original file.
 pub fn watch(args: &[&str]) -> io::Result<ExitCode> {
-    let paths = match args {
+    let (args_to_watch, fixture) = match args {
+        [
+            "plugin",
+            "preview",
+            "--native" | "--installed",
+            _,
+            "--fixture",
+            file,
+        ] => (&args[..4], Some(file)),
+        _ => (args, None),
+    };
+    let mut paths = match args_to_watch {
         ["plugin", "preview", "draft-tools", "--fixture", file] => {
             vec![std::path::PathBuf::from(file)]
         }
-        ["plugin", "preview", dir] => ["manifest.json", "index.mts", "test.mjs"]
-            .map(|name| std::path::Path::new(dir).join(name))
-            .to_vec(),
+        ["plugin", "preview", "--installed", id] => vec![
+            std::path::PathBuf::from(
+                std::env::var_os("HOME").ok_or_else(|| io::Error::other("Missing HOME"))?,
+            )
+            .join(".plunder-dev/plugins")
+            .join(format!("{id}.plunder-plugin")),
+        ],
+        ["plugin", "preview", dir] | ["plugin", "preview", "--native", dir] => {
+            ["manifest.json", "index.mts", "test.mjs"]
+                .map(|name| std::path::Path::new(dir).join(name))
+                .to_vec()
+        }
         _ => return Err(io::Error::other(super::USAGE)),
     };
+    if let Some(file) = fixture {
+        paths.push(file.into());
+    }
     let mut previous = None;
     let program = env::current_exe()?;
     loop {

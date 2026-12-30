@@ -139,6 +139,10 @@ function installedPath(id) {
 }
 
 function run() {
+  if (command === "native") {
+    const { files, manifest } = inspect(target, undefined, false)
+    return JSON.parse(compile(files, manifest))
+  }
   if (command === "installed") {
     const { result, payload } = executableArchive(installedPath(target))
     if (result.id !== target) throw Error("Installed plugin ID mismatch")
