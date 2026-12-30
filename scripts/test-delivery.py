@@ -101,14 +101,14 @@ authentication.fallback-admin.secret = "{admin}"
                 process.kill()
 
 
-SENDER = "sender@example.invalid"
-RECIPIENT = "recipient@example.invalid"
+SENDER = "sender@example.org"
+RECIPIENT = "recipient@example.org"
 
 
 def provision(port, admin, tls, password):
     token = base64.b64encode(f"admin:{admin}".encode()).decode()
     for principal in [
-        {"type": "domain", "name": "example.invalid"},
+        {"type": "domain", "name": "example.org"},
         *({"type": "individual", "name": email, "emails": [email],
            "roles": ["user"], "secrets": [password]} for email in (SENDER, RECIPIENT)),
     ]:
@@ -160,7 +160,8 @@ def main():
             subprocess.run(["cargo", "test", "--locked", "-p", "plunder-live",
                             "submission::delivery::controlled", "--", "--ignored"],
                            env=env, check=True, timeout=300)
-            expected = [json.loads((root / "smtp.json").read_text())]
+            expected = [json.loads((root / f"{name}.json").read_text())
+                        for name in ("smtp", "jmap")]
             for _ in range(40):
                 observed = inbox(imap, tls, password)
                 if len(observed) >= len(expected):

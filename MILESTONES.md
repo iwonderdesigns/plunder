@@ -110,10 +110,11 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - Loopback SMTP passed cancellation before credential lookup, acceptance, auth and recipient failure, scheduled refusal and lost acknowledgment with simulated IMAP matching.
 - The local setup report checks sender, policy, worker and Pending without sending. No controlled profiles were available in the cloud. All three live acceptance rows remain open.
 - [Disposable Stalwart](scripts/test-delivery.py) starts private HTTPS, IMAPS and SMTP listeners on loopback with a fresh test CA.
-- The harness creates two example.invalid accounts with temporary credentials and checks the recipient starts empty via verified IMAPS.
+- The harness creates two local example.org accounts with temporary credentials and checks the recipient starts empty via verified IMAPS.
 - The [controlled test](crates/providers/live/src/submission/delivery.rs) verifies both TLS logins and connection identities with test-only credentials.
 - Both adapters pass the built Subject worker probes, reject malformed recipients and restore the canceled draft without delivery.
 - SMTP delivered one matching Message-ID and subject to the separate IMAP inbox. Reopening the encrypted profile found one acceptance event and one local copy.
+- Stalwart requires a recognized public suffix for JMAP identities. With example.org served locally, both adapters delivered unique markers exactly once and retained acceptance after restart.
 <!-- m43-evidence -->
 
 ### Recovery backlog

@@ -1,7 +1,7 @@
 //! Invoked only by scripts/test-delivery.py against disposable local mailboxes.
 use super::*;
 
-const SENDER: &str = "sender@example.invalid";
+const SENDER: &str = "sender@example.org";
 const HOST: &str = "127.0.0.1";
 
 fn port(key: &str) -> u16 {
@@ -62,7 +62,7 @@ fn controlled() {
         let mut v = json!({"action":"queue","id":"draft","generation":generation,"revision":0,"sender":SENDER,
 "content":{"format":"plain","recipient":"malformed","subject":"Cancel me","body":"Discard"}});
         assert_eq!(p.draft("lab", &v), Err(Error::Invalid));
-        v["content"]["recipient"] = json!("recipient@example.invalid");
+        v["content"]["recipient"] = json!("recipient@example.org");
         p.draft("lab", &v).unwrap();
         v["revision"] = json!(1);
         v["action"] = json!("undo-send");
@@ -71,10 +71,8 @@ fn controlled() {
         assert_eq!(p.draft("lab", &v).unwrap()["content"]["body"], "Discard");
         assert_eq!(p.pending_count("lab").unwrap(), 0);
 
-        if !smtp {
-            continue;
-        }
-        let marker = format!("SMTP-{}", auth::random().unwrap());
+        let adapter = if smtp { "smtp" } else { "jmap" };
+        let marker = format!("{adapter}-{}", auth::random().unwrap());
         v["action"] = json!("queue");
         v["content"]["subject"] = json!(marker);
         v["content"]["body"] = json!("Synthetic delivery");
@@ -108,8 +106,12 @@ fn controlled() {
                 |r| r.get(0),
             )
             .unwrap();
-        assert_eq!(copies, 1);
+        assert_eq!(copies, i64::from(smtp));
         let dir = std::path::PathBuf::from(std::env::var_os("PLUNDER_LAB_RESULTS").unwrap());
-        std::fs::write(dir.join("smtp.json"), json!([mid, marker]).to_string()).unwrap();
+        std::fs::write(
+            dir.join(format!("{adapter}.json")),
+            json!([mid, marker]).to_string(),
+        )
+        .unwrap();
     }
 }
