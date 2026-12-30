@@ -27,15 +27,7 @@ pub async fn invoke(mode: &'static str, input: String) -> Option<String> {
     if input.len() > LIMIT || std::env::var_os("PLUNDER_SAFE_MODE").is_some() {
         return None;
     }
-    tokio::time::timeout(Duration::from_secs(2), dispatch(mode, input))
-        .await
-        .ok()
-        .flatten()
-}
-
-async fn dispatch(mode: &str, input: String) -> Option<String> {
     use std::process::Stdio;
-    use tokio::io::AsyncWriteExt;
     let mut worker = tokio::process::Command::new(std::env::current_exe().ok()?)
         .arg(mode)
         .env_clear()
@@ -46,6 +38,28 @@ async fn dispatch(mode: &str, input: String) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
+    supervise(&mut worker, input, Duration::from_secs(2)).await
+}
+
+// Bound the entire exchange, including backpressure on stdin and a child
+// that closes stdout but never exits. Dropping the caller still kills it.
+async fn supervise(
+    worker: &mut tokio::process::Child,
+    input: String,
+    budget: Duration,
+) -> Option<String> {
+    match tokio::time::timeout(budget, exchange(worker, input)).await {
+        Ok(result) => result,
+        Err(_) => {
+            let _ = worker.kill().await;
+            eprintln!("Plugin worker timed out");
+            None
+        }
+    }
+}
+
+async fn exchange(worker: &mut tokio::process::Child, input: String) -> Option<String> {
+    use tokio::io::AsyncWriteExt;
     let mut pipe = worker.stdin.take()?;
     pipe.write_all(input.as_bytes()).await.ok()?;
     drop(pipe);
@@ -92,6 +106,27 @@ pub fn evaluate(source: &str, input: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stalled_child_is_terminated_and_reaped() {
+        use std::process::Stdio;
+        let mut child = tokio::process::Command::new("/bin/sleep")
+            .arg("30")
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let reply = supervise(&mut child, "x".repeat(LIMIT), Duration::from_millis(50)).await;
+        assert!(reply.is_none());
+        assert!(!child.try_wait().unwrap().unwrap().success());
+    }
+
+    #[test]
+    fn interrupted_script_does_not_poison_the_next_runtime() {
+        assert!(evaluate("() => { while (true) {} }", String::new()).is_none());
+        assert_eq!(evaluate("x => x", "ready".into()).as_deref(), Some("ready"));
+    }
 
     #[tokio::test]
     async fn reply_limit_is_in_bytes_and_does_not_wait_for_eof_on_overflow() {
