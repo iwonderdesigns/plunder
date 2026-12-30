@@ -17,8 +17,15 @@ const plugin = definePlugin({
         function schedule(mail, contact, time, cancel = settings.cancel, automatic = false) {
             const id = JSON.stringify([mail.account, mail.thread, contact]);
             const rows = read();
-            if (automatic && rows.some(r => r.id === id && (!r.done || r.since >= mail.timestamp)))
-                return;
+            const prior = rows.find(r => r.id === id);
+            if (automatic && prior) {
+                if (prior.since >= mail.timestamp)
+                    return;
+                if (!prior.done) {
+                    save(rows.map(r => r.id === id ? { ...r, since: mail.timestamp } : r));
+                    return;
+                }
+            }
             save([...rows.filter(r => r.id !== id), {
                     id, title: mail.subject, subtitle: contact, account: mail.account, thread: mail.thread,
                     contact, since: mail.timestamp, time, cancel, done: false

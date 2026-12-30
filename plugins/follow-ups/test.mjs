@@ -63,3 +63,19 @@ test('explicit Waiting for choices survive automatic tracking and replay', async
   assert.deepEqual(completed.rows(now), [])
   await app.shutdown()
 })
+
+test('a delayed reply cannot clear a newer request in the same thread', async () => {
+  const app = simulate(plugin, { automatic: true })
+  await app.start()
+  const { upcoming, completed } = app.ui.sidebar.views
+  await app.send(mail)
+  const [original] = upcoming.rows(now)
+  await app.send({ ...mail, id: 'second', timestamp: now + 20 })
+  await app.accepted(mail, 'old-receipt')
+  const reply = { ...mail, from: mail.to[0], id: 'late', timestamp: now + 10 }
+  await app.receive(reply)
+  assert.deepEqual(upcoming.rows(now).map(row => row.time), [original.time])
+  await app.receive({ ...reply, id: 'new', timestamp: now + 30 })
+  assert.deepEqual(completed.rows(now).map(row => row.id), [original.id])
+  await app.shutdown()
+})
