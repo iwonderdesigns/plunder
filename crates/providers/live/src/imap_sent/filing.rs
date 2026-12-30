@@ -113,12 +113,20 @@ impl Profile {
                 if claimed != 1 {
                     return Err(Error::Stale);
                 }
-                client
+                let result = client
                     .append(&current, &raw)
                     .flag(imap::types::Flag::Seen)
                     .internal_date(date)
-                    .finish()
-                    .map_err(offline)?;
+                    .finish();
+                match result {
+                    Ok(_) => (),
+                    // A refusal before or after the literal leaves the copy
+                    // unconfirmed. Inbox sync has already succeeded.
+                    Err(imap::Error::Append | imap::Error::No(_) | imap::Error::Bad(_)) => {
+                        return Ok(());
+                    }
+                    Err(_) => return Err(Error::Offline),
+                }
             }
             _ => {
                 // Never infer absence from conflicting evidence, a changed

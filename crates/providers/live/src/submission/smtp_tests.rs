@@ -402,3 +402,31 @@ fn changed_folder_or_uid_validity_stops_filing() {
         assert_eq!(p.filing_status("lab").unwrap()["unconfirmed"], 1);
     }
 }
+
+#[test]
+fn denied_append_does_not_fail_inbox_sync_or_resend_mail() {
+    use imap_sent::fixture::*;
+    for refusal in [
+        "a5 NO permission denied\r\n",
+        "+ ready\r\na5 NO quota exceeded\r\n",
+    ] {
+        let p = sync::fixtures::profile();
+        let v = seed(&p);
+        enable_filing(&p, true).unwrap();
+        accepted_copy(&p, &v, false);
+        p.file_sent("lab", &mut session("", "").0).unwrap();
+        due(&p);
+        let (mut client, wire) = session("", refusal);
+        let result = p.file_sent("lab", &mut client);
+        p.record("lab", &result).unwrap();
+        assert_eq!(p.account("lab").unwrap().unwrap().2, "connected");
+        assert_eq!(p.filing_status("lab").unwrap()["unconfirmed"], 1);
+        assert!(String::from_utf8_lossy(&wire.borrow()).contains("APPEND"));
+        due(&p);
+        let (mut client, wire) = session("", "");
+        p.file_sent("lab", &mut client).unwrap();
+        assert!(!String::from_utf8_lossy(&wire.borrow()).contains("APPEND"));
+        assert_eq!(p.pending_count("lab").unwrap(), 0);
+        assert_eq!(p.browse("lab", 0, "sent", "", false).unwrap()["total"], 1);
+    }
+}
