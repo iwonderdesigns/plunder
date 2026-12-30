@@ -2409,6 +2409,15 @@ esac
       QCOMPARE(result[0].toBool(), valid);
       QCOMPARE(result[1].toString(), valid ? QString("valid") : QString());
     }
+    // Exit successfully with plausible output while most input is still queued.
+    QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    script.write("#!/bin/sh\nprintf 'partial'\n");
+    script.close();
+    formats.editExternal(QString(2 * 1024 * 1024, 'a'));
+    QTRY_COMPARE(done.size(), 1);
+    const auto partial = done.takeFirst();
+    QVERIFY(!partial[0].toBool());
+    QVERIFY(partial[1].toString().isEmpty());
   }
 
   void connectedDrafts() {

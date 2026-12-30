@@ -16,6 +16,7 @@ class DraftFormats : public QObject {
   QProcess external;
   QByteArray output;
   static constexpr int limit = 2 * 1024 * 1024;
+  qint64 pendingInput = 0;
   bool running = false;
   bool canceled = false;
   void complete(bool ok) {
@@ -23,7 +24,7 @@ class DraftFormats : public QObject {
       return;
     running = false;
     output.append(external.readAllStandardOutput());
-    ok = ok && !canceled && !output.isEmpty() && output.size() <= limit
+    ok = ok && pendingInput == 0 && !canceled && !output.isEmpty() && output.size() <= limit
          && output.isValidUtf8() && !output.contains('\0');
     const auto text = ok ? QString::fromUtf8(output) : QString();
     output.clear();
@@ -40,6 +41,9 @@ public:
   explicit DraftFormats(QString path = qEnvironmentVariable("PLUNDER_DRAFT_EDITOR"))
       : program(std::move(path)) {
     external.setStandardErrorFile(QProcess::nullDevice());
+    connect(&external, &QProcess::bytesWritten, this, [this](qint64 count) {
+      pendingInput -= count;
+    });
     connect(&external, &QProcess::readyReadStandardOutput, this, [this] {
       output.append(external.readAllStandardOutput());
       if (output.size() > limit)
@@ -51,6 +55,8 @@ public:
     connect(&external, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
       if (e == QProcess::FailedToStart)
         complete(false);
+      else if (e == QProcess::WriteError || e == QProcess::ReadError)
+        stopExternal();
     });
   }
   ~DraftFormats() override {
@@ -76,6 +82,7 @@ public:
     }
     running = true;
     canceled = false;
+    pendingInput = bytes.size();
     external.start(program, QStringList{});
     if (running) {
       external.write(bytes);
