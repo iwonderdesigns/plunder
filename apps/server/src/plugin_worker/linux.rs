@@ -70,6 +70,38 @@ mod tests {
     use super::*;
     use std::io::Write;
 
+    fn memory_probes() {
+        use libc::{MAP_ANONYMOUS, MAP_PRIVATE, MAP_SHARED, PROT_EXEC, PROT_READ, PROT_WRITE};
+        let map = |kind, protection| {
+            // SAFETY: Anonymous mapping with a kernel-selected address, no
+            // backing file or fixed replacement. Never execute its contents.
+            unsafe {
+                libc::mmap(
+                    std::ptr::null_mut(),
+                    4096,
+                    protection,
+                    kind | MAP_ANONYMOUS,
+                    -1,
+                    0,
+                )
+            }
+        };
+        for (kind, protection) in [(MAP_SHARED, PROT_READ), (MAP_PRIVATE, PROT_EXEC)] {
+            assert_eq!(map(kind, protection), libc::MAP_FAILED);
+            assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
+        }
+        let page = map(MAP_PRIVATE, PROT_READ | PROT_WRITE);
+        assert_ne!(page, libc::MAP_FAILED);
+        // SAFETY: The mapping is exclusively owned here, with no borrowed
+        // pointers, and released exactly once using the original length.
+        unsafe {
+            assert_eq!(libc::mprotect(page, 4096, PROT_READ), 0);
+            assert_eq!(libc::mprotect(page, 4096, PROT_READ | PROT_EXEC), -1);
+            assert_eq!(io::Error::last_os_error().raw_os_error(), Some(libc::EPERM));
+            assert_eq!(libc::munmap(page, 4096), 0);
+        }
+    }
+
     #[test]
     fn kernel_enforces_policy() {
         // Apply TSYNC only in an isolated copy of this test binary. Leave
@@ -104,6 +136,7 @@ mod tests {
         assert_eq!(rustix::io::read(&input, &mut byte), Ok(1));
         assert_eq!(rustix::io::write(&output, &byte), Ok(1));
         confine().unwrap();
+        memory_probes();
         // Already open descriptors survive RLIMIT_NOFILE. No callback should
         // be able to use them, including the process diagnostic stream.
         let denied = Err(rustix::io::Errno::PERM);
