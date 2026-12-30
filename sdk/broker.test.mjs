@@ -287,3 +287,50 @@ test('acceptances stay in order and pending handles cannot reach a replacement g
   assert.equal((await broker.send(fixtures.headers, [], async () => {})).sent, true)
   assert.deepEqual(calls, ['one', 'one', 'two', 'three', fixtures.headers.id])
 })
+
+test('stalled startup times out, fences late storage and releases the slot', { timeout: 2000 }, async () => {
+  const broker = new Broker(30)
+  let store
+  const release = Promise.withResolvers()
+  const calls = []
+  await assert.rejects(observer(broker, ({ storage }) => {
+    store = storage
+    return { hooks: {
+      beforeStartup: () => release.promise,
+      afterStartup: () => calls.push('late')
+    } }
+  }), /timed out/)
+  assert.throws(() => store.set('late', true), /revoked/)
+  await observer(broker, () => ({}))
+  release.resolve()
+  await broker.receive(fixtures.headers)
+  assert.deepEqual(calls, [])
+  await broker.revoke('test.lifecycle', 'work')
+})
+
+test('revoking a stalled startup promptly releases the account', { timeout: 2000 }, async () => {
+  const broker = new Broker()
+  const ready = Promise.withResolvers()
+  const enabling = observer(broker, () => ({ hooks: {
+    beforeStartup() { ready.resolve(); return new Promise(() => {}) }
+  } }))
+  await ready.promise
+  await broker.revoke('test.lifecycle', 'work')
+  await assert.rejects(enabling, /revoked/)
+  await observer(broker, () => ({}))
+})
+
+test('a stalled shutdown cannot retain the registration or its storage', { timeout: 2000 }, async () => {
+  const broker = new Broker(30)
+  let storage
+  const plugin = { ...subject, permissions: ['storage'], events: ['beforeShutdown'],
+    activate(ctx) {
+      storage = ctx.storage
+      return { hooks: { beforeShutdown: () => new Promise(() => {}) } }
+    } }
+  const manifest = JSON.stringify({ ...subjectManifest, ...plugin })
+  await broker.enable(manifest, plugin, 'work', plugin.permissions, 'Ctrl+L')
+  await assert.rejects(broker.revoke(plugin.id, 'work'), /timed out/)
+  assert.equal(broker.shortcut('work', 'Ctrl+L'), undefined)
+  assert.throws(() => storage.get('x'), /revoked/)
+})

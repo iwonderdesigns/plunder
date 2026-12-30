@@ -16,7 +16,35 @@ type Session = {
 }
 const key = (id: string, account: string) => JSON.stringify([id, account])
 
+// Only async waits can be bounded in this trusted, single-threaded simulator.
+// The native host uses a separate process to stop synchronous code.
+class DeadlineExceeded extends Error {}
+
+async function bounded<T>(work: Promise<T>, ms: number, signal?: AbortSignal): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let abort: () => void = () => {}
+  const deadline = new Promise<never>((_, reject) => {
+    abort = () => reject(Error('Grant revoked'))
+    if (signal?.aborted) return abort()
+    signal?.addEventListener('abort', abort, { once: true })
+    timer = setTimeout(() => reject(new DeadlineExceeded('Plugin callback timed out')), ms)
+  })
+  try {
+    return await Promise.race([work, deadline])
+  } finally {
+    clearTimeout(timer)
+    signal?.removeEventListener('abort', abort)
+  }
+}
+
 export class Broker {
+  readonly #timeout: number
+  constructor(timeoutMs = 2000) {
+    if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2000)
+      throw Error('Invalid callback timeout')
+    this.#timeout = timeoutMs
+  }
+
   #starting = new Map<string, { account: string, grant: AbortController }>()
   #sessions = new Map<string, Session>()
 
@@ -35,11 +63,11 @@ export class Broker {
       if (guard && !app.ui.hooks.beforeSend) throw Error('Missing send check')
       if (grant.signal.aborted) throw Error('Activation revoked')
       // Queue incoming mail behind startup, including synchronous startup hooks.
-      const started = Promise.resolve().then(() => app.start())
+      const started = bounded(Promise.resolve().then(() => app.start()), this.#timeout, grant.signal)
       this.#sessions.set(slot, { id, account, shortcut, app, guard, grant, tail: started, issued: 0, acknowledged: 0 })
       await started
       if (grant.signal.aborted) {
-        await app.shutdown()
+        await bounded(app.shutdown(), this.#timeout)
         throw Error('Activation revoked')
       }
     } catch (error) {
@@ -64,7 +92,7 @@ export class Broker {
     this.#sessions.delete(slot)
     session.grant.abort()
     await session.tail
-    await session.app.shutdown()
+    await bounded(session.app.shutdown(), this.#timeout)
   }
 
   #for(account: string) {
