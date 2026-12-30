@@ -134,6 +134,15 @@ fn restrict_worker() -> io::Result<()> {
     )?;
     #[cfg(target_os = "linux")]
     {
+        // The reviewed synchronous callbacks need no additional tasks.
+        // Linux exempts privileged processes from this per-user limit.
+        setrlimit(
+            Resource::Nproc,
+            Rlimit {
+                current: Some(0),
+                maximum: Some(0),
+            },
+        )?;
         // Existing pipes stay usable. No new file or socket descriptors
         // are needed by the compiled-in callbacks.
         setrlimit(
@@ -243,6 +252,8 @@ mod tests {
             #[cfg(target_os = "linux")]
             {
                 assert!(rustix::thread::no_new_privs().unwrap());
+                let tasks = getrlimit(Resource::Nproc);
+                assert_eq!((tasks.current, tasks.maximum), (Some(0), Some(0)));
                 let fds = getrlimit(Resource::Nofile);
                 assert_eq!((fds.current, fds.maximum), (Some(0), Some(0)));
                 for err in [
