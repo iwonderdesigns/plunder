@@ -102,7 +102,11 @@ try {
       added: next.filter(name => !old.includes(name)).sort(),
       removed: old.filter(name => !next.includes(name)).sort()
     })
-    const keys = Object.keys(manifest.preferences)
+    const fields = (next, old) => ({
+      ...delta(Object.keys(next), Object.keys(old)),
+      changed: Object.keys(next).filter(key => Object.hasOwn(old, key) &&
+        !isDeepStrictEqual(next[key], old[key])).sort()
+    })
     result.changes = {
       fromVersion: baseline.version, fromSha256: baseline.sha256,
       version: versionChange(result.version, baseline.version),
@@ -113,11 +117,8 @@ try {
       events: delta(manifest.events, prior.events),
       actions: delta(manifest.messageActions, prior.messageActions),
       views: delta(manifest.views, prior.views),
-      preferences: {
-        ...delta(keys, Object.keys(prior.preferences)),
-        changed: keys.filter(key => Object.hasOwn(prior.preferences, key) &&
-          !isDeepStrictEqual(manifest.preferences[key], prior.preferences[key])).sort()
-      }
+      locales: fields(manifest.strings, prior.strings),
+      preferences: fields(manifest.preferences, prior.preferences)
     }
   }
   console.log(JSON.stringify(result))
