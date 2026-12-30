@@ -109,6 +109,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - Gmail and JMAP loopback tests with the built worker passed acceptance, rejection, lost response and blank subject cancellation before provider contact.
 - Loopback SMTP passed cancellation before credential lookup, acceptance, auth and recipient failure, scheduled refusal and lost acknowledgment with simulated IMAP matching.
 - The local setup report checks sender, policy, worker and Pending without sending. No controlled profiles were available in the cloud. All three live acceptance rows remain open.
+- [Disposable Stalwart](scripts/test-delivery.py) starts private HTTPS, IMAPS and SMTP listeners on loopback with a fresh test CA.
 <!-- m43-evidence -->
 
 ### Recovery backlog
