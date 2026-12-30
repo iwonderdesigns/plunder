@@ -138,10 +138,27 @@ public:
           text = literal;
         }
         const auto style = fragment.charFormat();
-        if (style.fontItalic())
-          text = to == "markdown" ? "_" + text + "_" : "<i>" + text + "</i>";
-        if (style.fontWeight() >= QFont::Bold)
-          text = to == "markdown" ? "**" + text + "**" : "<b>" + text + "</b>";
+        const bool bold = style.fontWeight() >= QFont::Bold;
+        if (to == "markdown" && (bold || style.fontItalic())) {
+          // Whitespace inside a delimiter prevents Markdown emphasis.
+          // Asterisks also work inside a word, unlike underscores.
+          const QString marker((bold ? 2 : 0) + (style.fontItalic() ? 1 : 0), '*');
+          auto lines = text.split('\n');
+          for (auto &line : lines) {
+            const auto content = line.trimmed();
+            if (content.isEmpty())
+              continue;
+            const auto start = line.indexOf(content);
+            line.insert(start + content.size(), marker);
+            line.insert(start, marker);
+          }
+          text = lines.join('\n');
+        } else {
+          if (style.fontItalic())
+            text = "<i>" + text + "</i>";
+          if (bold)
+            text = "<b>" + text + "</b>";
+        }
         out += text;
       }
     }

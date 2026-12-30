@@ -4831,6 +4831,13 @@ esac
     QCOMPARE(convert(list, "markdown", "preview"), "1. <b>First</b><br>2. Second<br>- Last");
     QCOMPARE(convert("**proof**", "markdown", "rich"), "<b>proof</b>");
     QCOMPARE(convert("<b>proof</b>", "rich", "markdown"), "**proof**");
+    for (const auto rich : {"<b>Hello </b>world", "A<i>mid</i>word", "One <i> two </i>three",
+                            "<b>First\nSecond</b>", "<b>  </b>plain"}) {
+      const auto markdown = convert(rich, "rich", "markdown");
+      QCOMPARE(convert(markdown, "markdown", "plain"), convert(rich, "rich", "plain").trimmed());
+    }
+    QCOMPARE(convert("<b>Hello </b>world", "rich", "markdown"), "**Hello** world");
+    QCOMPARE(convert("A*mid*word", "markdown", "preview"), "A<i>mid</i>word");
     QVERIFY(!convert("<img src='file:///tmp/ignore'>", "rich", "preview").contains("<img"));
     app.call("compose", false);
     auto *body = app.item("draftBody");
