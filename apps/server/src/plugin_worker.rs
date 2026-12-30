@@ -70,11 +70,30 @@ async fn exchange(worker: &mut tokio::process::Child, input: String) -> Option<S
     Some(output)
 }
 
+// Apply irreversible limits only inside the disposable worker. Pipes remain
+// usable with a zero file-size limit. This is not a filesystem sandbox.
+fn restrict_worker() -> io::Result<()> {
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    for resource in [Resource::Core, Resource::Fsize] {
+        setrlimit(
+            resource,
+            Rlimit {
+                current: Some(0),
+                maximum: Some(0),
+            },
+        )?;
+    }
+    #[cfg(target_os = "linux")]
+    rustix::thread::set_no_new_privs(true)?;
+    Ok(())
+}
+
 pub fn child(source: &str) -> io::Result<()> {
     use std::io::{Read, Write};
     if std::env::var_os("PLUNDER_SAFE_MODE").is_some() {
         return Err(io::Error::other("Plugins disabled in safe mode"));
     }
+    restrict_worker()?;
     let mut input = String::new();
     io::stdin()
         .take(LIMIT as u64 + 1)
@@ -106,6 +125,31 @@ pub fn evaluate(source: &str, input: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn child_limits_are_local() {
+        use rustix::process::{Resource, getrlimit};
+        const FLAG: &str = "PLUNDER_WORKER_LIMIT_TEST";
+        let resources = [Resource::Core, Resource::Fsize];
+        if std::env::var_os(FLAG).is_some() {
+            restrict_worker().unwrap();
+            for limit in resources.map(getrlimit) {
+                assert_eq!((limit.current, limit.maximum), (Some(0), Some(0)));
+            }
+            #[cfg(target_os = "linux")]
+            assert!(rustix::thread::no_new_privs().unwrap());
+            return;
+        }
+        let before = resources.map(getrlimit);
+        let result = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "plugin_worker::tests::child_limits_are_local"])
+            .env(FLAG, "1")
+            .output()
+            .unwrap();
+        assert!(result.status.success(), "{result:?}");
+        assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
+        assert_eq!(before, resources.map(getrlimit));
+    }
 
     #[tokio::test]
     async fn stalled_child_is_terminated_and_reaped() {

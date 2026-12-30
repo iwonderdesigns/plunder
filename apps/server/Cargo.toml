@@ -13,5 +13,5 @@ serde_json.workspace = true
 tokio = { workspace = true, features = ["signal", "process"] }
 rquickjs = "0.15.0"
 pdf-extract = "0.12.1"
-rustix = { version = "1", features = ["process"] }
+rustix = { version = "1", features = ["process", "thread"] }
 plunder-live = { path = "../../crates/providers/live" }
