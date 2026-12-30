@@ -15,7 +15,7 @@ const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin preview (DIRECTORY | draft-tools --fixture FILE.json) --watch
        plunder-dev plugin check|preview plugins/my-tool [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
        plunder-dev plugin package plugins/my-tool [--executable] [--sha256 DIGEST]
-       plunder-dev plugin preview --installed ID
+       plunder-dev plugin preview --installed ID [--fixture FILE.json]
        plunder-dev plugin list
        plunder-dev plugin remove ID
        plunder-dev plugin install FILE.plunder-plugin --sha256 DIGEST
@@ -39,7 +39,9 @@ fn run() -> io::Result<ExitCode> {
     let mut node = Command::new("node");
     match args.as_slice() {
         ["plugin", "preview", .., "--watch"] => return preview::watch(&args[..args.len() - 1]),
-        ["plugin", "preview", "--installed", id] => return native::run("installed", id),
+        ["plugin", "preview", "--installed", id, rest @ ..] => {
+            return native::run("installed", id, rest);
+        }
         ["plugin", "permissions", file] => return permissions::run(file),
         ["plugin", "preview", "draft-tools", "--example"] => return preview::draft("--example"),
         ["plugin", "preview", "draft-tools", "--fixture", file] => return preview::draft(file),

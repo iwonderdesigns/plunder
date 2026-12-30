@@ -6,7 +6,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub fn run(mode: &str, target: &str) -> io::Result<ExitCode> {
+pub fn run(mode: &str, target: &str, options: &[&str]) -> io::Result<ExitCode> {
+    let fixture = match options {
+        [] => "{}".to_owned(),
+        ["--fixture", file] => std::fs::read_to_string(file)?,
+        _ => return Err(io::Error::other(super::USAGE)),
+    };
+    serde_json::from_str::<serde_json::Value>(&fixture)?;
     let package = super::inspector(mode, target)
         .stderr(Stdio::inherit())
         .output()?;
@@ -27,7 +33,8 @@ pub fn run(mode: &str, target: &str) -> io::Result<ExitCode> {
         .with(|ctx| {
             let preview: Function = ctx.eval(include_str!("native.js"))?;
             let plugin: rquickjs::Object = ctx.eval(bundle)?;
-            let promise: Promise = preview.call((plugin, archive["manifest"].to_string()))?;
+            let promise: Promise =
+                preview.call((plugin, archive["manifest"].to_string(), fixture))?;
             promise.finish::<String>()
         })
         .map_err(|_| {

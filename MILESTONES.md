@@ -298,6 +298,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - List reports installed contributions and digests. Remove deletes the selected developer copy while preserving the original archive.
 - Process tests rebuild a scaffold byte for byte and check checksum rejection, duplicate installation and independent removal.
 - Preview --installed runs trusted plugin lifecycle callbacks and reports activated settings, actions and views in a fresh QuickJS runtime.
+- Fixture callbacks run with temporary storage, settings and synthetic headers. Preview reports resulting view rows and beforeSend decisions.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**
