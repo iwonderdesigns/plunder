@@ -113,6 +113,7 @@ fn seed(p: &Profile, gmail: bool, dir: &Path) -> Value {
         Config::Gmail
     } else {
         Config::Jmap {
+            basic_user: None,
             host: "lab.invalid".into(),
         }
     };

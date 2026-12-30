@@ -529,6 +529,12 @@ pub fn run(
         .iter()
         .map(|v| v.to_str().unwrap_or_default())
         .collect();
+    if args == ["probe"] {
+        return Profile::input()
+            .and_then(|v| Config::parse(&v))
+            .and_then(auth::probe)
+            .map_err(|e| io::Error::other(format!("provider probe: {e:?}")));
+    }
     if args == ["desktop-reader"] {
         return reader::serve(dir);
     }

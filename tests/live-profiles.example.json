@@ -1,0 +1,5 @@
+{
+  "gmail": {"email": "tester@example.invalid"},
+  "stalwart-imap": {"host": "mail.example.invalid", "user": "tester@example.invalid", "port": 993},
+  "stalwart-jmap": {"host": "mail.example.invalid"}
+}

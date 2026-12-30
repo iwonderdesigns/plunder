@@ -1087,6 +1087,7 @@ fn jmap_moves_patch_only_the_two_confirmed_memberships() {
     p.db.execute(
         "UPDATE accounts SET config=? WHERE alias='a'",
         [json!(Config::Jmap {
+            basic_user: None,
             host: "example.invalid".into()
         })
         .to_string()],

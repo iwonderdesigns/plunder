@@ -1,0 +1,201 @@
+# Local Stalwart on macOS and Linux
+
+Use this guide for a native Stalwart 1.x test server on the same computer as
+Plunder. The scripts target macOS launchd and Linux systemd. Run them from
+the checkout as your normal user. Only the service operations that need
+administrator privileges invoke sudo.
+
+**Already configured?** Run `scripts/start-stalwart.sh` and
+`scripts/check-stalwart.py`. After saving a new certificate, run
+`scripts/start-stalwart.sh --reload-tls` before checking again.
+
+## 1. Install the tools and server
+
+You need Python 3.9 or newer, OpenSSL, curl and [mkcert](https://github.com/FiloSottile/mkcert).
+Choose the command for your machine.
+
+| Platform | Command |
+| --- | --- |
+| macOS with Homebrew | `brew install mkcert python openssl@3` |
+| Arch Linux or Omarchy | `sudo pacman -S --needed mkcert nss python openssl curl ca-certificates` |
+| Debian stable | `sudo apt install mkcert libnss3-tools python3 openssl curl ca-certificates` |
+
+Use a development machine with inbound access restricted. The native
+installer creates a system service that starts at boot. Its [default
+listeners](https://stalw.art/docs/install/security/) may accept connections
+from other machines. Restrict them to loopback or block external connections
+with your firewall. Keep ports 8080, 443 and 993 free for setup, HTTPS and
+IMAP. No public DNS or mail routing is needed for these checks.
+
+Skip installation if Stalwart is already installed. Otherwise download
+and review the [official installer](https://stalw.art/docs/install/platform/linux/)
+in a temporary directory before running it.
+
+```sh
+setup_dir=$(mktemp -d) &&
+  curl --proto '=https' --tlsv1.2 -fsS https://get.stalw.art/install.sh -o "$setup_dir/install.sh" &&
+  less "$setup_dir/install.sh"
+```
+
+```sh
+sudo sh "$setup_dir/install.sh"
+scripts/start-stalwart.sh
+```
+
+Use the command printed by the installer to find the temporary administrator
+password locally. Keep the log private. Open the [setup wizard](http://127.0.0.1:8080/admin)
+and choose a local hostname and test domain, for example `mail.example.test`
+and `example.test`. If using this hostname in the browser, make it resolve
+to loopback locally and include it in step 2. Set an administrator password.
+Create a separate test mailbox such as `tester@example.test` and populate
+it with synthetic mail. Use an app password for IMAP.
+
+## 2. Generate the server certificate
+
+Run `mkcert -install` once as the user who will run the tests. It installs
+a local certificate authority into system trust and can prompt for administrator
+access. Protect the CA signing key at `$(mkcert -CAROOT)/rootCA-key.pem`.
+Never copy that key into Stalwart, Git or chat.
+
+```sh
+mkcert -install
+scripts/setup-stalwart-tls.sh mail.example.test
+```
+
+Replace the example hostname with yours, or omit it for localhost only.
+The script always includes `localhost`, `127.0.0.1` and `::1`. It reuses
+an existing pair and refuses to overwrite a partial pair. To change names or
+renew an expired certificate, move both files to a private backup directory
+before generating a replacement.
+
+In the [Stalwart WebUI](https://stalw.art/docs/server/tls/certificates/),
+open **Settings → TLS → Certificates**. Add a manual certificate, using
+the PEM contents of these two files. Keep the private key on this machine.
+
+| Field | Local file |
+| --- | --- |
+| Certificate | `~/.plunder/certs/stalwart.pem` |
+| Private key | `~/.plunder/certs/stalwart-key.pem` |
+
+Save the certificate for the local hostnames. Reload it and check both ports.
+
+```sh
+scripts/start-stalwart.sh --reload-tls
+scripts/check-stalwart.py
+```
+
+The reload sends SIGHUP through launchd on macOS or runs
+`systemctl reload stalwart.service` on Linux. The verifier checks the
+mkcert chain, hostname and exact saved certificate on both ports. It
+requests IMAP capabilities and probes JMAP discovery without credentials.
+HTTP 200 or 401 counts as a reachable session endpoint. The verifier
+accepts only a redirect to the local `/jmap/session` path. It exits nonzero
+if either check fails. It uses the mkcert root explicitly, so passing this
+check alone does not establish OS trust or mailbox access.
+
+## 3. Connect Plunder
+
+Follow the [build instructions](../README.md) and unlock the OS keyring.
+Run the build and copy the example only on a new checkout. If the local
+profile file already exists, skip the copy.
+
+```sh
+bin/build
+(umask 077 && cp -n tests/live-profiles.example.json .live-profiles.json)
+```
+
+Edit the two Stalwart entries in `.live-profiles.json` and preserve any
+other profiles. Replace the example address and server name with yours.
+For JMAP use the hostname that Stalwart advertises in its session
+`apiUrl`. It must resolve to this server and appear on the certificate.
+If Stalwart advertises its LAN name, using localhost instead fails the
+same-origin check even when both names are on the certificate.
+
+```json
+{
+  "stalwart-imap": {"host": "localhost", "user": "tester@example.test", "port": 993},
+  "stalwart-jmap": {"host": "mail.example.test", "basic_user": "tester@example.test", "mkcert": true}
+}
+```
+
+```sh
+bin/test-live stalwart-imap probe
+bin/test-live stalwart-jmap probe
+```
+
+These commands exercise Plunder's own TLS and protocol code without
+credentials or a mailbox database. JMAP checks anonymous Stalwart discovery,
+follows at most one same-origin redirect and verifies the advertised API origin.
+Servers requiring authentication even for discovery may reject that probe.
+
+```sh
+bin/test-live stalwart-imap connect
+bin/test-live stalwart-jmap connect
+bin/test-live stalwart-imap test
+bin/test-live stalwart-jmap test
+```
+
+Enter the test mailbox app password at each hidden prompt. With
+`basic_user`, [Stalwart JMAP](https://stalw.art/docs/http/) uses HTTP Basic
+over verified HTTPS. Omit it to use a bearer token instead. The read-only
+restriction applies to Plunder. An app password may have broader permissions.
+
+With `"mkcert": true`, only the JMAP test process receives
+`PLUNDER_JMAP_CA_FILE` pointing to the public root from `mkcert -CAROOT`.
+The JMAP client uses that CA exclusively and connects directly. Omit the
+setting for public certificates. IMAP uses the native trust store.
+
+The [live runner](read-only-alpha.md#local-live-test-profiles) checks each
+isolated connection and syncs twice with one day of history. Repeat just
+the two `test` commands on later runs. Empty mailboxes pass. No message
+bodies or attachments are requested.
+
+## 4. Seed and verify synthetic mail
+
+Use a dedicated Stalwart test mailbox. Connect both profiles to that same
+mailbox first. The IMAP profile must use `localhost` on port 993, with the
+certificate from step 2. Its app password needs permission to append mail.
+
+```sh
+scripts/seed-stalwart.py          # preview only, works offline
+scripts/seed-stalwart.py apply    # append missing fixtures, then verify both profiles
+scripts/seed-stalwart.py verify   # repeat verification without appending
+```
+
+Only `apply` writes to the server. It runs a separate Rust example that
+uses the saved IMAP credential from the OS keyring. macOS may ask for
+permission for `seed_stalwart` to use that entry. The helper connects to
+127.0.0.1 over TLS, verifies localhost, and uses IMAP APPEND directly in
+INBOX. It does not send mail, delete messages or enable Plunder edit access.
+
+Each UTC day has six Message-IDs. The helper skips those already in INBOX.
+Moving or deleting a fixture allows a subsequent run to append it again.
+If interrupted, check the mailbox before retrying. Earlier batches stay
+in place. Search for `[Plunder-YYYYMMDD]` to find a batch.
+
+Verification syncs each profile twice and checks today's subjects, plain
+text, unread and starred flags, an HTML alternative, exact CSV attachment
+bytes and cached body search. The three Harbor survey messages have
+`In-Reply-To` and `References` headers for manual thread testing. The
+automated check does not assert conversation grouping in the desktop UI.
+Keep fixture flags unchanged until verification completes.
+
+## Troubleshooting
+
+- **Connection refused** — Check `sudo launchctl print system/stalwart` on
+  macOS or `systemctl status stalwart.service` on Linux. Verify both listeners.
+- **Self-signed or unexpected certificate** — Check the PEM pair and its
+  hostname in the WebUI, save and reload. Starting an already running service
+  without `--reload-tls` leaves the loaded certificates unchanged.
+- **Verifier passes but IMAP fails** — Check that `mkcert -install` ran under
+  the same user as setup, the keyring is unlocked and the login is the full
+  mailbox address. Use `reauthorize` for an existing connection.
+
+
+## Test the scripts offline
+
+Run `python3 tests/stalwart_scripts.py`, `python3 tests/stalwart_seed.py` and
+`python3 tests/live_profiles.py`.
+These tests simulate service control and provider commands. With mkcert
+installed, they also generate a temporary CA and certificate pair without
+adding the CA to system trust.

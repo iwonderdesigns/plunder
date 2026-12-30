@@ -1,0 +1,134 @@
+#!/usr/bin/env python3
+"""Explicit, read-only smoke tests against isolated Plunder provider profiles."""
+import argparse
+import getpass
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import subprocess
+import sys
+import warnings
+
+ROOT = Path(__file__).resolve().parents[1]
+PROVIDERS = {"gmail": "gmail", "stalwart-imap": "imap", "stalwart-jmap": "jmap"}
+POLICY = {"mode": "manual", "days": 1}
+
+
+def settings(name):
+    data = json.loads((ROOT / ".live-profiles.json").read_text())
+    item = data.get(name) if isinstance(data, dict) else None
+    provider = PROVIDERS[name]
+    fields = {"gmail": {"email"}, "imap": {"host", "user", "port"}, "jmap": {"host"}}
+    if isinstance(item, dict) and provider == "jmap":
+        fields["jmap"].update(item.keys() & {"basic_user", "mkcert"})
+    if not isinstance(item, dict) or set(item) != fields[provider]:
+        raise SystemExit("Check profile fields against tests/live-profiles.example.json.")
+    for key, value in item.items():
+        if key == "mkcert":
+            if value is not True:
+                raise SystemExit("Use true to opt into local mkcert trust, or omit mkcert.")
+        elif key == "port":
+            if type(value) is not int or not 1 <= value <= 65535:
+                raise SystemExit("Invalid IMAP port.")
+        elif (not isinstance(value, str) or not value.strip() or not value.isprintable()
+              or value.lower().rstrip(".").endswith(".invalid")
+              or (key == "host" and not re.fullmatch(r"[A-Za-z0-9.-]+", value))
+              or (key == "email" and not re.fullmatch(r"[^@\s]+@[^@\s]+", value))):
+            raise SystemExit(f"Set {name}.{key} in .live-profiles.json first.")
+    return dict(item, provider=provider, access="read-only")
+
+
+def credentials(provider, basic=False):
+    if not sys.stdin.isatty():
+        return json.load(sys.stdin)
+    # Never fall back to echoing a password.
+    warnings.simplefilter("error", getpass.GetPassWarning)
+    if provider == "gmail":
+        return {"client_id": input("Desktop OAuth client ID: ").strip(),
+                "client_secret": getpass.getpass("Desktop OAuth client secret: ")}
+    prompt = "App password" if provider == "imap" or basic else "Bearer token"
+    return {"secret": getpass.getpass(prompt + ": ")}
+
+
+def run(name, action):
+    config = settings(name)
+    provider = config["provider"]
+    # Changing the target must never silently reuse another account's grant.
+    digest = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()[:16]
+    runtime = Path.home() / ".plunder" / "live" / f"{name}-{digest}"
+    if action == "path":
+        print(runtime)
+        return
+    server = ROOT / "build" / "plunderd"
+    if not server.is_file():
+        raise SystemExit("Run bin/build first.")
+
+    env = dict(os.environ, PLUNDER_RUNTIME_DIR=str(runtime))
+    env.pop("PLUNDER_JMAP_CA_FILE", None)
+    if config.pop("mkcert", False) and action in ("probe", "connect", "reauthorize", "test"):
+        ca = subprocess.check_output(["mkcert", "-CAROOT"], text=True).strip()
+        env["PLUNDER_JMAP_CA_FILE"] = str(Path(ca) / "rootCA.pem")
+
+    def command(*args, payload=None):
+        result = subprocess.run(
+            [server, "provider", *args],
+            env=env,
+            input=json.dumps(payload).encode() if payload else b"",
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        )
+        if result.returncode:
+            raise SystemExit(f"{name}: provider {args[0]} failed. Check keyring, sign-in and connectivity.")
+        return result.stdout
+
+    def check(retry=False):
+        rows = [json.loads(line) for line in command("status").splitlines()]
+        accounts = [row for row in rows if row.get("unified") is not True]
+        if len(accounts) != 1:
+            raise SystemExit("Expected one account. Run connect for a fresh profile.")
+        row = accounts[0]
+        allowed = {"connected", "offline", "throttled", "failed"} if retry else {"connected"}
+        if (row.get("account") != name or row.get("provider") != provider
+                or row.get("writable") is not False or row.get("status") not in allowed):
+            raise SystemExit("Expected the selected connected read-only account.")
+        return row
+
+    if action == "probe":
+        if provider == "gmail":
+            raise SystemExit("Probe supports IMAP and JMAP only.")
+        command("probe", payload=config)
+        print(f"{name}: TLS and protocol probe passed (no login)")
+        return
+    if action in ("connect", "reauthorize"):
+        secret = credentials(provider, "basic_user" in config)
+        keys = {"client_id", "client_secret"} if provider == "gmail" else {"secret"}
+        if (not isinstance(secret, dict) or set(secret) != keys
+                or not all(isinstance(v, str) and v.strip() for v in secret.values())):
+            raise SystemExit("Supply only the required credential fields.")
+        command(action, name, payload={**config, **secret})
+    elif action == "disconnect":
+        command("disconnect", name)
+        print(f"{name}: disconnected")
+        return
+
+    before = check(retry=action == "test")
+    if action == "test":
+        command("configure", name, json.dumps(POLICY))
+        for _ in range(2):
+            command("sync", name)
+            after = check()
+            if not before.get("generation") or after.get("generation") != before["generation"]:
+                raise SystemExit("Connection changed during test.")
+    print(f"{name}: {action} passed")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("profile", choices=PROVIDERS)
+    parser.add_argument("action", choices=["path", "probe", "connect", "reauthorize", "status", "test", "disconnect"])
+    args = parser.parse_args()
+    try:
+        run(args.profile, args.action)
+    except (OSError, ValueError, EOFError, subprocess.CalledProcessError, getpass.GetPassWarning):
+        sys.exit("Check .live-profiles.json, credential input and the local build.")

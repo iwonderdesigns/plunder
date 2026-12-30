@@ -82,14 +82,72 @@ under [Editing a connected mailbox](#editing-a-connected-mailbox).
   The loopback session uses PKCE and expires after three minutes.
 * IMAP takes provider "imap", host, user, secret (app password) and optional
   implicit TLS port (default 993). Plunder opens INBOX with EXAMINE.
-* JMAP takes provider "jmap", host and secret (dedicated bearer token).
-  Use a read-only token and a same-origin HTTPS session and API.
+* JMAP takes provider "jmap", host and secret (dedicated bearer token by default).
+  Include `basic_user` for HTTP Basic with an app password over verified HTTPS.
+  Use a same-origin HTTPS session and API. Discovery allows one same-origin redirect.
 
 Use `status`, `disconnect ALIAS` (drop local credential, preserve cache),
 `reauthorize ALIAS` (same input and identity) or `remove ALIAS` (delete
 credential and account data). Revoke the grant separately at the provider.
 OS keyring failure cancels setup. Live sign-in and revocation require controlled
 accounts per [provider readiness](provider-and-release-readiness.md).
+
+## Local live test profiles
+
+Run `bin/build` and use Python 3 from the repository root. On a new checkout,
+copy [the example](../tests/live-profiles.example.json) to
+`.live-profiles.json` with `cp -n tests/live-profiles.example.json .live-profiles.json`.
+Replace only the entries you plan to use. Keep this ignored file local and
+free of secrets. Use controlled accounts with synthetic mail.
+
+* **gmail** takes the expected primary email. Enable the Gmail API for a
+  desktop OAuth client and add the account as a test user if required.
+  Enter the client ID and client secret when prompted, then consent in the
+  browser. Plunder requests `gmail.readonly` and checks the returned email
+  before saving the connection.
+* **stalwart-imap** takes a TLS hostname, username and implicit TLS port
+  (normally 993). Supply an app password for a dedicated mailbox.
+* **stalwart-jmap** takes a hostname without a scheme, path or port.
+  Supply a bearer token or set `basic_user` to the mailbox login and supply
+  an app password. Plunder uses the primary mail account. Discovery at `https://HOST/.well-known/jmap`
+  and the API must share an origin. Both Stalwart profiles require a
+  running server and a trusted certificate matching the host. See
+  [Stalwart listeners](https://stalw.art/docs/install/security/).
+
+See [local Stalwart on macOS and Linux](local-stalwart.md) for installation,
+certificate setup, anonymous probes and the opt-in JMAP mkcert setting.
+
+Substitute `stalwart-imap` or `stalwart-jmap` for `gmail` to exercise the local adapters.
+
+```sh
+bin/test-live gmail connect
+bin/test-live gmail test
+```
+
+For noninteractive credential input, pipe a JSON object from a secret
+manager into `connect` or `reauthorize`. Supply only `client_id` and
+`client_secret` for Gmail or only `secret` for Stalwart. Gmail still needs
+browser consent. The OS keyring holds saved credentials.
+
+`test` verifies one read-only connection, sets manual sync with one day of
+history, then runs two syncs and checks the connection after each. Empty
+mailboxes pass. This checks authentication and sync completion, not message
+contents or delivery. The provider may scan older metadata. Imported
+headers persist in an encrypted database under `~/.plunder/live/`. The
+runner suppresses provider output and exits nonzero on failure. It never
+runs in routine checks.
+
+To point another read-only check at the same cache, use the profile name
+as the account alias and scope the environment to that command.
+
+```sh
+profile=$(bin/test-live gmail path) && PLUNDER_RUNTIME_DIR="$profile" your-test-command
+```
+
+Use `bin/test-live gmail status` to check the saved connection locally.
+Use `disconnect` to drop credentials while keeping the cache, then
+`reauthorize` to reconnect. Disconnect before changing profile fields.
+Changing them selects a separate directory and leaves the old data intact.
 
 ## Synchronization
 

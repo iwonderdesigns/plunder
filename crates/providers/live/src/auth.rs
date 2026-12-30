@@ -30,6 +30,8 @@ pub enum Config {
     },
     Jmap {
         host: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        basic_user: Option<String>,
     },
 }
 impl Config {
@@ -57,7 +59,19 @@ impl Config {
                         .ok_or(Error::Invalid)? as u16,
                 },
             }),
-            "jmap" => Ok(Self::Jmap { host: host()? }),
+            "jmap" => Ok(Self::Jmap {
+                host: host()?,
+                basic_user: v
+                    .get("basic_user")
+                    .map(|_| {
+                        let user = field(v, "basic_user")?;
+                        if user.contains(':') || user.chars().any(char::is_control) {
+                            return Err(Error::Invalid);
+                        }
+                        Ok(user.to_owned())
+                    })
+                    .transpose()?,
+            }),
             _ => Err(Error::Invalid),
         }
     }
@@ -75,9 +89,17 @@ impl Config {
     }
 }
 fn agent() -> ureq::Agent {
+    build_agent(None)
+}
+
+fn build_agent(tls: Option<ureq::tls::TlsConfig>) -> ureq::Agent {
     let config = ureq::Agent::config_builder();
     #[cfg(test)]
     let config = config.proxy(None);
+    let config = match tls {
+        Some(tls) => config.tls_config(tls).proxy(None),
+        None => config,
+    };
     config
         .max_redirects(0)
         .http_status_as_error(false)
@@ -85,6 +107,104 @@ fn agent() -> ureq::Agent {
         .build()
         .into()
 }
+fn bearer(token: &str) -> Zeroizing<String> {
+    Zeroizing::new(format!("Bearer {token}"))
+}
+
+fn jmap_authorization(user: Option<&str>, secret: &str) -> Zeroizing<String> {
+    let Some(user) = user else {
+        return bearer(secret);
+    };
+    let pair = Zeroizing::new(format!("{user}:{secret}"));
+    let mut header = Zeroizing::new(String::from("Basic "));
+    base64::engine::general_purpose::STANDARD.encode_string(pair.as_bytes(), &mut header);
+    header
+}
+
+fn jmap_agent() -> Result<ureq::Agent> {
+    use ureq::tls::{Certificate, RootCerts, TlsConfig};
+    let Some(path) = std::env::var_os("PLUNDER_JMAP_CA_FILE") else {
+        return Ok(agent());
+    };
+    let pem = std::fs::read(path).map_err(storage)?;
+    let ca = Certificate::from_pem(&pem).map_err(invalid)?;
+    let tls = TlsConfig::builder()
+        .root_certs(RootCerts::new_with_certs(&[ca]))
+        .build();
+    Ok(build_agent(Some(tls)))
+}
+
+fn same_origin(base: &Url, target: &Url) -> Result<()> {
+    if target.origin() != base.origin()
+        || !target.username().is_empty()
+        || target.password().is_some()
+    {
+        return Err(Error::Invalid);
+    }
+    Ok(())
+}
+
+// Only session discovery may redirect. Never forward credentials to a new origin.
+fn discover(agent: &ureq::Agent, url: &Url, auth: Option<&str>) -> Result<Value> {
+    let get = |target: &Url| {
+        let request = agent.get(target.as_str());
+        let request = match auth {
+            Some(value) => request.header("Authorization", value),
+            None => request,
+        };
+        request.call().map_err(http)
+    };
+    let first = get(url)?;
+    if !matches!(first.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
+        return response(first);
+    }
+    let location = first
+        .headers()
+        .get("Location")
+        .ok_or(Error::Invalid)?
+        .to_str()
+        .map_err(invalid)?;
+    let target = url.join(location).map_err(invalid)?;
+    same_origin(url, &target)?;
+    drop(first);
+    response(get(&target)?)
+}
+
+fn imap_client(host: &str, port: u16) -> Result<imap::Client<native_tls::TlsStream<TcpStream>>> {
+    let tcp = (host, port)
+        .to_socket_addrs()
+        .map_err(offline)?
+        .find_map(|a| TcpStream::connect_timeout(&a, TIME).ok())
+        .ok_or(Error::Offline)?;
+    tcp.set_read_timeout(Some(TIME)).map_err(offline)?;
+    tcp.set_write_timeout(Some(TIME)).map_err(offline)?;
+    let tls = native_tls::TlsConnector::new()
+        .map_err(offline)?
+        .connect(host, tcp)
+        .map_err(offline)?;
+    let mut client = imap::Client::new(tls);
+    client.read_greeting().map_err(offline)?;
+    Ok(client)
+}
+
+pub(super) fn probe(config: Config) -> Result<()> {
+    match config {
+        Config::Imap { host, port, .. } => {
+            imap_client(&host, port)?.capabilities().map_err(offline)?;
+            Ok(())
+        }
+        Config::Jmap { host, .. } => {
+            let url = Url::parse(&format!("https://{host}/.well-known/jmap")).map_err(invalid)?;
+            let v = discover(&jmap_agent()?, &url, None)?;
+            if !v["capabilities"]["urn:ietf:params:jmap:core"].is_object() {
+                return Err(Error::Invalid);
+            }
+            same_origin(&url, &Url::parse(field(&v, "apiUrl")?).map_err(invalid)?)
+        }
+        Config::Gmail => Err(Error::Invalid),
+    }
+}
+
 fn http(_: ureq::Error) -> Error {
     Error::Offline
 }
@@ -240,7 +360,8 @@ pub struct Web {
     gmail_fixture: Option<String>,
     upload: Option<String>,
     editable: bool,
-    token: Zeroizing<String>,
+    authorization: Zeroizing<String>,
+    agent: ureq::Agent,
     pub download: String,
 }
 impl Web {
@@ -276,7 +397,7 @@ impl Web {
         let id = super::pages::safe_id(id)?;
         let request = agent()
             .post(format!("{GMAIL}/messages/{id}/{method}"))
-            .header("Authorization", format!("Bearer {}", self.token.as_str()));
+            .header("Authorization", self.authorization.as_str());
         response(
             if method == "modify" {
                 request.send_json(&args)
@@ -295,9 +416,9 @@ impl Web {
         }
         let data = json!({"using":using,"methodCalls":[[method,args,"p"]]});
         let v = response(
-            agent()
+            self.agent
                 .post(url)
-                .header("Authorization", format!("Bearer {}", self.token.as_str()))
+                .header("Authorization", self.authorization.as_str())
                 .send_json(&data)
                 .map_err(http)?,
         )?;
@@ -328,7 +449,7 @@ impl Web {
     pub fn attachment(&self, url: &str) -> Result<Value> {
         let mut r = agent()
             .get(url)
-            .header("Authorization", format!("Bearer {}", self.token.as_str()))
+            .header("Authorization", self.authorization.as_str())
             .call()
             .map_err(http)?;
         check(&r)?;
@@ -339,7 +460,7 @@ impl Web {
         response(
             agent()
                 .get(url)
-                .header("Authorization", format!("Bearer {}", self.token.as_str()))
+                .header("Authorization", self.authorization.as_str())
                 .call()
                 .map_err(http)?,
         )
@@ -386,23 +507,25 @@ impl Session {
                     editable: v["modify"] == true
                         && t["scope"].as_str().is_none_or(|s| s == gmail_scope(true)),
                     download: String::new(),
-                    token: Zeroizing::new(field(&t, "access_token")?.to_owned()),
+                    authorization: bearer(field(&t, "access_token")?),
+                    agent: agent(),
                 };
                 let id = field(&w.get(&format!("{GMAIL}/profile"))?, "emailAddress")?.to_owned();
                 Ok((Self::Gmail(w), id))
             }
-            Config::Jmap { host } => {
+            Config::Jmap { host, basic_user } => {
                 let mut w = Web {
                     #[cfg(test)]
                     gmail_fixture: None,
                     upload: None,
                     editable: false,
                     download: String::new(),
-                    token: Zeroizing::new(s.to_owned()),
+                    authorization: jmap_authorization(basic_user.as_deref(), s),
+                    agent: jmap_agent()?,
                 };
                 let url =
                     Url::parse(&format!("https://{host}/.well-known/jmap")).map_err(invalid)?;
-                let v = w.get(url.as_str())?;
+                let v = discover(&w.agent, &url, Some(w.authorization.as_str()))?;
                 let id = field(&v["primaryAccounts"], MAIL)?;
                 w.editable = v["accounts"][id]["isReadOnly"] == false;
                 if !v["accounts"][id]["accountCapabilities"][SUBMISSION].is_null() {
@@ -410,27 +533,14 @@ impl Session {
                 }
                 w.download = field(&v, "downloadUrl")?.to_string();
                 let api = Url::parse(field(&v, "apiUrl")?).map_err(invalid)?;
-                if api.origin() != url.origin()
-                    || v["accounts"][id]["accountCapabilities"][MAIL].is_null()
-                {
+                same_origin(&url, &api)?;
+                if v["accounts"][id]["accountCapabilities"][MAIL].is_null() {
                     return Err(Error::Invalid);
                 }
                 Ok((Self::Jmap(w, api.to_string(), id.to_owned()), id.to_owned()))
             }
             Config::Imap { host, user, port } => {
-                let tcp = (host.as_str(), *port)
-                    .to_socket_addrs()
-                    .map_err(offline)?
-                    .find_map(|a| TcpStream::connect_timeout(&a, TIME).ok())
-                    .ok_or(Error::Offline)?;
-                tcp.set_read_timeout(Some(TIME)).map_err(offline)?;
-                tcp.set_write_timeout(Some(TIME)).map_err(offline)?;
-                let tls = native_tls::TlsConnector::new()
-                    .map_err(offline)?
-                    .connect(host, tcp)
-                    .map_err(offline)?;
-                let mut client = imap::Client::new(tls);
-                client.read_greeting().map_err(offline)?;
+                let client = imap_client(host, *port)?;
                 let mut imap = client.login(user, s).map_err(|_| Error::Authorization)?;
                 let uid = imap
                     .examine("INBOX")
@@ -471,9 +581,10 @@ impl Web {
         if url.origin() != Url::parse(api).map_err(invalid)?.origin() {
             return Err(Error::Invalid);
         }
-        let mut r = agent()
+        let mut r = self
+            .agent
             .get(url.as_str())
-            .header("Authorization", format!("Bearer {}", self.token.as_str()))
+            .header("Authorization", self.authorization.as_str())
             .call()
             .map_err(http)?;
         check(&r)?;
@@ -487,7 +598,8 @@ fn refuse_cross_origin_download_and_writes_before_network() {
         gmail_fixture: None,
         upload: None,
         editable: false,
-        token: Zeroizing::new("test".into()),
+        authorization: bearer("test"),
+        agent: agent(),
         download: "https://other.invalid/{blobId}".into(),
     };
     assert_eq!(
@@ -556,9 +668,9 @@ impl Web {
             return Err(Error::Invalid);
         }
         let blob = response(
-            agent()
+            self.agent
                 .post(upload.as_str())
-                .header("Authorization", format!("Bearer {}", self.token.as_str()))
+                .header("Authorization", self.authorization.as_str())
                 .header("Content-Type", "message/rfc822")
                 .send(raw)
                 .map_err(http)?,
@@ -634,7 +746,7 @@ impl Session {
                 let response = response(
                     agent()
                         .post(format!("{GMAIL}/drafts"))
-                        .header("Authorization", format!("Bearer {}", w.token.as_str()))
+                        .header("Authorization", w.authorization.as_str())
                         .send_json(json!({"message":{"raw":encode(raw)}}))
                         .map_err(http)?,
                 )?;
@@ -662,7 +774,7 @@ impl Session {
             Self::Gmail(w) if w.editable => {
                 let reply = agent()
                     .post(format!("{}/messages/send", w.gmail_base()))
-                    .header("Authorization", format!("Bearer {}", w.token.as_str()))
+                    .header("Authorization", w.authorization.as_str())
                     .send_json(json!({"raw":encode(raw)}))
                     .map_err(|_| Uncertain)?;
                 match reply.status().as_u16() {
@@ -832,7 +944,8 @@ pub(super) fn loopback_session(addr: std::net::SocketAddr, gmail: bool) -> Sessi
     let base = format!("http://{addr}");
     let web = Web {
         gmail_fixture: Some(base.clone()),
-        token: Zeroizing::new("synthetic".into()),
+        authorization: bearer("synthetic"),
+        agent: agent(),
         upload: Some(format!("{base}/upload/{{accountId}}")),
         download: String::new(),
         editable: true,
@@ -842,4 +955,74 @@ pub(super) fn loopback_session(addr: std::net::SocketAddr, gmail: bool) -> Sessi
     } else {
         Session::Jmap(web, format!("{base}/api"), "lab".into())
     }
+}
+
+#[test]
+fn jmap_discovery_keeps_basic_auth_on_one_local_redirect() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let url = Url::parse(&format!("http://{addr}/.well-known/jmap")).unwrap();
+    let auth = jmap_authorization(Some("user"), "pass");
+    assert_eq!(auth.as_str(), "Basic dXNlcjpwYXNz");
+    let task = std::thread::spawn(move || discover(&agent(), &url, Some(&auth)));
+    listener.set_nonblocking(true).unwrap();
+    let start = Instant::now();
+    for path in ["/.well-known/jmap", "/jmap/session"] {
+        let mut socket = loop {
+            match listener.accept() {
+                Ok((socket, _)) => break socket,
+                Err(e)
+                    if e.kind() == io::ErrorKind::WouldBlock
+                        && start.elapsed() < Duration::from_secs(3) =>
+                {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(e) => panic!("{e}"),
+            }
+        };
+        socket.set_nonblocking(false).unwrap();
+        socket
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut lines = BufReader::new(&socket).lines().map(|line| line.unwrap());
+        assert_eq!(lines.next().unwrap(), format!("GET {path} HTTP/1.1"));
+        let headers: Vec<_> = lines.take_while(|line| !line.is_empty()).collect();
+        assert!(
+            headers
+                .iter()
+                .any(|h| h.eq_ignore_ascii_case("authorization: Basic dXNlcjpwYXNz"))
+        );
+        if path == "/.well-known/jmap" {
+            socket.write_all(b"HTTP/1.1 307 Temporary Redirect\r\nLocation: /jmap/session\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+        } else {
+            socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}").unwrap();
+        }
+    }
+    assert_eq!(task.join().unwrap(), Ok(json!({})));
+}
+
+#[test]
+fn jmap_discovery_rejects_changed_origins_and_credentials() {
+    let base = Url::parse("https://mail.example/.well-known/jmap").unwrap();
+    for location in [
+        "//other.example/",
+        "http://mail.example/",
+        "https://mail.example:9443/",
+        "https://user@mail.example/",
+    ] {
+        assert_eq!(
+            same_origin(&base, &base.join(location).unwrap()),
+            Err(Error::Invalid)
+        );
+    }
+    assert!(
+        Config::parse(&json!({"provider":"jmap","host":"localhost","basic_user":"a:b"})).is_err()
+    );
+    let old = json!({"Jmap":{"host":"mail.example"}});
+    let parsed: Config = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(json!(parsed), old);
+    assert_eq!(
+        jmap_authorization(None, "synthetic").as_str(),
+        "Bearer synthetic"
+    );
 }
