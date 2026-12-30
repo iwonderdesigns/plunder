@@ -2,7 +2,8 @@
 use std::collections::BTreeSet;
 
 /// These values come from the host's selected profile and reviewed artifact.
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct Principal {
     pub plugin: String,
     pub artifact: String,
@@ -10,23 +11,25 @@ pub struct Principal {
     pub generation: String,
 }
 
-#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
+#[serde(tag = "kind", deny_unknown_fields)]
 pub enum Permission {
-    MailSend {
-        recipient: String,
-    },
+    #[serde(rename = "mail.send")]
+    MailSend { recipient: String },
+    #[serde(rename = "command.run")]
     Command {
         executable: String,
         args: Vec<String>,
     },
-    Network {
-        domain: String,
-    },
+    #[serde(rename = "network")]
+    Network { domain: String },
+    #[serde(rename = "draft.read")]
     DraftRead,
-    DraftWrite {
-        action: String,
-    },
+    #[serde(rename = "draft.write")]
+    DraftWrite { action: String },
+    #[serde(rename = "attachments.read")]
     AttachmentRead,
+    #[serde(rename = "decrypted")]
     DecryptedContent,
 }
 
@@ -313,7 +316,8 @@ fn commands_match_one_exact_argument_vector() {
 }
 
 /// Keep blind recipients and automation history out of debug output.
-#[derive(Default, Clone, PartialEq, Eq)]
+#[derive(Default, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct Envelope {
     pub to: Vec<String>,
     pub cc: Vec<String>,

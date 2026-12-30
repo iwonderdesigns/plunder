@@ -2148,6 +2148,11 @@ dependencies = [
 [[package]]
 name = "plunder-dev"
 version = "0.1.0"
+dependencies = [
+ "plunder-plugin-host",
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "plunder-domain"
@@ -2216,6 +2221,7 @@ name = "plunder-plugin-host"
 version = "0.1.0"
 dependencies = [
  "email_address",
+ "serde",
  "sha2",
  "url",
 ]
