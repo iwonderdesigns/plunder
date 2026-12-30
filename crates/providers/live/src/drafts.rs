@@ -381,16 +381,29 @@ impl Profile {
             "SELECT h.sender,coalesce(r.reply_to,''),coalesce(r.recipients,''),identity FROM headers h
              JOIN accounts ON alias=h.a LEFT JOIN reply_headers r ON h.a=r.a AND h.id=r.id WHERE h.a=? AND h.id=?",
              params![a,id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?)))?;
+        // Reply composition also works when dispatch is disabled. Exclude all
+        // configured addresses for this account without requiring a send grant.
+        let mut addresses = self.db.prepare(
+            "SELECT address FROM senders WHERE a=?1 UNION ALL
+             SELECT address FROM sender_aliases WHERE a=?1",
+        )?;
+        let mut own = std::collections::HashSet::from([identity.to_ascii_lowercase()]);
+        for address in addresses.query_map([a], |row| row.get::<_, String>(0))? {
+            own.insert(address?.to_ascii_lowercase());
+        }
         Ok(targets(
             if reply.is_empty() { &sender } else { &reply },
             &others,
-            &identity,
+            own,
         ))
     }
 }
 
-fn targets(reply: &str, others: &str, identity: &str) -> (String, String) {
-    let mut seen = std::collections::HashSet::from([identity.to_ascii_lowercase()]);
+fn targets(
+    reply: &str,
+    others: &str,
+    mut seen: std::collections::HashSet<String>,
+) -> (String, String) {
     let mut addresses = |s: &str| {
         if s.len() > 16384 || s.chars().any(char::is_control) {
             return String::new();
@@ -434,8 +447,38 @@ fn reply_all_deduplicates_known_identity_and_rejects_header_injection() {
         )
     );
     assert_eq!(
-        targets("x@example.invalid\r\nBcc: y@example.invalid", "", "me"),
+        targets(
+            "x@example.invalid\r\nBcc: y@example.invalid",
+            "",
+            Default::default()
+        ),
         ("".into(), "".into())
+    );
+}
+
+#[test]
+fn reply_all_excludes_only_the_receiving_accounts_senders() {
+    let p = sync::fixtures::profile();
+    p.pull("a", &mut sync::fixtures::complete("fixture"))
+        .unwrap();
+    p.db.execute_batch(
+        "UPDATE accounts SET identity='login@example.invalid' WHERE alias='a';
+         UPDATE accounts SET identity='other@example.invalid' WHERE alias='b';
+         INSERT INTO edit_grants VALUES('a'),('b');
+         INSERT INTO senders VALUES('a','primary@example.invalid',NULL,NULL),
+                                   ('b','other@example.invalid',NULL,NULL);
+         INSERT INTO sender_aliases VALUES('a','alias@example.invalid'),
+                                          ('b','guest@example.invalid');
+         UPDATE reply_headers SET reply_to='Alias@example.invalid, team@example.invalid',
+            recipients='login@example.invalid, PRIMARY@example.invalid, guest@example.invalid, other@example.invalid'
+            WHERE a='a';"
+    ).unwrap();
+    assert_eq!(
+        p.reply_targets("a", "same").unwrap(),
+        (
+            "team@example.invalid".into(),
+            "guest@example.invalid, other@example.invalid".into()
+        )
     );
 }
 
