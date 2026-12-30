@@ -168,10 +168,13 @@ fn execute(job: FollowUpJob) -> Option<Value> {
 }
 
 fn request(job: FollowUpJob) -> Option<String> {
-    if job.header["account"] != "work" || !job.items.is_array() {
+    if job.header["account"] != "work" || !valid_items(&job.items) {
         return None;
     }
     let input = if let Some(edit) = job.header.get("edit") {
+        if job.received || job.header.get("sent").is_some() {
+            return None;
+        }
         json!({"items":job.items,"edit":edit,"settings":job.header["settings"]})
     } else {
         let mail = plunder_fake::follow_up_headers(&job.header)?;
@@ -201,14 +204,16 @@ fn validate(output: &str) -> Option<Value> {
         return None;
     }
     let items: Value = serde_json::from_str(output).ok()?;
-    if items
-        .as_array()?
-        .iter()
-        .any(|item| item["account"] != "work" || !item["done"].is_boolean())
-    {
-        return None;
-    }
-    Some(items)
+    valid_items(&items).then_some(items)
+}
+
+// Apply the same account boundary before and after the callback. Corrupt
+// persisted state must never be projected into another account's worker.
+fn valid_items(items: &Value) -> bool {
+    items.as_array().is_some_and(|rows| {
+        rows.iter()
+            .all(|row| row["account"] == "work" && row["done"].is_boolean())
+    })
 }
 
 #[cfg(test)]
@@ -492,6 +497,22 @@ mod tests {
         let mut job = event(false);
         job.items = Value::Null;
         assert!(execute(job).is_none());
+    }
+
+    #[test]
+    fn invalid_state_and_mixed_operations_never_reach_the_worker() {
+        for items in [
+            json!([{"account":"personal","done":false}]),
+            json!([{"account":"work","done":1}]),
+        ] {
+            let mut job = event(true);
+            job.items = items.clone();
+            assert!(request(job).is_none());
+            assert!(validate(&items.to_string()).is_none());
+        }
+        let mut mixed = event(true);
+        mixed.header["edit"] = json!({"time":null});
+        assert!(request(mixed).is_none());
     }
 
     #[test]
