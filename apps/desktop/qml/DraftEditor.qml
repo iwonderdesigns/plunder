@@ -378,9 +378,23 @@ Sheet {
         const end = body.selectionEnd
         const before = format === "markdown" ? (bold ? "**" : "_") : (bold ? "<b>" : "<i>")
         const after = format === "markdown" ? before : (bold ? "</b>" : "</i>")
-        body.insert(end, after)
-        body.insert(start, before)
-        body.select(start + before.length, end + before.length)
+        const selected = body.selectedText
+        if (selected.length >= before.length + after.length &&
+            selected.startsWith(before) && selected.endsWith(after) &&
+            !selected.slice(before.length, -after.length).includes(after)) {
+            body.remove(end - after.length, end)
+            body.remove(start, start + before.length)
+            body.select(start, end - before.length - after.length)
+        } else if (start >= before.length && body.text.slice(start - before.length, start) === before &&
+                   body.text.slice(end, end + after.length) === after && !selected.includes(after)) {
+            body.remove(end, end + after.length)
+            body.remove(start - before.length, start)
+            body.select(start - before.length, end - before.length)
+        } else {
+            body.insert(end, after)
+            body.insert(start, before)
+            body.select(start + before.length, end + before.length)
+        }
         body.forceActiveFocus()
     }
     property string fromId: ""

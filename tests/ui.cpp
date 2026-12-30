@@ -4643,9 +4643,18 @@ esac
       }
     };
     capture(800,"Compose");
+    app.click("draftBold");
+    QCOMPARE(body->property("text").toString(), "Hello");
+    QCOMPARE(body->property("selectedText").toString(), "Hello");
+    app.click("draftBold");
     app.item("draftFormat")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Down);
     QTRY_COMPARE(body->property("text").toString(), "**Hello**");
+    QMetaObject::invokeMethod(body, "selectAll");
+    app.click("draftBold");
+    QCOMPARE(body->property("text").toString(), "Hello");
+    app.click("draftBold");
+    QCOMPARE(body->property("text").toString(), "**Hello**");
     body->setProperty("text","First\nSecond");
     QMetaObject::invokeMethod(body,"selectAll");
     QTRY_COMPARE(body->property("selectedText").toString(),QString("First\nSecond"));
