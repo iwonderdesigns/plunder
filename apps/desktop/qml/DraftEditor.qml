@@ -394,11 +394,18 @@ Sheet {
         onActivated: editor.emphasize(false)
     }
     function emphasize(bold) {
-        const start = body.selectionStart
-        const end = body.selectionEnd
+        let start = body.selectionStart
+        let end = body.selectionEnd
+        if (format === "markdown" && start !== end) {
+            const text = body.selectedText
+            const content = text.trim()
+            if (!content) return
+            start += text.indexOf(content)
+            end = start + content.length
+        }
         const before = format === "markdown" ? (bold ? "**" : "_") : (bold ? "<b>" : "<i>")
         const after = format === "markdown" ? before : (bold ? "</b>" : "</i>")
-        const selected = body.selectedText
+        const selected = body.text.slice(start, end)
         if (selected.length >= before.length + after.length &&
             selected.startsWith(before) && selected.endsWith(after) &&
             !selected.slice(before.length, -after.length).includes(after)) {

@@ -4872,6 +4872,17 @@ esac
     body->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_B, Qt::ControlModifier);
     QCOMPARE(body->property("text").toString(), "**Hello**");
+    body->setProperty("text", " Hello ");
+    QMetaObject::invokeMethod(body, "selectAll");
+    app.click("draftBold");
+    QCOMPARE(body->property("text").toString(), " **Hello** ");
+    QCOMPARE(body->property("selectedText").toString(), "Hello");
+    app.click("draftBold");
+    QCOMPARE(body->property("text").toString(), " Hello ");
+    body->setProperty("text", "  ");
+    QMetaObject::invokeMethod(body, "selectAll");
+    app.click("draftBold");
+    QCOMPARE(body->property("text").toString(), "  ");
     body->setProperty("text","First\nSecond");
     QMetaObject::invokeMethod(body,"selectAll");
     QTRY_COMPARE(body->property("selectedText").toString(),QString("First\nSecond"));
