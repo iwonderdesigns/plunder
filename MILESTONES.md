@@ -264,6 +264,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Schema 11 pins legacy Work approval to the reviewed Follow-ups bundle. Changed scopes keep reminders dormant until reapproval. Backup restore omits active approval. All 61 regular store tests passed.
 - A stale scope blocks new events, retries and late effects. A restart test confirms that only the original queued event remains after reapproval. All 62 regular store tests passed.
 - The Work consumer uses the trusted grant from encrypted storage. Forged header fields cannot substitute for approval and edits omit mail. The broker and all 36 service tests passed.
+- A restart test proves stale settings cannot release dormant mail, explicit removal clears the queue and a new installation rejects the old acknowledgment. All 63 regular store tests passed.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**

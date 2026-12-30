@@ -255,3 +255,42 @@ fn obsolete_scope_holds_jobs_and_preserves_the_queue_for_explicit_review() {
     assert_eq!(store.follow_up_job().unwrap().unwrap().id, id);
     assert!(store.finish_follow_up(id, &json!([])).unwrap());
 }
+
+#[test]
+fn older_settings_cannot_release_dormant_work_and_removal_discards_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path(), 7).unwrap();
+    store.enable_follow_ups(true).unwrap();
+    arrival(&mut store, "old");
+    let version = store.follow_up_preferences().unwrap()["version"]
+        .as_u64()
+        .unwrap();
+    let id = store.follow_up_job().unwrap().unwrap().id;
+    store
+        .database
+        .connection
+        .execute("UPDATE follow_up_work SET scope='old'", [])
+        .unwrap();
+    drop(store);
+
+    let mut store = open(dir.path(), 7).unwrap();
+    assert!(
+        !store
+            .configure_follow_ups(version, "enabled", json!(true))
+            .unwrap()
+    );
+    assert!(store.follow_up_job().unwrap().is_none());
+    assert!(
+        store
+            .configure_follow_ups(version + 1, "enabled", json!(false))
+            .unwrap()
+    );
+    drop(store);
+
+    let mut store = open(dir.path(), 7).unwrap();
+    store.enable_follow_ups(true).unwrap();
+    assert!(store.follow_up_job().unwrap().is_none());
+    assert!(!store.finish_follow_up(id, &json!([])).unwrap());
+    arrival(&mut store, "fresh");
+    assert!(store.follow_up_job().unwrap().unwrap().id > id);
+}
