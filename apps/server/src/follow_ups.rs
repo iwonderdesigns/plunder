@@ -267,7 +267,7 @@ fn valid_storage(items: &Value) -> bool {
             .is_ok_and(|bytes| bytes.len() <= crate::plugin_worker::Worker::FollowUps.reply_limit())
 }
 
-fn validate(output: &str) -> Option<Value> {
+pub(super) fn validate(output: &str) -> Option<Value> {
     if output.len() > crate::plugin_worker::Worker::FollowUps.reply_limit() {
         return None;
     }

@@ -562,6 +562,8 @@ test('Follow-ups rejects mixed actions and undeclared worker inputs', t => {
   assert.equal(JSON.parse(run({ reminder }))[0].cancel, false)
   for (const patch of [
     { body: 'private' }, { bcc: [] }, { reminder, edit: null },
+    { reminder: { ...reminder, time: 253402300800000 } },
+    { reminder: { ...reminder, time: -62135596800001 } },
     { reminder: { ...reminder, checked: 'false' } }, { settings: { body: 'private' } },
     { settings: { time: '25:00' } }, { settings: { automatic: 'false' } },
     { reminder, sent: true, event: accepted }, { sent: 1, event: accepted },

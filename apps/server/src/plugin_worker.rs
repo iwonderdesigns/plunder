@@ -50,7 +50,15 @@ impl Worker {
             Self::FollowUps => crate::follow_ups::SOURCE,
             Self::Subject => crate::subject_check::SOURCE,
         };
-        evaluate(self, source, input).filter(|reply| self.accepts_reply(reply))
+        let reply = evaluate(self, source, input)?;
+        match self {
+            Self::FollowUps => {
+                crate::follow_ups::validate(&reply)?;
+            }
+            Self::Subject if !self.accepts_reply(&reply) => return None,
+            Self::Subject => {}
+        }
+        Some(reply)
     }
 }
 
