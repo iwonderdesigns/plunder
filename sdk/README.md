@@ -11,7 +11,7 @@ build/plunder-dev plugin create example.subject-check
 build/plunder-dev plugin test plugins/subject-check
 ```
 
-The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports three reviewed bundles, Follow-ups for sample Work, Draft Tools for saved sample drafts and Subject check for controlled sending. Local scaffolds stay in the simulator.
+The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports three reviewed bundles, Follow-ups for sample Work, Draft Tools for saved sample drafts and Subject check for controlled sending. Trusted local scaffolds also run in the native developer preview described below.
 
 ## Preview changes while editing
 
@@ -198,6 +198,52 @@ Follow-ups manifest, synthetic headers and expected event traces. Run
 `node --test sdk/plugin.test.mjs` to exercise them.
 
 Use the [v1 JSON Schema](manifest.schema.json) for editor completion. The validator additionally checks compatibility and relationships between fields. Breaking field or event changes require a new API major.
+
+## Run an authored plugin in native QuickJS
+
+Use trusted local code and fictional fixtures. These commands execute the
+plugin in a fresh developer runtime without a mailbox or transport. The
+result is JSON for inspecting behavior and view data. No Qt window opens.
+
+```sh
+dev=build/plunder-dev
+printf '%s\n' '{"action":"remind","message":{"subject":"Review plan"}}' > remind.json
+$dev plugin preview --native plugins/follow-ups --fixture remind.json --watch
+```
+
+Look for “Review plan” in the Due today rows. Edit the subject and save to
+see a new result. Ctrl+C stops the watcher. Without a fixture the preview
+reports active contributions and settings after startup. Each run starts
+with empty storage. The fixture accepts a single message action (`action`
+and optional `input`) or mail hook (`event`), partial `message` headers,
+`settings` overrides and a numeric `now` in milliseconds. Try
+`{"event":"beforeSend","message":{"subject":""}}` with
+`plugins/blank-subject` to see the cancellation decision.
+
+### Package and install for local testing
+
+Use the scaffold's SDK import and default export. Only single-file entries
+with erasable TypeScript and no resources or additional runtime imports are
+supported. Run the plugin tests and type check first. Copy the source
+`sha256` from check into the package command, then review the permissions
+and use the **archive** `sha256` from package for inspection and installation.
+
+```sh
+$dev plugin check plugins/follow-ups
+$dev plugin package plugins/follow-ups --executable --sha256 SOURCE_DIGEST
+pkg=plunder.follow-ups-1.0.0.plunder-plugin
+$dev plugin inspect "$pkg" --sha256 ARCHIVE_DIGEST
+$dev plugin install "$pkg" --sha256 ARCHIVE_DIGEST
+$dev plugin list
+$dev plugin preview --installed plunder.follow-ups --fixture remind.json
+$dev plugin remove plunder.follow-ups
+```
+
+Packaging writes an exclusive file in the current directory. Installation
+copies it into `~/.plunder-dev/plugins` and leaves the mail service unchanged.
+Remove a previous installation before replacing it. Removal preserves the
+original archive and source. Checksums identify bytes and do not authenticate
+the author. Omit `--executable` for a source-only archive.
 
 ## Local source review
 
