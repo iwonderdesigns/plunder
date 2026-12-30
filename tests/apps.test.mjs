@@ -505,3 +505,21 @@ test('bundled subject worker returns only a decision and rejects invalid input',
   options.env.PLUNDER_SAFE_MODE = '1'
   assert.throws(() => run(JSON.stringify('Safe mode')), /disabled in safe mode/)
 })
+
+test('fresh Follow-ups workers replay one committed receipt without duplicating reminders', t => {
+  const options = profile(t)
+  const fixtures = JSON.parse(readFileSync(new URL('../sdk/conformance.json', import.meta.url), 'utf8'))
+  const run = (items, event = fixtures.accepted) => {
+    const input = JSON.stringify({ items, event, mail: fixtures.headers, sent: true, received: false,
+      settings: { automatic: true, time: '09:00', cancel: true } })
+    return JSON.parse(execFileSync(server, ['--follow-ups-worker'], { ...options, input }))
+  }
+  const first = run([])
+  assert.equal(first.length, 1)
+  assert.equal(first[0].contact, fixtures.headers.to[0])
+  assert.deepEqual(run([]), first)
+  assert.deepEqual(run(first), first)
+  const completed = [{ ...first[0], done: true }]
+  assert.deepEqual(run(completed), completed)
+  assert.throws(() => run(first, fixtures.committed))
+})
