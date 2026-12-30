@@ -172,8 +172,24 @@ fn request(job: FollowUpJob) -> Option<String> {
         json!({"items":job.items,"edit":edit,"settings":job.header["settings"]})
     } else {
         let mail = plunder_fake::follow_up_headers(&job.header)?;
-        json!({"mail":mail,"items":job.items,"received":job.received,"sent":job.header["sent"].is_string(),"reminder":job.header["reminder"],"settings":job.header["settings"]})
-    }.to_string();
+        let sent = job.header.get("sent").is_some();
+        if sent && (job.received || !job.header["sent"].is_string()) {
+            return None;
+        }
+        // The sample provider projects the original outbox operation as the
+        // outgoing ID. Worker attempts and journal positions are not receipts.
+        let event = if sent || job.received {
+            let kind = if sent { "afterSend" } else { "afterReceive" };
+            let occurrence = mail["id"].as_str().filter(|id| !id.is_empty())?;
+            let id = serde_json::to_string(&(kind, "work", occurrence)).ok()?;
+            json!({"apiVersion":1,"kind":kind,"account":"work","id":id})
+        } else {
+            Value::Null
+        };
+        json!({"mail":mail,"items":job.items,"received":job.received,"sent":sent,
+            "event":event,"reminder":job.header["reminder"],"settings":job.header["settings"]})
+    }
+    .to_string();
     Some(input)
 }
 
@@ -205,6 +221,26 @@ mod tests {
                 "providerId":if received {Some("sample-winter-proofs-reply")} else {None}}),
             items: json!([]),
         }
+    }
+
+    #[test]
+    fn committed_metadata_matches_sdk_and_excludes_manual_actions() {
+        let fixtures: Value =
+            serde_json::from_str(include_str!("../../../sdk/conformance.json")).unwrap();
+        let metadata =
+            |job| serde_json::from_str::<Value>(&request(job).unwrap()).unwrap()["event"].take();
+        assert_eq!(metadata(event(false)), Value::Null);
+        let mut incoming = event(true);
+        incoming.header["id"] = json!("m1");
+        assert_eq!(metadata(incoming), fixtures["committed"]);
+        let mut sent = event(false);
+        sent.header["sent"] = json!("m1");
+        sent.header["to"] = json!("reader@example.invalid");
+        assert_eq!(metadata(sent), fixtures["accepted"]);
+        let mut ambiguous = event(true);
+        ambiguous.header["sent"] = json!("m1");
+        ambiguous.header["to"] = json!("reader@example.invalid");
+        assert!(request(ambiguous).is_none());
     }
 
     #[test]
