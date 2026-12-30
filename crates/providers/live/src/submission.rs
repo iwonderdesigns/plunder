@@ -167,6 +167,11 @@ impl Profile {
         probe: impl FnOnce(&str, &str, &str) -> Result<()>,
     ) -> Result<()> {
         let original = self.identities(a)?;
+        // The connection generation alone cannot detect a sender edit made
+        // while the desktop confirmation sheet was open.
+        if v["action"] == "sender" && v["expectedSenders"] != json!(original) {
+            return Err(Error::Stale);
+        }
         let validate = || {
             self.check_generation(a, v)?;
             if !enabled() || !self.writable(a)? {
@@ -862,6 +867,27 @@ mod tests {
             "content":{"format":"plain","recipient":"Test <to@example.invalid>","cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello"}});
         (p, v)
     }
+    #[test]
+    fn sender_confirmation_binds_the_reviewed_list() {
+        let (p, mut v) = setup();
+        v["action"] = json!("sender");
+        v["expectedSenders"] = json!([]);
+        v["address"] = json!("lab@example.invalid");
+        assert_eq!(p.manage("a", &v), Err(Error::Stale));
+        v["expectedSenders"] = json!(p.identities("a").unwrap());
+        v["disable"] = json!(true);
+        p.db.execute(
+            "INSERT INTO sender_aliases VALUES('a','other@example.invalid')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(p.manage("a", &v), Err(Error::Stale));
+        assert_eq!(p.identities("a").unwrap().len(), 2);
+        v["expectedSenders"] = json!(p.identities("a").unwrap());
+        p.manage("a", &v).unwrap();
+        assert!(p.identities("a").unwrap().is_empty());
+    }
+
     #[test]
     fn smtp_probe_must_still_own_the_account_before_storing_credentials() {
         for reply in [Ok(()), Err(Error::Authorization)] {

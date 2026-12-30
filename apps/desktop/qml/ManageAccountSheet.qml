@@ -57,6 +57,7 @@ Sheet {
             data.required = !revokeCheck
             if (data.required) data.permissions = ["mail.headers", "send.cancel"]
         } else if (sending) {
+            data.expectedSenders = account.identities ?? (account.sender ? [account.sender] : [])
             data.disable = !!account.sender
             data.address = sendAddress.text.trim()
             if (smtp) {

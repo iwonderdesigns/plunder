@@ -1132,6 +1132,7 @@ fn obsolete_sender_probe_cannot_change_reauthorized_account() {
         v["action"] = json!("undo-send");
         p.draft("a", &v).unwrap();
         v["action"] = json!("sender");
+        v["expectedSenders"] = json!(p.identities("a").unwrap());
         v["address"] = json!("sender@example.invalid");
         let result = serve(
             |_, bytes| {
@@ -1183,6 +1184,7 @@ fn sender_change_stops_remaining_alias_probes() {
     v["action"] = json!("undo-send");
     p.draft("a", &v).unwrap();
     v["action"] = json!("sender");
+    v["expectedSenders"] = json!(p.identities("a").unwrap());
     v["address"] = json!("sender@example.invalid,alias@example.invalid");
     let mut calls = 0;
     let result = serve(

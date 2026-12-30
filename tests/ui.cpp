@@ -2205,6 +2205,9 @@ status)
 manage)
   data=$(cat)
   if test -e changed; then touch replay; exit 1; fi
+  expected='["old@example.invalid"]'
+  if test -e empty; then expected='[]'; fi
+  case "$data" in *'"expectedSenders":'"$expected"*) ;; *) exit 1 ;; esac
   touch changed
   echo Stale >&2
   exit 1 ;;
