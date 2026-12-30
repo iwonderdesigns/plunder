@@ -4948,6 +4948,9 @@ esac
     QCOMPARE(convert(nested, "markdown", "plain"), "- Parent\n  - Child\n- Next");
     QCOMPARE(convert(nested, "markdown", "preview"),
              QStringLiteral("- Parent<br>\u00a0\u00a0- <b>Child</b><br>- Next"));
+    QCOMPARE(convert("~~Old & gone~~", "markdown", "preview"), "<s>Old &amp; gone</s>");
+    QCOMPARE(convert("~~Old~~", "markdown", "rich"), "Old");
+    QCOMPARE(convert("<s>literal</s>", "rich", "preview"), "&lt;s&gt;literal&lt;/s&gt;");
     const auto tasks = QStringLiteral("- [x] **Sent**\n- [ ] Review\n- Other");
     QCOMPARE(convert(tasks, "markdown", "plain"), "- [x] Sent\n- [ ] Review\n- Other");
     QCOMPARE(convert(tasks, "markdown", "rich"), "- [x] <b>Sent</b>\n- [ ] Review\n- Other");

@@ -202,6 +202,8 @@ public:
           }
           text = lines.join('\n');
         } else {
+          if (preview && style.fontStrikeOut())
+            text = "<s>" + text + "</s>";
           if (style.fontItalic())
             text = "<i>" + text + "</i>";
           if (bold)
