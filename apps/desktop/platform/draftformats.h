@@ -26,7 +26,8 @@ class DraftFormats : public QObject {
          && output.isValidUtf8() && !output.contains('\0');
     const auto text = ok ? QString::fromUtf8(output) : QString();
     output.clear();
-    emit externalFinished(ok, text);
+    // A UTF-8 byte order mark alone decodes to an empty document.
+    emit externalFinished(ok && !text.isEmpty(), text);
   }
   class Document final : public QTextDocument {
     QVariant loadResource(int, const QUrl &) override { return {}; }

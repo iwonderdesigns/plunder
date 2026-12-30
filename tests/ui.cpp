@@ -2389,6 +2389,28 @@ esac
     QVERIFY2(app.errors.isEmpty(),qPrintable(app.errors.join("\n")));
   }
 
+  void externalDraftRecovery() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QFile script(dir.filePath("editor"));
+    DraftFormats formats(script.fileName());
+    QSignalSpy done(&formats, &DraftFormats::externalFinished);
+    for (const auto &output : {"", "\\357\\273\\277", "\\377", "partial\\000text", "valid"}) {
+      QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      script.write("#!/bin/sh\ncat >/dev/null\nprintf '");
+      script.write(output);
+      script.write("'\n");
+      script.close();
+      QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+      formats.editExternal("Original draft");
+      QTRY_COMPARE(done.size(), 1);
+      const auto result = done.takeFirst();
+      const bool valid = QByteArray(output) == "valid";
+      QCOMPARE(result[0].toBool(), valid);
+      QCOMPARE(result[1].toString(), valid ? QString("valid") : QString());
+    }
+  }
+
   void connectedDrafts() {
     Desktop app;
     QFile external(app.dir.filePath("draft-editor"));
