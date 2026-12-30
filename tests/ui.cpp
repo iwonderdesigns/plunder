@@ -4687,6 +4687,12 @@ esac
       QCOMPARE(convert(markdown, "markdown", "plain"), address);
       QCOMPARE(convert(markdown, "markdown", "preview"), "Studio 7<br>North Road<br>London");
     }
+    const auto markers = QStringLiteral("# Order\n---\n7. Sample\n+ Extra\n===\nA-1 2.5");
+    for (const auto &from : {"plain", "rich"}) {
+      const auto markdown = convert(markers, from, "markdown");
+      QVERIFY(markdown.endsWith("A-1 2.5"));
+      QCOMPARE(convert(markdown, "markdown", "plain"), markers);
+    }
     const auto list = QStringLiteral("1. **First**\n2. Second\n\n- Last");
     QCOMPARE(convert(list, "markdown", "plain"), "1. First\n2. Second\n- Last");
     QCOMPARE(convert(list, "markdown", "rich"), "1. <b>First</b>\n2. Second\n- Last");

@@ -1,5 +1,6 @@
 #pragma once
 #include <utility>
+#include <QRegularExpression>
 #include <QTextBlock>
 #include <QTextList>
 #include <QProcess>
@@ -146,6 +147,15 @@ public:
     }
     if (to == "markdown" && from != "markdown") {
       auto lines = out.split('\n');
+      // Escape block punctuation only at a line start. Keep inline
+      // punctuation (including decimals and hyphenated names) readable.
+      static const QRegularExpression marker(
+          QStringLiteral(R"(^ {0,3}(?:[0-9]{1,9}([.)])(?=\s|$)|([#=+-])))"));
+      for (auto &line : lines) {
+        const auto match = marker.match(line);
+        if (match.hasMatch())
+          line.insert(match.capturedStart(match.lastCapturedIndex()), '\\');
+      }
       // A Markdown soft break renders as a space. Keep line breaks in
       // addresses and signatures without adding spaces on blank lines.
       for (qsizetype i = 1; i < lines.size(); ++i)
