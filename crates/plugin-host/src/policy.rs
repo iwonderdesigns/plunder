@@ -12,9 +12,17 @@ pub struct Principal {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Permission {
-    Network { domain: String },
+    Command {
+        executable: String,
+        args: Vec<String>,
+    },
+    Network {
+        domain: String,
+    },
     DraftRead,
-    DraftWrite { action: String },
+    DraftWrite {
+        action: String,
+    },
     AttachmentRead,
     DecryptedContent,
 }
@@ -26,6 +34,14 @@ fn valid(value: &str) -> bool {
 impl Permission {
     fn valid(&self) -> bool {
         match self {
+            Self::Command { executable, args } => {
+                valid(executable)
+                    && executable.starts_with('/')
+                    && executable[1..]
+                        .split('/')
+                        .all(|part| !matches!(part, "" | "." | ".."))
+                    && args.iter().all(|a| !a.contains('\0'))
+            }
             Self::Network { domain } => dns_name(domain),
             Self::DraftWrite { action } => valid(action),
             Self::DraftRead | Self::AttachmentRead | Self::DecryptedContent => true,
@@ -245,4 +261,40 @@ fn redirects_never_inherit_the_first_hosts_grant() {
     }
     broker.revoke();
     assert!(broker.destination(&work(), &[start]).is_none());
+}
+
+impl Broker {
+    /// The host resolves a reviewed tool to an absolute path. Compare literal
+    /// arguments, preserving boundaries and order. This does not spawn a process.
+    pub fn command(&self, caller: &Principal, executable: &str, args: &[String]) -> bool {
+        self.permits(
+            caller,
+            &Permission::Command {
+                executable: executable.into(),
+                args: args.into(),
+            },
+        )
+    }
+}
+
+#[test]
+fn commands_match_one_exact_argument_vector() {
+    let mut broker = Broker::default();
+    let tool = "/opt/test/editor";
+    let args = vec!["--label".to_owned(), "two words".to_owned()];
+    let rule = |path: &str| {
+        [Permission::Command {
+            executable: path.into(),
+            args: args.clone(),
+        }]
+    };
+    for bad in ["editor", "/opt/../editor", "/opt//editor", "/opt/editor/"] {
+        assert!(!broker.approve(work(), &rule(bad), &rule(bad)));
+    }
+    assert!(broker.approve(work(), &rule(tool), &rule(tool)));
+    assert!(broker.command(&work(), tool, &args));
+    assert!(!broker.command(&work(), "/other/editor", &args));
+    assert!(!broker.command(&work(), tool, &["--label two words".into()]));
+    assert!(!broker.command(&work(), tool, &args[..1]));
+    assert!(!broker.command(&work(), tool, &[args[1].clone(), args[0].clone()]));
 }

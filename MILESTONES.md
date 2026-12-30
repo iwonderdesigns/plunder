@@ -271,6 +271,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - [Desktop preview on 5b8c54a](https://github.com/iwonderdesigns/plunder/actions/runs/52841795099) passed on Arch Linux x86_64, Arch Linux ARM64 and macOS Apple Silicon. Native CI covers the reviewed pilots. Independent confinement review remains open.
 - [Extended policy](crates/plugin-host/src/policy.rs) checks plugin, artifact, account and generation. Draft read, per-action edits, attachment reads and decrypted access require separate grants. The bundled pilots cannot opt in.
 - Network policy accepts exact approved DNS names over HTTPS. Tests reject credentials, nonstandard ports, IP literals, wildcard grants and off-scope intermediate hops.
+- Command checks compare absolute paths and ordered arguments without shell parsing. Relative names, traversal, extra or merged arguments are denied.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**
