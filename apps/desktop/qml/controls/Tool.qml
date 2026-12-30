@@ -18,6 +18,8 @@ AbstractButton {
     property bool iconOnly: false
     property bool opensMenu: false
     property bool current: false
+    // For the highlighted choice of a list whose text field keeps the focus.
+    property bool ringed: false
     property bool filled: false
     property string badge: ""
     property color fill: "transparent"
@@ -44,7 +46,7 @@ AbstractButton {
         border.width: control.framed ? 1 : 0
         border.color: theme.colors["control-border"]
         Rectangle {
-            visible: control.visualFocus
+            visible: control.visualFocus || control.ringed
             // The ring sits outside a filled button, where it has contrast.
             anchors.fill: parent
             anchors.margins: control.primary ? -3 : 0

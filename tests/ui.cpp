@@ -20,6 +20,7 @@
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -636,6 +637,7 @@ private slots:
     app.item("mailAlerts")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(!app.item("quietHours")->isEnabled());
+    QCOMPARE(app.item("quietHours")->opacity(), 0.5);
     QVERIFY(!app.providers.notifyAt(12));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
@@ -656,6 +658,10 @@ private slots:
     QVERIFY(master);
     QTRY_VERIFY(master->hasActiveFocus());
     QVERIFY(!app.item("lockTimeout")->isEnabled());
+    QCOMPARE(app.item("lockTimeout")->opacity(), 0.5);
+    // Help text keeps its distance from the dividers.
+    auto *setting = app.item("blockTrackingPixels")->parentItem();
+    QTRY_VERIFY(setting->height() >= setting->implicitHeight() + 14);
     QTest::keyClick(app.win, Qt::Key_Space);
     auto *timer = policy.findChild<QTimer *>();
     QVERIFY(timer && timer->isActive());
@@ -1858,6 +1864,26 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void hoverDiffersFromSelection() {
+    Desktop app;
+    QVERIFY(app.open());
+    for (const auto *name : {"light", "tokyo-night"}) {
+      app.theme.setChoice(name);
+      app.item("messageScroll")->forceActiveFocus();
+      auto *selected = visualChild(app.win->contentItem(), "conversation-0");
+      auto *hovered = visualChild(app.win->contentItem(), "conversation-1");
+      QVERIFY(selected && hovered);
+      const auto color = [](QQuickItem *row) { return row->property("color").value<QColor>(); };
+      const auto rest = color(hovered);
+      QTest::mouseMove(app.win, hovered->mapToScene(hovered->boundingRect().center()).toPoint());
+      QTRY_VERIFY(color(hovered) != rest);
+      QVERIFY(color(hovered) != color(selected));
+      QTest::mouseMove(app.win, QPoint(2, 2));
+      QTRY_COMPARE(color(hovered), rest);
+    }
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void addAccount() {
     Desktop app;
     QFile runner(app.dir.filePath("provider-test"));
@@ -2746,7 +2772,13 @@ esac
       const auto name=QString("providerRow-%1").arg(index).toUtf8();
       auto *row=visualChild(app.win->contentItem(),name.constData());
       QVERIFY(row && row->property("selected").toBool());
+      // A strong fill would hide the checkbox. The outline marks the cursor.
+      QCOMPARE(row->property("color").value<QColor>(),
+               QColor(app.theme.colors()["selection-quiet"].toString()));
+      QCOMPARE(QQmlProperty(row, "border.width").read().toInt(),
+               index == list->property("currentIndex").toInt() ? 2 : 0);
     }
+    QVERIFY(list->hasActiveFocus());
     frame();
     capture("Bulk-Select");
     QVERIFY(app.item("selectMatches")->isVisible());
@@ -3931,8 +3963,8 @@ esac
     app.win->close();
     QVERIFY(app.win->isVisible());
     QTRY_VERIFY(app.popupVisible("confirmDiscard"));
-    // Keep editing has focus and leaves the text alone.
-    QTRY_VERIFY(!app.item("draftBody")->hasActiveFocus());
+    // Keep editing has visible focus and leaves the text alone.
+    QTRY_VERIFY(app.item("keepEditing")->property("visualFocus").toBool());
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(!app.popupVisible("confirmDiscard"));
     QCOMPARE(app.item("draftBody")->property("text").toString(), QString("j"));
@@ -4025,6 +4057,9 @@ esac
     QTRY_VERIFY(app.item("paletteChoices")->isVisible());
     field->setProperty("text", "archive");
     QTRY_COMPARE(app.item("paletteChoices")->property("count").toInt(), 1);
+    // Typing keeps focus in the field, so the choice Enter runs needs a ring.
+    auto *choice = app.item("paletteChoices")->property("currentItem").value<QQuickItem *>();
+    QVERIFY(choice && choice->property("ringed").toBool());
     if (const auto path = qEnvironmentVariable("PLUNDER_PALETTE_CAPTURE"); !path.isEmpty()) {
       QTest::qWait(150);
       QVERIFY(app.win->grabWindow().save(path));

@@ -95,6 +95,7 @@ Sheet {
                 required property int index
                 width: choices.width
                 current: choices.currentIndex === index
+                ringed: current
                 Accessible.selected: current
                 text: modelData.name
                 glyph: modelData.icon ?? ""

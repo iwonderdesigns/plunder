@@ -9,6 +9,7 @@ ComboBox {
     implicitHeight: 36
     implicitWidth: 200
     padding: 0
+    opacity: enabled ? 1 : 0.5
     background: Rectangle {
         radius: theme.assets.sizes["radius-md"]
         color: select.hovered ? theme.colors["selection-quiet"] : "transparent"

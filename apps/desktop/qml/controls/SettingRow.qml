@@ -7,7 +7,7 @@ GridLayout {
     required property string label
     property string help: ""
     Layout.fillWidth: true
-    Layout.minimumHeight: 51
+    Layout.minimumHeight: setting.stacked ? 51 : Math.max(51, implicitHeight + 14)
     Layout.topMargin: setting.stacked ? 8 : 0
     Layout.bottomMargin: setting.stacked ? 8 : 0
     columns: setting.stacked ? 1 : 2
@@ -15,6 +15,7 @@ GridLayout {
     rowSpacing: 4
     ColumnLayout {
         Layout.fillWidth: true
+        Layout.fillHeight: false
         spacing: 0
         Ink { Layout.fillWidth: true; text: setting.label }
         Ink {

@@ -7,6 +7,7 @@ Switch {
     Layout.preferredWidth: 380
     implicitHeight: 36
     padding: 0
+    opacity: enabled ? 1 : 0.5
     contentItem: Item {}
     indicator: Rectangle {
         anchors.left: parent.left

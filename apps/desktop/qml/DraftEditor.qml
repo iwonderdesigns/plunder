@@ -1069,7 +1069,7 @@ Sheet {
     Sheet {
         id: confirmDiscard
         objectName: "confirmDiscard"
-        onOpened: keep.forceActiveFocus()
+        onOpened: keep.forceActiveFocus(Qt.TabFocusReason)
         onClosed: editor.leaving = false
         contentItem: ColumnLayout {
             spacing: 16
@@ -1092,7 +1092,7 @@ Sheet {
                         }
                     }
                 }
-                Tool { id: keep; enabled: !editor.discarding; primary: true; text: qsTr("Keep editing"); onClicked: confirmDiscard.close() }
+                Tool { id: keep; objectName: "keepEditing"; enabled: !editor.discarding; primary: true; text: qsTr("Keep editing"); onClicked: confirmDiscard.close() }
             }
         }
     }

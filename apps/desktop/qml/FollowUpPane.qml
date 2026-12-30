@@ -37,7 +37,6 @@ ScrollView {
         Accessible.name: parent.label
         Accessible.description: parent.help
         enabled: pane.available && pane.granted
-        opacity: enabled ? 1 : 0.5
         checked: !!pane.options[key]
         onToggled: {
             pane.app.configurePlugin(pane.prefs.version, key, checked)
@@ -118,7 +117,6 @@ ScrollView {
                 Layout.preferredWidth: 380
                 Accessible.name: parent.label
                 enabled: pane.available && pane.granted
-                opacity: enabled ? 1 : 0.5
                 model: Array.from({length: 48}, (_, i) => Qt.formatTime(new Date(2026, 11, 28, 0, i * 30), "h:mm AP"))
                 popup.height: 232
                 readonly property string value: pane.options.time ?? "09:00"
