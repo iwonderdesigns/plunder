@@ -14,6 +14,8 @@ pub struct Policy {
     mode: Mode,
     minutes: i64,
     days: Option<i64>,
+    #[serde(rename = "bodyDays")]
+    pub(super) body_days: i64,
     include: Vec<String>,
     exclude: Vec<String>,
 }
@@ -23,6 +25,7 @@ impl Default for Policy {
             mode: Mode::Poll,
             minutes: 5,
             days: Some(90),
+            body_days: 7,
             include: vec![],
             exclude: vec![],
         }
@@ -31,7 +34,10 @@ impl Default for Policy {
 impl Policy {
     fn parse(v: &str) -> Result<Self> {
         let p: Self = serde_json::from_str(v).map_err(invalid)?;
-        if !(1..=1440).contains(&p.minutes) || p.days.is_some_and(|d| !(1..=36500).contains(&d)) {
+        if !(0..=365).contains(&p.body_days)
+            || !(1..=1440).contains(&p.minutes)
+            || p.days.is_some_and(|d| !(1..=36500).contains(&d))
+        {
             return Err(Error::Invalid);
         }
         Ok(p)
@@ -63,6 +69,9 @@ impl Profile {
         rules.minutes = v["minutes"].as_i64().ok_or(Error::Invalid)?;
         rules.days = serde_json::from_value(v.get("days").ok_or(Error::Invalid)?.clone())
             .map_err(invalid)?;
+        if let Some(days) = v.get("bodyDays") {
+            rules.body_days = days.as_i64().ok_or(Error::Invalid)?;
+        }
         self.configure(a, &json!(rules).to_string())
     }
     pub fn configure(&self, a: &str, data: &str) -> Result<()> {
@@ -70,6 +79,16 @@ impl Profile {
         let old = self.policy(a)?;
         let tx = self.db.unchecked_transaction()?;
         tx.execute("INSERT INTO policies VALUES(?,?,0) ON CONFLICT(a) DO UPDATE SET rules=excluded.rules,due=0",params![a,json!(rules).to_string()])?;
+        if old.body_days != rules.body_days {
+            tx.execute(
+                "UPDATE inbox_bodies SET expires=received+? WHERE a=?",
+                params![rules.body_days * 86400, a],
+            )?;
+            tx.execute(
+                "DELETE FROM inbox_bodies WHERE a=? AND expires<=unixepoch()",
+                [a],
+            )?;
+        }
         if old.days != rules.days || old.include != rules.include || old.exclude != rules.exclude {
             tx.execute("UPDATE progress SET state='{}' WHERE a=?", [a])?;
         }
@@ -260,9 +279,11 @@ fn desktop_schedule_preserves_labels_and_requires_explicit_history() {
     assert_eq!(p.manage("a", &request), Err(Error::Invalid));
     assert_eq!(p.policy("a").unwrap().days, Some(90));
     request["days"] = Value::Null;
+    request["bodyDays"] = json!(14);
     p.manage("a", &request).unwrap();
     let rules = p.policy("a").unwrap();
     assert_eq!(rules.days, None);
+    assert_eq!(rules.body_days, 14);
     assert_eq!(rules.include, ["Work"]);
     assert_eq!(rules.exclude, ["Trash"]);
     assert_eq!(p.due(1).unwrap(), ["a", "b"]);

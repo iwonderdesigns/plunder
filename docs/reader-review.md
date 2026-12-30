@@ -24,10 +24,20 @@ The [native test](../tests/ui.cpp) substitutes a loopback listener for the fixtu
 
 The [Html-Dark reference](../design/wireframes/Html-Dark.html) was compared with the Qt capture at 1100 × 800 in Tokyo Night. The sheet uses a white surface, dark text, 24 px padding and a centered heading. The preview keeps the conversation list at this width per the responsive layout rules. The reference illustrates an approved sender. The preview shows the blocked state, omits the image and external action, and offers plain text. The native test also checks the sheet width at 640 × 480. Linux rendering and network behavior still need native verification.
 
+## Offline reading settings
+
+On Omarchy x86-64 with Qt 6.12.1 offscreen, the Tokyo Night Accounts view
+was compared with [Preferences → Accounts](../design/wireframes/Prefs-Accounts.html?theme=tokyo-night)
+at 1100 × 800. The connected account uses a separate Sync settings sheet.
+The reference shows inline account controls and has no matching sheet.
+The seven-day field, explanation and actions fit at 640 × 480. The Qt test
+checks initial focus, focus on invalid input and keyboard save. macOS remains
+unverified.
+
 ## Connected mail
 
 The connected reader uses a separate path from the sample newsletter. Gmail, JMAP and IMAP
-look for an HTML body on demand. The encrypted provider database stores a sanitized fragment
+look for HTML during automatic inbox downloads and on-demand reads. The encrypted provider database stores a sanitized fragment
 alongside the original plain alternative or text extracted from HTML. Search and replies
 continue to use text. Reopening cached mail does not require a network request.
 **Check for HTML…** below the sender requests the HTML part directly when no sanitized HTML is cached.

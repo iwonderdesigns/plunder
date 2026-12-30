@@ -2335,7 +2335,7 @@ esac
         "manage) test \"$3\" = lab; data=$(cat)\n"
         "case \"$data\" in *'\"generation\":\"v1\"'*) ;; *) exit 1;; esac\n"
         "case \"$data\" in\n"
-        "*'\"action\":\"configure\"'*'\"days\":null'*'\"mode\":\"poll\"'*) touch configured ;;\n"
+        "*'\"action\":\"configure\"'*'\"bodyDays\":14'*'\"days\":null'*'\"mode\":\"poll\"'*) touch configured ;;\n"
         "'{\"action\":\"imap-filing\",\"enabled\":true,\"generation\":\"v1\",\"sender\":\"lab@example.invalid\"}') touch filing ;;\n"
         "'{\"action\":\"imap-filing\",\"enabled\":false,\"generation\":\"v1\"}') mv filing stopped ;;\n"
         "*'\"action\":\"subject-check\"'*'\"permissions\":[\"mail.headers\",\"send.cancel\"]'*'\"required\":true'*) touch required ;;\n"
@@ -2372,6 +2372,7 @@ esac
     choose("syncSettings");
     QTRY_VERIFY(app.item("syncMode")->hasActiveFocus());
     QCOMPARE(app.item("syncDays")->property("text").toString(), "90");
+    QCOMPARE(app.item("syncBodyDays")->property("text").toString(), "7");
     if (const auto path = qEnvironmentVariable("PLUNDER_POLICY_CAPTURE"); !path.isEmpty()) {
       QTest::qWait(120);
       QVERIFY(app.win->grabWindow().save(path));
@@ -2386,6 +2387,11 @@ esac
     choose("syncSettings");
     QCOMPARE(app.item("syncHistory")->property("currentIndex").toInt(), 0);
     app.item("syncMode")->setProperty("currentIndex", 1);
+    app.item("syncBodyDays")->setProperty("text", "366");
+    app.click("confirmManage");
+    QTRY_VERIFY(app.item("syncBodyDays")->hasActiveFocus());
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("configured")));
+    app.item("syncBodyDays")->setProperty("text", "14");
     app.item("syncHistory")->setProperty("currentIndex", 1);
     app.item("confirmManage")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);

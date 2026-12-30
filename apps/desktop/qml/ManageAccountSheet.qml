@@ -43,6 +43,7 @@ Sheet {
             minutes.text = String(policy.minutes)
             history.currentIndex = policy.days === null ? 1 : 0
             days.text = String(policy.days ?? 90)
+            bodyDays.text = String(policy.bodyDays ?? 7)
             mode.forceActiveFocus(Qt.TabFocusReason)
         } else if (signing) (client.visible ? client : credential).forceActiveFocus(Qt.TabFocusReason)
         else cancel.forceActiveFocus(Qt.TabFocusReason)
@@ -72,6 +73,12 @@ Sheet {
                 error = qsTr("Enter 1–1,440 minutes and 1–36,500 days.")
                 return
             }
+            if (!bodyDays.acceptableInput || !Number.isInteger(Number(bodyDays.text))) {
+                error = qsTr("Enter 0–365 days for offline messages.")
+                bodyDays.forceActiveFocus(Qt.TabFocusReason)
+                return
+            }
+            data.bodyDays = Number(bodyDays.text)
             data.mode = mode.keys[mode.currentIndex]
             data.minutes = Number(minutes.text)
             data.days = history.currentIndex === 1 ? null : Number(days.text)
@@ -291,6 +298,23 @@ Sheet {
                 validator: IntValidator { bottom: 1; top: 36500; locale: "C" }
                 maximumLength: 5
                 Layout.fillWidth: true
+            }
+            Ink { text: qsTr("Keep offline (days)") }
+            Field {
+                id: bodyDays
+                objectName: "syncBodyDays"
+                Accessible.name: qsTr("Days to keep new inbox messages offline")
+                validator: IntValidator { bottom: 0; top: 365; locale: "C" }
+                maximumLength: 3
+                Layout.fillWidth: true
+            }
+            Ink {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                styleName: "small"
+                muted: true
+                wrapMode: Text.Wrap
+                text: qsTr("Days count from receipt. Archiving or deleting a message clears its offline copy. Enter 0 for on-demand only.")
             }
         }
         ColumnLayout {

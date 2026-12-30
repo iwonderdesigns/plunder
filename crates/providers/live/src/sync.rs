@@ -190,6 +190,7 @@ impl Profile {
             })?;
             self.reconcile_edits(a, s)?;
             self.flush_views(a, s)?;
+            self.prefetch_bodies(a, s)?;
             // Sent discovery changes the selected folder. Do it only after
             // every INBOX operation and never use this session afterwards.
             if let Session::Imap(client, _) = s {
@@ -263,16 +264,22 @@ impl Profile {
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             }
             let mode = self.alert_mode(a)?;
+            let now = Utc::now().timestamp();
             let mut arrivals = 0;
             let mut alerts = 0;
             for h in &page.rows {
                 tx.execute("DELETE FROM reconcile WHERE a=? AND id=?", params![a, h.id])?;
                 if h.received < state.since || !rules.allows(&h.labels) {
+                    // An archive can move a message outside an inbox-only filter.
+                    tx.execute(
+                        "DELETE FROM inbox_bodies WHERE a=? AND id=?",
+                        params![a, h.id],
+                    )?;
                     continue;
                 }
-                let notify = state.ready
-                    && h.unread
-                    && h.received >= state.started
+                let notify = state.ready && h.unread && h.received >= state.started;
+                let recent = rules.body_days > 0 && h.received > now - rules.body_days * 86400;
+                let new = (notify || recent)
                     && !tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM headers WHERE a=? AND id=?)",
                         params![a, h.id],
@@ -284,7 +291,10 @@ impl Profile {
                     params![a, h.id, h.reply_to, h.recipients],
                 )?;
                 Self::set_star(&tx, a, &h.id, h.starred)?;
-                if notify {
+                if new && recent {
+                    Self::queue_body(&tx, a, &h.id, h.received.min(now), rules.body_days)?;
+                }
+                if new && notify {
                     let added = tx.execute(
                         "INSERT OR IGNORE INTO arrivals VALUES(?,?)",
                         params![a, h.id],

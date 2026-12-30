@@ -2,6 +2,7 @@
 //! extensions and exports from acquiring access to controlled mail.
 mod activity;
 mod auth;
+mod body_cache;
 mod content;
 mod destinations;
 mod draft_copy;
@@ -191,6 +192,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Self::install_views(&db)?;
+        Self::install_body_cache(&db)?;
         Self::install_activity(&db)?;
         Ok(Self {
             db,

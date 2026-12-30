@@ -69,6 +69,7 @@ impl Reader {
         if *original != id {
             return Err(Error::Stale);
         }
+        Profile::expire_bodies(&profile.db)?;
         let result = match method {
             "desktop-read" if valid(account) => profile.desktop_read(account, input),
             "browse" if valid(account) || account == "*" => profile.desktop_browse(account, input),

@@ -25,7 +25,7 @@ The checkmarks below record individual outcomes. The milestone exit criteria in 
 
 ## M3 · Private read-only provider alpha
 
-The [read-only alpha](docs/read-only-alpha.md) offers individual accounts and a combined cached desktop view. Manual and scheduled sync, paged headers and on-demand plain text stay isolated from the editable sample inbox. The following work has synthetic coverage. The live exit criteria in [PLAN.md](PLAN.md#m3--private-read-only-provider-alpha) remain open.
+The [read-only alpha](docs/read-only-alpha.md) offers individual accounts and a combined cached desktop view. Manual and scheduled sync, paged headers and offline reading stay isolated from the editable sample inbox. The following work has synthetic coverage. The live exit criteria in [PLAN.md](PLAN.md#m3--private-read-only-provider-alpha) remain open.
 
 - M3.1 adds Gmail desktop OAuth, implicit TLS IMAP and same-origin JMAP bearer setup, scoped disconnect, reauthorization and removal.
 - M3.2 adds resumable sync, stale cursor recovery and explicit body and attachment fetches.
@@ -36,6 +36,7 @@ The [read-only alpha](docs/read-only-alpha.md) offers individual accounts and a 
 
 On macOS arm64, the [Qt tests](tests/ui.cpp) cover account management (fa1aded), scheduled checks (382332e), duplicate IDs and notification coalescing (5b8e25f), scoped reads (4840f0e) and history selection (71d5e07, 3fbd498). The [search tests](crates/providers/live/src/search.rs) exercise delayed synthetic results (93a7027).
 
+- [x] **M3.2 · Offline inbox reading (P03).** Sync queues newly imported inbox bodies for up to seven days from receipt. [Per-account settings](docs/read-only-alpha.md#synchronization) control retention. Synthetic tests cover unread state, foreground reads, archive, deletion, expiry and storage limits.
 - [x] **M3.2 · Show mail during sync (P09).** In `0505294`, the [Qt test](tests/ui.cpp) on Omarchy x86-64 holds the next page during first sync, verifies visible headers and selection after insertion, then stops a scheduled sync with an open message. The [provider test](crates/providers/live/src/sync.rs) checks filtered and unified pages across an interrupted import. In `8e99f7e`, the desktop test opens mail during first sync, switches to Starred and back, and cancels downloads and scheduled sync independently. The [encrypted profile test](crates/providers/live/src/lib.rs) verifies concurrent reads and excludes duplicate syncs and account removal. Controlled provider verification remains open.
 - [x] **M3.2 · Encrypted cache timing (P10).** The [release probe](docs/reader-review.md#encrypted-reader-timing-on-linux) in `13cb370` measured a median 249 ms to open the profile idle and 258 ms during sync. Looking up an 8 KiB cached body took under 1 ms. In `1b64d84` sync and PDF extraction request lower CPU priority.
 - [x] **M3.2 · Reuse the encrypted reader (P10).** In `34230b6` and `f91ab2a`, the desktop reuses one encrypted connection for header pages, filters and message reads. The [synthetic release probe](docs/reader-review.md#encrypted-reader-timing-on-linux) measured a median 0.29 ms for a cached response while idle and 0.55 ms during sync. The desktop test covers reuse, lock, cancellation and failed replies.

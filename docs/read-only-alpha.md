@@ -18,7 +18,7 @@ to refresh it at any time. Opening a folder reads the local cache. The list show
 matches sender, subject and downloaded plain text in the current view.
 Press Return to search or use the filter button to show only unread mail.
 
-Select a message or press Return in the list to fetch plain text on demand.
+Select a message or press Return to read it. Plunder downloads the body if it is missing.
 Escape cancels a download or returns to the list in narrow windows. A failed
 sync leaves downloaded messages available. A tray-enabled desktop requests
 one generic notification per sync with new unread arrivals. Initial imports
@@ -32,8 +32,7 @@ or how many headers sync has checked. The first page appears as soon as it is sa
 switch accounts or folders, search and page through saved mail while sync
 continues. The starting view receives new batches as they arrive. Other
 views load from the cache and refresh when sync ends. An open message stays
-readable while it remains on that page. Bodies and attachments download
-on demand. Edits, drafts and account changes wait until sync ends.
+readable while it remains on that page. Choose **Keep offline (days)** in Sync settings to set how long new inbox messages stay available offline. Enter 0 for on-demand reading. Attachments download on request. Edits, drafts and account changes wait until sync ends.
 
 Displaying the message body marks the message as read. Selecting a row or
 canceling the download before the body appears leaves it unread. Plunder
@@ -164,7 +163,21 @@ to run `poll` for periodic mail checks. Use `tick` to include scheduled sending.
 Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
 one-based part (base64url). Transfer byte counts and cache completion are reported on stderr.
 The part limit is 16 MiB. Gmail full responses can include inline data.
-Only explicitly requested parts are cached. MIME coverage is partial.
+MIME coverage is partial.
+
+Sync queues newly discovered inbox messages within the retention window,
+including recent mail on first import. After header sync it requests up to
+12 bodies per account, newest first. It stops starting requests after three
+seconds and resumes the queue on subsequent syncs. Downloads leave mail
+unread and remote images blocked. The encrypted profile holds up to 128 MiB
+of automatic bodies and their reader data, evicting older messages first.
+
+The per-account `bodyDays` setting accepts 0–365 and defaults to 7. Time
+starts at receipt. Archive, deletion and expiry clear the automatic copy.
+Shortening the window applies immediately. Increasing it does not backfill
+existing headers. Opening other mail on demand uses the separate manual
+cache. Removing cached content frees SQLite pages for reuse. The database
+file may stay the same size.
 
 ## Editing a connected mailbox
 
@@ -619,12 +632,13 @@ polling with an initial 90-day range. Existing manual and custom schedules
 are preserved. To change the schedule and filter, supply a complete configuration.
 
 ```sh
-build/plunderd provider configure lab '{"days":90,"mode":"poll","minutes":15,"exclude":["quiet"]}'
+build/plunderd provider configure lab '{"days":90,"bodyDays":7,"mode":"poll","minutes":15,"exclude":["quiet"]}'
 build/plunderd provider tick
 ```
 
-Use JSON null for all history. Narrowing the range or changing inclusion
-does not purge existing mail. Use provider label or mailbox IDs in
+Set `days` to JSON null for all header history. Set `bodyDays` separately for
+[offline reading](#synchronization). Narrowing the header range or changing
+inclusion does not purge existing headers. Use provider label or mailbox IDs in
 `include` and `exclude`. A message qualifies through any included membership
 that is not excluded. These policies are applied locally during import.
 The IMAP adapter supports INBOX only.

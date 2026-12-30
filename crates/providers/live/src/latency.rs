@@ -317,3 +317,28 @@ fn activity_search() {
     measure("idle");
     during_sync(writer, || measure("sync"));
 }
+
+#[test]
+fn new_inbox_body_is_ready_offline_without_being_marked_read() {
+    let mut p = sync::fixtures::profile();
+    let mut page = sync::fixtures::complete("new");
+    let header = &mut page.0[0].as_mut().unwrap().rows[0];
+    header.id = "42-7".into();
+    header.received = chrono::Utc::now().timestamp();
+    header.labels = vec!["INBOX".into()];
+    p.pull("a", &mut page).unwrap();
+    assert!(p.cached("a", "42-7", 0).unwrap().is_none());
+    let mut session = loopback_imap();
+    p.prefetch_bodies("a", &mut session).unwrap();
+    // The fixture closes after one BODY.PEEK. A second download would fail.
+    p.prefetch_bodies("a", &mut session).unwrap();
+    p.test_imap = Some(|| panic!("opened a connection for a prefetched message"));
+    let input = json!({"generation": p.generation("a").unwrap(),"id":"42-7"});
+    let result = p.desktop_read("a", &input).unwrap();
+    assert!(result["text"].as_str().unwrap().starts_with("42-7 "));
+    assert!(
+        p.headers("a", 0).unwrap()["headers"][0]["unread"]
+            .as_bool()
+            .unwrap()
+    );
+}

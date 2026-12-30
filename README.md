@@ -2,7 +2,7 @@
 
 Plunder is an open-source desktop email client in development for macOS and Linux, with a focus on Omarchy. The design pairs a keyboard-driven inbox with a TypeScript plugin SDK.
 
-This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. Without connections, the desktop opens sample mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Read and edit** or **Read-only** before sign-in. Connected accounts replace the samples in the main window. The unlocked desktop imports recent headers automatically and checks for mail about every five minutes, including in the tray. Choose **More → Sync settings** to change the interval or switch an account to manual sync. Existing read-only connections need [explicit authorization](docs/read-only-alpha.md#editing-a-connected-mailbox) for edits. Encrypted local drafts work with either permission. The standard build saves drafts locally. [Controlled sending](docs/read-only-alpha.md#controlled-sending) requires a separate debug build and account setup.
+This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. Without connections, the desktop opens sample mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Read and edit** or **Read-only** before sign-in. Connected accounts replace the samples in the main window. The unlocked desktop imports recent headers automatically and checks for mail about every five minutes, including in the tray. It caches new inbox bodies for up to seven days from receipt, clearing automatic copies on archive or deletion. Choose **More → Sync settings** to adjust offline days, change the interval or switch an account to manual sync. Existing read-only connections need [explicit authorization](docs/read-only-alpha.md#editing-a-connected-mailbox) for edits. Encrypted local drafts work with either permission. The standard build saves drafts locally. [Controlled sending](docs/read-only-alpha.md#controlled-sending) requires a separate debug build and account setup.
 
 - [Implementation milestones](MILESTONES.md) · [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release review](REVIEW.md) · [Design guide](DESIGN.md)
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
@@ -167,7 +167,7 @@ Wait for `pending` to reach zero. The first search should find both documents. A
 
 ### Offline bodies and startup unlock
 
-The default keeps cached bodies indefinitely. Use `build/plunder offline work days 30` for expiry since last use, `build/plunder offline work bytes 1048576` for a least-recently-used budget or `build/plunder offline work forever` to stop expiry. Substitute `personal` for the other account. Check effective totals with `build/plunder offline work`. The service sweeps at startup, on policy changes, on status requests and every minute.
+The sample mailbox defaults to keeping cached bodies indefinitely. Use `build/plunder offline work days 30` for expiry since last use, `build/plunder offline work bytes 1048576` for a least-recently-used budget or `build/plunder offline work forever` to stop expiry. Substitute `personal` for the other account. Check effective totals with `build/plunder offline work`. The service sweeps at startup, on policy changes, on status requests and every minute.
 
 ```sh
 build/plunder offline work pin label:Studio

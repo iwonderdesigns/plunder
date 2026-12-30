@@ -197,7 +197,9 @@ impl Profile {
             };
             let badges = self.badges(&account)?;
             let next_wake: Option<i64> = self.db.query_row(
-                "SELECT min(due) FROM snoozes WHERE a=? AND due>unixepoch()",
+                "SELECT min(deadline) FROM (
+                    SELECT min(due) AS deadline FROM snoozes WHERE a=?1 AND due>unixepoch()
+                    UNION ALL SELECT min(expires) FROM inbox_bodies WHERE a=?1)",
                 [&account],
                 |r| r.get(0),
             )?;

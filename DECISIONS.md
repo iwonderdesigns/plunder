@@ -8,7 +8,7 @@ This log records product choices for the [implementation plan](PLAN.md). Confirm
 | --- | --- | --- |
 | P01 | Start with Gmail API, IMAP and JMAP. Keep the provider layer extensible. | Test all three adapters against shared account, inbox, send and synchronization scenarios. SMTP is the proposed outbound companion for IMAP. |
 | P02 | Encrypt the local SQLite mail database. | Required independently of whether the user enables the optional app lock. |
-| P03 | Store headers locally and load the rest on demand. | Avoid automatic body or attachment downloads for previews, indexing or plugins. Show when content is unavailable offline. See S01 and S02 for retention and offline exceptions. |
+| P03 | Store headers locally and cache new inbox bodies for seven days from receipt by default. Allow per-account changes and clear automatic copies on archive or deletion. | Avoid automatic body or attachment downloads for previews, indexing or plugins. Show when content is unavailable offline. See S01 and S02 for retention and offline exceptions. |
 | P04 | Offer an optional password or biometric app lock. | See B04 and S04–S05 for lock behavior. Offer password access where biometrics are unavailable. |
 | P05 | Support OpenPGP and S/MIME. | See R01–R03. Key management and decrypted cache retention remain open. |
 | P06 | Block remote images by default, with a user option to change this. | Include a per-message exception and a persistent preference. |
@@ -19,7 +19,7 @@ This log records product choices for the [implementation plan](PLAN.md). Confirm
 
 | ID | Decision | Implication |
 | --- | --- | --- |
-| P09 | Show messages as they arrive during sync, especially the first sync. | Display the newest inbox page as soon as it is stored. Update the list as more headers arrive while sync continues. Bodies and attachments remain on demand under P03. |
+| P09 | Show messages as they arrive during sync, especially the first sync. | Display the newest inbox page as soon as it is stored. Update the list as more headers arrive while sync continues. Fetch recent inbox bodies after headers under P03. Keep attachments on demand. |
 | P10 | Keep everyday interactions fast, even during first sync and other background work. | Show useful local results immediately. Reuse encrypted cached data within disk and retention limits (P03, S01–S03). Run routine updates at low priority and yield to user actions. |
 
 ## Round 1 · Background behavior
@@ -105,7 +105,7 @@ B04 applies after initial storage unlock. A later app lock hides the interface w
 | A02 | Profiles have independent accounts, preferences, notifications and plugin configurations. |
 | A03 | Implement scheduled profile switching and notification rules through a bundled automation plugin. |
 | A04 | Default to automatic sync every five minutes. Preserve explicit per-account choices of real-time updates, periodic polling or manual sync. Fall back to polling when real-time updates are unavailable. |
-| A05 | Default initial header and metadata indexing to **90 days**. Allow per-account changes including full history. Bodies remain on demand. |
+| A05 | Default initial header and metadata indexing to **90 days**. Allow per-account changes including full history. Set body retention separately under P03. |
 | A06 | Give each folder or label its own sync inclusion and offline retention controls. |
 | A07 | Each sending identity has its own display name, address, signature, reply-to, encryption preferences and composition defaults. |
 | A08 | Select identities automatically using the receiving address and configurable rules for recipients, domains, folders and conversation history. |

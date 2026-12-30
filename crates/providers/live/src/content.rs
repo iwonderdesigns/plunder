@@ -574,9 +574,52 @@ impl Profile {
             params![a, id, json!(files).to_string()],
         )?;
         Self::store_document(&tx, a, id, document)?;
+        Self::record_body_size(&tx, a, id)?;
         tx.commit()?;
         Ok(())
     }
+    // Finish the header pass first, then reuse the authenticated session.
+    // Leave the remaining queue for the next sync and never hold a database
+    // transaction while waiting for a provider.
+    pub(super) fn prefetch_bodies<T: Read + io::Write>(
+        &self,
+        a: &str,
+        session: &mut Session<T>,
+    ) -> Result<()> {
+        let start = std::time::Instant::now();
+        for _ in 0..12 {
+            if start.elapsed() >= std::time::Duration::from_secs(3) {
+                break;
+            }
+            let id: Option<String> = self.db.query_row(
+                "SELECT id FROM inbox_bodies WHERE a=? AND bytes IS NULL AND expires>unixepoch()
+                 ORDER BY received DESC LIMIT 1", [a], |r| r.get(0)).optional()?;
+            let Some(id) = id else { break };
+            let mut files = vec![];
+            let mut html = HtmlBody::Absent;
+            let result = session.content(
+                &id,
+                0,
+                &mut files,
+                &mut html,
+                self.legacy_parts(a, &id, 0)?,
+                false,
+            );
+            match self.store_download(a, &id, None, files, html, result) {
+                Ok(_) => (),
+                Err(Error::Invalid | Error::Missing) => {
+                    // An oversized or unavailable body must not block the queue.
+                    self.db.execute(
+                        "DELETE FROM inbox_bodies WHERE a=? AND id=? AND bytes IS NULL",
+                        params![a, id],
+                    )?;
+                }
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
+
     fn cache_download(
         &self,
         a: &str,
@@ -586,6 +629,19 @@ impl Profile {
         source: HtmlBody,
         result: Result<Vec<u8>>,
     ) -> Result<Vec<u8>> {
+        self.store_download(a, id, Some(part), files, source, result)
+    }
+    // None denotes a speculative body. A foreground read always wins.
+    fn store_download(
+        &self,
+        a: &str,
+        id: &str,
+        requested: Option<usize>,
+        files: Vec<Value>,
+        source: HtmlBody,
+        result: Result<Vec<u8>>,
+    ) -> Result<Vec<u8>> {
+        let part = requested.unwrap_or(0);
         let d = result?;
         let html = matches!(source, HtmlBody::Only);
         let d = if part == 0 {
@@ -615,7 +671,15 @@ impl Profile {
         if d.len() > LIMIT {
             return Err(Error::Invalid);
         }
-        let tx = self.db.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
+        if requested.is_none() && !tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM inbox_bodies WHERE a=? AND id=? AND bytes IS NULL AND expires>unixepoch())",
+            params![a,id], |r| r.get::<_,bool>(0))? {
+            return Ok(d);
+        }
         if part == 0 {
             tx.execute(
                 "DELETE FROM reader_sheets WHERE a=? AND id=?",
@@ -637,6 +701,9 @@ impl Profile {
             "INSERT OR REPLACE INTO parts VALUES(?,?,?,?)",
             params![a, id, part, d],
         )?;
+        if part == 0 {
+            Self::record_body_size(&tx, a, id)?;
+        }
         tx.commit()?;
         eprintln!("Cached {} bytes", d.len());
         Ok(d)
@@ -1021,4 +1088,42 @@ fn missing_plain_body_uses_html_on_first_open() {
         p.document("a", "same").unwrap().as_deref(),
         Some("<p>Digest</p>")
     );
+}
+
+#[test]
+fn late_prefetch_preserves_opened_body_and_disabling_removes_it() {
+    let p = sync::fixtures::profile();
+    let mut f = sync::fixtures::complete("message");
+    let h = &mut f.0[0].as_mut().unwrap().rows[0];
+    h.received = chrono::Utc::now().timestamp();
+    h.labels = vec!["INBOX".into()];
+    p.pull("a", &mut f).unwrap();
+    p.cache_download(
+        "a",
+        "same",
+        0,
+        vec![],
+        HtmlBody::Alternative(b"<p>foreground</p>".to_vec()),
+        Ok(b"opened".to_vec()),
+    )
+    .unwrap();
+    p.store_download(
+        "a",
+        "same",
+        None,
+        vec![],
+        HtmlBody::Absent,
+        Ok(b"late".to_vec()),
+    )
+    .unwrap();
+    assert_eq!(p.cached("a", "same", 0).unwrap().unwrap(), b"opened");
+    assert!(
+        p.document("a", "same")
+            .unwrap()
+            .unwrap()
+            .contains("foreground")
+    );
+    p.configure("a", r#"{"bodyDays":0}"#).unwrap();
+    assert!(p.cached("a", "same", 0).unwrap().is_none());
+    assert!(p.document("a", "same").unwrap().is_none());
 }
