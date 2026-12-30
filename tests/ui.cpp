@@ -2613,10 +2613,16 @@ else if (command === 'draft') {
     QCOMPARE(body->property("text").toString(),QString("Edited offline"));
     // An unresolved earlier revision must offer lookup even after a local edit.
     QVERIFY(QFile(app.dir.filePath("copy-conflict")).open(QIODevice::WriteOnly));
+    const auto nextRevision = editor->property("savedRevision").toInt() + 1;
     body->setProperty("text", "Edited after conflict");
     QTRY_VERIFY(app.item("saveDraft")->isEnabled());
     app.click("saveDraft");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
+    // Closing the editor refreshes accounts before requesting the new list.
+    // The provider can briefly be idle while the old revision is still shown.
+    auto *draftsView = app.win->property("connectedMail").value<QObject *>();
+    QTRY_COMPARE(draftsView->property("current").value<QJSValue>().property("revision").toInt(), nextRevision);
+    QTRY_VERIFY(!draftsView->property("busy").toBool() && !app.providers.busy());
     app.item("liveList")->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_VERIFY(body->isVisible() && copy->isEnabled());
