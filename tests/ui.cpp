@@ -5109,6 +5109,12 @@ esac
       QCOMPARE(convert(image, "markdown", to), "See A & B");
     QCOMPARE(convert("[**See** notes](https://example.invalid/x) here", "markdown", "plain"),
              "See notes (https://example.invalid/x) here");
+    const auto linked = QStringLiteral("[**See** notes](https://example.invalid/x?a=1&b=2) here");
+    QCOMPARE(convert(linked, "markdown", "preview"),
+             "<b>See</b> notes (https://example.invalid/x?a=1&amp;b=2) here");
+    QCOMPARE(convert("<https://example.invalid>", "markdown", "preview"), "https://example.invalid");
+    QCOMPARE(convert("[local](file:///tmp/hidden) [user](https://user:pass@example.invalid)",
+                     "markdown", "preview"), "local user");
     QCOMPARE(convert("<https://example.invalid>", "markdown", "plain"), "https://example.invalid");
     QCOMPARE(convert("[local](file:///tmp/hidden) [user](https://user:pass@example.invalid)",
                      "markdown", "plain"), "local user");

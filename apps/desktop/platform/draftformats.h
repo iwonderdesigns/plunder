@@ -147,7 +147,7 @@ public:
         const QUrl url(href, QUrl::StrictMode);
         if (href != label && url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty()
             && (url.scheme() == "https" || url.scheme() == "http"))
-          out += " (" + href + ")";
+          out += " (" + (preview ? href.toHtmlEscaped() : href) + ")";
         href.clear();
         label.clear();
       };
@@ -163,7 +163,7 @@ public:
         }
         if (!quote.isEmpty())
           text.replace("\n", "\n" + quote);
-        if (to == "plain") {
+        if (to == "plain" || preview) {
           // A single Markdown link may span multiple styled fragments.
           if (style.anchorHref() != href) {
             finishLink();
@@ -171,8 +171,10 @@ public:
           }
           if (!href.isEmpty())
             label += text;
-          out += text;
-          continue;
+          if (to == "plain") {
+            out += text;
+            continue;
+          }
         }
         if (preview)
           text = text.toHtmlEscaped();
