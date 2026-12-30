@@ -296,6 +296,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Inspect returns executable permissions, events, actions, views, preferences and checksums without loading the plugin.
 - Install requires the executable SHA-256 and stores one version per plugin ID under the developer home without service activation.
 - List reports installed contributions and digests. Remove deletes the selected developer copy while preserving the original archive.
+- Process tests rebuild a scaffold byte for byte and check checksum rejection, duplicate installation and independent removal.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**
