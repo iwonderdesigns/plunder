@@ -488,3 +488,14 @@ test('plugin safe mode blocks activation and leaves sample mail available', asyn
   for (const input of ['{', 'x'.repeat(131073)])
     assert.throws(() => execFileSync(server, ['--follow-ups-worker'], { ...options, input }))
 })
+
+test('bundled subject worker returns only a decision and rejects invalid input', t => {
+  const options = profile(t)
+  const run = input => execFileSync(server, ['--subject-worker'], { ...options, input }).toString()
+  assert.equal(run(JSON.stringify('Résumé "example"')), 'allow')
+  assert.equal(run(JSON.stringify(' \u00a0 ')), 'cancel')
+  for (const input of ['{', '{}', JSON.stringify('x'.repeat(131073))])
+    assert.throws(() => run(input))
+  options.env.PLUNDER_SAFE_MODE = '1'
+  assert.throws(() => run(JSON.stringify('Safe mode')), /disabled in safe mode/)
+})

@@ -138,7 +138,9 @@ impl Profile {
                 &id,
                 &json!({"action":"dispatch-scheduled","revision":revision}),
             );
-            if !matches!(result, Ok(ref receipt) if receipt["submission"] == "accepted") {
+            // A policy hold is a completed local decision, not a network failure.
+            if !matches!(result, Ok(ref receipt) if matches!(receipt["submission"].as_str(), Some("accepted" | "held" | "subject-required")))
+            {
                 failed = true;
             }
         }

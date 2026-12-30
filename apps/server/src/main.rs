@@ -2,6 +2,8 @@
 mod extraction;
 mod follow_ups;
 mod notifications;
+mod plugin_worker;
+mod subject_check;
 
 use plunder_ipc::{self as ipc, Command, DEADLINE, Operation, Reply, Request, VERSION};
 use plunder_store::Store;
@@ -344,6 +346,9 @@ async fn main() -> io::Result<()> {
     if args.len() == 1 && args[0].as_os_str() == "--follow-ups-worker" {
         return follow_ups::child();
     }
+    if args.len() == 1 && args[0].as_os_str() == "--subject-worker" {
+        return subject_check::child();
+    }
     if args.len() == 1 && args[0].as_os_str() == "--extract-pdf" {
         return extraction::pdf_child();
     }
@@ -421,7 +426,15 @@ async fn main() -> io::Result<()> {
         ));
     }
     if provider {
-        return plunder_live::run(dir, &args[1..]);
+        if !matches!(args[1].to_str(), Some("draft" | "tick")) {
+            return plunder_live::run(dir, &args[1..], |_| None);
+        }
+        let dir = dir.to_owned();
+        return tokio::task::spawn_blocking(move || {
+            plunder_live::run(&dir, &args[1..], subject_check::check)
+        })
+        .await
+        .map_err(|_| io::Error::other("Provider command failed"))?;
     }
     let secret = if password_mode {
         use std::io::{BufRead, IsTerminal, Read};

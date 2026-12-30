@@ -187,6 +187,12 @@ fn exercise(gmail: bool, reply: Reply, expected: &str) {
     };
     let p = open();
     let mut input = seed(&p, gmail, tmp.path());
+    p.manage(
+        "a",
+        &json!({"action":"subject-check","required":true,
+        "generation":input["generation"],"permissions":["mail.headers","send.cancel"]}),
+    )
+    .unwrap();
     let mid: String =
         p.db.query_row("SELECT mid FROM submissions", [], |row| row.get(0))
             .unwrap();
@@ -277,6 +283,10 @@ fn exercise(gmail: bool, reply: Reply, expected: &str) {
         |addr| {
             let mut p = open();
             p.test_web = Some(addr);
+            p.subject_check = |subject| {
+                assert_eq!(subject, "Résumé");
+                Some(true)
+            };
             p.draft("a", &input)
         },
     );
@@ -431,4 +441,76 @@ fn verify_recovery(p: &mut Profile, gmail: bool, input: &Value, mid: &str) {
         .unwrap(),
         1
     );
+}
+
+#[test]
+fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
+    for scheduled in [false, true] {
+        let tmp = tempfile::tempdir().unwrap();
+        let open = || {
+            Profile::open_keyed(&tmp.path().join("readonly.sqlite"), String::new(), &[7; 32])
+                .unwrap()
+        };
+        let p = open();
+        let mut v = seed(&p, true, tmp.path());
+        v["action"] = json!("undo-send");
+        p.draft("a", &v).unwrap();
+        p.manage(
+            "a",
+            &json!({"action":"subject-check","generation":v["generation"],
+            "required":true,"permissions":["mail.headers","send.cancel"]}),
+        )
+        .unwrap();
+        v["action"] = json!("queue");
+        if scheduled {
+            v["scheduleAt"] = json!(chrono::Utc::now().timestamp() + 600);
+        }
+        p.draft("a", &v).unwrap();
+        p.db.execute("UPDATE submissions SET due=0", []).unwrap();
+        p.db.execute(
+            "INSERT OR REPLACE INTO policies(a,rules,due) VALUES('a','{\"mode\":\"manual\"}',0)",
+            [],
+        )
+        .unwrap();
+        drop(p);
+
+        let mut p = open();
+        p.test_web = Some("127.0.0.1:0".parse().unwrap());
+        v["revision"] = json!(3);
+        v["action"] = json!("dispatch");
+        v["content"]["subject"] = json!("Untrusted replacement");
+        if scheduled {
+            assert_eq!(p.due_schedules().unwrap().len(), 1);
+            p.tick(None).unwrap();
+        } else {
+            assert_eq!(p.draft("a", &v).unwrap()["submission"], "held");
+        }
+        drop(p);
+
+        let mut p = open();
+        p.subject_check = |subject| {
+            assert_eq!(subject, "Reviewed");
+            Some(true)
+        };
+        assert!(p.due_schedules().unwrap().is_empty());
+        p.tick(None).unwrap();
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        v["action"] = json!("open");
+        let saved = p.draft("a", &v).unwrap();
+        assert_eq!(saved["submission"], "held");
+        assert_eq!(saved["content"]["subject"], "Résumé");
+        assert_eq!(saved["content"]["files"][0]["name"], "fixture.bin");
+        v["action"] = json!("undo-send");
+        p.draft("a", &v).unwrap();
+        v["action"] = json!("queue");
+        v["scheduleAt"] = Value::Null;
+        v["content"]["subject"] = json!("Reviewed");
+        let revision = p.draft("a", &v).unwrap()["revision"].as_i64().unwrap();
+        assert_eq!(
+            p.dispatch_once("a", "draft", revision, || Ok("accepted".into()))
+                .unwrap()["submission"],
+            "accepted"
+        );
+        assert_eq!(p.pending_count("a").unwrap(), 0);
+    }
 }

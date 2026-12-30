@@ -3,13 +3,8 @@
 use super::Service;
 use plunder_ipc::{FollowUps, Reply};
 use plunder_store::FollowUpJob;
-use rquickjs::{Context, Function, Runtime};
 use serde_json::{Value, json};
-use std::{
-    io,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{io, sync::Arc, time::Duration};
 use tokio::sync::Notify;
 
 #[derive(Default)]
@@ -133,10 +128,7 @@ impl Service {
         #[cfg(test)]
         let result = execute(job);
         #[cfg(not(test))]
-        let result = tokio::time::timeout(Duration::from_secs(2), dispatch(job))
-            .await
-            .ok()
-            .flatten();
+        let result = dispatch(job).await;
         let mut store = self.mailbox()?;
         if let Some(items) = result
             && store.finish_follow_up(id, &items).is_ok()
@@ -158,46 +150,18 @@ const SOURCE: &str = concat!(
     include_str!("follow_ups.js"),
 );
 
-const LIMIT: usize = 131072;
+pub fn child() -> io::Result<()> {
+    crate::plugin_worker::child(SOURCE)
+}
 
 #[cfg(not(test))]
 async fn dispatch(job: FollowUpJob) -> Option<Value> {
-    use std::process::Stdio;
-    use tokio::io::AsyncWriteExt;
-    let input = request(job)?;
-    let mut worker = tokio::process::Command::new(std::env::current_exe().ok()?)
-        .arg("--follow-ups-worker")
-        .env_clear()
-        .current_dir("/")
-        .kill_on_drop(true)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let mut pipe = worker.stdin.take()?;
-    pipe.write_all(input.as_bytes()).await.ok()?;
-    drop(pipe);
-    let output = worker.wait_with_output().await.ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    validate(std::str::from_utf8(&output.stdout).ok()?)
-}
-
-pub fn child() -> io::Result<()> {
-    use std::io::{Read, Write};
-    let mut input = String::new();
-    io::stdin()
-        .take(LIMIT as u64 + 1)
-        .read_to_string(&mut input)?;
-    let output = evaluate(input).ok_or_else(|| io::Error::other("Plugin callback failed"))?;
-    io::stdout().write_all(output.as_bytes())
+    validate(&crate::plugin_worker::invoke("--follow-ups-worker", request(job)?).await?)
 }
 
 #[cfg(test)]
 fn execute(job: FollowUpJob) -> Option<Value> {
-    validate(&evaluate(request(job)?)?)
+    validate(&crate::plugin_worker::evaluate(SOURCE, request(job)?)?)
 }
 
 fn request(job: FollowUpJob) -> Option<String> {
@@ -210,26 +174,7 @@ fn request(job: FollowUpJob) -> Option<String> {
         let mail = plunder_fake::follow_up_headers(&job.header)?;
         json!({"mail":mail,"items":job.items,"received":job.received,"sent":job.header["sent"].is_string(),"reminder":job.header["reminder"],"settings":job.header["settings"]})
     }.to_string();
-    (input.len() <= LIMIT).then_some(input)
-}
-
-fn evaluate(input: String) -> Option<String> {
-    if input.len() > LIMIT {
-        return None;
-    }
-    let runtime = Runtime::new().ok()?;
-    runtime.set_memory_limit(64 * 1024 * 1024);
-    runtime.set_max_stack_size(512 * 1024);
-    let deadline = Instant::now() + Duration::from_millis(250);
-    runtime.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
-    let context = Context::full(&runtime).ok()?;
-    let output = context
-        .with(|ctx| {
-            let run: Function = ctx.eval(SOURCE)?;
-            run.call::<_, String>((input,))
-        })
-        .ok()?;
-    (output.len() <= 65536).then_some(output)
+    Some(input)
 }
 
 fn validate(output: &str) -> Option<Value> {

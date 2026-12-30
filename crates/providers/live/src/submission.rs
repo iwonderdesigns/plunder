@@ -106,6 +106,51 @@ impl Profile {
         self.db.execute("DELETE FROM senders WHERE a=?", [a])?;
         Ok(())
     }
+    fn subject_grant(&self, a: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT generation FROM subject_checks WHERE a=?",
+                [a],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    pub(super) fn subject_policy(&self, a: &str) -> Result<&'static str> {
+        let grant = self.subject_grant(a)?;
+        Ok(match grant {
+            None => "off",
+            Some(g) if g == self.generation(a)? => "required",
+            Some(_) => "review",
+        })
+    }
+
+    pub(super) fn configure_subject_check(&self, a: &str, v: &Value) -> Result<()> {
+        if !enabled() {
+            return Err(Error::Authorization);
+        }
+        let tx = self.db.unchecked_transaction()?;
+        self.check_generation(a, v)?;
+        if v["required"].as_bool().ok_or(Error::Invalid)? {
+            if !self.writable(a)? || v["permissions"] != json!(["mail.headers", "send.cancel"]) {
+                return Err(Error::Authorization);
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO subject_checks VALUES(?,?)",
+                params![a, self.generation(a)?],
+            )?;
+        } else if tx.execute("DELETE FROM subject_checks WHERE a=?", [a])? == 1 {
+            // Revoking a requirement must never release an existing schedule.
+            tx.execute(
+                "UPDATE submissions SET state='held' WHERE a=? AND state IN ('queued','scheduled')",
+                [a],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(super) fn configure_sender(&self, a: &str, v: &Value) -> Result<()> {
         if !enabled() || !self.writable(a)? {
             return Err(Error::Authorization);
@@ -366,7 +411,7 @@ impl Profile {
         let state = self.submission_state(a, id)?.ok_or(Error::Stale)?;
         if action == "undo-send" {
             if self.db.execute(
-                "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state IN ('queued','scheduled','blocked','rejected')",
+                "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state IN ('queued','scheduled','blocked','rejected','held','subject-required')",
                 params![a, id, revision],
             )? != 1
             {
@@ -411,7 +456,9 @@ impl Profile {
                 .query_row("SELECT host,login FROM senders WHERE a=?", [a], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })?;
-        self.claim(a, id, revision, &mid)?;
+        if let Some(state) = self.claim(a, id, revision, &mid)? {
+            return Ok(json!({"id":id,"revision":revision,"submission":state}));
+        }
         // Only definite non-delivery permits editing the original draft.
         // A crash or ambiguous response leaves the durable fence intact.
         let hold = |state: &str| {
@@ -465,16 +512,47 @@ impl Profile {
             )
             .optional()?
             .ok_or(Error::Stale)?;
-        self.claim(a, id, revision, &mid)?;
+        if let Some(state) = self.claim(a, id, revision, &mid)? {
+            return Ok(json!({"id":id,"revision":revision,"submission":state}));
+        }
         self.reconcile_submission(a, id, revision, transport().ok())
     }
 
-    fn claim(&self, a: &str, id: &str, revision: i64, mid: &str) -> Result<()> {
+    fn claim(&self, a: &str, id: &str, revision: i64, mid: &str) -> Result<Option<&'static str>> {
+        // No database transaction spans a worker call. Only an approved,
+        // current connection may disclose the subject of this exact revision.
+        let grant = self.subject_grant(a)?;
+        let held = match &grant {
+            None => None,
+            Some(g) if *g == self.generation(a)? && self.writable(a)? => {
+                let subject: String = self
+                    .db
+                    .query_row(
+                        "SELECT json_extract(d.saved,'$.subject') FROM submissions s
+                     JOIN local_drafts d USING(a,id,revision)
+                     JOIN subject_checks g USING(a,generation)
+                     JOIN connections c USING(a,generation)
+                     WHERE s.a=? AND s.id=? AND s.revision=? AND s.mid=? AND d.recovery IS NULL
+                     AND (s.state='queued' OR (s.state='scheduled' AND s.due<=unixepoch()))",
+                        params![a, id, revision, mid],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .ok_or(Error::Stale)?;
+                match (self.subject_check)(&subject) {
+                    Some(true) => None,
+                    Some(false) => Some("subject-required"),
+                    None => Some("held"),
+                }
+            }
+            _ => Some("held"),
+        };
         // Selection and address validation can race with changes from another
         // process. Check the current grant, sender and revision in the same
         // statement that fences transport, including for unattended schedules.
         if self.db.execute(
-            "UPDATE submissions SET state='uncertain' WHERE a=? AND id=? AND revision=? AND mid=?
+            "UPDATE submissions SET state=? WHERE a=? AND id=? AND revision=? AND mid=?
+            AND (SELECT generation FROM subject_checks WHERE a=submissions.a) IS ?
             AND generation=(SELECT generation FROM connections WHERE a=submissions.a)
             AND EXISTS (SELECT 1 FROM local_drafts d
                 WHERE d.a=submissions.a AND d.id=submissions.id AND d.revision=submissions.revision
@@ -486,12 +564,12 @@ impl Profile {
                     OR EXISTS (SELECT 1 FROM sender_aliases alt WHERE alt.a=s.a
                         AND alt.address=json_extract(submissions.recipients,'$[0]'))))
             AND (state='queued' OR (state='scheduled' AND due<=unixepoch()))",
-            params![a, id, revision, mid],
+            params![held.unwrap_or("uncertain"), a, id, revision, mid, grant],
         )? != 1
         {
             return Err(Error::Stale);
         }
-        Ok(())
+        Ok(held)
     }
 
     // Called inside the acceptance transaction while the queued revision
@@ -703,6 +781,68 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn subject_grants_are_scoped_and_revocation_never_releases_queued_mail() {
+        let (mut p, mut v) = setup();
+        let mut grant = json!({"action":"subject-check","generation":v["generation"],
+            "required":true,"permissions":["mail.headers"]});
+        assert_eq!(p.manage("a", &grant), Err(Error::Authorization));
+        grant["permissions"] = json!(["mail.headers", "send.cancel"]);
+        p.manage("a", &grant).unwrap();
+        assert_eq!(p.subject_policy("b").unwrap(), "off");
+        p.draft("a", &v).unwrap();
+        grant["required"] = json!(false);
+        p.manage("a", &grant).unwrap();
+        grant["required"] = json!(true);
+        p.manage("a", &grant).unwrap();
+        assert_eq!(
+            p.submission_state("a", "draft").unwrap().as_deref(),
+            Some("held")
+        );
+        p.subject_check = |_| panic!("revoked approval");
+        assert_eq!(
+            p.dispatch_once("a", "draft", 1, || panic!()),
+            Err(Error::Stale)
+        );
+        p.access("a", true).unwrap();
+        assert_eq!(p.manage("a", &grant), Err(Error::Stale));
+        assert_eq!(p.subject_policy("a").unwrap(), "review");
+        p.configure_sender("a", &json!({"address":"lab@example.invalid"}))
+            .unwrap();
+        v["generation"] = json!(p.generation("a").unwrap());
+        v["id"] = json!("other");
+        p.draft("a", &v).unwrap();
+        assert_eq!(
+            p.dispatch_once("a", "other", 1, || panic!()).unwrap()["submission"],
+            "held"
+        );
+    }
+
+    #[test]
+    fn cancellation_checks_the_saved_subject_and_never_calls_transport() {
+        let (mut p, mut v) = setup();
+        v["content"]["subject"] = json!("   ");
+        p.draft("a", &v).unwrap();
+        p.manage(
+            "a",
+            &json!({"action":"subject-check","generation":v["generation"],
+            "required":true,"permissions":["mail.headers","send.cancel"]}),
+        )
+        .unwrap();
+        p.subject_check = |subject| {
+            assert_eq!(subject, "   ");
+            Some(false)
+        };
+        assert_eq!(
+            p.dispatch_once("a", "draft", 1, || panic!()).unwrap()["submission"],
+            "subject-required"
+        );
+        assert_eq!(
+            p.dispatch_once("a", "draft", 1, || panic!()),
+            Err(Error::Stale)
+        );
     }
 
     #[test]

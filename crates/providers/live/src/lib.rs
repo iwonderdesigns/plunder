@@ -66,6 +66,7 @@ fn valid(alias: &str) -> bool {
 struct Profile {
     db: Connection,
     namespace: String,
+    subject_check: fn(&str) -> Option<bool>,
     #[cfg(test)]
     test_imap: Option<fn() -> Session<std::net::TcpStream>>,
     #[cfg(test)]
@@ -129,6 +130,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS deleted_drafts(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,PRIMARY KEY(a,id));
  CREATE TABLE IF NOT EXISTS local_drafts(a TEXT REFERENCES accounts ON DELETE RESTRICT,id TEXT,revision INTEGER NOT NULL,saved TEXT,recovery TEXT,modified INTEGER NOT NULL,PRIMARY KEY(a,id));
  CREATE TABLE IF NOT EXISTS writing(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,settings TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS subject_checks(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,generation TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS senders(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,address TEXT NOT NULL,host TEXT,login TEXT);
  CREATE TABLE IF NOT EXISTS sender_aliases(a TEXT REFERENCES senders ON DELETE CASCADE,address TEXT NOT NULL,PRIMARY KEY(a,address));
  CREATE TABLE IF NOT EXISTS draft_copies(a TEXT,id TEXT,revision INTEGER NOT NULL,mid TEXT UNIQUE NOT NULL,remote TEXT,
@@ -156,6 +158,7 @@ impl Profile {
         Ok(Self {
             db,
             namespace,
+            subject_check: |_| None,
             #[cfg(test)]
             test_imap: None,
             #[cfg(test)]
@@ -301,6 +304,7 @@ impl Profile {
                 Ok(())
             }
             "writing" => self.set_writing(a, v),
+            "subject-check" => self.configure_subject_check(a, v),
             "sender" => self.configure_sender(a, v),
             "remove" => self.forget(a, true),
             "disconnect" => self.forget(a, false),
@@ -467,7 +471,11 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
     }
 }
 
-pub fn run(dir: &Path, args: &[std::path::PathBuf]) -> io::Result<()> {
+pub fn run(
+    dir: &Path,
+    args: &[std::path::PathBuf],
+    subject_check: fn(&str) -> Option<bool>,
+) -> io::Result<()> {
     if std::env::var_os("PLUNDER_RUNTIME_DIR").is_none()
         || dir.join("password.salt").try_exists()?
     {
@@ -484,7 +492,10 @@ pub fn run(dir: &Path, args: &[std::path::PathBuf]) -> io::Result<()> {
     }
     let _locks = lock_profile(dir, &args)?;
     Profile::open(dir)
-        .and_then(|p| p.command(&args))
+        .and_then(|mut p| {
+            p.subject_check = subject_check;
+            p.command(&args)
+        })
         .map_err(|e| io::Error::other(format!("read-only provider: {e:?}")))
 }
 
