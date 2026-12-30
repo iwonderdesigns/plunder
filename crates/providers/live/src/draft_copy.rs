@@ -44,6 +44,15 @@ impl Profile {
         self.copy_revision(a, id, v, &mut session)
     }
 
+    fn check_copy_sender(&self, a: &str, sender: &str) -> Result<()> {
+        let (config, identity, _) = self.account(a)?.ok_or(Error::Missing)?;
+        match config {
+            Config::Gmail if sender.eq_ignore_ascii_case(&identity) => Ok(()),
+            Config::Jmap { .. } if self.identities(a)?.iter().any(|s| s == sender) => Ok(()),
+            _ => Err(Error::Stale),
+        }
+    }
+
     fn copy_revision(
         &self,
         a: &str,
@@ -109,12 +118,11 @@ impl Profile {
         }
         let saved = saved.ok_or(Error::Stale)?;
         let text: Value = serde_json::from_str(&saved).map_err(storage)?;
-        let (config, identity, _) = self.account(a)?.ok_or(Error::Missing)?;
         let sender = field(v, "sender")?;
-        if (config == Config::Gmail && !sender.eq_ignore_ascii_case(&identity))
-            || text["identity"]
-                .as_str()
-                .is_some_and(|from| !from.is_empty() && from != sender)
+        self.check_copy_sender(a, sender)?;
+        if text["identity"]
+            .as_str()
+            .is_some_and(|from| !from.is_empty() && from != sender)
         {
             return Err(Error::Stale);
         }
@@ -128,6 +136,7 @@ impl Profile {
         // Claim atomically, then release SQLite before any provider write.
         let tx = self.db.unchecked_transaction()?;
         self.check_generation(a, v)?;
+        self.check_copy_sender(a, sender)?;
         if !self.writable(a)? || !tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM local_drafts WHERE a=? AND id=? AND revision=? AND saved=? AND recovery IS NULL)",
             params![a,id,revision,saved],|r|r.get::<_,bool>(0))? || self.submission_state(a,id)?.is_some(){
@@ -396,6 +405,68 @@ mod tests {
         assert_eq!(checked["copyState"], "confirmed");
         assert_eq!(checked["copyRevision"], 1);
         assert_eq!(f.created, 0);
+    }
+
+    #[test]
+    fn jmap_sender_must_still_be_approved_after_preparation() {
+        let p = sync::fixtures::profile();
+        let v = save(&p);
+        p.db.execute(
+            "UPDATE accounts SET config=? WHERE alias='a'",
+            [json!({"Jmap":{"host":"jmap.example.invalid"}}).to_string()],
+        )
+        .unwrap();
+        p.db.execute(
+            "INSERT INTO senders VALUES('a','primary@example.invalid',NULL,NULL)",
+            [],
+        )
+        .unwrap();
+        let mut f = Fake::default();
+        assert_eq!(p.copy_revision("a", "draft", &v, &mut f), Err(Error::Stale));
+        assert_eq!(f.created, 0);
+        p.db.execute(
+            "INSERT INTO sender_aliases(a,address) VALUES('a','me@example.invalid')",
+            [],
+        )
+        .unwrap();
+        struct Revoke<'a>(&'a Profile);
+        impl DraftProvider for Revoke<'_> {
+            fn prepare(&mut self, _: &str) -> Result<String> {
+                assert_eq!(
+                    self.0
+                        .db
+                        .execute("DELETE FROM sender_aliases WHERE a='a'", [])?,
+                    1
+                );
+                Ok("Drafts".into())
+            }
+            fn lookup(&mut self, _: &str) -> Result<Option<String>> {
+                panic!("unexpected lookup")
+            }
+            fn create(&mut self, _: &str, _: &[u8]) -> Result<String> {
+                panic!("revoked sender")
+            }
+        }
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut Revoke(&p)),
+            Err(Error::Stale)
+        );
+        assert_eq!(
+            p.db.query_row("SELECT count(*) FROM draft_copies", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        p.db.execute(
+            "INSERT INTO sender_aliases(a,address) VALUES('a','me@example.invalid')",
+            [],
+        )
+        .unwrap();
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
+            "confirmed"
+        );
+        assert_eq!(f.created, 1);
     }
 
     #[test]
