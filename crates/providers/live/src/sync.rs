@@ -71,12 +71,18 @@ impl View {
 }
 
 pub struct Ticket {
+    #[cfg(test)]
+    test_web: Option<std::net::SocketAddr>,
     config: Config,
     identity: String,
     secret: Zeroizing<String>,
 }
 impl Ticket {
     pub fn login(self) -> Result<Session> {
+        #[cfg(test)]
+        if let Some(addr) = self.test_web {
+            return Ok(auth::loopback_session(addr, self.config == Config::Gmail));
+        }
         let (session, who) = Session::login(&self.config, &self.secret)?;
         if who != self.identity {
             return Err(Error::Authorization);
@@ -117,8 +123,19 @@ impl Profile {
                 (retry - Utc::now().timestamp()).max(1) as u64
             ));
         }
-        let secret = Zeroizing::new(self.entry(a)?.get_password().map_err(storage)?);
+        let password = || self.entry(a)?.get_password().map_err(storage);
+        #[cfg(test)]
+        let password = || {
+            if self.test_web.is_some() {
+                Ok(String::new())
+            } else {
+                password()
+            }
+        };
+        let secret = Zeroizing::new(password()?);
         Ok(Ticket {
+            #[cfg(test)]
+            test_web: self.test_web,
             config: c,
             identity: id,
             secret,

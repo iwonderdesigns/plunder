@@ -68,6 +68,8 @@ struct Profile {
     namespace: String,
     #[cfg(test)]
     test_imap: Option<fn() -> Session<std::net::TcpStream>>,
+    #[cfg(test)]
+    test_web: Option<std::net::SocketAddr>,
 }
 impl Profile {
     fn entry(&self, id: &str) -> Result<keyring::Entry> {
@@ -156,6 +158,8 @@ impl Profile {
             namespace,
             #[cfg(test)]
             test_imap: None,
+            #[cfg(test)]
+            test_web: None,
         })
     }
     fn account(&self, a: &str) -> Result<Option<(Config, String, String)>> {

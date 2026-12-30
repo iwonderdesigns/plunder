@@ -1,0 +1,434 @@
+//! Single-use HTTP fixtures. No provider discovery, real tokens or keyring.
+use super::*;
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
+
+fn request(stream: &mut TcpStream) -> (String, Vec<u8>) {
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .unwrap();
+    let mut reader = BufReader::new(stream);
+    let mut lines = reader.by_ref().lines();
+    let first = lines.next().unwrap().unwrap();
+    let mut length = 0;
+    let mut authorized = false;
+    for line in lines {
+        let line = line.unwrap();
+        if line.is_empty() {
+            break;
+        }
+        let (name, value) = line.split_once(':').unwrap();
+        if name.eq_ignore_ascii_case("authorization") {
+            authorized = value.trim() == "Bearer synthetic";
+        }
+        if name.eq_ignore_ascii_case("content-length") {
+            length = value.trim().parse::<usize>().unwrap();
+        }
+    }
+    assert!(authorized && length < 65536);
+    let mut bytes = vec![0; length];
+    reader.read_exact(&mut bytes).unwrap();
+    (first, bytes)
+}
+
+fn serve<T>(
+    mut reply: impl FnMut(&str, &[u8]) -> Option<(u16, Value)> + Send,
+    exercise: impl FnOnce(std::net::SocketAddr) -> T,
+) -> T {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::scope(|scope| {
+        let (end, stop) = std::sync::mpsc::channel::<()>();
+        listener.set_nonblocking(true).unwrap();
+        scope.spawn(move || loop {
+            let mut stream = match listener.accept() {
+                Ok((socket, _)) => socket,
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                    let wait = stop.recv_timeout(Duration::from_millis(1));
+                    if !matches!(wait, Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                        break;
+                    }
+                    continue;
+                }
+                Err(e) => panic!("{e}"),
+            };
+            stream.set_nonblocking(false).unwrap();
+            let (line, bytes) = request(&mut stream);
+            if let Some((code, value)) = reply(&line, &bytes) {
+                let body = value.to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 {code} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                ).unwrap();
+            }
+        });
+        let result = exercise(addr);
+        drop(end);
+        result
+    })
+}
+
+fn call(bytes: &[u8]) -> (String, Value) {
+    let v: Value = serde_json::from_slice(bytes).unwrap();
+    let call = &v["methodCalls"][0];
+    assert_eq!(call[1]["accountId"], "lab");
+    assert_eq!(call[2], "p");
+    (call[0].as_str().unwrap().into(), call[1].clone())
+}
+
+fn jmap(method: &str, mut args: Value) -> Option<(u16, Value)> {
+    args["accountId"] = json!("lab");
+    Some((200, json!({"methodResponses":[[method,args,"p"]]})))
+}
+
+fn folders() -> Value {
+    json!({"list":[{"id":"s","role":"sent","myRights":{"mayAddItems":true}},
+        {"id":"d","role":"drafts","myRights":{"mayAddItems":true}}]})
+}
+
+#[test]
+fn sent_lookup_requires_one_total_match() {
+    let result = serve(
+        |_, bytes| {
+            let (method, _) = call(bytes);
+            let args = match method.as_str() {
+                "Mailbox/get" => folders(),
+                "Email/query" => json!({"ids":["m"],"total":2}),
+                "Email/get" => {
+                    json!({"list":[{"id":"m","mailboxIds":{"s":true},"messageId":["test@plunder.invalid"]}]})
+                }
+                _ => panic!("unexpected call"),
+            };
+            jmap(&method, args)
+        },
+        |addr| auth::loopback_session(addr, false).find_sent("<test@plunder.invalid>"),
+    );
+    assert_eq!(result, Ok(None));
+}
+
+fn seed(p: &Profile, gmail: bool, dir: &Path) -> Value {
+    let config = if gmail {
+        Config::Gmail
+    } else {
+        Config::Jmap {
+            host: "lab.invalid".into(),
+        }
+    };
+    p.db.execute(
+        "INSERT INTO accounts VALUES('a',?,'lab','connected')",
+        [json!(config).to_string()],
+    )
+    .unwrap();
+    p.access("a", true).unwrap();
+    p.db.execute(
+        "INSERT INTO senders VALUES('a','sender@example.invalid',NULL,NULL)",
+        [],
+    )
+    .unwrap();
+    let mut v = json!({"id":"draft","revision":0,"generation":p.generation("a").unwrap(),
+        "action":"queue","sender":"sender@example.invalid","content":{"recipient":"to@example.invalid",
+        "cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello, 世界","format":"plain"}});
+    let path = dir.join("fixture.bin");
+    std::fs::write(&path, [0, 255, 42, 127]).unwrap();
+    v["action"] = json!("attach");
+    v["path"] = json!(path);
+    let file = p.draft("a", &v).unwrap()["added"].clone();
+    std::fs::remove_file(path).unwrap();
+    v["content"]["files"] = json!([file]);
+    v["revision"] = json!(1);
+    v["action"] = json!("queue");
+    p.draft("a", &v).unwrap();
+    v["revision"] = json!(2);
+    v["action"] = json!("dispatch");
+    v["now"] = json!(true);
+    v
+}
+
+fn verify_mime(raw: &[u8], mid: &str, gmail: bool) {
+    use mailparse::MailHeaderMap;
+    let msg = mailparse::parse_mail(raw).unwrap();
+    for (name, value) in [
+        ("Message-ID", mid),
+        ("Subject", "Résumé"),
+        ("From", "sender@example.invalid"),
+        ("To", "to@example.invalid"),
+        ("Cc", "cc@example.invalid"),
+    ] {
+        assert_eq!(msg.headers.get_first_value(name).as_deref(), Some(value));
+    }
+    // Gmail reads its envelope from the MIME. JMAP has a separate envelope.
+    assert_eq!(
+        msg.headers.get_first_value("Bcc").as_deref(),
+        gmail.then_some("blind@example.invalid")
+    );
+    assert_eq!(msg.subparts.len(), 2);
+    assert_eq!(msg.subparts[0].get_body().unwrap().trim(), "Hello, 世界");
+    assert_eq!(msg.subparts[1].get_body_raw().unwrap(), [0, 255, 42, 127]);
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Reply {
+    Accept,
+    Reject,
+    Lost,
+    Malformed,
+    Setup,
+    LostImport,
+    ServerError,
+}
+
+fn exercise(gmail: bool, reply: Reply, expected: &str) {
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    let tmp = tempfile::tempdir().unwrap();
+    let open = || {
+        Profile::open_keyed(&tmp.path().join("readonly.sqlite"), String::new(), &[7; 32]).unwrap()
+    };
+    let p = open();
+    let mut input = seed(&p, gmail, tmp.path());
+    let mid: String =
+        p.db.query_row("SELECT mid FROM submissions", [], |row| row.get(0))
+            .unwrap();
+    drop(p);
+    let mut submits = 0;
+    let mut imports = 0;
+    let result = serve(
+        |line, bytes| {
+            if gmail {
+                assert_eq!(line, "POST /messages/send HTTP/1.1");
+                let v: Value = serde_json::from_slice(bytes).unwrap();
+                let raw = URL_SAFE_NO_PAD.decode(v["raw"].as_str().unwrap()).unwrap();
+                verify_mime(&raw, &mid, true);
+                submits += 1;
+                return match reply {
+                    Reply::Accept => Some((200, json!({"id":"sent"}))),
+                    Reply::Reject => Some((400, json!({"error":{"code":400}}))),
+                    Reply::Lost => None,
+                    Reply::Malformed => Some((200, json!({}))),
+                    Reply::Setup | Reply::LostImport => unreachable!(),
+                    Reply::ServerError => Some((503, json!({}))),
+                };
+            }
+            if line == "POST /upload/lab HTTP/1.1" {
+                verify_mime(bytes, &mid, false);
+                return Some((201, json!({"accountId":"lab","blobId":"blob"})));
+            }
+            assert_eq!(line, "POST /api HTTP/1.1");
+            let (method, args) = call(bytes);
+            let result = match method.as_str() {
+                "Identity/get" if reply == Reply::Setup => json!({"list":[]}),
+                "Identity/get" => json!({"list":[{"id":"me","email":"sender@example.invalid"}]}),
+                "Mailbox/get" => folders(),
+                "Email/import" => {
+                    imports += 1;
+                    if reply == Reply::LostImport {
+                        return None;
+                    }
+                    assert_eq!(args["emails"]["mail"]["blobId"], "blob");
+                    assert_eq!(args["emails"]["mail"]["mailboxIds"], json!({"d":true}));
+                    json!({"created":{"mail":{"id":"imported"}}})
+                }
+                "EmailSubmission/set" => {
+                    submits += 1;
+                    let send = &args["create"]["send"];
+                    assert_eq!(send["identityId"], "me");
+                    assert_eq!(send["emailId"], "imported");
+                    assert_eq!(
+                        send["envelope"]["mailFrom"]["email"],
+                        "sender@example.invalid"
+                    );
+                    let mut recipients = send["envelope"]["rcptTo"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|v| v["email"].as_str().unwrap())
+                        .collect::<Vec<_>>();
+                    recipients.sort_unstable();
+                    assert_eq!(
+                        recipients,
+                        [
+                            "blind@example.invalid",
+                            "cc@example.invalid",
+                            "to@example.invalid"
+                        ]
+                    );
+                    assert_eq!(
+                        args["onSuccessUpdateEmail"]["#send"],
+                        json!({"mailboxIds/d":null,"mailboxIds/s":true,"keywords/$draft":null})
+                    );
+                    match reply {
+                        Reply::Accept => json!({"created":{"send":{"id":"sent"}}}),
+                        Reply::Reject => {
+                            json!({"notCreated":{"send":{"type":"invalidRecipients"}}})
+                        }
+                        Reply::Malformed => {
+                            json!({"created":{"send":{"id":"sent"}},"notCreated":{"send":{"type":"invalidRecipients"}}})
+                        }
+                        Reply::Lost => return None,
+                        Reply::Setup | Reply::LostImport => unreachable!(),
+                        Reply::ServerError => return Some((503, json!({}))),
+                    }
+                }
+                _ => panic!("unexpected provider method"),
+            };
+            jmap(&method, result)
+        },
+        |addr| {
+            let mut p = open();
+            p.test_web = Some(addr);
+            p.draft("a", &input)
+        },
+    );
+    assert_eq!(
+        submits,
+        usize::from(!matches!(reply, Reply::Setup | Reply::LostImport))
+    );
+    assert_eq!(imports, usize::from(!gmail && reply != Reply::Setup));
+    assert_eq!(result.unwrap()["submission"], expected, "{gmail} {reply:?}");
+    let mut p = open();
+    // A second dispatch after restart must fail before opening a connection.
+    p.test_web = Some("127.0.0.1:0".parse().unwrap());
+    assert_eq!(p.draft("a", &input), Err(Error::Stale));
+    if expected == "accepted" {
+        assert_eq!(p.pending_count("a").unwrap(), 0);
+        assert_eq!(p.draft_count("a").unwrap(), 0);
+    } else {
+        assert_eq!(
+            p.submission_state("a", "draft").unwrap().as_deref(),
+            Some(expected)
+        );
+        input["action"] = json!("undo-send");
+        if expected == "uncertain" {
+            assert_eq!(p.draft("a", &input), Err(Error::Stale));
+            if reply == Reply::Lost {
+                input["action"] = json!("check-send");
+                verify_recovery(&mut p, gmail, &input, &mid);
+            }
+        } else {
+            p.draft("a", &input).unwrap();
+            input["action"] = json!("open");
+            let draft = p.draft("a", &input).unwrap();
+            assert_eq!(draft["content"]["body"], "Hello, 世界");
+            assert_eq!(draft["content"]["files"], input["content"]["files"]);
+        }
+    }
+}
+
+#[test]
+fn gmail_and_jmap_accept_once() {
+    for gmail in [true, false] {
+        exercise(gmail, Reply::Accept, "accepted");
+    }
+}
+#[test]
+fn rejected_web_sends_are_editable() {
+    for gmail in [true, false] {
+        exercise(gmail, Reply::Reject, "rejected");
+    }
+    exercise(false, Reply::Setup, "blocked");
+    exercise(false, Reply::LostImport, "blocked");
+}
+#[test]
+fn ambiguous_web_sends_stay_pending() {
+    for gmail in [true, false] {
+        exercise(gmail, Reply::Lost, "uncertain");
+        exercise(gmail, Reply::ServerError, "uncertain");
+        exercise(gmail, Reply::Malformed, "uncertain");
+    }
+}
+
+// Exercise the actual Check Sent command after an encrypted-profile restart.
+// Only the final unambiguous response may retire the queued draft.
+fn verify_recovery(p: &mut Profile, gmail: bool, input: &Value, mid: &str) {
+    let bare = mid.trim_matches(['<', '>']);
+    for scenario in ["other", "draft", "multiple", "exact"] {
+        let observed = if scenario == "other" {
+            "another@plunder.invalid"
+        } else {
+            bare
+        };
+        let result = serve(
+            |line, bytes| {
+                if gmail {
+                    if line.starts_with("GET /messages?") {
+                        let target = line.split_whitespace().nth(1).unwrap();
+                        let (_, query) = target.split_once('?').unwrap();
+                        let params = url::form_urlencoded::parse(query.as_bytes())
+                            .into_owned()
+                            .collect::<Vec<_>>();
+                        assert_eq!(
+                            params,
+                            vec![("q".into(), format!("in:sent rfc822msgid:{bare}"))]
+                        );
+                        let mut response = json!({"messages":[{"id":"m"}]});
+                        if scenario == "multiple" {
+                            response["nextPageToken"] = json!("next");
+                        }
+                        return Some((200, response));
+                    }
+                    assert_eq!(
+                        line,
+                        "GET /messages/m?format=metadata&metadataHeaders=Message-ID HTTP/1.1"
+                    );
+                    let labels = if scenario == "draft" {
+                        json!(["SENT", "DRAFT"])
+                    } else {
+                        json!(["SENT"])
+                    };
+                    return Some((
+                        200,
+                        json!({"id":"m","labelIds":labels,
+                    "payload":{"headers":[{"name":"Message-ID","value":format!("<{observed}>")}]}}),
+                    ));
+                }
+                let (method, args) = call(bytes);
+                let result = match method.as_str() {
+                    "Mailbox/get" => folders(),
+                    "Email/query" => {
+                        assert_eq!(
+                            args["filter"],
+                            json!({"inMailbox":"s","header":["Message-ID",bare]})
+                        );
+                        assert_eq!(args["calculateTotal"], true);
+                        json!({"total":1,"ids":["m"]})
+                    }
+                    "Email/get" => {
+                        assert_eq!(args["ids"], json!(["m"]));
+                        let mut rows = vec![
+                            json!({"id":"m","messageId":[observed],"mailboxIds":{"s":true},
+                        "keywords":{"$draft":scenario=="draft"}}),
+                        ];
+                        if scenario == "multiple" {
+                            rows.push(rows[0].clone());
+                        }
+                        json!({"list":rows})
+                    }
+                    _ => panic!("unexpected call during receipt lookup"),
+                };
+                jmap(&method, result)
+            },
+            |addr| {
+                p.test_web = Some(addr);
+                p.draft("a", input)
+            },
+        )
+        .unwrap();
+        let exact = scenario == "exact";
+        assert_eq!(
+            result["submission"],
+            if exact { "accepted" } else { "uncertain" }
+        );
+        assert_eq!(p.pending_count("a").unwrap(), i64::from(!exact));
+    }
+    assert_eq!(p.draft("a", input), Err(Error::Stale));
+    assert_eq!(
+        p.db.query_row(
+            "SELECT count(*) FROM receipts WHERE a='a' AND mid=? AND provider_id='m'",
+            [mid],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+}

@@ -411,19 +411,19 @@ impl Profile {
                 .query_row("SELECT host,login FROM senders WHERE a=?", [a], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })?;
+        self.claim(a, id, revision, &mid)?;
+        // Only definite non-delivery permits editing the original draft.
+        // A crash or ambiguous response leaves the durable fence intact.
+        let hold = |state: &str| {
+            if self.db.execute(
+                "UPDATE submissions SET state=? WHERE a=? AND id=? AND revision=? AND mid=? AND state='uncertain'",
+                params![state, a, id, revision, mid],
+            )? != 1 {
+                return Err(Error::Stale);
+            }
+            Ok(json!({"id":id,"revision":revision,"submission":state}))
+        };
         if let (Some(h), Some(user)) = (host, login) {
-            self.claim(a, id, revision, &mid)?;
-            // Only definite non-delivery permits editing the original draft.
-            // A crash or ambiguous response leaves the durable fence intact.
-            let hold = |state: &str| {
-                if self.db.execute(
-                    "UPDATE submissions SET state=? WHERE a=? AND id=? AND revision=? AND mid=? AND state='uncertain'",
-                    params![state,a,id,revision,mid],
-                )? != 1 {
-                    return Err(Error::Stale);
-                }
-                Ok(json!({"id":id,"revision":revision,"submission":state}))
-            };
             let Ok(mut conn) = connect(&h, &user) else {
                 return hold("blocked");
             };
@@ -435,9 +435,17 @@ impl Profile {
             conn.abort();
             result
         } else {
-            let mut session = self.ticket(a)?.login()?;
-            session.check_sender(&from)?;
-            self.claim_and_dispatch(a, id, revision, &mid, || session.submit(&from, &to, &raw))
+            let Ok(session) = self.ticket(a).and_then(|ticket| ticket.login()) else {
+                return hold("blocked");
+            };
+            match session.submit(&from, &to, &raw) {
+                Ok(receipt) => self.accept(a, id, revision, &receipt),
+                Err(auth::SendFailure::Blocked) => hold("blocked"),
+                Err(auth::SendFailure::Rejected) => hold("rejected"),
+                Err(auth::SendFailure::Uncertain) => {
+                    Ok(json!({"id":id,"revision":revision,"submission":"uncertain"}))
+                }
+            }
         }
     }
     #[cfg(test)]
@@ -457,7 +465,8 @@ impl Profile {
             )
             .optional()?
             .ok_or(Error::Stale)?;
-        self.claim_and_dispatch(a, id, revision, &mid, transport)
+        self.claim(a, id, revision, &mid)?;
+        self.reconcile_submission(a, id, revision, transport().ok())
     }
 
     fn claim(&self, a: &str, id: &str, revision: i64, mid: &str) -> Result<()> {
@@ -473,20 +482,6 @@ impl Profile {
         Ok(())
     }
 
-    fn claim_and_dispatch(
-        &self,
-        a: &str,
-        id: &str,
-        revision: i64,
-        mid: &str,
-        transport: impl FnOnce() -> Result<String>,
-    ) -> Result<Value> {
-        self.claim(a, id, revision, mid)?;
-        match transport() {
-            Ok(receipt) => self.accept(a, id, revision, &receipt),
-            Err(_) => Ok(json!({"id":id,"revision":revision,"submission":"uncertain"})),
-        }
-    }
     // Called inside the acceptance transaction while the queued revision
     // and its files are still locked. Never include the private Bcc envelope
     // in the reader or Reply all targets.
@@ -848,3 +843,6 @@ mod tests {
 
 #[cfg(test)]
 mod smtp_tests;
+
+#[cfg(test)]
+mod web_tests;

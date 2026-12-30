@@ -75,7 +75,10 @@ impl Config {
     }
 }
 fn agent() -> ureq::Agent {
-    ureq::Agent::config_builder()
+    let config = ureq::Agent::config_builder();
+    #[cfg(test)]
+    let config = config.proxy(None);
+    config
         .max_redirects(0)
         .http_status_as_error(false)
         .timeout_global(Some(TIME))
@@ -224,14 +227,31 @@ fn authorize(id: &str, secret: &str, write: bool) -> Result<String> {
             .to_string(),
     )
 }
+#[derive(Debug)]
+pub(super) enum SendFailure {
+    Blocked,
+    Rejected,
+    Uncertain,
+}
+
 const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
 pub struct Web {
+    #[cfg(test)]
+    gmail_fixture: Option<String>,
     upload: Option<String>,
     editable: bool,
     token: Zeroizing<String>,
     pub download: String,
 }
 impl Web {
+    fn gmail_base(&self) -> &str {
+        #[cfg(test)]
+        if let Some(base) = &self.gmail_fixture {
+            return base;
+        }
+        GMAIL
+    }
+
     pub fn call(&self, url: &str, id: &str, method: &str, args: Value) -> Result<Value> {
         if !matches!(
             method,
@@ -281,6 +301,15 @@ impl Web {
                 .send_json(&data)
                 .map_err(http)?,
         )?;
+        // Submission may also return an implicit Email/set response. Two
+        // responses for the submission itself cannot confirm one attempt.
+        if method == "EmailSubmission/set"
+            && v["methodResponses"]
+                .as_array()
+                .is_none_or(|rows| rows.iter().skip(1).any(|row| row[0] == method))
+        {
+            return Err(Error::Invalid);
+        }
         let r = &v["methodResponses"][0];
         if r[0] == "error"
             && matches!(
@@ -351,6 +380,8 @@ impl Session {
                     ("grant_type", "refresh_token"),
                 ])?;
                 let w = Web {
+                    #[cfg(test)]
+                    gmail_fixture: None,
                     upload: None,
                     editable: v["modify"] == true
                         && t["scope"].as_str().is_none_or(|s| s == gmail_scope(true)),
@@ -362,6 +393,8 @@ impl Session {
             }
             Config::Jmap { host } => {
                 let mut w = Web {
+                    #[cfg(test)]
+                    gmail_fixture: None,
                     upload: None,
                     editable: false,
                     download: String::new(),
@@ -451,6 +484,7 @@ impl Web {
 #[test]
 fn refuse_cross_origin_download_and_writes_before_network() {
     let w = Web {
+        gmail_fixture: None,
         upload: None,
         editable: false,
         token: Zeroizing::new("test".into()),
@@ -543,17 +577,46 @@ impl Web {
         from: &str,
         to: &[String],
         raw: &[u8],
-    ) -> Result<String> {
-        let identity = self.identity(url, a, from)?;
-        let drafts = self.role(url, a, "drafts")?;
-        let sent = self.role(url, a, "sent")?;
-        let id = self.import_draft(url, a, &drafts, raw)?;
+    ) -> std::result::Result<String, SendFailure> {
+        use SendFailure::*;
+        // Uploading a blob or importing a draft cannot submit mail. A
+        // provider draft may remain if a later step fails.
+        let identity = self.identity(url, a, from).map_err(|_| Blocked)?;
+        let drafts = self.role(url, a, "drafts").map_err(|_| Blocked)?;
+        let sent = self.role(url, a, "sent").map_err(|_| Blocked)?;
+        if drafts == sent {
+            return Err(Blocked);
+        }
+        let id = self
+            .import_draft(url, a, &drafts, raw)
+            .map_err(|_| Blocked)?;
         let rcpt: Vec<Value> = to.iter().map(|addr| json!({"email":addr})).collect();
-        let submitted=self.jmap(url,a,"EmailSubmission/set",json!({
-            "create":{"send":{"identityId":identity,"emailId":id,"envelope":{"mailFrom":{"email":from},"rcptTo":rcpt}}},
-            "onSuccessUpdateEmail":{"#send":{(format!("mailboxIds/{drafts}")):null,(format!("mailboxIds/{sent}")):true,"keywords/$draft":null}}
-        }))?;
-        Ok(field(&submitted["created"]["send"], "id")?.into())
+        let args = json!({
+            "create": {"send": {
+                "identityId": identity, "emailId": id,
+                "envelope": {"mailFrom": {"email": from}, "rcptTo": rcpt}
+            }},
+            "onSuccessUpdateEmail": {"#send": {
+                (format!("mailboxIds/{drafts}")): null,
+                (format!("mailboxIds/{sent}")): true,
+                "keywords/$draft": null
+            }}
+        });
+        let submitted = self
+            .jmap(url, a, "EmailSubmission/set", args)
+            .map_err(|_| Uncertain)?;
+        let created = &submitted["created"]["send"];
+        let refused = &submitted["notCreated"]["send"];
+        if created.is_null() && field(refused, "type").is_ok() {
+            return Err(Rejected);
+        }
+        if !refused.is_null() {
+            return Err(Uncertain);
+        }
+        field(created, "id")
+            .and_then(pages::safe_id)
+            .map(str::to_owned)
+            .map_err(|_| Uncertain)
     }
 }
 impl Session {
@@ -588,20 +651,36 @@ impl Session {
             _ => Err(Error::Authorization),
         }
     }
-    pub(super) fn submit(&self, from: &str, to: &[String], raw: &[u8]) -> Result<String> {
+    pub(super) fn submit(
+        &self,
+        from: &str,
+        to: &[String],
+        raw: &[u8],
+    ) -> std::result::Result<String, SendFailure> {
+        use SendFailure::*;
         match self {
             Self::Gmail(w) if w.editable => {
-                let sent = response(
-                    agent()
-                        .post(format!("{GMAIL}/messages/send"))
-                        .header("Authorization", format!("Bearer {}", w.token.as_str()))
-                        .send_json(json!({"raw":encode(raw)}))
-                        .map_err(http)?,
-                )?;
-                Ok(field(&sent, "id")?.to_string())
+                let reply = agent()
+                    .post(format!("{}/messages/send", w.gmail_base()))
+                    .header("Authorization", format!("Bearer {}", w.token.as_str()))
+                    .send_json(json!({"raw":encode(raw)}))
+                    .map_err(|_| Uncertain)?;
+                match reply.status().as_u16() {
+                    400 | 401 | 403 | 404 | 413 | 429 => return Err(Rejected),
+                    200 => (),
+                    _ => return Err(Uncertain),
+                }
+                let sent = response(reply).map_err(|_| Uncertain)?;
+                if !sent["error"].is_null() {
+                    return Err(Uncertain);
+                }
+                field(&sent, "id")
+                    .and_then(pages::safe_id)
+                    .map(str::to_owned)
+                    .map_err(|_| Uncertain)
             }
             Self::Jmap(w, url, a) => w.submit_jmap(url, a, from, to, raw),
-            _ => Err(Error::Authorization),
+            _ => Err(Blocked),
         }
     }
     pub(super) fn find_sent(&mut self, mid: &str) -> Result<Option<String>> {
@@ -619,7 +698,8 @@ impl Session {
         let mid = mid.trim_matches(['<', '>']);
         match self {
             Self::Gmail(w) => {
-                let mut url = Url::parse(&format!("{GMAIL}/messages")).map_err(invalid)?;
+                let mut url =
+                    Url::parse(&format!("{}/messages", w.gmail_base())).map_err(invalid)?;
                 url.query_pairs_mut().append_pair(
                     "q",
                     &format!(
@@ -637,7 +717,8 @@ impl Session {
                     return Ok(None);
                 }
                 let message = w.get(&format!(
-                    "{GMAIL}/messages/{}?format=metadata&metadataHeaders=Message-ID",
+                    "{}/messages/{}?format=metadata&metadataHeaders=Message-ID",
+                    w.gmail_base(),
                     pages::safe_id(id)?
                 ))?;
                 Ok(gmail_match(&message, id, mid, draft))
@@ -653,8 +734,7 @@ impl Session {
                 let Some(id) = result["ids"][0].as_str() else {
                     return Ok(None);
                 };
-                if (draft && result["total"] != 1)
-                    || result["ids"].as_array().is_none_or(|ids| ids.len() != 1)
+                if result["total"] != 1 || result["ids"].as_array().is_none_or(|ids| ids.len() != 1)
                 {
                     return Ok(None);
                 }
@@ -664,11 +744,10 @@ impl Session {
                     "Email/get",
                     json!({"ids":[id],"properties":["id","messageId","mailboxIds","keywords"]}),
                 )?;
-                if draft
-                    && (message["list"][0]["keywords"]["$draft"] != true
-                        || message["list"]
-                            .as_array()
-                            .is_none_or(|rows| rows.len() != 1))
+                if message["list"]
+                    .as_array()
+                    .is_none_or(|rows| rows.len() != 1)
+                    || (message["list"][0]["keywords"]["$draft"] == true) != draft
                 {
                     return Ok(None);
                 }
@@ -692,6 +771,7 @@ fn gmail_match(m: &Value, id: &str, mid: &str, draft: bool) -> Option<String> {
             .as_array()?
             .iter()
             .any(|v| v == if draft { "DRAFT" } else { "SENT" })
+        && (draft || !m["labelIds"].as_array()?.iter().any(|v| v == "DRAFT"))
         && (!draft
             || !m["labelIds"]
                 .as_array()?
@@ -815,5 +895,23 @@ fn imap_checks_a_unique_sent_role_and_exact_header() {
         )
         .unwrap();
         assert_eq!(result.as_deref(), matched.then_some("sent-42-7"));
+    }
+}
+
+#[cfg(test)]
+pub(super) fn loopback_session(addr: std::net::SocketAddr, gmail: bool) -> Session {
+    assert!(addr.ip().is_loopback());
+    let base = format!("http://{addr}");
+    let web = Web {
+        gmail_fixture: Some(base.clone()),
+        token: Zeroizing::new("synthetic".into()),
+        upload: Some(format!("{base}/upload/{{accountId}}")),
+        download: String::new(),
+        editable: true,
+    };
+    if gmail {
+        Session::Gmail(web)
+    } else {
+        Session::Jmap(web, format!("{base}/api"), "lab".into())
     }
 }
