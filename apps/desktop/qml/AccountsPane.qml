@@ -25,12 +25,13 @@ ScrollView {
         sheet.failed = !app.ready || !app.sendCommand({action: "account", account: id, change: value})
     }
 
+    readonly property bool needsRetry: (app.providers?.staleAccounts.length ?? 0) > 0
     readonly property bool settingUp: setup.visible || manage.visible
     function cancelSetup() { setup.close(); manage.close() }
     ManageAccountSheet {
         id: manage
         service: pane.app.providers
-        onClosed: addAccount.forceActiveFocus(Qt.TabFocusReason)
+        onClosed: (retryStatus.visible ? retryStatus : addAccount).forceActiveFocus(Qt.TabFocusReason)
     }
     AddAccountSheet {
         id: setup
@@ -165,11 +166,21 @@ ScrollView {
             }
         }
         Ink {
-            visible: !setup.visible && !!pane.app.providers?.error && !pane.app.providers?.busy
+            visible: !setup.visible && (pane.needsRetry || !!pane.app.providers?.error) && !pane.app.providers?.busy
             Layout.fillWidth: true
             wrapMode: Text.Wrap
-            text: qsTr("Couldn’t check connected accounts. Reopen Preferences to retry.")
+            text: pane.needsRetry ? qsTr("Sending settings changed. Refresh accounts before managing them again.") :
+                                    qsTr("Couldn’t check connected accounts. Reopen Preferences to retry.")
             color: theme.colors["status-danger"]
+        }
+        Tool {
+            id: retryStatus
+            objectName: "retryAccountStatus"
+            visible: pane.needsRetry
+            enabled: !pane.app.providers?.busy
+            text: qsTr("Refresh accounts")
+            framed: true
+            onClicked: pane.app.providers.refresh()
         }
         RowLayout {
             Layout.topMargin: 8

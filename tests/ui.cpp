@@ -2282,8 +2282,18 @@ esac
     if (!refreshFailure.isEmpty()) {
       QVERIFY(!visualChild(app.win->contentItem(), "manage-lab")->isEnabled());
       QVERIFY(!visualChild(app.win->contentItem(), "access-lab")->isEnabled());
+      auto *retry = app.item("retryAccountStatus");
+      QTRY_VERIFY(retry->hasActiveFocus());
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(app.win->grabWindow().save(dir + "/RetryAccounts.png"));
+      }
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTRY_VERIFY(!app.providers.busy() && !app.providers.error().isEmpty());
+      QVERIFY(!visualChild(app.win->contentItem(), "manage-lab")->isEnabled());
       QVERIFY(QFile::rename(app.dir.filePath("fail-status"), app.dir.filePath("restored")));
-      app.providers.refresh();
+      app.click("retryAccountStatus");
+      QTRY_VERIFY(!retry->isVisible());
       QTRY_COMPARE(app.providers.accounts().first().toMap()["sender"].toString(), "new@example.invalid");
       QVERIFY(app.providers.staleAccounts().isEmpty());
     }
