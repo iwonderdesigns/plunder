@@ -27,7 +27,11 @@ and the labels. GitHub waits for a matching runner.
 
 Use an isolated runner account with Xcode command line tools, Homebrew in
 `/opt/homebrew`, CMake, Rust stable via rustup and Homebrew Qt including
-Qt WebEngine. The job selects Node 24 and uses the existing toolchain.
+Qt WebEngine. The job selects Node 24 and the Command Line Tools SDK at
+`/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`. The plugin worker
+uses a named sandbox profile that macOS kills when built with SDK 27.
+For local checks on a Mac with both SDKs, export `SDKROOT` with the same
+path before building or pushing.
 Keep personal credentials and release signing keys off the runner.
 For this public repository, restrict the runner group to the trusted
 `iwonderdesigns/plunder/.github/workflows/preview.yml@refs/heads/main`

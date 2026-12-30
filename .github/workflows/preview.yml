@@ -68,6 +68,10 @@ jobs:
       - name: Use preinstalled tools on the self-hosted Mac
         if: runner.environment == 'self-hosted'
         run: |
+          # SDK 27 kills processes that install the worker's named sandbox.
+          sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
+          test -d "$sdk" || { echo "::error::Install the macOS 26 SDK for the plugin worker"; exit 1; }
+          echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
       - if: runner.environment == 'github-hosted'
@@ -76,6 +80,7 @@ jobs:
         run: |
           uname -sm
           sw_vers
+          xcrun --show-sdk-version
           rustc --version
           cmake --version
           node --version
