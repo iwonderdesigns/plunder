@@ -128,9 +128,18 @@ fn attempt(config: &Config, interrupted: bool) {
             p.submit_with_smtp("lab", "draft", &v, |_, _| panic!("replayed")),
             Err(Error::Stale)
         );
-        return;
+        if !smtp {
+            return;
+        }
+        v["action"] = json!("check-send");
+        assert_eq!(p.draft("lab", &v).unwrap()["submission"], "uncertain");
+        supply_sent_copy(&p, &mid);
+        check_sent(&p, &v);
+    } else {
+        assert_eq!(result.unwrap()["submission"], "accepted");
     }
-    assert_eq!(result.unwrap()["submission"], "accepted");
+    drop(p);
+    let p = open();
     assert_events(&p, "lab", &mid, 1);
     assert_eq!(p.pending_count("lab").unwrap(), 0);
     let copies: i64 =
@@ -141,4 +150,36 @@ fn attempt(config: &Config, interrupted: bool) {
         )
         .unwrap();
     assert_eq!(copies, i64::from(smtp));
+}
+
+// Stalwart does not file SMTP submissions. Model another client filing the
+// exact message after the first read-only lookup, without dispatching again.
+fn supply_sent_copy(p: &Profile, mid: &str) {
+    let Session::Imap(mut client, _) = p.ticket("lab").unwrap().login().unwrap() else {
+        unreachable!()
+    };
+    let lookup = imap_sent::lookup(&mut client, mid).unwrap();
+    let imap_sent::Lookup::Missing { folder, .. } = lookup else {
+        panic!("unexpected Sent evidence: {lookup:?}")
+    };
+    let raw: Vec<u8> =
+        p.db.query_row("SELECT raw FROM submissions WHERE mid=?", [mid], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    client.append(&folder, &raw).finish().unwrap();
+}
+
+// Allow time for asynchronous header indexing. Only repeat the read-only lookup.
+fn check_sent(p: &Profile, v: &Value) {
+    assert_eq!(v["action"], "check-send");
+    for _ in 0..20 {
+        let result = p.draft("lab", v).unwrap();
+        if result["submission"] == "accepted" {
+            return;
+        }
+        assert_eq!(result["submission"], "uncertain");
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    panic!("No exact Sent match. Check the Stalwart email-headers index.");
 }

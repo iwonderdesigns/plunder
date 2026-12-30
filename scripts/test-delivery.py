@@ -73,6 +73,7 @@ storage.fts = "rocksdb"
 storage.blob = "rocksdb"
 storage.lookup = "rocksdb"
 storage.directory = "internal"
+storage.search-index.email.fields = ["email-from", "email-to", "email-cc", "email-bcc", "email-subject", "email-body", "email-attachment", "email-received-at", "email-sent-at", "email-size", "email-has-attachment", "email-headers"]
 store.rocksdb.type = "rocksdb"
 store.rocksdb.path = "{root}/data"
 directory.internal.type = "internal"

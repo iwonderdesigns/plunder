@@ -199,3 +199,15 @@ Run `python3 tests/stalwart_scripts.py`, `python3 tests/stalwart_seed.py` and
 These tests simulate service control and provider commands. With mkcert
 installed, they also generate a temporary CA and certificate pair without
 adding the CA to system trust.
+
+### Message-ID indexing for Check Sent
+
+On Stalwart 0.15.5 the default email index can find a subject but miss
+an exact Message-ID, even after a successful IMAP APPEND. For the disposable
+server, [test-delivery.py](../scripts/test-delivery.py) explicitly includes
+`email-headers` in `storage.search-index.email.fields` before creating mail.
+An explicit list replaces the implicit defaults, so retain the other fields
+you need. On existing test installations, check the version-specific settings
+and reindex existing mail after a change or use fresh messages. Allow time
+for indexing. A missing match leaves delivery uncertain. Never resend to
+diagnose an index problem.
