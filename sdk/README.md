@@ -117,6 +117,15 @@ account and message ID per simulator instance. Shutdown stops admitting new
 operations, runs beforeShutdown, closes services, then calls afterShutdown.
 Await each operation before shutdown. The simulator has no durable event journal.
 
+In the simulator, `afterReceive` and `afterSend` take an optional second
+argument of type `CommittedEvent`. Existing one-argument hooks keep working.
+The frozen record contains `apiVersion`, `kind`, `account` and an opaque `id`.
+Use that ID to deduplicate side effects. Incoming IDs track the account and
+message. Each successful send has its own ID, shared across broker observers.
+To simulate replay across restarts, pass the same synthetic receipt ID to
+`app.accepted(headers, receiptId)` each time. Use a different receipt ID for
+each new acceptance. The service pilot still supplies only the first argument.
+
 [Shared conformance cases](conformance.json) contain invalid overrides for the
 Follow-ups manifest, synthetic headers and expected event traces. Run
 `node --test sdk/plugin.test.mjs` to exercise them.

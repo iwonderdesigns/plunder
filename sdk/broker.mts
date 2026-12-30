@@ -120,10 +120,11 @@ export class Broker {
     }
     if (activating() || this.#for(mail.account).length !== sessions.length || !sessions.every(current))
       throw Error('Send grants changed')
+    const receipt = crypto.randomUUID()
     await transport()
     await Promise.all(sessions.map(s => {
       s.tail = s.tail.then(async () => {
-        if (current(s)) await s.app.accepted(mail)
+        if (current(s)) await s.app.accepted(mail, receipt)
       })
       return s.tail
     }))

@@ -69,3 +69,27 @@ test('only hooks declared before activation can receive mail', async () => {
   await host.receive(mail)
   assert.deepEqual(calls, [])
 })
+
+import fixtures from './conformance.json' with { type: 'json' }
+test('committed events identify replay, separate acceptances and account boundaries', async () => {
+  const observed = []
+  const capture = (_, event) => { observed.push(event) }
+  const start = async () => {
+    const app = simulate({ ...plugin, events: ['afterSend', 'afterReceive'],
+      activate: () => ({ hooks: { afterSend: capture, afterReceive: capture } }) })
+    await app.start()
+    return app
+  }
+  const a = await start()
+  await a.receive(fixtures.headers)
+  assert.deepEqual(observed[0], fixtures.committed)
+  assert.ok(Object.isFrozen(observed[0]))
+  await a.accepted(fixtures.headers, 'm1')
+  const b = await start()
+  await b.accepted(fixtures.headers, 'm1')
+  assert.deepEqual(observed[1], observed[2])
+  await b.accepted({ ...fixtures.headers, account: 'home' }, 'm1')
+  await b.send(fixtures.headers)
+  await b.send(fixtures.headers)
+  assert.equal(new Set(observed.map(e => e.id)).size, 5)
+})

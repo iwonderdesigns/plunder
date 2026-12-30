@@ -1,9 +1,9 @@
 // Only run trusted local code. This fixture is not a plugin sandbox.
-import type { Settings, Plugin, Context, Headers, Event, Events, Contributions } from './index.mts'
+import type { Settings, Plugin, Context, Headers, Event, Events, Contributions, CommittedEvent } from './index.mts'
 
 export function publicHeaders({ account, thread, id, from, to, subject, timestamp }: Headers): Headers {
   if (![account, thread, id, from, subject].every(v => typeof v === 'string') ||
-      !Array.isArray(to) || !to.every(v => typeof v === 'string') || !Number.isFinite(timestamp))
+      !account || !id || !Array.isArray(to) || !to.every(v => typeof v === 'string') || !Number.isFinite(timestamp))
     throw Error('Invalid headers')
   return { account, thread, id, from, to: [...to], subject, timestamp }
 }
@@ -36,7 +36,12 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
   const trace: string[] = []
   const errors: unknown[] = []
   let phase: 'cold' | 'starting' | 'ready' | 'closing' | 'closed' = 'cold'
-  async function emit<K extends Event>(key: K, data: Events[K]) {
+  function committed(kind: CommittedEvent['kind'], mail: Headers, occurrence: string) {
+    if (!mail.account || typeof occurrence !== 'string' || !occurrence) throw Error('Invalid event identity')
+    const id = JSON.stringify([kind, mail.account, occurrence])
+    return emit(kind, mail, Object.freeze({ apiVersion: 1, kind, account: mail.account, id }))
+  }
+  async function emit<K extends Event>(key: K, data: Events[K], event?: CommittedEvent) {
     if (grant?.aborted && key !== 'beforeShutdown' && key !== 'afterShutdown') {
       if (key === 'beforeSend') throw Error('Grant revoked')
       return
@@ -44,7 +49,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
     trace.push(key)
     if (!Object.hasOwn(hooks, key)) return
     try {
-      const result = await hooks[key]?.(structuredClone(data))
+      const result = await hooks[key]?.(structuredClone(data), event)
       if (key === 'beforeSend' && result !== undefined) {
         if (!result || typeof result.cancel !== 'string') throw Error('Invalid send decision')
         requireAccess('send.cancel')
@@ -73,9 +78,9 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
       check('ready')
       return emit('beforeSend', publicHeaders(mail))
     },
-    async accepted(mail: Headers) {
+    async accepted(mail: Headers, receipt: string = crypto.randomUUID()) {
       check('ready')
-      await emit('afterSend', publicHeaders(mail))
+      await committed('afterSend', publicHeaders(mail), receipt)
     },
     async send(mail: Headers, transport: () => Promise<void> = async () => {}) {
       check('ready')
@@ -83,7 +88,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
       const reason = await emit('beforeSend', mail)
       if (reason) return { sent: false, reason }
       await transport()
-      await emit('afterSend', mail)
+      await committed('afterSend', mail, crypto.randomUUID())
       return { sent: true }
     },
     async receive(mail: Headers) {
@@ -94,7 +99,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
       received.add(key)
       await emit('beforeReceive', mail)
       trace.push('stored')
-      await emit('afterReceive', mail)
+      await committed('afterReceive', mail, mail.id)
     },
     async shutdown() {
       check('ready')

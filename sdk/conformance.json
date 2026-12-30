@@ -13,6 +13,10 @@
     "account": "work", "id": "m1", "thread": "t1", "timestamp": 1700000000000,
     "from": "sender@example.invalid", "to": ["reader@example.invalid"], "subject": "Fixture"
   },
+  "committed": {
+    "apiVersion": 1, "kind": "afterReceive", "account": "work",
+    "id": "[\"afterReceive\",\"work\",\"m1\"]"
+  },
   "traces": {
     "accepted": ["beforeSend", "afterSend"],
     "held": ["beforeSend"],

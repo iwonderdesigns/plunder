@@ -12,8 +12,11 @@ export type Events = {
 export type Event = keyof Events
 export type Decision = { cancel: string }
 type Result<T> = T | Promise<T>
+export type CommittedEvent = Readonly<{
+  apiVersion: 1; kind: 'afterSend' | 'afterReceive'; account: string; id: string
+}>
 type Hooks = {
-  [K in Event]?: (data: Events[K]) => Result<K extends 'beforeSend' ? void | Decision : void>
+  [K in Event]?: (data: Events[K], event?: CommittedEvent) => Result<K extends 'beforeSend' ? void | Decision : void>
 }
 export type Field =
   | { type: 'toggle'; label: string; default: boolean }
