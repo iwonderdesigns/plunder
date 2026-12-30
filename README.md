@@ -380,6 +380,26 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 
 Update this list when you build one of them.
 
+## Review a sample draft with Draft Tools
+
+With the sample service running, save a plain text draft containing
+`{{subject}}`, `{{recipient}}` or `{{file}}`. Attach a small UTF-8 text
+file for the last placeholder. Substitute your draft ID and attachment name.
+
+```sh
+plunder draft-review work:16 --file agenda.txt
+plunder draft-review work:16 --file agenda.txt --apply PREVIEW_TOKEN
+plunder draft-review work:16
+plunder draft-review work:16 --queue SAVED_TOKEN
+```
+
+The first command previews the proposed body. Only the named saved attachment
+(up to 32 KiB) is shared with the bundled action. Review the result before
+using the printed token. After applying, check the saved body, recipients and
+attachment list and use the new token to simulate sending. The outbox command
+printed on success cancels the simulation. This workflow never contacts a
+mail provider.
+
 ## Check the whole repository
 
 With the desktop prerequisites and npm installed, run the same checks as Linux CI. Run `bin/setup-hooks` once to run them before each push. If you manage Rust with rustup, install the check tools with `rustup component add rustfmt clippy`.

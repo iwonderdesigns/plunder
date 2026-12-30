@@ -719,3 +719,34 @@ async function restartWithReceipt(t, revoke) {
   assert.deepEqual(call('outbox'), [])
   await stopResumed()
 }
+
+test('Draft Tools previews, edits and queues one reviewed sample draft', async t => {
+  const options = profile(t)
+  const child = spawn(server, [], options)
+  const done = once(child, 'exit')
+  t.after(() => child.kill())
+  await once(child.stdout, 'data')
+  const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
+  writeFileSync(join(options.cwd, 'note.txt'), 'Agenda')
+  const draft = JSON.parse(execFileSync(cli, ['--json', 'compose', 'work', 'note.txt'], {
+    ...options, input: JSON.stringify({ to: 'test@example.invalid', subject: 'Meeting',
+      body: '{{subject}} for {{recipient}}\n{{file}}', envelope: { format: 'plain', cc: ['cc@example.invalid'] } })
+  }))
+  const review = (...args) => call('draft-review', 'work:' + draft.id, ...args)
+  const unresolved = review()
+  assert.match(unresolved.body, /{{file}}/)
+  assert.throws(() => review('--queue', unresolved.token), /Resolve the review/)
+  const preview = review('--file', 'note.txt')
+  assert.deepEqual(preview.cc, ['cc@example.invalid'])
+  assert.equal(preview.body, 'Meeting for test@example.invalid\nAgenda')
+  assert.equal(review('--file', 'note.txt', '--apply', preview.token).applied, true)
+  assert.throws(() => review('--file', 'note.txt', '--apply', preview.token), /Draft changed/)
+  const saved = review()
+  assert.equal(saved.changed, false)
+  assert.equal(saved.body, preview.body)
+  const queued = review('--queue', saved.token)
+  assert.equal(queued.outbox.state, 'queued')
+  call('outbox', 'cancel', queued.outbox.operation)
+  call('shutdown')
+  await done
+})

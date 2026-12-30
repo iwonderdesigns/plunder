@@ -11,7 +11,7 @@ build/plunder-dev plugin create example.subject-check
 build/plunder-dev plugin test plugins/subject-check
 ```
 
-The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports two reviewed bundles, Follow-ups for sample Work and Subject check for controlled sending. Local scaffolds stay in the simulator.
+The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports three reviewed bundles, Follow-ups for sample Work, Draft Tools for saved sample drafts and Subject check for controlled sending. Local scaffolds stay in the simulator.
 
 ## Check plugin permissions
 
@@ -45,7 +45,7 @@ This makes the same command suitable for a CI step.
   between review and dispatch.
 
 Scenario rules are separate from the installable manifest format. They do
-not grant new capabilities to the two built-in plugins or persist consent.
+not grant new capabilities to the built-in plugins or persist consent.
 
 ## Create a plugin with an AI assistant
 

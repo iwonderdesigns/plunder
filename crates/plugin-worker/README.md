@@ -68,7 +68,7 @@ child filter counts before sending synthetic input to each built and staged
 worker. This count check skips on kernels without `Seccomp_filters` in
 procfs. A pre-existing container filter alone cannot satisfy the check.
 
-The [permission broker](../plugin-host/) covers the two reviewed bundles.
+The [permission broker](../plugin-host/) covers the reviewed bundles.
 These tests do not certify arbitrary code or prevent all side channels.
 Record native results separately for each architecture. Cross-compilation
 alone cannot establish runtime confinement. Third-party loading stays disabled.
