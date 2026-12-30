@@ -62,6 +62,7 @@ impl Permission {
 
 #[derive(Default)]
 pub struct Broker {
+    epoch: std::sync::Arc<()>,
     active: Option<(Principal, BTreeSet<Permission>)>,
 }
 
@@ -101,6 +102,7 @@ impl Broker {
     }
 
     pub fn revoke(&mut self) {
+        self.epoch = std::sync::Arc::new(());
         self.active = None;
     }
 
@@ -320,7 +322,7 @@ pub struct Envelope {
 }
 
 impl Broker {
-    pub fn permits_mail(&self, caller: &Principal, mail: &Envelope) -> bool {
+    fn permits_mail(&self, caller: &Principal, mail: &Envelope) -> bool {
         let mut seen = BTreeSet::new();
         let recipients = mail.to.iter().chain(&mail.cc).chain(&mail.bcc);
         for recipient in recipients {
@@ -373,4 +375,69 @@ fn mail_consent_covers_the_entire_envelope_and_origin_chain() {
         mail.generated_by = history;
         assert!(!broker.permits_mail(&work(), &mail));
     }
+}
+
+/// A one-use, process-local reservation. Restart or reapproval requires
+/// another review even if the new rules have identical contents.
+pub struct Reservation {
+    epoch: std::sync::Arc<()>,
+    mail: Envelope,
+}
+
+impl Broker {
+    pub fn reserve(&self, caller: &Principal, mail: &Envelope) -> Option<Reservation> {
+        self.permits_mail(caller, mail).then(|| Reservation {
+            epoch: self.epoch.clone(),
+            mail: mail.clone(),
+        })
+    }
+
+    /// Called on the host's final outbox envelope. Return provenance only.
+    pub fn confirm(
+        &self,
+        caller: &Principal,
+        reservation: Reservation,
+        current: &Envelope,
+    ) -> Option<Vec<String>> {
+        if !std::sync::Arc::ptr_eq(&self.epoch, &reservation.epoch)
+            || current != &reservation.mail
+            || !self.permits_mail(caller, current)
+        {
+            return None;
+        }
+        let mut history = reservation.mail.generated_by;
+        history.push(caller.plugin.clone());
+        Some(history)
+    }
+}
+
+#[test]
+fn reservation_is_bound_to_one_approval_and_unchanged_envelope() {
+    let mut broker = Broker::default();
+    let rules = [Permission::MailSend {
+        recipient: "reader@example.invalid".into(),
+    }];
+    let mail = Envelope {
+        to: vec!["reader@example.invalid".into()],
+        ..Default::default()
+    };
+    assert!(broker.approve(work(), &rules, &rules));
+    let reserve = |broker: &Broker| broker.reserve(&work(), &mail).unwrap();
+    let changed = Envelope {
+        bcc: mail.to.clone(),
+        ..Default::default()
+    };
+    assert!(
+        broker
+            .confirm(&work(), reserve(&broker), &changed)
+            .is_none()
+    );
+    let old = reserve(&broker);
+    broker.revoke();
+    assert!(broker.approve(work(), &rules, &rules));
+    assert!(broker.confirm(&work(), old, &mail).is_none());
+    assert_eq!(
+        broker.confirm(&work(), reserve(&broker), &mail),
+        Some(vec![work().plugin])
+    );
 }

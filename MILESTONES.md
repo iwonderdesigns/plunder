@@ -273,6 +273,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Network policy accepts exact approved DNS names over HTTPS. Tests reject credentials, nonstandard ports, IP literals, wildcard grants and off-scope intermediate hops.
 - Command checks compare absolute paths and ordered arguments without shell parsing. Relative names, traversal, extra or merged arguments are denied.
 - Mail policy checks every To, Cc and Bcc address against explicit approval. It denies empty or duplicate envelopes, loops and excessive ancestry. No transport is invoked.
+- The broker checks the frozen envelope against the final one, consumes each reservation once and invalidates it on revoke or replacement. Seven policy and pilot tests passed.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**
