@@ -506,6 +506,18 @@ test('bundled subject worker returns only a decision and rejects invalid input',
   assert.throws(() => run(JSON.stringify('Safe mode')), /disabled in safe mode/)
 })
 
+test('Follow-ups workers enforce Work headers and storage before manual actions', t => {
+  const options = profile(t)
+  const { headers } = JSON.parse(readFileSync(new URL('../sdk/conformance.json', import.meta.url), 'utf8'))
+  const run = (patch, items = []) => execFileSync(server, ['--follow-ups-worker'], {
+    ...options, input: JSON.stringify({ mail: { ...headers, ...patch }, items })
+  })
+  assert.equal(JSON.parse(run({})).length, 1)
+  for (const patch of [{ account: 'personal' }, { body: 'private' }, { bcc: [] }, { to: [{}] }])
+    assert.throws(() => run(patch))
+  assert.throws(() => run({}, [{ account: 'personal', done: false }]))
+})
+
 test('fresh Follow-ups workers replay one committed receipt without duplicating reminders', t => {
   const options = profile(t)
   const fixtures = JSON.parse(readFileSync(new URL('../sdk/conformance.json', import.meta.url), 'utf8'))

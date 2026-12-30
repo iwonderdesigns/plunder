@@ -5,6 +5,15 @@
       plugin.permissions.join(',') !== 'mail.headers,storage' ||
       !plugin.events.includes('afterSend') || !plugin.events.includes('afterReceive')) throw Error('Unexpected manifest')
   const { mail, items, received, sent, reminder, edit, settings, event } = JSON.parse(input)
+  if (!Array.isArray(items) || items.some(row => row?.account !== 'work' || typeof row.done !== 'boolean'))
+    throw Error('Invalid storage scope')
+  const fields = ['account', 'thread', 'id', 'from', 'subject']
+  if (edit ? mail !== undefined : (
+    mail?.account !== 'work' || Object.keys(mail).length !== fields.length + 2 ||
+    fields.some(key => typeof mail[key] !== 'string') || !mail.id || !mail.thread ||
+    !Number.isSafeInteger(mail.timestamp) || !Array.isArray(mail.to) ||
+    mail.to.some(address => typeof address !== 'string')
+  )) throw Error('Invalid header projection')
   let committed
   if (sent || received) {
     const kind = sent ? 'afterSend' : 'afterReceive'
