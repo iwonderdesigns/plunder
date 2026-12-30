@@ -265,6 +265,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - A stale scope blocks new events, retries and late effects. A restart test confirms that only the original queued event remains after reapproval. All 62 regular store tests passed.
 - The Work consumer uses the trusted grant from encrypted storage. Forged header fields cannot substitute for approval and edits omit mail. The broker and all 36 service tests passed.
 - A restart test proves stale settings cannot release dormant mail, explicit removal clears the queue and a new installation rejects the old acknowledgment. All 63 regular store tests passed.
+- The [macOS pilot](apps/server/src/plugin_worker/macos.rs) fails closed if the named profile cannot be installed. The module compiled to an Apple Silicon object. The API is deprecated and native validation is pending.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**
