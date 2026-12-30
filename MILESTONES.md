@@ -113,6 +113,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - The harness creates two example.invalid accounts with temporary credentials and checks the recipient starts empty via verified IMAPS.
 - The [controlled test](crates/providers/live/src/submission/delivery.rs) verifies both TLS logins and connection identities with test-only credentials.
 - Both adapters pass the built Subject worker probes, reject malformed recipients and restore the canceled draft without delivery.
+- SMTP delivered one matching Message-ID and subject to the separate IMAP inbox. Reopening the encrypted profile found one acceptance event and one local copy.
 <!-- m43-evidence -->
 
 ### Recovery backlog

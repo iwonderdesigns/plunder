@@ -2,6 +2,7 @@
 import argparse
 import base64
 import http.client
+from email.parser import BytesHeaderParser
 import imaplib
 import json
 import os
@@ -123,13 +124,20 @@ def provision(port, admin, tls, password):
             conn.close()
 
 
-def inbox_count(port, tls, password):
+def inbox(port, tls, password):
     with imaplib.IMAP4_SSL("127.0.0.1", port, ssl_context=tls, timeout=10) as client:
         client.login(RECIPIENT, password)
         status, counts = client.select("INBOX", readonly=True)
         if status != "OK":
             raise RuntimeError("Cannot inspect test INBOX")
-        return int(counts[0])
+        messages = []
+        for seq in range(1, int(counts[0]) + 1):
+            status, data = client.fetch(str(seq), "(BODY.PEEK[HEADER.FIELDS (MESSAGE-ID SUBJECT)])")
+            if status != "OK":
+                raise RuntimeError("Cannot fetch delivery evidence")
+            headers = BytesHeaderParser().parsebytes(data[0][1])
+            messages.append([headers["Message-ID"], headers["Subject"]])
+        return sorted(messages)
 
 
 def main():
@@ -142,18 +150,24 @@ def main():
             tls = ssl.create_default_context(cafile=str(root / "ca.pem"))
             password = secrets.token_hex(24)
             provision(http, admin, tls, password)
-            if inbox_count(imap, tls, password):
+            if inbox(imap, tls, password):
                 raise RuntimeError("Expected a fresh test mailbox")
             ca = str(root / "ca.pem")
-            env = dict(os.environ, SSL_CERT_FILE=ca, PLUNDER_JMAP_CA_FILE=ca,
+            env = dict(os.environ, PLUNDER_LAB_RESULTS=str(root), SSL_CERT_FILE=ca, PLUNDER_JMAP_CA_FILE=ca,
                        PLUNDER_TEST_GUARD_BIN=str(Path("build/plunderd").resolve()),
                        PLUNDER_LAB_HTTP=str(http), PLUNDER_LAB_IMAP=str(imap),
                        PLUNDER_LAB_SMTP=str(smtp), PLUNDER_LAB_PASSWORD=password)
             subprocess.run(["cargo", "test", "--locked", "-p", "plunder-live",
                             "submission::delivery::controlled", "--", "--ignored"],
                            env=env, check=True, timeout=300)
-            if inbox_count(imap, tls, password):
-                raise RuntimeError("Unexpected delivery after cancellation")
+            expected = [json.loads((root / "smtp.json").read_text())]
+            for _ in range(40):
+                observed = inbox(imap, tls, password)
+                if len(observed) >= len(expected):
+                    break
+                time.sleep(0.25)
+            if observed != sorted(expected):
+                raise RuntimeError("Missing, unexpected or duplicate delivery")
 
 
 if __name__ == "__main__":

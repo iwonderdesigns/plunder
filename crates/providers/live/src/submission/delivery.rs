@@ -70,5 +70,46 @@ fn controlled() {
         v["action"] = json!("open");
         assert_eq!(p.draft("lab", &v).unwrap()["content"]["body"], "Discard");
         assert_eq!(p.pending_count("lab").unwrap(), 0);
+
+        if !smtp {
+            continue;
+        }
+        let marker = format!("SMTP-{}", auth::random().unwrap());
+        v["action"] = json!("queue");
+        v["content"]["subject"] = json!(marker);
+        v["content"]["body"] = json!("Synthetic delivery");
+        p.draft("lab", &v).unwrap();
+        let mid: String =
+            p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
+                .unwrap();
+        v["action"] = json!("dispatch");
+        v["revision"] = json!(2);
+        v["now"] = json!(true);
+        let result = p
+            .submit_with_smtp("lab", "draft", &v, |host, user| {
+                use lettre::transport::smtp::client::Certificate;
+                let pem = std::fs::read(std::env::var("SSL_CERT_FILE").unwrap()).unwrap();
+                let tls = TlsParameters::builder("localhost".into())
+                    .add_root_certificate(Certificate::from_pem(&pem).unwrap())
+                    .build()
+                    .unwrap();
+                connect_smtp((host, port("PLUNDER_LAB_SMTP")), &tls, user, &password)
+            })
+            .unwrap();
+        assert_eq!(result["submission"], "accepted");
+        drop(p);
+        let p = open();
+        assert_events(&p, "lab", &mid, 1);
+        assert_eq!(p.pending_count("lab").unwrap(), 0);
+        let copies: i64 =
+            p.db.query_row(
+                "SELECT count(*) FROM smtp_copies WHERE mid=?",
+                [&mid],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(copies, 1);
+        let dir = std::path::PathBuf::from(std::env::var_os("PLUNDER_LAB_RESULTS").unwrap());
+        std::fs::write(dir.join("smtp.json"), json!([mid, marker]).to_string()).unwrap();
     }
 }
