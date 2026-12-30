@@ -261,6 +261,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Both worker modes bypass the service runtime and its reactor descriptors. The worker flag test passed.
 - Linux children install a [seccomp allowlist](apps/server/src/plugin_worker/linux.rs) before reading input. Setup errors stop the callback. Both Subject decisions passed on x86_64.
 - Only reads from stdin and writes to stdout are allowed. Both built callbacks passed with the descriptor filters.
+- The Linux filter limits mmap to private anonymous memory and rejects PROT_EXEC in mmap and mprotect. Both callbacks still run.
 <!-- m52-linux -->
 
 
