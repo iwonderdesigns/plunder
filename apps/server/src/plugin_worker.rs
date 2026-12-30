@@ -170,6 +170,9 @@ fn restrict_worker() -> io::Result<()> {
     )?;
     #[cfg(target_os = "linux")]
     {
+        // Bound the entire worker, including Rust, native allocations and the
+        // loaded service image. Preserve a tighter inherited soft limit.
+        cap_address_space()?;
         // The reviewed synchronous callbacks need no additional tasks.
         // Linux exempts privileged processes from this per-user limit.
         setrlimit(
@@ -192,6 +195,21 @@ fn restrict_worker() -> io::Result<()> {
         // A zero core size alone does not cover piped Linux core handlers.
         rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
     }
+    Ok(())
+}
+
+#[cfg(target_os = "linux")]
+fn cap_address_space() -> io::Result<()> {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    const MAX: u64 = 256 * 1024 * 1024;
+    let limit = Some(getrlimit(Resource::As).current.unwrap_or(MAX).min(MAX));
+    setrlimit(
+        Resource::As,
+        Rlimit {
+            current: limit,
+            maximum: limit,
+        },
+    )?;
     Ok(())
 }
 
@@ -349,6 +367,9 @@ mod tests {
             #[cfg(target_os = "linux")]
             {
                 assert!(rustix::thread::no_new_privs().unwrap());
+                let memory = getrlimit(Resource::As);
+                assert!(memory.current.unwrap() <= 256 * 1024 * 1024);
+                assert_eq!(memory.current, memory.maximum);
                 let tasks = getrlimit(Resource::Nproc);
                 assert_eq!((tasks.current, tasks.maximum), (Some(0), Some(0)));
                 let fds = getrlimit(Resource::Nofile);

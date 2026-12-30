@@ -262,6 +262,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Linux children install a [seccomp allowlist](apps/server/src/plugin_worker/linux.rs) before reading input. Setup errors stop the callback. Both Subject decisions passed on x86_64.
 - Only reads from stdin and writes to stdout are allowed. Both built callbacks passed with the descriptor filters.
 - The Linux filter limits mmap to private anonymous memory and rejects PROT_EXEC in mmap and mprotect. Both callbacks still run.
+- Linux applies a 256 MiB total virtual address ceiling alongside the 64 MiB JS heap cap. The subprocess limit test and both callbacks passed.
 <!-- m52-linux -->
 
 
