@@ -57,6 +57,12 @@ test('source archives check test syntax without executing either module', t => {
   repack.files['index.mts'] += '\nthrow Error("never import")'
   repack.sha256 = createHash('sha256').update(JSON.stringify(repack.files)).digest('hex')
   writeFileSync(join(cwd, 'repack'), JSON.stringify(repack))
+  const pinned = run('inspect', update, '--compare-to', path, '--baseline-sha256', sha256)
+  assert.equal(pinned.status, 0, pinned.stderr)
+  assert.deepEqual(JSON.parse(pinned.stdout), JSON.parse(diff.stdout))
+  const substituted = run('inspect', update, '--compare-to', 'repack', '--baseline-sha256', sha256)
+  assert.match(substituted.stderr, /reviewed SHA-256/)
+  assert.equal(substituted.stdout, '')
   const sameVersion = run('inspect', 'repack', '--compare-to', path)
   assert.equal(sameVersion.status, 0, sameVersion.stderr)
   assert.deepEqual(JSON.parse(sameVersion.stdout).changes.files, ['index.mts'])

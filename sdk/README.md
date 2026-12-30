@@ -153,7 +153,10 @@ this check.
 
 Before reviewing an update, run
 `build/plunder-dev plugin inspect NEW --compare-to OLD`. Both paths must
-contain valid source archives for the same plugin ID. The JSON shows the
+contain valid source archives for the same plugin ID. Append `--baseline-sha256 DIGEST`
+to verify OLD against a previously reviewed digest before printing the
+comparison. This catches a substituted baseline even if its own checksum
+is valid. The JSON shows the
 baseline version and digest alongside added and removed permissions,
 events, message actions, views and preferences. Check `changes.preferences.changed`
 for existing settings whose type, label or default changed. The `changes.files` list names every changed source file, including

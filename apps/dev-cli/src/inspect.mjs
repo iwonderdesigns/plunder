@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 
-const [validator, host, command, target, option, expected] = process.argv.slice(1)
+const [validator, host, command, target, option, expected, baselineOption, baselinePin] = process.argv.slice(1)
 const source = stripTypeScriptTypes(validator)
 const { parseManifest } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 function read(path, limit) {
@@ -69,7 +69,9 @@ function inspect(target, pin) {
 try {
   const { result, files, manifest } = inspect(target, option === '--sha256' ? expected : undefined)
   if (option === '--compare-to') {
-    const { result: baseline, files: previous, manifest: prior } = inspect(expected)
+    if (baselineOption !== undefined && (baselineOption !== '--baseline-sha256' || baselinePin === undefined))
+      throw Error('Expected --baseline-sha256 DIGEST')
+    const { result: baseline, files: previous, manifest: prior } = inspect(expected, baselinePin)
     if (result.id !== baseline.id) throw Error('Cannot compare different plugin IDs')
     const delta = (next, old) => ({
       added: next.filter(name => !old.includes(name)).sort(),
