@@ -121,6 +121,17 @@ fn restrict_worker() -> io::Result<()> {
             },
         )?;
     }
+    // Bound CPU use independently of the parent timer and JS interrupts.
+    // Keep any tighter inherited limit in place.
+    let cpu = rustix::process::getrlimit(Resource::Cpu);
+    let cap = Some(cpu.current.unwrap_or(1).min(1));
+    setrlimit(
+        Resource::Cpu,
+        Rlimit {
+            current: cap,
+            maximum: cap,
+        },
+    )?;
     #[cfg(target_os = "linux")]
     {
         // Existing pipes stay usable. No new file or socket descriptors
@@ -221,7 +232,11 @@ mod tests {
         const FLAG: &str = "PLUNDER_WORKER_LIMIT_TEST";
         let resources = [Resource::Core, Resource::Fsize];
         if std::env::var_os(FLAG).is_some() {
+            let inherited = getrlimit(Resource::Cpu);
             restrict_worker().unwrap();
+            let cpu = getrlimit(Resource::Cpu);
+            assert_eq!(cpu.current, Some(inherited.current.unwrap_or(1).min(1)));
+            assert_eq!(cpu.maximum, cpu.current);
             for limit in resources.map(getrlimit) {
                 assert_eq!((limit.current, limit.maximum), (Some(0), Some(0)));
             }
