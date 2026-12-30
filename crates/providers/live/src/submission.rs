@@ -152,6 +152,20 @@ impl Profile {
     }
 
     pub(super) fn configure_sender(&self, a: &str, v: &Value) -> Result<()> {
+        self.configure_sender_with(a, v, |h, user, password| {
+            let mut connection = smtp(h, user, password)?;
+            let ready = connection.test_connected();
+            connection.abort();
+            ready.then_some(()).ok_or(Error::Authorization)
+        })
+    }
+
+    fn configure_sender_with(
+        &self,
+        a: &str,
+        v: &Value,
+        probe: impl FnOnce(&str, &str, &str) -> Result<()>,
+    ) -> Result<()> {
         let original = self.identities(a)?;
         let validate = || {
             self.check_generation(a, v)?;
@@ -172,7 +186,14 @@ impl Profile {
         };
         validate()?;
         if v["disable"] == true {
-            return self.clear_sender(a);
+            let tx = rusqlite::Transaction::new_unchecked(
+                &self.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
+            validate()?;
+            self.clear_sender(a)?;
+            tx.commit()?;
+            return Ok(());
         }
         let mut addresses = Vec::new();
         for part in field(v, "address")?.split(',') {
@@ -219,15 +240,10 @@ impl Profile {
                 let h = field(v, "host")?;
                 let user = field(v, "login")?;
                 let password = field(v, "secret")?;
-                let mut connection = smtp(h, user, password)?;
-                let ready = connection.test_connected();
-                connection.abort();
-                if !ready {
-                    return Err(Error::Authorization);
-                }
-                self.entry(&format!("{a}/smtp"))?
-                    .set(password.as_bytes())
-                    .map_err(storage)?;
+                validate()?;
+                let result = probe(h, user, password);
+                validate()?;
+                result?;
                 host = Some(h);
                 login = Some(user);
             }
@@ -247,6 +263,12 @@ impl Profile {
         )?;
         for alias in addresses.iter().skip(1) {
             tx.execute("INSERT INTO sender_aliases VALUES(?,?)", params![a, alias])?;
+        }
+        // Hold the writer lock through credential replacement, never during SMTP I/O.
+        if host.is_some() {
+            self.entry(&format!("{a}/smtp"))?
+                .set(field(v, "secret")?.as_bytes())
+                .map_err(storage)?;
         }
         tx.commit()?;
         Ok(())
@@ -840,6 +862,33 @@ mod tests {
             "content":{"format":"plain","recipient":"Test <to@example.invalid>","cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello"}});
         (p, v)
     }
+    #[test]
+    fn smtp_probe_must_still_own_the_account_before_storing_credentials() {
+        for reply in [Ok(()), Err(Error::Authorization)] {
+            let (p, mut v) = setup();
+            let config = Config::Imap {
+                host: "imap.invalid".into(),
+                port: 993,
+                user: "lab".into(),
+            };
+            p.db.execute(
+                "UPDATE accounts SET config=? WHERE alias='a'",
+                [json!(config).to_string()],
+            )
+            .unwrap();
+            v["address"] = json!("lab@example.invalid");
+            v["host"] = json!("smtp.invalid");
+            v["login"] = json!("lab");
+            v["secret"] = json!("synthetic");
+            let result = p.configure_sender_with("a", &v, |_, _, _| {
+                p.access("a", true).unwrap();
+                reply
+            });
+            assert_eq!(result, Err(Error::Stale));
+            assert!(p.identities("a").unwrap().is_empty());
+        }
+    }
+
     #[test]
     fn pending_preserves_removed_envelope_sender_without_a_saved_identity() {
         let (p, mut v) = setup();
