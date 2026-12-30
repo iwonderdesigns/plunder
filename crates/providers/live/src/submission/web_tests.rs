@@ -448,14 +448,14 @@ fn verify_recovery(p: &mut Profile, gmail: bool, input: &Value, mid: &str) {
 
 #[test]
 fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
-    for scheduled in [false, true] {
+    for (gmail, scheduled) in [(true, false), (true, true), (false, false), (false, true)] {
         let tmp = tempfile::tempdir().unwrap();
         let open = || {
             Profile::open_keyed(&tmp.path().join("readonly.sqlite"), String::new(), &[7; 32])
                 .unwrap()
         };
         let p = open();
-        let mut v = seed(&p, true, tmp.path());
+        let mut v = seed(&p, gmail, tmp.path());
         v["action"] = json!("undo-send");
         p.draft("a", &v).unwrap();
         p.manage(
@@ -478,6 +478,11 @@ fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
         drop(p);
 
         let mut p = open();
+        // The service returns no decision when its worker times out.
+        p.subject_check = |subject| {
+            assert_eq!(subject, "Résumé");
+            None
+        };
         p.test_web = Some("127.0.0.1:0".parse().unwrap());
         v["revision"] = json!(3);
         v["action"] = json!("dispatch");
@@ -498,9 +503,20 @@ fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
         assert!(p.due_schedules().unwrap().is_empty());
         p.tick(None).unwrap();
         assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        for action in ["queue", "check-send", "save", "delete"] {
+            v["action"] = json!(action);
+            assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        }
+        let events: i64 =
+            p.db.query_row("SELECT count(*) FROM after_send", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(events, 0);
         v["action"] = json!("open");
         let saved = p.draft("a", &v).unwrap();
         assert_eq!(saved["submission"], "held");
+        for field in ["body", "recipient", "cc", "bcc", "format"] {
+            assert_eq!(saved["content"][field], v["content"][field]);
+        }
         assert_eq!(saved["content"]["subject"], "Résumé");
         assert_eq!(saved["content"]["files"][0]["name"], "fixture.bin");
         v["action"] = json!("undo-send");
@@ -515,6 +531,12 @@ fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
             "accepted"
         );
         assert_eq!(p.pending_count("a").unwrap(), 0);
+        let events: (i64, i64) =
+            p.db.query_row("SELECT count(*),max(revision) FROM after_send", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(events, (1, revision));
     }
 }
 
