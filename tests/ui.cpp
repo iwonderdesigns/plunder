@@ -2456,6 +2456,31 @@ esac
     const auto lines = done.takeFirst();
     QVERIFY(lines[0].toBool());
     QCOMPARE(lines[1].toString(), "One\nTwo\nThree\n");
+    // Neither a failed edit nor cancellation may return a partial result
+    // or leave it in the next editor session.
+    for (bool cancel : {false, true}) {
+      QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      script.write("#!/bin/sh\ncat >/dev/null\nprintf 'partial'\n");
+      script.write(cancel ? "touch \"$0.ready\"\nexec sleep 30\n" : "exit 1\n");
+      script.close();
+      formats.editExternal("Original");
+      if (cancel) {
+        QTRY_VERIFY(QFileInfo::exists(script.fileName() + ".ready"));
+        formats.stopExternal();
+      }
+      QTRY_COMPARE(done.size(), 1);
+      const auto rejected = done.takeFirst();
+      QVERIFY(!rejected[0].toBool());
+      QVERIFY(rejected[1].toString().isEmpty());
+    }
+    QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    script.write("#!/bin/sh\ncat\n");
+    script.close();
+    formats.editExternal("Retry");
+    QTRY_COMPARE(done.size(), 1);
+    const auto retry = done.takeFirst();
+    QVERIFY(retry[0].toBool());
+    QCOMPARE(retry[1].toString(), "Retry");
     // Invalid UTF-16 would be silently replaced while encoding stdin.
     for (const auto &input : {QString(QChar(0xd800)), QString(QChar(0)), QString(2 * 1024 * 1024 + 1, 'x')}) {
       formats.editExternal(input);
