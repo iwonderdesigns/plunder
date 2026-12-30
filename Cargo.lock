@@ -2150,6 +2150,7 @@ name = "plunder-dev"
 version = "0.1.0"
 dependencies = [
  "plunder-plugin-host",
+ "rquickjs",
  "serde",
  "serde_json",
 ]

@@ -139,6 +139,11 @@ function installedPath(id) {
 }
 
 function run() {
+  if (command === "installed") {
+    const { result, payload } = executableArchive(installedPath(target))
+    if (result.id !== target) throw Error("Installed plugin ID mismatch")
+    return JSON.parse(payload)
+  }
   if (command === 'list') {
     if (!existsSync(library)) return []
     return readdirSync(library).filter(name => name.endsWith('.plunder-plugin')).sort()

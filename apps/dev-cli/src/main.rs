@@ -1,4 +1,5 @@
 //! The development CLI runs only the explicitly selected local plugin.
+mod native;
 mod permissions;
 mod preview;
 use std::{
@@ -14,6 +15,7 @@ const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin preview (DIRECTORY | draft-tools --fixture FILE.json) --watch
        plunder-dev plugin check|preview plugins/my-tool [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
        plunder-dev plugin package plugins/my-tool [--executable] [--sha256 DIGEST]
+       plunder-dev plugin preview --installed ID
        plunder-dev plugin list
        plunder-dev plugin remove ID
        plunder-dev plugin install FILE.plunder-plugin --sha256 DIGEST
@@ -37,6 +39,7 @@ fn run() -> io::Result<ExitCode> {
     let mut node = Command::new("node");
     match args.as_slice() {
         ["plugin", "preview", .., "--watch"] => return preview::watch(&args[..args.len() - 1]),
+        ["plugin", "preview", "--installed", id] => return native::run("installed", id),
         ["plugin", "permissions", file] => return permissions::run(file),
         ["plugin", "preview", "draft-tools", "--example"] => return preview::draft("--example"),
         ["plugin", "preview", "draft-tools", "--fixture", file] => return preview::draft(file),
@@ -72,17 +75,8 @@ fn run() -> io::Result<ExitCode> {
             {
                 return Err(io::Error::other(USAGE));
             }
-            node.args([
-                "--input-type=module",
-                "-e",
-                include_str!("inspect.mjs"),
-                "--",
-                include_str!("../../../sdk/manifest.mts"),
-                env!("CARGO_PKG_VERSION"),
-                command,
-                path,
-            ])
-            .args(rest);
+            node = inspector(command, path);
+            node.args(rest);
         }
         ["plugin", "test", directory] => {
             let path = Path::new(directory);
@@ -109,4 +103,19 @@ fn run() -> io::Result<ExitCode> {
     } else {
         ExitCode::FAILURE
     })
+}
+
+fn inspector(command: &str, path: &str) -> Command {
+    let mut node = Command::new("node");
+    node.args([
+        "--input-type=module",
+        "-e",
+        include_str!("inspect.mjs"),
+        "--",
+        include_str!("../../../sdk/manifest.mts"),
+        env!("CARGO_PKG_VERSION"),
+        command,
+        path,
+    ]);
+    node
 }
