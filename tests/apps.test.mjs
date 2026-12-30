@@ -523,3 +523,45 @@ test('fresh Follow-ups workers replay one committed receipt without duplicating 
   assert.deepEqual(run(completed), completed)
   assert.throws(() => run(first, fixtures.committed))
 })
+
+test('reconciled Work receipt survives a service restart before acknowledgment', async t => {
+  const options = profile(t)
+  delete options.env.PLUNDER_DISPOSABLE_SAMPLE
+  const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
+  const start = async paused => {
+    const env = { ...options.env }
+    if (paused) env.PLUNDER_SAFE_MODE = '1'
+    const child = spawn(server, ['--password-stdin'], { ...options, env })
+    t.after(() => child.kill())
+    const ready = once(child.stdout, 'data')
+    const done = once(child, 'exit')
+    child.stdin.end('synthetic worker recovery only\n')
+    await ready
+    return async () => {
+      call('shutdown')
+      assert.equal((await done)[0], 0)
+    }
+  }
+  const stop = await start(false)
+  call('follow-ups', 'enable', 'work')
+  await stop()
+
+  // Safe mode keeps the worker stopped while the outbox records acceptance.
+  const stopPaused = await start(true)
+  const { operation } = call('outbox', 'queue', 'work:12', 'lost-reply')
+  assert.equal(call('outbox', 'now', operation).state, 'uncertain')
+  assert.equal(call('follow-ups').pending, 0)
+  assert.equal(call('outbox', 'check', operation).state, 'accepted')
+  const pending = call('follow-ups')
+  assert.equal(pending.paused, true)
+  assert.equal(pending.pending, 1)
+  await stopPaused()
+
+  const stopResumed = await start(false)
+  for (let i = 0; i < 100 && call('follow-ups').pending; i++) await sleep(20)
+  assert.equal(call('follow-ups').pending, 0)
+  assert.equal(call('outbox', 'check', operation).attempts, 1)
+  assert.equal(call('follow-ups').pending, 0)
+  assert.deepEqual(call('outbox'), [])
+  await stopResumed()
+})
