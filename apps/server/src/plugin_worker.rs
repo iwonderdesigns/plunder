@@ -1,4 +1,6 @@
 //! Only compiled-in, reviewed scripts run here. No third-party entry point.
+#[cfg(target_os = "linux")]
+mod linux;
 use rquickjs::{Context, Function, Runtime};
 use std::{
     io,
@@ -199,6 +201,8 @@ pub fn child(kind: Worker) -> io::Result<()> {
         return Err(io::Error::other("Plugins disabled in safe mode"));
     }
     restrict_worker()?;
+    #[cfg(target_os = "linux")]
+    linux::confine()?;
     let mut input = String::new();
     io::stdin()
         .take(LIMIT as u64 + 1)
