@@ -78,7 +78,7 @@ Pane {
         property string batch: ""
         undoText: qsTr("Undo %1").arg(live.undoCount)
         undoName: "bulkToastUndo"
-        undoEnabled: !live.service?.busy && !live.busy && batch === live.latestBatch
+        undoEnabled: live.canUndoBulk && batch === live.latestBatch
         onUndo: {
             hide()
             live.undoBulk()
@@ -103,12 +103,17 @@ Pane {
         default: return ""
         }
     }
+    readonly property bool canUndoBulk: visible && !busy && !service?.busy && !syncing &&
+        !selecting && !drafts && !localEditor && !!latestBatch && !!undoLabel &&
+        reversible.every(r => (unified || r.account === account) &&
+            r.undo.batch === latestBatch && r.undo.action === reversible[0].undo.action)
+    readonly property string undoTitle: qsTr("Undo %1 (%2) · %3").arg(undoLabel).arg(undoCount)
+        .arg(reversible.map(r => r.account).join(", "))
     function undoBulk() {
-        if (busy || service.busy || selecting || !undoCount || !undoLabel) return
+        if (!canUndoBulk) return
         const groups = []
         for (const row of reversible) {
             const receipt = row.undo
-            if (receipt.batch !== reversible[0].undo.batch || receipt.action !== reversible[0].undo.action) return
             for (let i = 0; i < receipt.ids.length; i += 100) {
                 groups.push({account: row.account, change: {generation: row.generation,
                     action: receipt.action, undoBatch: receipt.batch, ids: receipt.ids.slice(i, i + 100)}})
@@ -1053,28 +1058,6 @@ Pane {
                   qsTr("Sign in again to sync. Downloaded mail is still available.") : ""
             color: theme.colors["status-danger"]
             wrapMode: Text.Wrap
-        }
-        RowLayout {
-            visible: !bulkToast.visible && live.undoCount > 0 && !!live.undoLabel && !live.busy && !live.selecting && !live.drafts
-                && (live.unified || live.reversible.every(r => r.account === live.account))
-            Layout.fillWidth: true
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
-            Layout.minimumHeight: 48
-            Ink {
-                Layout.fillWidth: true
-                text: qsTr("Last reversible batch · %1 · %2").arg(live.undoLabel)
-                    .arg(live.reversible.map(r => r.account).join(", "))
-                wrapMode: Text.Wrap
-                maximumLineCount: 2
-            }
-            Tool {
-                objectName: "undoBulk"
-                enabled: !live.service?.busy
-                text: qsTr("Undo %1").arg(live.undoCount)
-                framed: true
-                onClicked: live.undoBulk()
-            }
         }
         GridLayout {
             id: splitPane

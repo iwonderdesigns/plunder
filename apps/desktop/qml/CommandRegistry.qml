@@ -145,11 +145,17 @@ Item {
     }
     readonly property Command undo: Command {
         commandId: "mailbox.undo"
-        text: qsTr("Undo last move")
+        readonly property var live: registry.app.connectedMail
+        text: !registry.app.connected ? qsTr("Undo last move") :
+              live.canUndoBulk ? live.undoTitle : qsTr("Undo last batch")
         defaultSequence: "Ctrl+Z"
-        enabled: !registry.app.connected && registry.app.ready && (registry.app.pendingMove || !!registry.app.state.undo)
+        enabled: registry.app.connected ? live.canUndoBulk && !live.searchFocused :
+                 registry.app.ready && (registry.app.pendingMove || !!registry.app.state.undo)
         // The toast keeps the revision it announced, even if selection changed.
-        onTriggered: source => registry.app.perform("undo", {revision: source?.revision ?? registry.app.state.moveRevision})
+        onTriggered: source => {
+            if (registry.app.connected) live.undoBulk()
+            else registry.app.perform("undo", {revision: source?.revision ?? registry.app.state.moveRevision})
+        }
     }
     readonly property Command search: Command {
         commandId: "mailbox.search"

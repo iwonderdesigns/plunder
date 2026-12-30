@@ -138,8 +138,12 @@ Plunder processes accounts separately in groups of up to 100 and stops on
 an unconfirmed change. **Stop after batch** skips groups that have not started.
 Earlier changes can already be saved. Sync before retrying.
 
-**Undo** above the list reverses confirmed changes from the last reversible
-batch. Check the action, accounts and count first. Use Unified inbox for a
+After a bulk edit, the confirmation offers **Undo** for 4.5 seconds.
+Later, use **Edit → Undo** on Mac or open the **F10** menu on Linux.
+Check the action, count and accounts before reversing a batch. With the
+message list focused, **Command+Z** on Mac or **Ctrl+Z** on Linux reverses
+the last reversible batch, even after reopening Plunder. In the search
+field the shortcut undoes typing. Use Unified inbox for a
 batch that spans accounts. Read status and stars are reversible. Gmail
 archive and JMAP archive with an unambiguous original membership can also
 be reversed. Trash, local labels and IMAP moves are excluded.

@@ -2570,7 +2570,9 @@ else if (command === 'draft') {
 set -eu
 cd "$PLUNDER_RUNTIME_DIR"
 case "$2" in
- status) if test -e undoable; then
+ status) if test -e previous; then
+            echo '{"account":"lab","status":"connected","generation":"v1","undo":{"batch":"previous","action":"unread","ids":["x","y","z"]}}'
+         elif test -e undoable; then
             echo '{"account":"lab","status":"connected","generation":"v1","undo":{"batch":"'"$(cat group)"'","action":"inbox","ids":["same","b"]}}'
          else echo '{"account":"lab","status":"connected"}'; fi
          echo '{"account":"two","status":"connected"}' ;;
@@ -2584,8 +2586,16 @@ case "$2" in
  {"account":"lab","generation":"v1","id":"same","sender":"Maya Chen","subject":"First proofs","received":1,"unread":true,"writable":true,"inbox":true,"gmail":true},
  {"account":"lab","generation":"v1","id":"b","sender":"Sam Rivera","subject":"Contact sheets","received":2,"writable":true,"inbox":true,"gmail":true},
  {"account":"two","generation":"v2","id":"same","sender":"Nora Ellis","subject":"Lunch tomorrow?","received":3,"writable":true,"inbox":true,"gmail":true}'"$extra"']}' ;;
+ desktop-read) cat >/dev/null; echo '{"text":"Reading a different message"}' ;;
  edit)
  data=$(cat)
+ if test -e previous; then
+   test "$3" = lab
+   test "$data" = '{"action":"unread","generation":"v1","ids":["x","y","z"],"undoBatch":"previous"}'
+   mv previous undone
+   echo '{"updated":3,"generation":"v1"}'
+   exit 0
+ fi
  case "$data" in
    *'"undoBatch":'*)
       test "$3" = lab
@@ -2613,11 +2623,36 @@ esac
 )SH");
     runner.close();
     QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QFile previous(app.dir.filePath("previous"));
+    QVERIFY(previous.open(QIODevice::WriteOnly));
+    previous.close();
     app.theme.setChoice("light");
     QVERIFY(app.open());
     app.win->resize(1440,1024);
     auto *list=app.item("liveList");
     QTRY_VERIFY(list && list->hasActiveFocus() && list->property("count").toInt()==3);
+    // A persisted read receipt for three other messages must not push the
+    // inbox down when an unrelated message finishes loading.
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(app.item("liveBody")->property("text").toString(), "Reading a different message");
+    QVERIFY(!app.item("bulkToastUndo")->isVisible());
+    const auto top = [list] { return list->mapToScene(QPointF()).y(); };
+    const auto beforeUndo = top();
+    if (const auto dir=qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty())
+      QVERIFY(app.win->grabWindow().save(dir+"/Main.png"));
+    QVERIFY(!app.win->findChild<QQuickItem *>("undoBulk"));
+    auto *search = app.item("liveSearch");
+    search->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_A);
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY(search->property("text").toString().isEmpty());
+    QVERIFY(previous.exists());
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_VERIFY(!previous.exists() && !app.providers.busy());
+    QTRY_COMPARE(top(), beforeUndo);
+    list->forceActiveFocus();
     QTest::keyClick(app.win,Qt::Key_Down,Qt::ShiftModifier);
     QTRY_VERIFY(app.item("bulkArchive")->isVisible());
     QTest::keyClick(app.win,Qt::Key_Escape);
@@ -2661,7 +2696,7 @@ esac
     undo->forceActiveFocus();
     QTest::keyClick(app.win,Qt::Key_Space);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("reversed")) && !app.providers.busy());
-    QTRY_VERIFY(!undo->isVisible() && !app.item("undoBulk")->isVisible() && list->property("count").toInt()==3);
+    QTRY_VERIFY(!undo->isVisible() && list->property("count").toInt()==3);
     frame();
     QFile changes(app.dir.filePath("changes"));
     QVERIFY(changes.open(QIODevice::ReadOnly));
