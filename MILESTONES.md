@@ -286,6 +286,11 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The CLI walkthrough and process test cover file selection, edits, fresh To and Cc review, simulation and cancellation.
 <!-- m52-broker -->
 
+**M5.3 plugin authoring**
+
+- Native Draft Tools preview runs the built-in example or a JSON fixture without opening a mailbox.
+<!-- m53-author -->
+
 **M5.2 Linux worker isolation**
 
 - Both worker modes bypass the service runtime and its reactor descriptors. The worker flag test passed.

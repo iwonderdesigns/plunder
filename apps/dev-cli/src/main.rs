@@ -1,5 +1,6 @@
 //! The development CLI runs only the explicitly selected local plugin.
 mod permissions;
+mod preview;
 use std::{
     env, io,
     path::Path,
@@ -9,6 +10,7 @@ use std::{
 const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin test plugins/my-tool
        plunder-dev plugin permissions SCENARIO.json|--example
+       plunder-dev plugin preview draft-tools (--fixture FILE.json | --example)
        plunder-dev plugin check|preview plugins/my-tool [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
        plunder-dev plugin package plugins/my-tool [--sha256 DIGEST]
        plunder-dev plugin inspect FILE.plunder-source [--preview] [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
@@ -30,6 +32,8 @@ fn run() -> io::Result<ExitCode> {
     let mut node = Command::new("node");
     match args.as_slice() {
         ["plugin", "permissions", file] => return permissions::run(file),
+        ["plugin", "preview", "draft-tools", "--example"] => return preview::draft("--example"),
+        ["plugin", "preview", "draft-tools", "--fixture", file] => return preview::draft(file),
         ["plugin", "create", id] => {
             let (_, slug) = id.rsplit_once('.').ok_or_else(|| io::Error::other(USAGE))?;
             node.args([

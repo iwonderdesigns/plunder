@@ -1,0 +1,6 @@
+{
+  "subject": "Planning",
+  "recipient": "team@example.invalid",
+  "body": "{{subject}} for {{recipient}}\n{{file}}",
+  "file": "Discuss the next release."
+}
