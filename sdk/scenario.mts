@@ -1,3 +1,5 @@
+import { selectAlias, type Identity } from './privacy.mts'
+
 // Policy exercises for trusted synthetic fixtures. No OS, network or mail transport.
 export type Scope = { plugin: string; account: string }
 export type Approval = Scope & {
@@ -9,10 +11,13 @@ export type Approval = Scope & {
   recipients?: string[]
 }
 type Submission = {
+  alias?: string
   to: string[]; cc: string[]; bcc: string[]; generatedBy: string[]
 }
 export class Scenario {
   #grant: Approval | undefined
+  #identities: Identity[] = []
+  updateIdentities(identities: Identity[]) { this.#identities = structuredClone(identities) }
   constructor(approval: Approval) { this.#grant = structuredClone(approval) }
   revoke() { this.#grant = undefined }
   check(scope: Scope) {
@@ -41,7 +46,8 @@ export class Scenario {
     const request = structuredClone({ scope, mail })
     const review = () => {
       const { recipients } = this.check(request.scope)
-      const { to, cc, bcc, generatedBy } = request.mail
+      const { to, cc, bcc, generatedBy, alias } = request.mail
+      if (alias !== undefined) selectAlias(this, request.scope, alias, this.#identities)
       if (![to, cc, bcc].every(Array.isArray)) throw Error('Recipient denied')
       const all = [...to, ...cc, ...bcc]
       if (!all.length || all.length > 100 ||
@@ -60,7 +66,7 @@ export class Scenario {
     }
     // Keep private recipients out of the serialized fixture ledger.
     const { to, cc, bcc, generatedBy } = request.mail
-    const bytes = new TextEncoder().encode(JSON.stringify([to, cc, bcc, generatedBy]))
+    const bytes = new TextEncoder().encode(JSON.stringify([request.mail.alias, to, cc, bcc, generatedBy]))
     const fingerprint = crypto.subtle.digest('SHA-256', bytes)
       .then(hash => Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join(''))
     return Object.freeze(Object.assign(dispatch, { fingerprint }))

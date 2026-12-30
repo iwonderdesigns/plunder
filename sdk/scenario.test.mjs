@@ -165,3 +165,18 @@ test('queued mail rejects malformed lists, duplicate recipients and invalid prov
   for (const generatedBy of ['', [null], [''], ['other', 'other'], ['a','b','c','d']])
     assert.throws(() => host.queue(work, { ...mail, generatedBy }), /loop/)
 })
+
+test('queued aliases require a current account identity and separate recurring approval', async () => {
+  const aliases = ['first@example.invalid', 'second@example.invalid']
+  const host = new Scenario({ ...approval, aliases })
+  const ids = aliases.map(address => ({ account: 'work', address, enabled: true }))
+  host.updateIdentities(ids)
+  const first = host.queue(work, { ...mail, alias: aliases[0] })
+  const other = host.queue(work, { ...mail, alias: aliases[1] })
+  const due = { ...work, series: 'monthly', at: 1, revision: 1, action: 'archive' }
+  const ledger = await advanceSend({}, due, 'approve', first)
+  await assert.rejects(advanceSend(ledger, due, 'submit', other), /Review/)
+  host.updateIdentities([{ ...ids[0], account: 'home' }, { ...ids[0], enabled: false }, ids[1]])
+  await assert.rejects(advanceSend(ledger, due, 'submit', first), /Alias/)
+  assert.deepEqual(other(), [work.plugin])
+})
