@@ -532,7 +532,9 @@ ApplicationWindow {
         } else if (action === "undo") toast.hide()
     }
 
-    function notifyAccepted() { toast.show(qsTr("Message accepted by the mail server."), false) }
+    function notifyAccepted(alreadyConfirmed = false) {
+        toast.show(alreadyConfirmed ? qsTr("Server acceptance was already confirmed.") : qsTr("Message accepted by the mail server."), false)
+    }
     function pendingMail(draft = null) { outbox.begin(draft) }
     PendingMail { id: outbox; app: win; service: backend }
     function openProvider(account) {

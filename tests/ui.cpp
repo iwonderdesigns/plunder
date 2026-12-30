@@ -2517,7 +2517,7 @@ else if (command === 'draft') {
         if (fs.existsSync('looked-up')) {
           fs.writeFileSync('accepted','')
           fs.unlinkSync('draft')
-          emit({id:v.id, revision:v.revision, submission:'accepted'})
+          emit({id:v.id, revision:v.revision, submission:'accepted',alreadyConfirmed:true})
           process.exit(0)
         }
         fs.writeFileSync('looked-up','')
@@ -2848,6 +2848,7 @@ else if (command === 'draft') {
     app.click("checkConnectedSend");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QVERIFY(QFileInfo::exists(app.dir.filePath("accepted")));
+    QTRY_VERIFY(app.item("moveToast")->property("text").toString().contains("already confirmed"));
     auto *pendingList = app.item("liveList");
     QTRY_VERIFY(!retired.exists() && !app.providers.busy() && pendingList->property("count").toInt() == 1);
     pendingList->forceActiveFocus();

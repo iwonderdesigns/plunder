@@ -220,7 +220,7 @@ Sheet {
                 editor.scheduleAt = result.scheduleAt ?? 0
                 editor.submission = result.submission ?? ""
                 if (editor.submission === "accepted") {
-                    editor.app.notifyAccepted()
+                    editor.app.notifyAccepted(result.alreadyConfirmed === true)
                     editor.close()
                 } else if (editor.notSent) {
                     undoSend.forceActiveFocus(Qt.TabFocusReason)
