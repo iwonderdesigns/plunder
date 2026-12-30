@@ -8,7 +8,7 @@ use std::{
 const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin test plugins/my-tool
        plunder-dev plugin check|preview|package plugins/my-tool
-       plunder-dev plugin inspect FILE.plunder-source [--sha256 DIGEST | --compare-to BASELINE [--baseline-sha256 DIGEST]]
+       plunder-dev plugin inspect FILE.plunder-source [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
 Run create from the Plunder repository root. Only test trusted local code.";
 
 fn main() -> ExitCode {
@@ -44,13 +44,7 @@ fn run() -> io::Result<ExitCode> {
             path,
             rest @ ..,
         ] => {
-            if !rest.is_empty()
-                && !matches!(
-                    (*command, rest),
-                    ("inspect", ["--sha256" | "--compare-to", _])
-                        | ("inspect", ["--compare-to", _, "--baseline-sha256", _])
-                )
-            {
+            if *command != "inspect" && !rest.is_empty() {
                 return Err(io::Error::other(USAGE));
             }
             node.args([

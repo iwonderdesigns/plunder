@@ -60,6 +60,13 @@ test('source archives check test syntax without executing either module', t => {
   const pinned = run('inspect', update, '--compare-to', path, '--baseline-sha256', sha256)
   assert.equal(pinned.status, 0, pinned.stderr)
   assert.deepEqual(JSON.parse(pinned.stdout), JSON.parse(diff.stdout))
+  const candidate = JSON.parse(diff.stdout).sha256
+  const both = run('inspect', update, '--sha256', candidate, '--compare-to', path, '--baseline-sha256', sha256)
+  assert.equal(both.status, 0, both.stderr)
+  assert.deepEqual(JSON.parse(both.stdout), JSON.parse(diff.stdout))
+  const wrong = run('inspect', 'repack', '--sha256', candidate, '--compare-to', path, '--baseline-sha256', sha256)
+  assert.match(wrong.stderr, /reviewed SHA-256/)
+  assert.equal(wrong.stdout, '')
   const substituted = run('inspect', update, '--compare-to', 'repack', '--baseline-sha256', sha256)
   assert.match(substituted.stderr, /reviewed SHA-256/)
   assert.equal(substituted.stdout, '')
