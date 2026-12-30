@@ -57,7 +57,7 @@ import { preview, arrivals } from './search.mts'
 test('smart folder preview is inert, skips missing operators and suppresses replay', () => {
   const profile = structuredClone(profiles[0])
   const folder = { id: 'due', account: 'work', condition: { plugin: 'reminders', field: 'due', value: 'today' } }
-  const hit = { id: '1', account: 'work', source: 'new', fields: { due: 'today' } }
+  const hit = { id: '1', sender: 'friend@example.invalid', account: 'work', source: 'new', fields: { due: 'today' } }
   const batch = [hit, hit, { ...hit, account: 'home' }, { ...hit, id: '2', source: 'history' },
     { ...hit, id: '3', source: 'echo' }, { ...hit, id: '4', fields: {} }]
   assert.deepEqual(preview(profile, folder, batch).map(row => row.result),
@@ -79,4 +79,23 @@ test('invalid clocks and ambiguous schedules cannot switch profiles or consume j
     assert.throws(() => advance(profiles, [job, other], start, 200), /schedule/)
   assert.throws(() => advance([...profiles, profiles[0]], [job], start, 100), /profile/)
   assert.deepEqual(start, { active: 'office', completed: [] })
+})
+
+test('smart folder alerts respect Focus, sender mutes and global suppression across replay', () => {
+  const profile = structuredClone(profiles[0])
+  const folder = { id: 'due', account: 'work', condition: { plugin: 'reminders', field: 'due', value: 'today' } }
+  const hit = { account: 'work', source: 'new', fields: { due: 'today' } }
+  const batch = ['friend@example.invalid', 'robot@example.invalid', 'other@example.invalid', undefined]
+    .map((sender, i) => ({ ...hit, sender, id: String(i) }))
+  profile.plugins.focus = { enabled: true, settings: { contact: 'friend@example.invalid' } }
+  const first = arrivals(profile, folder, batch, [])
+  assert.deepEqual(first.alerts, ['0'])
+  profile.plugins.focus.enabled = false
+  assert.deepEqual(arrivals(profile, folder, batch, first.completed).alerts, [])
+  assert.deepEqual(arrivals(profile, folder, batch, []).alerts, ['0', '2'])
+  profile.alerts = false
+  const muted = arrivals(profile, folder, batch, [])
+  assert.deepEqual(muted.alerts, [])
+  profile.alerts = true
+  assert.deepEqual(arrivals(profile, folder, batch, muted.completed).alerts, [])
 })

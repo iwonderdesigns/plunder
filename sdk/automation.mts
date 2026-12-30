@@ -34,13 +34,14 @@ export function advance(profiles: Profile[], schedule: Switch[], previous: Check
   return { checkpoint, current }
 }
 
-export function notify(profile: Profile, account: string, sender: string) {
+export function notify(profile: Profile, account: string, sender?: string) {
   if (!profile.alerts || !profile.accounts.includes(account)) return false
   const focus = profile.plugins.focus
   if (focus?.enabled && ((focus.settings.account && focus.settings.account !== account) ||
       (focus.settings.contact && focus.settings.contact !== sender))) return false
   const rule = profile.plugins.automation
-  return !rule?.enabled || rule.settings.mutedSender !== sender
+  const muted = rule?.enabled && rule.settings.mutedSender
+  return !muted || (!!sender && muted !== sender)
 }
 
 export type Condition = { plugin: string; field: string; value: string }
