@@ -20,6 +20,15 @@ function profile(t) {
   return { cwd, env, encoding: 'utf8', timeout: 8000, stdio: 'pipe' }
 }
 
+// The workspace version in Cargo.toml. Every program has to report it.
+const version = readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf8').match(/^version = "(.+)"$/m)[1]
+
+test('every program reports the workspace version', t => {
+  const options = profile(t)
+  for (const [name, program] of Object.entries({ plunder: cli, plunderd: server, 'plunder-dev': dev, 'plunder-desktop': desktop }))
+    assert.equal(execFileSync(program, ['--version'], options), `${name} ${version}\n`)
+})
+
 test('the service owns one mailbox and rejects a second instance', async t => {
   const options = profile(t)
   const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
@@ -37,6 +46,7 @@ test('the service owns one mailbox and rejects a second instance', async t => {
   assert.throws(() => execFileSync(server, ['provider', 'status'], options), /persistent profile/)
   assert.equal(call('status').mode, 'sample')
   assert.equal(call('status').version, 5)
+  assert.equal(call('status').appVersion, version)
   const inbox = call('list')
   assert.equal(inbox.length, 11)
   assert.ok(inbox.every(m => !('body' in m) && !('earlier' in m)))

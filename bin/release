@@ -1,0 +1,93 @@
+#!/bin/bash
+# Prepare a release commit, then push it. The push starts the release workflow.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+usage() {
+    echo "Usage: bin/release [--skip-ci-check] patch|minor|major
+       bin/release push" >&2
+    exit 2
+}
+fail() { echo "release: $*" >&2; exit 1; }
+version() { sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml; }
+
+ready() {
+    [[ $(git branch --show-current) == main ]] || fail "switch to main first"
+    [[ -z $(git status --porcelain) ]] || fail "commit or stash your changes first"
+    git fetch --quiet origin main --tags
+}
+
+# Use this commit's newest CI run, or start one, and wait for the result.
+ci_passed() {
+    local sha run result
+    sha=$(git rev-parse HEAD)
+    latest() {
+        gh run list --workflow preview.yml --commit "$sha" --limit 1 --json databaseId,conclusion \
+            --jq ".[0] | select(. != null) | $1"
+    }
+    result=$(latest .conclusion)
+    if [[ $result == success ]]; then return 0; fi
+    if [[ -n $result || -z $(latest .databaseId) ]]; then
+        run=$(latest .databaseId)
+        gh workflow run preview.yml --ref main >&2 || fail "could not start CI"
+        local old=$run
+        for _ in {1..30}; do
+            sleep "${PLUNDER_RELEASE_POLL:-2}"
+            run=$(latest .databaseId)
+            [[ $run == "$old" ]] || break
+        done
+        [[ -n $run && $run != "$old" ]] || fail "CI did not start. Check the Actions tab."
+    fi
+    run=$(latest .databaseId)
+    echo "Waiting for CI run $run, which usually takes 15 to 25 minutes." >&2
+    gh run watch "$run" --interval 30 >/dev/null || true
+    [[ $(latest .conclusion) == success ]]
+}
+
+skip_ci=
+if [[ ${1:-} == --skip-ci-check ]]; then skip_ci=1; shift; fi
+[[ $# == 1 ]] || usage
+
+case $1 in
+push)
+    ready
+    subject=$(git log -1 --format=%s)
+    [[ $subject == "release: v$(version)" ]] || fail "the last commit is not a release commit"
+    # A release has to be the newest commit of its push, on top of tested work.
+    [[ $(git rev-parse HEAD^) == $(git rev-parse origin/main) ]] ||
+        fail "origin/main has moved. Run git reset --keep origin/main, then prepare the release again."
+    # CI passed for the parent, and the release workflow tests this commit again.
+    git push --no-verify origin main
+    echo "Pushed $subject. Follow it with: gh run watch \$(gh run list --workflow release.yml --limit 1 --json databaseId --jq '.[0].databaseId')"
+    ;;
+patch | minor | major)
+    ready
+    [[ $(git rev-parse HEAD) == $(git rev-parse origin/main) ]] || fail "main does not match origin/main"
+    if [[ -z $skip_ci ]]; then
+        ci_passed || fail "CI failed for this commit. Fix it first, or pass --skip-ci-check. The release workflow runs the same checks before publishing."
+        # CI takes long enough for somebody else to push.
+        ready
+        [[ $(git rev-parse HEAD) == $(git rev-parse origin/main) ]] || fail "origin/main moved while CI ran. Pull, then try again."
+    fi
+    old=$(version)
+    IFS=. read -r major minor patch <<<"$old"
+    case $1 in
+    major) new=$((major + 1)).0.0 ;;
+    minor) new=$major.$((minor + 1)).0 ;;
+    patch) new=$major.$minor.$((patch + 1)) ;;
+    esac
+    [[ -z $(git tag --list "v$new") ]] || fail "v$new already exists"
+    # Undo a half-finished bump. The tree was clean above.
+    trap 'git restore --staged --worktree Cargo.toml Cargo.lock' ERR
+    sed "s/^version = \"$old\"$/version = \"$new\"/" Cargo.toml >Cargo.toml.new
+    cat Cargo.toml.new >Cargo.toml
+    rm Cargo.toml.new
+    cargo update --workspace --offline --quiet
+    cargo metadata --locked --offline --no-deps --format-version 1 >/dev/null
+    git commit --quiet --message "release: v$new" -- Cargo.toml Cargo.lock
+    trap - ERR
+    git show --stat --format='%h %s' HEAD
+    echo "Prepared $old -> $new. Run bin/release push to publish it."
+    ;;
+*) usage ;;
+esac

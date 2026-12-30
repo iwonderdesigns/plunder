@@ -105,6 +105,10 @@ async fn run() -> io::Result<()> {
             println!("{USAGE}");
             return Ok(());
         }
+        ["--version" | "-V"] => {
+            println!("plunder {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
         ["status"] => Operation::Status,
         [verb @ ("search" | "smart" | "history" | "index"), rest @ ..] => {
             use plunder_domain::LocalSearch::*;
@@ -546,7 +550,9 @@ async fn run() -> io::Result<()> {
             }
         ),
         ["status"] => println!(
-            "Plunder sample service running (protocol {})",
+            "Plunder sample service {} running (protocol {})",
+            // An older service can outlive an upgrade.
+            reply["appVersion"].as_str().unwrap_or("of unknown version"),
             reply["version"]
         ),
         ["receive-sample"] if reply["received"] == true => println!("Sample reply received"),

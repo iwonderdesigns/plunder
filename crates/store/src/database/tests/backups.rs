@@ -119,7 +119,7 @@ fn platform_backup_restore() {
     let target = dir.join("new");
     let entries = [&dir, &target].map(|path| Database::credential(path).unwrap());
     for entry in &entries {
-        assert!(matches!(entry.get_secret(), Err(keyring::Error::NoEntry)));
+        assert!(matches!(entry.get(), Err(plunder_secrets::Error::NoEntry)));
     }
     let now = SampleTime::default();
     let result = (|| -> io::Result<_> {
@@ -133,8 +133,8 @@ fn platform_backup_restore() {
         Store::open(&target, vec![], now, 65536)
     })();
     for entry in entries {
-        if let Err(e) = entry.delete_credential() {
-            assert!(matches!(e, keyring::Error::NoEntry));
+        if let Err(e) = entry.delete() {
+            assert!(matches!(e, plunder_secrets::Error::NoEntry));
         }
     }
     assert_eq!(result.unwrap().detail(TARGET).unwrap()["body"], BODY);

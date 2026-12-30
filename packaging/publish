@@ -1,0 +1,37 @@
+#!/bin/bash
+# Create the tag and GitHub release from checked packages.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=$1
+dist=$2
+files=(
+  "$dist/Plunder-$version-arm64.dmg"
+  "$dist/plunder-$version-1-x86_64.pkg.tar.zst"
+  "$dist/plunder-$version-1-aarch64.pkg.tar.zst"
+)
+for file in "${files[@]}"; do test -s "$file"; done
+[[ $(find "$dist" -type f | wc -l) -eq ${#files[@]} ]]
+(cd "$dist" && sha256sum -- * >../SHA256SUMS && mv ../SHA256SUMS .)
+
+notes=$(mktemp)
+{
+  if [[ $version == 0.* ]]; then
+    printf 'This is an early preview. Read the [known gaps](https://github.com/%s/blob/v%s/README.md#designed-but-not-built-yet) before using it with real mail.\n\n' "$GITHUB_REPOSITORY" "$version"
+  fi
+  cat <<NOTES
+## Install
+
+- **macOS 15 or later, Apple Silicon:** open the DMG and drag Plunder to Applications. The command line client is \`/Applications/Plunder.app/Contents/MacOS/plunder\`.
+- **Arch Linux and Omarchy:** run \`sudo pacman -U plunder-$version-1-ARCH.pkg.tar.zst\` with \`x86_64\` or \`aarch64\` for \`ARCH\`.
+
+After an upgrade, quit and reopen Plunder so the background service restarts. Check downloads with \`sha256sum --check --ignore-missing SHA256SUMS\` (\`shasum -a 256\` on Mac).
+NOTES
+  if previous=$(git describe --tags --abbrev=0 --match 'v*' HEAD^ 2>/dev/null); then
+    printf '\n## Changes since %s\n\n' "$previous"
+    git log --no-merges --format='- %s' "$previous..HEAD^"
+  fi
+} >"$notes"
+flags=()
+if [[ $version == 0.* ]]; then flags+=(--prerelease); fi
+gh release create "v$version" --target "$(git rev-parse HEAD)" --title "Plunder $version" \
+  --notes-file "$notes" "${flags[@]}" "${files[@]}" "$dist/SHA256SUMS"

@@ -1,0 +1,20 @@
+#!/bin/bash
+# Build a self-contained Plunder.app from an existing build into a new
+# directory. The result is ad-hoc signed and must be signed before release.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+stage=$1
+mkdir "$stage"
+stage="$(cd "$stage" && pwd)"
+cmake --install build --prefix "$stage/install" >/dev/null
+app="$stage/Plunder.app"
+mv "$stage/install/plunder-desktop.app" "$app"
+# The command line client ships inside the app, so the versions always match.
+cp "$stage/install/bin/plunder" "$app/Contents/MacOS/plunder"
+rm -rf "$stage/install"
+licenses="$app/Contents/Resources/licenses"
+mkdir -p "$licenses"
+cp LICENSE design/LUCIDE-LICENSE apps/desktop/OMARCHY-LICENSE packaging/licenses/*.txt packaging/licenses/QT-NOTICE.md "$licenses/"
+cp "$(brew --prefix qtwebengine)/LICENSE.Chromium" "$licenses/CHROMIUM-LICENSE"
+node packaging/notices.mjs aarch64-apple-darwin "$licenses/THIRD-PARTY-RUST.txt"
+packaging/macos/bundle "$app"

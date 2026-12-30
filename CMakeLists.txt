@@ -1,5 +1,9 @@
 cmake_minimum_required(VERSION 3.24)
-project(plunder VERSION 0.1.0 LANGUAGES CXX)
+# The Cargo workspace holds the only copy of the version.
+file(STRINGS Cargo.toml workspace_version REGEX "^version = \"[0-9]+\\.[0-9]+\\.[0-9]+\"$")
+string(REGEX MATCH "[0-9.]+" workspace_version "${workspace_version}")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS Cargo.toml)
+project(plunder VERSION ${workspace_version} LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(Qt6 6.8 REQUIRED COMPONENTS Core Concurrent Gui Network Widgets Quick Qml QuickControls2 Test)
@@ -33,11 +37,12 @@ install(IMPORTED_RUNTIME_ARTIFACTS plunder plunderd plunder-dev
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES packaging/linux/plunder.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 endif()
-install(FILES design/LUCIDE-LICENSE apps/desktop/OMARCHY-LICENSE
+install(FILES LICENSE design/LUCIDE-LICENSE apps/desktop/OMARCHY-LICENSE
     DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/plunder)
 add_test(NAME core COMMAND cargo test --locked WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME sdk COMMAND "${NODE}" sdk/plugin.test.mjs WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME design COMMAND "${NODE}" design/build.mjs --check WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME hooks COMMAND bash tests/pre-push.sh WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME apps
     COMMAND "${NODE}" "${CMAKE_SOURCE_DIR}/tests/apps.test.mjs"
         $<TARGET_FILE:plunder>

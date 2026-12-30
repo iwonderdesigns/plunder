@@ -1,0 +1,40 @@
+#!/bin/bash
+# Sign Plunder.app from the inside out with the hardened runtime.
+# Pass "-" as the identity for an ad-hoc signature in a dry run.
+set -euo pipefail
+here="$(cd "$(dirname "$0")" && pwd)"
+app=$1
+identity=$2
+desktop="$here/desktop.entitlements"
+webengine="$here/webengine.entitlements"
+options=(--force --options runtime --sign "$identity")
+if [[ $identity == - ]]; then
+  # Without a team, macOS refuses to load the bundled frameworks.
+  temp=$(mktemp -d)
+  trap 'rm -rf "$temp"' EXIT
+  for name in desktop webengine; do
+    cp "$here/$name.entitlements" "$temp/"
+    plutil -insert 'com\.apple\.security\.cs\.disable-library-validation' -bool true "$temp/$name.entitlements"
+  done
+  desktop="$temp/desktop.entitlements"
+  webengine="$temp/webengine.entitlements"
+else
+  options+=(--timestamp)
+fi
+
+helper=Helpers/QtWebEngineProcess.app
+while IFS= read -r -d '' file; do
+  if [[ $(file -b "$file") == Mach-O* ]]; then codesign "${options[@]}" "$file"; fi
+done < <(find "$app/Contents/PlugIns" "$app/Contents/Frameworks" "$app/Contents/Resources" -type f \
+  \( -name '*.dylib' -o -name '*.so' \) -print0)
+for framework in "$app"/Contents/Frameworks/*.framework; do
+  if [[ -d $framework/Versions/A/$helper ]]; then
+    codesign "${options[@]}" --entitlements "$webengine" "$framework/Versions/A/$helper"
+  fi
+  codesign "${options[@]}" "$framework/Versions/A"
+done
+# macOS remembers Keychain access by this identifier. Changing it asks again.
+codesign "${options[@]}" --identifier com.iwonderdesigns.plunder.server "$app/Contents/MacOS/plunderd"
+codesign "${options[@]}" --identifier com.iwonderdesigns.plunder.cli "$app/Contents/MacOS/plunder"
+codesign "${options[@]}" --entitlements "$desktop" "$app"
+codesign --verify --deep --strict "$app"

@@ -294,7 +294,7 @@ SingleStream is the working name for the layout showing sender, subject and a tw
 | ID | Confirmed decision |
 | --- | --- |
 | L01 | Use **Plunder** as the public name of the desktop email client. |
-| L02 | Use a permissive open-source license. The specific license remains open. |
+| L02 | Use the MIT license for the client. |
 | L03 | Allow commercial, paid and proprietary plugins where licensing permits. |
 | L04 | Keep the client free and open source. Support voluntary donations and sponsorships. |
 | L05 | Require no application-specific account. Features may connect to hosted services with their own authentication. |
@@ -307,6 +307,7 @@ SingleStream is the working name for the layout showing sender, subject and a tw
 | L12 | Support curated and community plugin listings with visible trust indicators and independent installation. |
 | L13 | Use maintainer-led governance with structured community proposals, a public roadmap and documented contribution processes. |
 | L14 | Release a minimal usable mail client first and add functionality incrementally. |
+| L15 | Mark every release below 1.0 as a prerelease. |
 
 ## After discovery
 

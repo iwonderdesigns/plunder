@@ -10,6 +10,7 @@ This repository contains a Qt Quick desktop app, a mail CLI, a local Rust servic
 - [Plugin authoring guide](sdk/README.md) · [Follow-ups example](plugins/follow-ups/index.mts)
 - [Contributing and review](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Report a security issue privately](SECURITY.md)
 - [Provider and release prerequisites](docs/provider-and-release-readiness.md)
+- [How to publish a release](docs/releasing.md)
 - [Controlled provider alpha](docs/read-only-alpha.md)
 - [Coding agent guide](AGENTS.md) · [Plunder skills](.agents/skills/) · [Optional external skills](.agents/external-skills.md)
 
@@ -254,7 +255,7 @@ Sync is off by default. Choose a local path outside the profile, optionally in a
 
 On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. In **Preferences → Notifications**, toggle generic tray alerts for connected mail or pause alerts from 10 PM to 7 AM. The remaining General settings are read-only previews.
 
-Plunder writes a per-user LaunchAgent (`~/Library/LaunchAgents/org.plunder.preview.plist`) or XDG autostart entry (`$XDG_CONFIG_HOME/autostart/org.plunder.preview.desktop`, normally under `~/.config`). It starts the desktop with `--background` and leaves the window hidden. Without a tray, the desktop exits after connecting to the service.
+Plunder writes a per-user LaunchAgent (`~/Library/LaunchAgents/com.iwonderdesigns.plunder.login.plist`) or XDG autostart entry (`$XDG_CONFIG_HOME/autostart/com.iwonderdesigns.plunder.login.desktop`, normally under `~/.config`). It starts the desktop with `--background` and leaves the window hidden. Without a tray, the desktop exits after connecting to the service.
 
 Turning the switch off removes the entry for future logins. Removing the file outside Plunder also persists across launches. Plunder leaves edited entries alone. The switch reports the installed entry. OS permissions and session settings can still prevent it from running.
 
@@ -340,7 +341,7 @@ Run `bin/test -R '^installed$'` to build and stage all four programs in a tempor
 
 On an Apple Silicon development Mac with Homebrew Qt, `qtsvg` and `qtwebengine`, run [`bin/test-mac-reader`](bin/test-mac-reader) in an active desktop session. It stages an ad-hoc signed test bundle under `build/mac-reader.*` and opens synthetic mail in Cocoa windows using the bundled WebEngine helper. The bundle contains test executables and stays available for inspection. Keep it out of release artifacts.
 
-Run `bin/test -R '^(installed|desktop)$'` to include the native keyboard test that confirms Quit stops the service. Both suites also run in CI. On a Mac desktop, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests macMenuBar` after building to exercise the actual AppKit menu bar with an isolated sample service. The offscreen suite covers the F10 menu. This checks the installed layout using the host's Qt libraries and Node for the test harness. Clean-machine package checks are tracked in [M0](MILESTONES.md).
+Run `bin/test -R '^(installed|desktop)$'` to include the native keyboard test that confirms Quit stops the service. Both suites also run in [CI](CONTRIBUTING.md#build-a-fresh-checkout) weekly and before releases. On a Mac desktop, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests macMenuBar` after building to exercise the actual AppKit menu bar with an isolated sample service. The offscreen suite covers the F10 menu. This checks the installed layout using the host's Qt libraries and Node for the test harness. Clean-machine package checks are tracked in [M0](MILESTONES.md).
 
 On Omarchy, run the optional launcher check from a live Wayland session with `gtk-launch`, `dbus-run-session` and the desktop portal available.
 
@@ -359,7 +360,8 @@ The [loopback SMTP test](docs/read-only-alpha.md#loopback-smtp-verification) use
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
 - The full-width connected Pending table with inline actions. Connected failures and plugin holds reopen in the draft editor. Inline plugin review and retry remain open.
-- Release delivery, automatic two-way provider draft synchronization, importing Sent mail from other IMAP clients, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
+- Automatic updates, package repositories and beta or nightly channels. [Releases](docs/releasing.md) are direct downloads
+- Automatic two-way provider draft synchronization, importing Sent mail from other IMAP clients, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)
@@ -378,7 +380,7 @@ Update this list when you build one of them.
 
 ## Check the whole repository
 
-With the desktop prerequisites and npm installed, run the same checks as Linux CI. If you manage Rust with rustup, install the check tools with `rustup component add rustfmt clippy`.
+With the desktop prerequisites and npm installed, run the same checks as Linux CI. Run `bin/setup-hooks` once to run them before each push. If you manage Rust with rustup, install the check tools with `rustup component add rustfmt clippy`.
 
 ```sh
 npm ci --ignore-scripts

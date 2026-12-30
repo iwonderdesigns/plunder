@@ -158,6 +158,7 @@ The table describes target responsibilities. See the [current workspace](Cargo.t
 | Path | Responsibility |
 | --- | --- |
 | `crates/domain` | Identifiers, immutable snapshots, state transitions, provider capabilities and validation. No Qt dependency. |
+| `crates/secrets` | Names and access for entries in the OS credential store, including the move from earlier names. |
 | `crates/store` | SQLite access, migrations, FTS, files, transactions and change journal. |
 | `crates/mail` | MIME parsing, safe display model, reply construction and serialization. |
 | `crates/providers/{fake,gmail,imap,jmap}` | Provider adapters and deterministic fixtures. |
@@ -713,7 +714,7 @@ Can proceed alongside M2–M4 after validating the host boundary. Third-party lo
 ## 12. Distribution and maintenance
 
 - **Naming.** The public name is Plunder. An [unrelated automation project](https://github.com/plunder-app/plunder) shares the name. Verify package, executable, application ID, URL handler and SDK namespace availability before distribution.
-- **Licensing.** Choose a permissive license for original project code. MIT and Apache-2.0 are candidates. Review Qt module licenses, linking, WebEngine and Chromium notices, dependencies, plugin boundaries and asset provenance before distribution. Keep the chosen project license distinct from dependency obligations.
+- **Licensing.** Original project code uses the [MIT license](LICENSE). Review Qt module licenses, linking, WebEngine and Chromium notices, dependencies, plugin boundaries and asset provenance before distribution. Keep the chosen project license distinct from dependency obligations.
 - **Governance and funding.** The maintainer makes final product and architecture decisions. Publish a roadmap, issue and proposal templates, contribution and review guidance, a code of conduct and private security reporting instructions. Keep releases free. Document voluntary donations and sponsorships without requiring payment or an application account.
 - **Hosted functionality.** Explain what each optional integration sends and what credentials it needs. Support disconnect and revocation. If an AI endpoint, directory, analytics destination or settings service is offline, keep core mail usable. Mail accounts still authenticate to their own providers.
 - **Analytics.** Disable collection and transmission by default on every channel. Before enabling, disclose the anonymous usage and performance fields and destination. Exclude mail content, identifiers, queries, addresses, plugin payloads and raw logs. Test consent withdrawal and discard unsent analytics. Keep disabled until the collection and retention design is reviewed.

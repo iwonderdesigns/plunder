@@ -1,0 +1,175 @@
+# A push to main whose newest commit is "release: vX.Y.Z" builds, checks and
+# publishes that version. Pull requests that touch packaging and manual runs do
+# the same without signing secrets and stop before publishing.
+name: Release
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - .github/workflows/release.yml
+      - packaging/**
+      - bin/release
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  plan:
+    if: github.event_name != 'push' || startsWith(github.event.head_commit.message, 'release:')
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.plan.outputs.version }}
+      publish: ${{ steps.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: plan
+        run: packaging/release-plan "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
+
+  linux:
+    name: Arch Linux package (${{ matrix.arch }})
+    needs: plan
+    strategy:
+      matrix:
+        include: &targets
+          - arch: x86_64
+            runner: ubuntu-latest
+            image: archlinux:base
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+            # Native Arch Linux ARM environment from omacom/omarchy-pkgs.
+            image: ghcr.io/omacom/omarchy-pkg-builder@sha256:1aad53a7fd87710cbf7ea9110bc1875ff4365b038ddd411b3e96e02dcc89466b
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+      options: --user 0
+    steps:
+      - run: test "$(uname -m)" = "${{ matrix.arch }}"
+      - run: pacman -Syu --noconfirm --needed base-devel cmake git rustup nodejs npm dbus openssl python pam enchant qt6-base qt6-declarative qt6-svg qt6-webengine noto-fonts
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup default stable
+      - run: rustup component add rustfmt clippy
+      - run: npm ci --ignore-scripts
+      - name: Check workspace and installed applications
+        env:
+          # Chromium refuses to start as root with its sandbox. Plunder turns
+          # off HTML images without it, so the Mac job covers that test.
+          QTWEBENGINE_DISABLE_SANDBOX: "1"
+        run: bin/check
+      - run: packaging/arch/package dist
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: arch-${{ matrix.arch }}
+          path: dist/*.pkg.tar.zst
+          if-no-files-found: error
+
+  linux-verify:
+    name: Clean install (${{ matrix.arch }})
+    needs: [plan, linux]
+    strategy:
+      matrix:
+        include: *targets
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: ${{ matrix.image }}
+      options: --user 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: arch-${{ matrix.arch }}
+          path: dist
+      - run: pacman -Syu --noconfirm
+      - run: packaging/arch/verify dist/*.pkg.tar.zst "$VERSION"
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+
+  macos:
+    name: macOS app (Apple Silicon)
+    needs: plan
+    # Homebrew's Qt needs at least the macOS it was built for, so the oldest
+    # supported runner sets the minimum version of the app.
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "15.0"
+    steps:
+      - run: test "$(uname -m)" = arm64
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: rustup default stable
+      - run: brew install qt qtwebengine
+      - name: Test build tree and installed app bundle
+        env:
+          PLUNDER_REQUIRE_WEBENGINE: "1"
+        run: CMAKE_PREFIX_PATH="$(brew --prefix qt):$(brew --prefix qtwebengine)" bin/test
+      - run: packaging/macos/stage dist
+      # An archive keeps the symlinks and modes that artifacts drop.
+      - run: tar -C dist -cf Plunder.app.tar Plunder.app
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-unsigned
+          path: Plunder.app.tar
+          if-no-files-found: error
+
+  dmg:
+    name: macOS disk image
+    needs: [plan, macos]
+    runs-on: macos-15
+    # The only job that can read signing secrets. It runs no build tools or
+    # third-party packages.
+    environment: ${{ needs.plan.outputs.publish == 'true' && 'release' || '' }}
+    env:
+      VERSION: ${{ needs.plan.outputs.version }}
+      PUBLISH: ${{ needs.plan.outputs.publish }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-unsigned
+      - run: mkdir dist && tar -xf Plunder.app.tar -C dist
+      - name: Sign, notarize and staple
+        if: needs.plan.outputs.publish == 'true'
+        env:
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          NOTARY_KEY: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER_ID }}
+        run: packaging/macos/notarized-dmg dist/Plunder.app "dist/Plunder-$VERSION-arm64.dmg"
+      - name: Sign ad hoc for a dry run
+        if: needs.plan.outputs.publish != 'true'
+        run: |
+          packaging/macos/sign dist/Plunder.app -
+          packaging/macos/dmg dist/Plunder.app "dist/Plunder-$VERSION-arm64.dmg"
+      - run: packaging/macos/verify "dist/Plunder-$VERSION-arm64.dmg" "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ needs.plan.outputs.publish == 'true' && 'macos-dmg' || 'macos-dmg-unsigned-dry-run' }}
+          path: dist/*.dmg
+          if-no-files-found: error
+
+  publish:
+    # Runs only after every package has been built, installed and checked.
+    needs: [plan, linux-verify, dmg]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: "{arch-*,macos-dmg}"
+          merge-multiple: true
+          path: dist
+      - run: packaging/publish "$VERSION" dist
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          GH_TOKEN: ${{ github.token }}

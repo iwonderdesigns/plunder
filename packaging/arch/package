@@ -1,0 +1,24 @@
+#!/bin/bash
+# Turn the build directory into a pacman package in the given directory.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+mkdir -p "$1"
+output="$(cd "$1" && pwd)"
+run=()
+if [[ $(id -u) == 0 ]]; then
+  # makepkg refuses to run as root, as it does in a CI container.
+  id builder >/dev/null 2>&1 || useradd --system --no-create-home builder
+  chown builder "$output"
+  run=(runuser -u builder --)
+fi
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+chmod 777 "$work"
+stage="$work/stage"
+DESTDIR="$stage" cmake --install build --prefix /usr
+node packaging/notices.mjs "$(uname -m)-unknown-linux-gnu" "$stage/usr/share/licenses/plunder/THIRD-PARTY-RUST.txt"
+cd packaging/arch
+# --nodeps: the build already proved the dependencies are present.
+"${run[@]}" env HOME="$work" PLUNDER_STAGE="$stage" BUILDDIR="$work" SRCDEST="$work" SRCPKGDEST="$work" LOGDEST="$work" \
+  PKGDEST="$output" PKGEXT=.pkg.tar.zst PACKAGER='Plunder release workflow <noreply@github.com>' \
+  makepkg --force --nodeps

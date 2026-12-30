@@ -2,21 +2,23 @@
 resolver = "2"
 members = [
     "apps/cli", "apps/dev-cli", "apps/server", "apps/desktop/bridge",
-    "crates/core", "crates/domain", "crates/ipc", "crates/mail", "crates/store", "crates/providers/fake", "crates/providers/live",
+    "crates/core", "crates/domain", "crates/ipc", "crates/mail", "crates/secrets", "crates/store", "crates/providers/fake", "crates/providers/live",
 ]
 # CMake builds the Qt adapter with the correct Qt environment.
 default-members = [
     "apps/cli", "apps/dev-cli", "apps/server",
-    "crates/core", "crates/domain", "crates/ipc", "crates/mail", "crates/store", "crates/providers/fake", "crates/providers/live",
+    "crates/core", "crates/domain", "crates/ipc", "crates/mail", "crates/secrets", "crates/store", "crates/providers/fake", "crates/providers/live",
 ]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
+license = "MIT"
 publish = false
 
 [workspace.dependencies]
 plunder-mail = { path = "crates/mail" }
+plunder-secrets = { path = "crates/secrets" }
 plunder-store = { path = "crates/store" }
 plunder-core = { path = "crates/core" }
 plunder-domain = { path = "crates/domain" }

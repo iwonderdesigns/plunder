@@ -10,6 +10,7 @@ mod search;
 pub(crate) mod selection;
 use plunder_core::Mailbox;
 use plunder_mail::SampleTime;
+use plunder_secrets::{Secret, Service};
 use rusqlite::Connection;
 use std::{fs::File, io, os::unix::fs::OpenOptionsExt, path::Path};
 use zeroize::Zeroizing;
@@ -70,21 +71,21 @@ impl Database {
         Self::with_key(dir, |fresh| Self::profile_key(dir, fresh))
     }
 
-    fn credential(profile: &Path) -> io::Result<keyring::Entry> {
+    fn credential(profile: &Path) -> io::Result<Secret> {
         let account = profile
             .to_str()
             .ok_or_else(|| io::Error::other("invalid profile path"))?;
-        keyring::Entry::new("org.plunder.preview", account).map_err(unavailable)
+        Secret::new(Service::Mailbox, account).map_err(unavailable)
     }
 
     fn profile_key(dir: &Path, fresh: bool) -> io::Result<Zeroizing<Vec<u8>>> {
         let entry = Self::credential(&dir.canonicalize()?)?;
-        match entry.get_secret() {
-            Ok(bytes) if bytes.len() == 32 => Ok(Zeroizing::new(bytes)),
-            Err(keyring::Error::NoEntry) if fresh => {
+        match entry.get() {
+            Ok(key) if key.len() == 32 => Ok(key),
+            Err(plunder_secrets::Error::NoEntry) if fresh => {
                 let mut key = Zeroizing::new(vec![0; 32]);
                 getrandom::fill(&mut key).map_err(unavailable)?;
-                entry.set_secret(&key).map_err(unavailable)?;
+                entry.set(&key).map_err(unavailable)?;
                 Ok(key)
             }
             _ => Err(io::Error::other(
@@ -358,17 +359,17 @@ mod tests {
     fn platform_key_survives_reopen() {
         let dir = tempfile::tempdir().unwrap();
         let profile = dir.path().canonicalize().unwrap();
-        let entry = keyring::Entry::new("org.plunder.preview", profile.to_str().unwrap()).unwrap();
-        assert!(matches!(entry.get_secret(), Err(keyring::Error::NoEntry)));
+        let entry = Database::credential(&profile).unwrap();
+        assert!(matches!(entry.get(), Err(plunder_secrets::Error::NoEntry)));
         let reopen = || Store::open(&profile, vec![], SampleTime::default(), 65536);
         let store = reopen().unwrap();
         store.checkpoint(1, Some(save())).unwrap();
         drop(store);
         let restored = reopen();
-        entry.delete_credential().unwrap();
+        entry.delete().unwrap();
         assert_eq!(restored.unwrap().detail(TARGET).unwrap()["body"], BODY);
         assert!(reopen().is_err());
-        assert!(matches!(entry.get_secret(), Err(keyring::Error::NoEntry)));
+        assert!(matches!(entry.get(), Err(plunder_secrets::Error::NoEntry)));
     }
 
     #[test]

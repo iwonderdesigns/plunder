@@ -1,0 +1,22 @@
+#!/bin/bash
+# Install a package on a clean Arch system as root and run what it installed.
+set -euo pipefail
+package=$1
+version=$2
+pacman -U --noconfirm "$package"
+[[ $(pacman -Q plunder) == "plunder $version-1" ]]
+for name in plunder plunderd plunder-dev plunder-desktop; do
+  [[ $("$name" --version) == "$name $version" ]]
+  if ldd "/usr/bin/$name" | grep 'not found'; then exit 1; fi
+done
+test -f /usr/share/applications/plunder.desktop
+test -f /usr/share/licenses/plunder/LICENSE
+home=$(mktemp -d)
+# Chromium refuses to start as root with its sandbox. Only this check runs so.
+env -i HOME="$home" PATH=/usr/bin LANG=C.UTF-8 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+  QTWEBENGINE_DISABLE_SANDBOX=1 OMARCHY_LOOK_SCREENSHOT="$home/shot.png" \
+  timeout 60 plunder-desktop
+[[ $(head -c 4 "$home/shot.png") == $'\x89PNG' ]]
+pacman -R --noconfirm plunder
+[[ ! -e /usr/bin/plunder ]]
+echo "Verified $(basename "$package")"

@@ -52,5 +52,5 @@ The [implementation milestones](MILESTONES.md) track the next changes and eviden
 
 ## Decisions still needing the owner
 
-1. **Before publishing source** choose the exact permissive license. MIT is the suggested starting point for a concise project license. Apache-2.0 is the other candidate. Review dependencies and bundled assets independently.
+1. **License.** The owner chose [MIT](LICENSE). Review dependencies and bundled assets independently.
 2. **Before real-data beta** choose the recovery model for encrypted backups and master-password loss. Resolve the initial decrypted-message cache policy before OpenPGP or S/MIME ships.

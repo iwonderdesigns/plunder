@@ -8,7 +8,15 @@
 #include <QXmlStreamWriter>
 
 namespace {
-QByteArray agent(const QString &exe) {
+constexpr auto name = "com.iwonderdesigns.plunder.login";
+constexpr auto oldName = "org.plunder.preview";
+
+QString entryPath(LoginStartup::Format format, const QString &config, const char *id) {
+  const auto file = config + (format == LoginStartup::LaunchAgent ? "/LaunchAgents/" : "/autostart/") + id;
+  return file + (format == LoginStartup::LaunchAgent ? ".plist" : ".desktop");
+}
+
+QByteArray agent(const QString &exe, const char *label) {
   QByteArray data;
   QXmlStreamWriter xml(&data);
   xml.writeStartDocument();
@@ -16,7 +24,7 @@ QByteArray agent(const QString &exe) {
   xml.writeAttribute("version", "1.0");
   xml.writeStartElement("dict");
   xml.writeTextElement("key", "Label");
-  xml.writeTextElement("string", "org.plunder.preview");
+  xml.writeTextElement("string", label);
   xml.writeTextElement("key", "ProgramArguments");
   xml.writeStartElement("array");
   xml.writeTextElement("string", exe);
@@ -34,6 +42,13 @@ QByteArray desktopEntry(QString exe) {
       .replace("`", "\\`").replace("%", "%%").replace("\\", "\\\\");
   return "[Desktop Entry]\nType=Application\nName=Plunder\nExec=\"" +
          exe.toUtf8() + "\" --background\nTerminal=false\n";
+}
+
+bool holds(const QString &path, const QByteArray &expected) {
+  QFile file(path);
+  const QFileInfo info(file);
+  return !info.isSymLink() && info.isFile() && file.open(QIODevice::ReadOnly) &&
+         file.read(expected.size() + 1) == expected;
 }
 } // namespace
 
@@ -62,9 +77,21 @@ LoginStartup::LoginStartup(Format format, QString exe, QString config) {
     message = tr("Available in the installed app with the default profile.");
     return;
   }
-  path = config + (format == LaunchAgent ? "/LaunchAgents/org.plunder.preview.plist"
-                                         : "/autostart/org.plunder.preview.desktop");
-  contents = format == LaunchAgent ? agent(exe) : desktopEntry(exe);
+  path = entryPath(format, config, name);
+  oldPath = entryPath(format, config, oldName);
+  contents = format == LaunchAgent ? agent(exe, name) : desktopEntry(exe);
+  // Move the entry an earlier version wrote. Leave one that somebody edited.
+  if (holds(oldPath, format == LaunchAgent ? agent(exe, oldName) : contents)) {
+    const bool wasMissing = !QFileInfo::exists(path);
+    if (wasMissing) {
+      QSaveFile file(path);
+      if (file.open(QIODevice::WriteOnly) && file.write(contents) == contents.size())
+        file.commit();
+    }
+    // Never leave two entries, which would start Plunder twice.
+    if (QFileInfo::exists(path) && !QFile::remove(oldPath) && wasMissing)
+      QFile::remove(path);
+  }
   refresh();
 
   // Remember first run separately so deleting the OS entry is a lasting opt-out.
@@ -85,11 +112,12 @@ LoginStartup::LoginStartup(Format format, QString exe, QString config) {
 void LoginStartup::refresh() {
   if (path.isEmpty())
     return;
-  QFile file(path);
-  const QFileInfo info(file);
-  active = !contents.isEmpty() && !info.isSymLink() && info.isFile() &&
-           file.open(QIODevice::ReadOnly) && file.read(contents.size() + 1) == contents;
-  writable = !contents.isEmpty() && (active || (!info.exists() && !info.isSymLink()));
+  const auto missing = [](const QString &file) {
+    const QFileInfo info(file);
+    return !info.exists() && !info.isSymLink();
+  };
+  active = !contents.isEmpty() && holds(path, contents);
+  writable = !contents.isEmpty() && missing(oldPath) && (active || missing(path));
   message = writable ? QString() : tr("Manage the existing login entry in system settings.");
   emit changed();
 }

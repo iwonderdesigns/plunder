@@ -98,8 +98,8 @@ impl Profile {
             [a],
             |r| r.get::<_, bool>(0),
         )? {
-            match self.entry(&format!("{a}/smtp"))?.delete_credential() {
-                Ok(()) | Err(keyring::Error::NoEntry) => (),
+            match self.entry(&format!("{a}/smtp"))?.delete() {
+                Ok(()) | Err(plunder_secrets::Error::NoEntry) => (),
                 Err(_) => return Err(Error::Storage),
             }
         }
@@ -209,7 +209,7 @@ impl Profile {
                     return Err(Error::Authorization);
                 }
                 self.entry(&format!("{a}/smtp"))?
-                    .set_password(password)
+                    .set(password.as_bytes())
                     .map_err(storage)?;
                 host = Some(h);
                 login = Some(user);
@@ -392,7 +392,7 @@ impl Profile {
         let result = self.submit_with_smtp(a, id, v, |host, user| {
             let secret = Zeroizing::new(
                 self.entry(&format!("{a}/smtp"))?
-                    .get_password()
+                    .get_text()
                     .map_err(storage)?,
             );
             smtp(host, user, &secret)

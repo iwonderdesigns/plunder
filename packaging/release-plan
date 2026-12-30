@@ -1,0 +1,21 @@
+#!/bin/bash
+# Decide what a workflow run should do from the checked out commit.
+# Prints version= and publish= lines for GITHUB_OUTPUT.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+version=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' Cargo.toml)
+[[ $version =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "Unexpected version '$version' in Cargo.toml" >&2; exit 1; }
+publish=false
+if [[ ${1:-} == push ]]; then
+    subject=$(git log -1 --format=%s)
+    if [[ $subject != "release: v$version" ]]; then
+        echo "Commit '$subject' does not match version $version in Cargo.toml" >&2
+        exit 1
+    fi
+    if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+        echo "v$version is already tagged" >&2
+        exit 1
+    fi
+    publish=true
+fi
+printf 'version=%s\npublish=%s\n' "$version" "$publish"
