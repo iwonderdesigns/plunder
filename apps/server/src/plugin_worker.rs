@@ -66,6 +66,11 @@ impl Worker {
     }
 }
 
+// Only the supervisor protocol emits a readiness byte. Standalone guard
+// diagnostics retain their exact, unframed reply format.
+const READY: u8 = b'R';
+pub const SUPERVISED: &str = "--supervised-plugin";
+
 const LIMIT: usize = 131072;
 const OUTPUT_LIMIT: usize = 65536;
 
@@ -92,6 +97,7 @@ pub async fn invoke(worker_kind: Worker, input: String) -> Option<String> {
     }
     use std::process::Stdio;
     let mut worker = tokio::process::Command::new(std::env::current_exe().ok()?)
+        .arg(SUPERVISED)
         .arg(worker_kind.flag())
         .env_clear()
         .current_dir("/")
@@ -135,11 +141,15 @@ async fn exchange(
     worker: &mut tokio::process::Child,
     input: String,
 ) -> Option<String> {
-    use tokio::io::AsyncWriteExt;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut reply = worker.stdout.take()?;
+    if reply.read_u8().await.ok()? != READY {
+        return None;
+    }
     let mut pipe = worker.stdin.take()?;
     pipe.write_all(input.as_bytes()).await.ok()?;
     drop(pipe);
-    let output = read_reply(kind, worker.stdout.take()?).await?;
+    let output = read_reply(kind, reply).await?;
     if !worker.wait().await.ok()?.success() {
         return None;
     }
@@ -215,7 +225,7 @@ fn cap_address_space() -> io::Result<()> {
     Ok(())
 }
 
-pub fn child(kind: Worker) -> io::Result<()> {
+pub fn child(kind: Worker, supervised: bool) -> io::Result<()> {
     use std::io::{Read, Write};
     if std::env::var_os("PLUNDER_SAFE_MODE").is_some() {
         return Err(io::Error::other("Plugins disabled in safe mode"));
@@ -225,6 +235,13 @@ pub fn child(kind: Worker) -> io::Result<()> {
     linux::confine()?;
     #[cfg(target_os = "macos")]
     macos::confine()?;
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    return Err(io::Error::other("No plugin confinement available"));
+    if supervised {
+        let mut pipe = io::stdout().lock();
+        pipe.write_all(&[READY])?;
+        pipe.flush()?;
+    }
     let mut input = String::new();
     io::stdin()
         .take(LIMIT as u64 + 1)
@@ -406,10 +423,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invalid_startup_cannot_receive_mail() {
+        use std::process::Stdio;
+        for script in ["exit 1", "printf X; exec /bin/sleep 30"] {
+            let mut child = tokio::process::Command::new("/bin/sh")
+                .args(["-c", script])
+                .kill_on_drop(true)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            // Tokio closes stdin during wait, so inspect it before cleanup.
+            assert!(
+                tokio::time::timeout(
+                    Duration::from_secs(2),
+                    exchange(Worker::Subject, &mut child, "private".into())
+                )
+                .await
+                .unwrap()
+                .is_none()
+            );
+            assert!(
+                child.stdin.is_some(),
+                "request pipe was taken before readiness"
+            );
+            if child.try_wait().unwrap().is_none() {
+                child.kill().await.unwrap();
+            }
+            assert!(child.try_wait().unwrap().is_some());
+        }
+    }
+
+    #[tokio::test]
     async fn oversized_reply_reaps_worker_before_returning() {
         use std::process::Stdio;
         let mut child = tokio::process::Command::new("/bin/sh")
-            .args(["-c", "printf '%065537d' 0; exec /bin/sleep 30"])
+            .args(["-c", "printf 'R%065537d' 0; exec /bin/sleep 30"])
             .kill_on_drop(true)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

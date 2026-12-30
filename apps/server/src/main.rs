@@ -338,8 +338,15 @@ fn background_job(args: &[PathBuf]) -> bool {
 fn main() -> io::Result<()> {
     // Synchronous plugin children need no service runtime or reactor descriptors.
     let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    if let [flag, rest @ ..] = args.as_slice()
+        && flag.as_os_str() == plugin_worker::SUPERVISED
+    {
+        let worker = plugin_worker::Worker::parse(rest)
+            .ok_or_else(|| io::Error::other("Invalid supervised plugin"))?;
+        return plugin_worker::child(worker, true);
+    }
     if let Some(worker) = plugin_worker::Worker::parse(&args) {
-        return plugin_worker::child(worker);
+        return plugin_worker::child(worker, false);
     }
     service_main(args)
 }
