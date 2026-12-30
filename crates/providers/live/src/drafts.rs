@@ -230,10 +230,21 @@ impl Profile {
         let mut added = None;
         match action {
             "open" => {
-                let content: Value = serde_json::from_str(
+                let mut content: Value = serde_json::from_str(
                     recovery.as_ref().or(saved.as_ref()).ok_or(Error::Missing)?,
                 )
                 .map_err(storage)?;
+                // Older clients could queue a message without recording the
+                // identity in the draft. Only the frozen envelope is authoritative.
+                if state.is_some() {
+                    let sender: String = tx.query_row(
+                        "SELECT json_extract(recipients,'$[0]') FROM submissions
+                         WHERE a=? AND id=? AND revision=?",
+                        params![a, id, revision],
+                        |r| r.get(0),
+                    )?;
+                    content["identity"] = json!(sender);
+                }
                 let copy=tx.query_row("SELECT revision,remote IS NOT NULL AND NOT EXISTS(
                     SELECT 1 FROM draft_copy_conflicts c WHERE c.mid=d.mid)
                     FROM draft_copies d WHERE a=? AND id=?",params![a,id],|r|Ok(json!({"revision":r.get::<_,i64>(0)?,"confirmed":r.get::<_,bool>(1)?}))).optional()?;

@@ -799,6 +799,30 @@ mod tests {
         (p, v)
     }
     #[test]
+    fn pending_preserves_removed_envelope_sender_without_a_saved_identity() {
+        let (p, mut v) = setup();
+        let alias = "alias@example.invalid";
+        p.db.execute("INSERT INTO sender_aliases VALUES('a',?)", [alias])
+            .unwrap();
+        v["sender"] = json!(alias);
+        p.draft("a", &v).unwrap();
+        p.db.execute("DELETE FROM sender_aliases WHERE a='a'", [])
+            .unwrap();
+        v["revision"] = json!(1);
+        v["action"] = json!("open");
+        let opened = p.draft("a", &v).unwrap();
+        assert_eq!(opened["content"]["identity"], alias);
+        assert_eq!(opened["submission"], "queued");
+        assert_eq!(p.sender("a").unwrap().unwrap(), "lab@example.invalid");
+        v["action"] = json!("dispatch");
+        v["now"] = json!(true);
+        v["sender"] = json!("lab@example.invalid");
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        v["action"] = json!("undo-send");
+        p.draft("a", &v).unwrap();
+    }
+
+    #[test]
     fn schedules_are_cancelable_and_never_dispatched_early_or_replayed() {
         let (p, mut v) = setup();
         v["scheduleAt"] = json!(1);
