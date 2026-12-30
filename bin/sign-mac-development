@@ -1,0 +1,39 @@
+#!/bin/bash
+# Run after CMake stages the service. Never sign Cargo's original executable.
+set -euo pipefail
+
+identity=${PLUNDER_CODESIGN_IDENTITY:-}
+if [[ ! $identity =~ ^[[:xdigit:]]{40}$ ]]; then
+    echo "Set PLUNDER_CODESIGN_IDENTITY to one certificate hash from security find-identity -v -p codesigning." >&2
+    exit 1
+fi
+
+cd build
+app=plunder-desktop.app
+cache=development-signing
+mkdir -p "$cache"
+stage=$(mktemp -d "$cache/stage.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+# Corrosion restores the linker-signed service on each build. Reuse the
+# signed copy only when the input, signing identity and output still match.
+digest() {
+    shasum -a 256 < "$1" | cut -d ' ' -f 1
+}
+input="$identity $(digest plunderd)"
+if [[ ! -f $cache/plunderd || ! -f $cache/stamp ||
+      $(cat "$cache/stamp") != "$input $(digest "$cache/plunderd")" ]]; then
+    cp plunderd "$stage/plunderd"
+    codesign --force --timestamp=none --identifier org.plunder.plunderd --sign "$identity" "$stage/plunderd"
+    codesign --verify --strict "$stage/plunderd"
+    echo "$input $(digest "$stage/plunderd")" > "$stage/stamp"
+    mv "$stage/plunderd" "$cache/plunderd"
+    mv "$stage/stamp" "$cache/stamp"
+fi
+codesign --verify --strict -R="identifier \"org.plunder.plunderd\" and certificate leaf = H\"$identity\"" "$cache/plunderd"
+for destination in plunderd "$app/Contents/MacOS/plunderd"; do
+    cp "$cache/plunderd" "$stage/plunderd"
+    mv "$stage/plunderd" "$destination"
+done
+# Only the service accesses Keychain. Seal the outer development bundle locally.
+codesign --force --sign - "$app"
+codesign --verify --deep --strict "$app"

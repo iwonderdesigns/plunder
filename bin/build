@@ -5,3 +5,6 @@ cd "$(dirname "$0")/.."
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 cmake --preset desktop >/dev/null
 cmake --build --preset desktop --parallel "${JOBS:-3}"
+if [[ $(uname -s) == Darwin && -n ${PLUNDER_CODESIGN_IDENTITY:-} ]]; then
+    bin/sign-mac-development
+fi

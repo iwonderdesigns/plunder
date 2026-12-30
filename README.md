@@ -56,6 +56,18 @@ bin/test          # build and run all CTest suites
 cargo test --locked  # Rust tests without Qt
 ```
 
+**Mac Keychain prompts during development.** The default linker signature identifies `plunderd` by its code hash. A changed service can therefore look like a new requester to [Keychain](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/AboutCS/AboutCS.html). The sample profile key, connected profile key, account credentials and optional SMTP password are separate items. A one-time approval can prompt again on the next access.
+
+For a stable local service identity, use **Quit Plunder**, then choose an existing development signing certificate you control. Use the same 40-character hash in each shell where you run `bin/build` or `bin/run`.
+
+```sh
+security find-identity -v -p codesigning
+export PLUNDER_CODESIGN_IDENTITY="<chosen certificate hash>"
+bin/run
+```
+
+Both copies of `plunderd` use the same signature. The build caches the signed helper under `build/development-signing` and seals the outer app ad hoc. This is for local development only. macOS may request access to the signing key and ask once per existing item when switching identities. Only grant persistent access if you trust the requesting service and the builds signed with that identity. Leave the variable unset for the default build. Never delete profile keys to clear prompts.
+
 Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
 
 Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
