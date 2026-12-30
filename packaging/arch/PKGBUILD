@@ -1,0 +1,16 @@
+# Packages a finished build of this checkout. Run packaging/arch/package, which
+# builds nothing itself, so the package holds the programs that were tested.
+pkgname=plunder
+pkgver=$(sed -n 's/^version = "\([0-9.]*\)"$/\1/p' "${BASH_SOURCE[0]%/*}/../../Cargo.toml")
+pkgrel=1
+pkgdesc='Native mail client for Linux and macOS (preview)'
+arch=(x86_64 aarch64)
+url='https://github.com/iwonderdesigns/plunder'
+license=(MIT)
+depends=(gcc-libs glibc qt6-base qt6-declarative qt6-svg qt6-webengine dbus openssl pam enchant)
+optdepends=('nodejs: create, check and test plugins with plunder-dev')
+options=(!debug)
+
+package() {
+  cp -r --preserve=mode "$PLUNDER_STAGE/usr" "$pkgdir/"
+}

@@ -1,8 +1,9 @@
 [package]
 name = "plunder_bridge"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 publish = false
+license.workspace = true
 
 [lib]
 crate-type = ["staticlib"]

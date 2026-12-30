@@ -67,6 +67,10 @@ fn run() -> io::Result<ExitCode> {
             println!("{USAGE}");
             return Ok(ExitCode::SUCCESS);
         }
+        ["--version" | "-V"] => {
+            println!("plunder-dev {}", env!("CARGO_PKG_VERSION"));
+            return Ok(ExitCode::SUCCESS);
+        }
         _ => return Err(io::Error::other(USAGE)),
     }
     let status = node.status()?;

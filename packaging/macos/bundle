@@ -1,0 +1,55 @@
+#!/bin/bash
+# Copy Qt into an installed app bundle and prove that nothing outside it is
+# needed. Extra arguments name further executables in Contents/MacOS.
+set -euo pipefail
+app=$1
+shift
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+bin="$app/Contents/MacOS"
+frameworks="$app/Contents/Frameworks"
+
+# Homebrew splits QtSvg out of qtbase. The SVG plugins search for the
+# framework relative to their former location under plugins/imageformats.
+lib="$(dirname "$app")/lib"
+mkdir "$lib"
+trap 'rm -rf "$lib"' EXIT
+ln -s "$(brew --prefix qtsvg)/lib/QtSvg.framework" "$lib/QtSvg.framework"
+extra=()
+for name in "$@"; do extra+=("-executable=$bin/$name"); done
+macdeployqt "$app" -no-strip -qmldir="$root/apps/desktop" ${extra[@]+"${extra[@]}"}
+
+# macdeployqt can miss absolute Qt dependencies of the nested helper.
+# Its existing @rpath points back to the enclosing Frameworks directory.
+engine="$frameworks/QtWebEngineCore.framework/Versions/A"
+bundle="$engine/Helpers/QtWebEngineProcess.app"
+helper="$bundle/Contents/MacOS/QtWebEngineProcess"
+test -x "$helper"
+changes=()
+while read -r path _; do
+  case "$path" in
+    /opt/homebrew/*/lib/Qt*.framework/*)
+      relative=${path#*/lib/}
+      test -f "$frameworks/$relative"
+      changes+=(-change "$path" "@rpath/$relative") ;;
+  esac
+done < <(otool -L "$helper")
+if (( ${#changes[@]} )); then
+  install_name_tool "${changes[@]}" "$helper"
+  codesign --force --sign - --preserve-metadata=entitlements "$bundle"
+  codesign --force --sign - "$engine"
+fi
+test -f "$app/Contents/Resources/qt.conf" || printf '[Paths]\n' >"$app/Contents/Resources/qt.conf"
+codesign --force --sign - "$app"
+codesign --verify --deep "$app"
+
+outside=0
+while IFS= read -r -d '' file; do
+  [[ $(file -b "$file") == Mach-O* ]] || continue
+  # The first lines name the file itself and, for a library, its own ID.
+  if otool -L "$file" | tail -n +2 | grep -v "/$(basename "$file") " |
+      grep -E '^[[:space:]]+/(opt/homebrew|usr/local)/'; then
+    echo "Unexpected local dependency in $file" >&2
+    outside=1
+  fi
+done < <(find "$app" -type f -print0)
+exit "$outside"

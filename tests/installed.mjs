@@ -35,6 +35,11 @@ try {
   for (const file of programs) accessSync(file, constants.X_OK)
   if (mac) {
     accessSync(join(appDir, 'plunderd'), constants.X_OK)
+    const plist = join(prefix, 'plunder-desktop.app', 'Contents', 'Info.plist')
+    const field = key => execFileSync('plutil', ['-extract', key, 'raw', plist], { encoding: 'utf8' }).trim()
+    const [, version] = readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf8').match(/^version = "(.+)"$/m)
+    assert.equal(field('CFBundleShortVersionString'), version)
+    assert.equal(field('CFBundleVersion'), version)
   } else {
     const entry = readFileSync(join(prefix, datadir, 'applications', 'plunder.desktop'), 'utf8')
     assert.match(entry, /^Exec=plunder-desktop$/m)

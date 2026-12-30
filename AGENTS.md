@@ -29,6 +29,7 @@ Read the matching repository skill when its workflow applies. Paths in the instr
 | Implement or review UI, appearance, accessibility or responsive behavior | [plunder-design](.agents/skills/plunder-design/SKILL.md) |
 | Change Rust and Qt interop, thread ownership, queued events or model updates | [plunder-cxx-qt](.agents/skills/plunder-cxx-qt/SKILL.md) |
 | Add tests, reproduce a regression or capture native screenshots | [plunder-test](.agents/skills/plunder-test/SKILL.md) |
+| Publish a version, only when the user runs `/release` | [release](.agents/skills/release/SKILL.md) |
 | Create or modify a Plunder plugin and its simulator tests | [plunder-make-plugin](.agents/skills/plunder-make-plugin/SKILL.md) |
 
 [Optional external skills](.agents/external-skills.md) supplement these instructions. Plunder's design system and SDK take precedence over generic examples. Omarchy shell plugins have a different API.

@@ -1,0 +1,29 @@
+#!/bin/bash
+# Open a disk image and run its app away from the build and Homebrew.
+set -euo pipefail
+dmg=$1
+version=$2
+work=$(mktemp -d /tmp/plunder-dmg.XXXXXX)
+cleanup() {
+  hdiutil detach -quiet "$work/mount" 2>/dev/null || true
+  rm -rf "$work"
+}
+trap cleanup EXIT
+mkdir "$work/mount" "$work/home"
+hdiutil attach -quiet -nobrowse -readonly -mountpoint "$work/mount" "$dmg"
+ditto "$work/mount/Plunder.app" "$work/Plunder.app"
+codesign --verify --deep --strict "$work/Plunder.app"
+bin="$work/Plunder.app/Contents/MacOS"
+clean=(env -i "HOME=$work/home" PATH=/usr/bin:/bin "TMPDIR=/tmp")
+for name in plunder plunderd plunder-desktop; do
+  [[ $("${clean[@]}" "$bin/$name" --version) == "$name $version" ]]
+done
+[[ $(plutil -extract CFBundleShortVersionString raw "$work/Plunder.app/Contents/Info.plist") == "$version" ]]
+# The capture hook starts its own disposable service with sample mail. A window
+# shows for a few seconds, since the bundle holds only the Cocoa platform.
+"${clean[@]}" QT_QPA_PLATFORM=cocoa QT_QUICK_BACKEND=software \
+  OMARCHY_LOOK_SCREENSHOT="$work/shot.png" OMARCHY_LOOK_SIZE=1100x800 \
+  perl -e 'alarm 60; exec @ARGV' "$bin/plunder-desktop"
+[[ $(file -b "$work/shot.png") == PNG* ]]
+if [[ -n ${3:-} ]]; then cp "$work/shot.png" "$3"; fi
+echo "Verified $(basename "$dmg")"
