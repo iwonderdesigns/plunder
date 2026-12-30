@@ -41,7 +41,7 @@ target_compile_definitions(plunder-desktop PRIVATE PLUNDER_VERSION="${PROJECT_VE
 if(APPLE)
     set_target_properties(plunder-desktop PROPERTIES
         MACOSX_BUNDLE_BUNDLE_NAME Plunder
-        MACOSX_BUNDLE_GUI_IDENTIFIER org.plunder.desktop
+        MACOSX_BUNDLE_GUI_IDENTIFIER com.iwonderdesigns.plunder.desktop
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     )

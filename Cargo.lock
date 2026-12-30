@@ -2185,11 +2185,11 @@ dependencies = [
  "image",
  "imap",
  "imap-proto",
- "keyring",
  "lettre",
  "mailparse",
  "native-tls",
  "plunder-mail",
+ "plunder-secrets",
  "rusqlite",
  "serde",
  "serde_json",
@@ -2211,6 +2211,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "plunder-secrets"
+version = "0.1.0"
+dependencies = [
+ "keyring",
+ "zeroize",
+]
+
+[[package]]
 name = "plunder-store"
 version = "0.1.0"
 dependencies = [
@@ -2218,10 +2226,10 @@ dependencies = [
  "getrandom 0.3.4",
  "hkdf",
  "hmac",
- "keyring",
  "plunder-core",
  "plunder-domain",
  "plunder-mail",
+ "plunder-secrets",
  "regex",
  "ring",
  "rusqlite",

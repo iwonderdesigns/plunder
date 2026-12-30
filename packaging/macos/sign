@@ -33,8 +33,8 @@ for framework in "$app"/Contents/Frameworks/*.framework; do
   fi
   codesign "${options[@]}" "$framework/Versions/A"
 done
-# Keychain items are tied to this identifier. Never change it.
-codesign "${options[@]}" --identifier org.plunder.plunderd "$app/Contents/MacOS/plunderd"
-codesign "${options[@]}" --identifier org.plunder.plunder "$app/Contents/MacOS/plunder"
+# macOS remembers Keychain access by this identifier. Changing it asks again.
+codesign "${options[@]}" --identifier com.iwonderdesigns.plunder.server "$app/Contents/MacOS/plunderd"
+codesign "${options[@]}" --identifier com.iwonderdesigns.plunder.cli "$app/Contents/MacOS/plunder"
 codesign "${options[@]}" --entitlements "$desktop" "$app"
 codesign --verify --deep --strict "$app"

@@ -15,7 +15,7 @@ if [[ $2 == --timestamp=none ]]; then
     echo sign >> signatures
     exec /usr/bin/codesign --force --identifier "$4" --sign - "$7"
 elif [[ $3 == -R* ]]; then
-    exec /usr/bin/codesign --verify --strict -R='identifier "org.plunder.plunderd"' "$4"
+    exec /usr/bin/codesign --verify --strict -R='identifier "com.iwonderdesigns.plunder.server"' "$4"
 fi
 exec /usr/bin/codesign "$@"
 SH

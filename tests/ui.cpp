@@ -1243,8 +1243,8 @@ private slots:
       LoginStartup startup(format, exe, dir.path());
       QVERIFY(startup.enabled());
       QFile entry(dir.filePath(format == LoginStartup::LaunchAgent
-                                   ? "LaunchAgents/org.plunder.preview.plist"
-                                   : "autostart/org.plunder.preview.desktop"));
+                                   ? "LaunchAgents/com.iwonderdesigns.plunder.login.plist"
+                                   : "autostart/com.iwonderdesigns.plunder.login.desktop"));
       QVERIFY(entry.open(QIODevice::ReadOnly));
       const auto data = entry.readAll();
       entry.close();
@@ -1272,6 +1272,43 @@ private slots:
       QVERIFY(!removed.available());
       QVERIFY(entry.open(QIODevice::ReadOnly));
       QCOMPARE(entry.readAll(), "Hidden=true");
+    }
+  }
+
+  void loginEntryKeepsItsChoiceUnderTheNewName() {
+    for (auto format : {LoginStartup::LaunchAgent, LoginStartup::DesktopEntry}) {
+      QTemporaryDir dir;
+      const bool agent = format == LoginStartup::LaunchAgent;
+      const auto file = [&](const QString &name) {
+        return dir.filePath(agent ? "LaunchAgents/" + name + ".plist" : "autostart/" + name + ".desktop");
+      };
+      const auto now = file("com.iwonderdesigns.plunder.login"), old = file("org.plunder.preview");
+      const auto read = [](const QString &path) {
+        QFile entry(path);
+        return entry.open(QIODevice::ReadOnly) ? entry.readAll() : QByteArray();
+      };
+      const auto write = [](const QString &path, const QByteArray &data) {
+        QFile entry(path);
+        return entry.open(QIODevice::WriteOnly) && entry.write(data) == data.size();
+      };
+      const QString exe = "/Applications/Plunder";
+      QVERIFY(LoginStartup(format, exe, dir.path()).enabled());
+      const auto contents = read(now);
+      auto previous = contents;
+      previous.replace("com.iwonderdesigns.plunder.login", "org.plunder.preview");
+      QVERIFY(QFile::remove(now) && write(old, previous));
+      LoginStartup moved(format, exe, dir.path());
+      QVERIFY(moved.enabled() && moved.available());
+      QCOMPARE(read(now), contents);
+      QVERIFY(!QFile::exists(old));
+      // Turned off stays off, and an edited old entry is left alone.
+      moved.setEnabled(false);
+      QVERIFY(!LoginStartup(format, exe, dir.path()).enabled());
+      QVERIFY(write(old, previous + "# mine"));
+      LoginStartup edited(format, exe, dir.path());
+      QVERIFY(!edited.enabled() && !edited.available());
+      QCOMPARE(read(old), previous + "# mine");
+      QVERIFY(!QFile::exists(now));
     }
   }
 

@@ -9,27 +9,28 @@ if [[ ! $identity =~ ^[[:xdigit:]]{40}$ ]]; then
 fi
 
 cd build
+identifier=com.iwonderdesigns.plunder.server
 app=plunder-desktop.app
 cache=development-signing
 mkdir -p "$cache"
 stage=$(mktemp -d "$cache/stage.XXXXXXXX")
 trap 'rm -rf "$stage"' EXIT
 # Corrosion restores the linker-signed service on each build. Reuse the
-# signed copy only when the input, signing identity and output still match.
+# signed copy only when the input, identifier, signing identity and output still match.
 digest() {
     shasum -a 256 < "$1" | cut -d ' ' -f 1
 }
-input="$identity $(digest plunderd)"
+input="$identifier $identity $(digest plunderd)"
 if [[ ! -f $cache/plunderd || ! -f $cache/stamp ||
       $(cat "$cache/stamp") != "$input $(digest "$cache/plunderd")" ]]; then
     cp plunderd "$stage/plunderd"
-    codesign --force --timestamp=none --identifier org.plunder.plunderd --sign "$identity" "$stage/plunderd"
+    codesign --force --timestamp=none --identifier "$identifier" --sign "$identity" "$stage/plunderd"
     codesign --verify --strict "$stage/plunderd"
     echo "$input $(digest "$stage/plunderd")" > "$stage/stamp"
     mv "$stage/plunderd" "$cache/plunderd"
     mv "$stage/stamp" "$cache/stamp"
 fi
-codesign --verify --strict -R="identifier \"org.plunder.plunderd\" and certificate leaf = H\"$identity\"" "$cache/plunderd"
+codesign --verify --strict -R="identifier \"$identifier\" and certificate leaf = H\"$identity\"" "$cache/plunderd"
 for destination in plunderd "$app/Contents/MacOS/plunderd"; do
     cp "$cache/plunderd" "$stage/plunderd"
     mv "$stage/plunderd" "$destination"

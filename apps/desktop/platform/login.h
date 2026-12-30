@@ -22,7 +22,7 @@ signals:
   void changed();
 
 private:
-  QString path;
+  QString path, oldPath;
   QByteArray contents;
   bool active = false;
   bool writable = false;

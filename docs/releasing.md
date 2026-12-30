@@ -20,6 +20,18 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 The IPC protocol, plugins and the private `@plunder/sdk` package have their own versions. A plugin's `minimumHost` is the oldest Plunder version it accepts, so a release does not change it.
 
+## Identifiers
+
+| Identifier | Used for |
+| --- | --- |
+| `com.iwonderdesigns.plunder.desktop` | Mac app bundle |
+| `com.iwonderdesigns.plunder.server` | `plunderd` code signature |
+| `com.iwonderdesigns.plunder.cli` | `plunder` code signature inside the app |
+| `com.iwonderdesigns.plunder.login` | Start at login entry on macOS and Linux |
+| `com.iwonderdesigns.plunder.mailbox`, `.connected-mailbox`, `.account` | Entries in Keychain or the Linux secret service |
+
+Treat these as permanent. Earlier builds used `org.plunder` names. Plunder copies an old credential the first time it needs it and keeps mailbox keys under the old name too, so an earlier build can still open the profile. macOS can ask once per old entry to allow access. Choose **Always Allow**. After **Deny**, Plunder reports that the key is unavailable, changes nothing and asks again next time.
+
 ## Mac signing secrets
 
 Create an environment named `release` in the repository settings, limit its deployment branches to `main` and add these secrets to it. Only the disk image job of a real release can read them. Without them that job fails and nothing is published.
