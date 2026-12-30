@@ -171,24 +171,23 @@ impl Service {
     }
 }
 
-const SOURCE: &str = concat!(
+pub(super) const SOURCE: &str = concat!(
     include_str!("../../../plugins/follow-ups/bundle.js"),
     "\n",
     include_str!("follow_ups.js"),
 );
 
-pub fn child() -> io::Result<()> {
-    crate::plugin_worker::child(SOURCE)
-}
-
 #[cfg(not(test))]
 async fn dispatch(job: FollowUpJob) -> Option<Value> {
-    validate(&crate::plugin_worker::invoke("--follow-ups-worker", request(job)?).await?)
+    validate(
+        &crate::plugin_worker::invoke(crate::plugin_worker::Worker::FollowUps, request(job)?)
+            .await?,
+    )
 }
 
 #[cfg(test)]
 fn execute(job: FollowUpJob) -> Option<Value> {
-    validate(&crate::plugin_worker::evaluate(SOURCE, request(job)?)?)
+    validate(&crate::plugin_worker::Worker::FollowUps.run(request(job)?)?)
 }
 
 fn request(job: FollowUpJob) -> Option<String> {
@@ -303,7 +302,11 @@ mod tests {
         ] {
             let mut invalid = input.clone();
             invalid["event"][key] = bad;
-            assert!(crate::plugin_worker::evaluate(SOURCE, invalid.to_string()).is_none());
+            assert!(
+                crate::plugin_worker::Worker::FollowUps
+                    .run(invalid.to_string())
+                    .is_none()
+            );
         }
     }
 

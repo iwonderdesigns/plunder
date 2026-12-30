@@ -343,11 +343,8 @@ async fn main() -> io::Result<()> {
         // Scheduling is best effort. A restricted environment must still sync.
         let _ = rustix::process::nice(5);
     }
-    if args.len() == 1 && args[0].as_os_str() == "--follow-ups-worker" {
-        return follow_ups::child();
-    }
-    if args.len() == 1 && args[0].as_os_str() == "--subject-worker" {
-        return subject_check::child();
+    if let Some(worker) = plugin_worker::Worker::parse(&args) {
+        return plugin_worker::child(worker);
     }
     if args.len() == 1 && args[0].as_os_str() == "--extract-pdf" {
         return extraction::pdf_child();

@@ -5,6 +5,36 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Worker {
+    FollowUps,
+    Subject,
+}
+
+impl Worker {
+    fn flag(self) -> &'static str {
+        match self {
+            Self::FollowUps => "--follow-ups-worker",
+            Self::Subject => "--subject-worker",
+        }
+    }
+
+    pub fn parse(args: &[std::path::PathBuf]) -> Option<Self> {
+        let [arg] = args else { return None };
+        [Self::FollowUps, Self::Subject]
+            .into_iter()
+            .find(|worker| arg.as_os_str() == worker.flag())
+    }
+
+    pub fn run(self, input: String) -> Option<String> {
+        let source = match self {
+            Self::FollowUps => crate::follow_ups::SOURCE,
+            Self::Subject => crate::subject_check::SOURCE,
+        };
+        evaluate(source, input)
+    }
+}
+
 const LIMIT: usize = 131072;
 const OUTPUT_LIMIT: usize = 65536;
 
@@ -23,13 +53,13 @@ async fn read_reply(reader: impl tokio::io::AsyncRead + Unpin) -> Option<String>
     String::from_utf8(bytes).ok()
 }
 
-pub async fn invoke(mode: &'static str, input: String) -> Option<String> {
+pub async fn invoke(worker_kind: Worker, input: String) -> Option<String> {
     if input.len() > LIMIT || std::env::var_os("PLUNDER_SAFE_MODE").is_some() {
         return None;
     }
     use std::process::Stdio;
     let mut worker = tokio::process::Command::new(std::env::current_exe().ok()?)
-        .arg(mode)
+        .arg(worker_kind.flag())
         .env_clear()
         .current_dir("/")
         .kill_on_drop(true)
@@ -101,7 +131,7 @@ fn restrict_worker() -> io::Result<()> {
     Ok(())
 }
 
-pub fn child(source: &str) -> io::Result<()> {
+pub fn child(kind: Worker) -> io::Result<()> {
     use std::io::{Read, Write};
     if std::env::var_os("PLUNDER_SAFE_MODE").is_some() {
         return Err(io::Error::other("Plugins disabled in safe mode"));
@@ -111,12 +141,13 @@ pub fn child(source: &str) -> io::Result<()> {
     io::stdin()
         .take(LIMIT as u64 + 1)
         .read_to_string(&mut input)?;
-    let output =
-        evaluate(source, input).ok_or_else(|| io::Error::other("Plugin callback failed"))?;
+    let output = kind
+        .run(input)
+        .ok_or_else(|| io::Error::other("Plugin callback failed"))?;
     io::stdout().write_all(output.as_bytes())
 }
 
-pub fn evaluate(source: &str, input: String) -> Option<String> {
+fn evaluate(source: &str, input: String) -> Option<String> {
     if input.len() > LIMIT {
         return None;
     }
@@ -138,6 +169,17 @@ pub fn evaluate(source: &str, input: String) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worker_flags_select_only_one_bundled_script() {
+        for worker in [Worker::Subject, Worker::FollowUps] {
+            assert_eq!(Worker::parse(&[worker.flag().into()]), Some(worker));
+            assert_eq!(Worker::parse(&[worker.flag().into(), "extra".into()]), None);
+        }
+        for name in ["--extract-pdf", "--unknown-worker", "provider"] {
+            assert_eq!(Worker::parse(&[name.into()]), None);
+        }
+    }
 
     #[test]
     fn child_limits_are_local() {

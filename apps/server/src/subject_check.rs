@@ -1,8 +1,7 @@
 //! A fixed, reviewed beforeSend hook. Only the subject crosses the pipe.
 use crate::plugin_worker;
-use std::io;
 
-const SOURCE: &str = concat!(
+pub(super) const SOURCE: &str = concat!(
     include_str!("../../../plugins/blank-subject/bundle.js"),
     r#"
 ;(input => {
@@ -20,16 +19,12 @@ const SOURCE: &str = concat!(
 "#
 );
 
-pub fn child() -> io::Result<()> {
-    plugin_worker::child(SOURCE)
-}
-
 // Provider commands run on a blocking thread. The runtime owns the timer and
 // child process so timeout also terminates a stuck worker.
 pub fn check(subject: &str) -> Option<bool> {
     let input = serde_json::to_string(subject).ok()?;
     let output = tokio::runtime::Handle::current()
-        .block_on(plugin_worker::invoke("--subject-worker", input))?;
+        .block_on(plugin_worker::invoke(plugin_worker::Worker::Subject, input))?;
     match output.as_str() {
         "allow" => Some(true),
         "cancel" => Some(false),
