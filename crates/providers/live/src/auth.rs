@@ -776,8 +776,8 @@ fn only_exact_sent_receipts_confirm_delivery() {
     assert!(jmap_receipt(&j, "other", "s", mid).is_none());
 }
 
-#[test]
-fn imap_checks_a_unique_sent_role_and_exact_header() {
+#[cfg(test)]
+pub(super) fn simulated_sent_lookup(mid: &str, observed: &str) -> Result<Option<String>> {
     use std::io;
     struct Wire(io::Cursor<Vec<u8>>);
     impl Read for Wire {
@@ -795,16 +795,25 @@ fn imap_checks_a_unique_sent_role_and_exact_header() {
             Ok(())
         }
     }
+    let header = format!("Message-ID: {observed}\r\n\r\n");
+    let script = format!(
+        "* OK ready\r\na1 OK login\r\n* LIST (\\Sent) \"/\" \"Enviados\"\r\na2 OK list\r\n* OK [UIDVALIDITY 42] valid\r\na3 OK [READ-ONLY] examine\r\n* SEARCH 7\r\na4 OK search\r\n* 1 FETCH (UID 7 BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetch\r\n",
+        header.len()
+    );
+    let mut client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes())));
+    client.read_greeting().unwrap();
+    let mut session = client.login("fixture", "test").map_err(|_| ()).unwrap();
+    imap_receipt(&mut session, mid.trim_matches(['<', '>']))
+}
+
+#[test]
+fn imap_checks_a_unique_sent_role_and_exact_header() {
     for (value, matched) in [("test", true), ("test-extra", false)] {
-        let header = format!("Message-ID: <{value}@plunder.invalid>\r\n\r\n");
-        let script = format!(
-            "* OK ready\r\na1 OK login\r\n* LIST (\\Sent) \"/\" \"Enviados\"\r\na2 OK list\r\n* OK [UIDVALIDITY 42] valid\r\na3 OK [READ-ONLY] examine\r\n* SEARCH 7\r\na4 OK search\r\n* 1 FETCH (UID 7 BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetch\r\n",
-            header.len()
-        );
-        let mut client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes())));
-        client.read_greeting().unwrap();
-        let mut session = client.login("fixture", "test").map_err(|_| ()).unwrap();
-        let result = imap_receipt(&mut session, "test@plunder.invalid").unwrap();
+        let result = simulated_sent_lookup(
+            "<test@plunder.invalid>",
+            &format!("<{value}@plunder.invalid>"),
+        )
+        .unwrap();
         assert_eq!(result.as_deref(), matched.then_some("sent-42-7"));
     }
 }

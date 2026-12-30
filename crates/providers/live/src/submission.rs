@@ -387,10 +387,8 @@ impl Profile {
             return Err(Error::Stale);
         }
         if action == "check-send" && state == "uncertain" {
-            if let Some(receipt) = self.online(a, |s| s.find_sent(&mid))? {
-                return self.accept(a, id, revision, &receipt);
-            }
-            return Ok(json!({"id":id,"revision":revision,"submission":"uncertain"}));
+            let receipt = self.online(a, |s| s.find_sent(&mid))?;
+            return self.reconcile_submission(a, id, revision, receipt);
         }
         let permitted = match (action, state.as_str()) {
             ("dispatch", "queued") => due || v["now"] == true,
@@ -545,6 +543,19 @@ impl Profile {
         )?;
         Ok(())
     }
+    fn reconcile_submission(
+        &self,
+        a: &str,
+        id: &str,
+        revision: i64,
+        receipt: Option<String>,
+    ) -> Result<Value> {
+        match receipt {
+            Some(receipt) => self.accept(a, id, revision, &receipt),
+            None => Ok(json!({"id":id,"revision":revision,"submission":"uncertain"})),
+        }
+    }
+
     fn accept(&self, a: &str, id: &str, revision: i64, receipt: &str) -> Result<Value> {
         let tx = self.db.unchecked_transaction()?;
         if tx.execute("INSERT INTO receipts SELECT a,mid,?,unixepoch(),id FROM submissions WHERE a=? AND id=? AND revision=? AND state='uncertain'",params![receipt,a,id,revision])?!=1{return Err(Error::Stale);}

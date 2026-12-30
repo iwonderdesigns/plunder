@@ -139,11 +139,19 @@ fn implicit_tls_delivery_and_restart() {
             v["action"] = json!("undo-send");
             if expected == "uncertain" {
                 assert_eq!(p.draft("lab", &v), Err(Error::Stale));
+                let check = |observed: &str| {
+                    let found = auth::simulated_sent_lookup(&mid, observed).unwrap();
+                    p.reconcile_submission("lab", "draft", 2, found)
+                };
                 assert_eq!(
-                    p.accept("lab", "draft", 2, "fixture-receipt").unwrap()["submission"],
-                    "accepted"
+                    check("<another@plunder.invalid>").unwrap()["submission"],
+                    "uncertain"
                 );
+                assert_eq!(p.pending_count("lab").unwrap(), 1);
+                assert_eq!(check(&mid).unwrap()["submission"], "accepted");
+                assert_eq!(check(&mid), Err(Error::Stale));
                 assert_eq!(p.pending_count("lab").unwrap(), 0);
+                assert_eq!(p.browse("lab", 0, "sent", "", false).unwrap()["total"], 1);
             } else {
                 p.draft("lab", &v).unwrap();
                 v["action"] = json!("open");
