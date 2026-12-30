@@ -129,13 +129,20 @@ public:
         out += format.style() == QTextListFormat::ListDecimal
             ? list->itemText(block).toHtmlEscaped() + " " : "- ";
       }
-      if (to == "plain") {
-        out += block.text().replace(QChar::LineSeparator, '\n');
-        continue;
-      }
       for (auto it = block.begin(); !it.atEnd(); ++it) {
         const auto fragment = it.fragment();
         auto text = fragment.text().replace(QChar::LineSeparator, '\n');
+        const auto style = fragment.charFormat();
+        if (style.isImageFormat()) {
+          // Keep the description, never the path or a live image.
+          text = style.stringProperty(QTextFormat::ImageAltText);
+          if (text.isEmpty())
+            text = tr("[Image]");
+        }
+        if (to == "plain") {
+          out += text;
+          continue;
+        }
         if (preview)
           text = text.toHtmlEscaped();
         if (to == "markdown") {
@@ -148,7 +155,6 @@ public:
           }
           text = literal;
         }
-        const auto style = fragment.charFormat();
         const bool bold = style.fontWeight() >= QFont::Bold;
         if (to == "markdown" && (bold || style.fontItalic())) {
           // Whitespace inside a delimiter prevents Markdown emphasis.

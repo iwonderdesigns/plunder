@@ -4911,6 +4911,10 @@ esac
     QCOMPARE(convert(list, "markdown", "plain"), "1. First\n2. Second\n- Last");
     QCOMPARE(convert(list, "markdown", "rich"), "1. <b>First</b>\n2. Second\n- Last");
     QCOMPARE(convert(list, "markdown", "preview"), "1. <b>First</b><br>2. Second<br>- Last");
+    const auto image = QStringLiteral("See ![A & B](file:///tmp/hidden.png)");
+    QCOMPARE(convert(image, "markdown", "preview"), "See A &amp; B");
+    for (const auto &to : {"rich", "plain"})
+      QCOMPARE(convert(image, "markdown", to), "See A & B");
     QCOMPARE(convert("**proof**", "markdown", "rich"), "<b>proof</b>");
     QCOMPARE(convert("<b>proof</b>", "rich", "markdown"), "**proof**");
     for (const auto rich : {"<b>Hello </b>world", "A<i>mid</i>word", "One <i> two </i>three",
