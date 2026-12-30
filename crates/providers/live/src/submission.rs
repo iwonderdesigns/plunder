@@ -701,7 +701,8 @@ impl Profile {
         // process. Check the current grant, sender and revision in the same
         // statement that fences transport, including for unattended schedules.
         let transition = |next: &str, checked: bool| -> Result<()> {
-            if self.db.execute(
+            let tx = self.db.unchecked_transaction()?;
+            if tx.execute(
                 "UPDATE submissions SET state=? WHERE a=? AND id=? AND revision=? AND mid=?
             AND (SELECT generation FROM subject_checks WHERE a=submissions.a) IS ?6
             AND (SELECT approval FROM subject_approvals WHERE a=submissions.a) IS ?8
@@ -733,6 +734,22 @@ impl Profile {
             {
                 return Err(Error::Stale);
             }
+            if grant.is_some() {
+                // Record only the decision, never the subject, addresses,
+                // plugin text, credentials, or the transport outcome.
+                let outcome = match next {
+                    "checking" => "checking",
+                    "uncertain" => "allow",
+                    "subject-required" => "cancel",
+                    "held" if checked => "unavailable",
+                    "held" => "review",
+                    _ => return Err(Error::Invalid),
+                };
+                tx.execute("INSERT INTO subject_decisions(a,revision,recorded,outcome) VALUES(?,?,unixepoch(),?)",params![a,revision,outcome])?;
+                tx.execute("DELETE FROM subject_decisions WHERE a=?1 AND seq <=
+                    (SELECT seq FROM subject_decisions WHERE a=?1 ORDER BY seq DESC LIMIT 1 OFFSET 100)",[a])?;
+            }
+            tx.commit()?;
             Ok(())
         };
         let (held, checked) = match &grant {
@@ -1284,6 +1301,43 @@ mod tests {
             p.dispatch_once("a", "other", 1, || panic!()).unwrap()["submission"],
             "held"
         );
+    }
+
+    #[test]
+    fn decision_history_is_bounded_and_distinguishes_cancellation_from_failure() {
+        for (decision, outcome) in [
+            (Some(true), "allow"),
+            (Some(false), "cancel"),
+            (None, "unavailable"),
+        ] {
+            let (p, v) = setup();
+            p.manage(
+                "a",
+                &json!({"action":"subject-check","generation":v["generation"],
+                "required":true,"permissions":["mail.headers","send.cancel"]}),
+            )
+            .unwrap();
+            p.draft("a", &v).unwrap();
+            p.db.execute_batch("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<100)
+                INSERT INTO subject_decisions(a,revision,recorded,outcome) SELECT 'a',i,0,'review' FROM n").unwrap();
+            let mid: String =
+                p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
+                    .unwrap();
+            p.claim("a", "draft", 1, &mid, |_| decision).unwrap();
+            let count: i64 =
+                p.db.query_row("SELECT count(*) FROM subject_decisions", [], |r| r.get(0))
+                    .unwrap();
+            assert_eq!(count, 100);
+            let recent: String =
+                p.db.query_row(
+                    "SELECT group_concat(outcome) FROM
+                (SELECT outcome FROM subject_decisions ORDER BY seq DESC LIMIT 2)",
+                    [],
+                    |r| r.get(0),
+                )
+                .unwrap();
+            assert_eq!(recent, format!("{outcome},checking"));
+        }
     }
 
     #[test]

@@ -461,6 +461,10 @@ account. Neither restoring approval nor restarting will send held mail.
 Open **Pending**, choose the message, select **Edit draft**, then review
 and explicitly send or schedule a new revision.
 
+The encrypted profile retains the last 100 guard transitions per account.
+Each records a sequence, account alias, revision, time and outcome. It omits
+message content and addresses. An allow decision does not prove delivery.
+
 The service reports `subjectCheck` as `off`, `required` or `review` in
 `provider status`. For synthetic tests, `provider manage ALIAS` takes
 `{"action":"subject-check","generation":"CURRENT","required":true,"permissions":["mail.headers","send.cancel"]}`

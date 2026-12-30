@@ -102,6 +102,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - Each approval binds the account connection, reviewed bundle, event and permissions. Missing or changed consent holds the send before subject disclosure.
 - Replacing a required approval even on the same connection holds outstanding schedules and rejects late allow decisions.
 - The service checks the approval shown by Preferences before disabling the guard. A stale dialog cannot remove a newer approval.
+- An encrypted history records up to 100 guard transitions per account. Approval, cancellation, missing consent and worker failure remain distinct.
 <!-- m43-evidence -->
 
 ### Recovery backlog

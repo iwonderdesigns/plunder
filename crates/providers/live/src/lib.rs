@@ -132,6 +132,11 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS subject_approvals(
     a TEXT PRIMARY KEY REFERENCES subject_checks ON DELETE CASCADE,
     scope TEXT NOT NULL, approval TEXT NOT NULL UNIQUE);
+ CREATE TABLE IF NOT EXISTS subject_decisions(
+    seq INTEGER PRIMARY KEY,a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    revision INTEGER NOT NULL, recorded INTEGER NOT NULL, outcome TEXT NOT NULL
+    CHECK(outcome IN ('checking','allow','cancel','unavailable','review')));
+ CREATE INDEX IF NOT EXISTS subject_history ON subject_decisions(a,seq);
  CREATE TABLE IF NOT EXISTS senders(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,address TEXT NOT NULL,host TEXT,login TEXT);
  CREATE TABLE IF NOT EXISTS sender_aliases(a TEXT REFERENCES senders ON DELETE CASCADE,address TEXT NOT NULL,PRIMARY KEY(a,address));
  CREATE TABLE IF NOT EXISTS draft_copies(a TEXT,id TEXT,revision INTEGER NOT NULL,mid TEXT UNIQUE NOT NULL,remote TEXT,
