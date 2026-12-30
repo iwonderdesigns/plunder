@@ -2667,7 +2667,7 @@ const emit = v => console.log(JSON.stringify(v))
 if (command === 'status') {
   emit({account:'another',generation:'v2',status:'connected'})
   emit({account:'lab',generation:'v1',status:'connected',sender:'lab@example.invalid',
-    copySender:'lab@example.invalid',identities:['lab@example.invalid','alias@example.invalid'],
+    copySender:'lab@example.invalid',identities:fs.existsSync('no-sender') ? ['alias@example.invalid'] : ['lab@example.invalid','alias@example.invalid'],
     alerts:fs.existsSync('muted') ? 'starred' : 'all',
     writing:fs.existsSync('writing') ? JSON.parse(fs.readFileSync('writing','utf8')) : undefined})
 } else if (command === 'browse' && account === '*') {
@@ -2921,6 +2921,30 @@ else if (command === 'draft') {
     app.click("sendConnected");
     QTRY_VERIFY(app.item("undoConnectedSend")->isVisible());
     QVERIFY(body->property("readOnly").toBool());
+    auto loseSender = [&](const QString &state) {
+      QFile unavailable(app.dir.filePath("no-sender"));
+      QVERIFY(unavailable.open(QIODevice::WriteOnly));
+      unavailable.close();
+      app.providers.refresh();
+      QTRY_VERIFY(!app.providers.busy() && editor->property("sender").toString().isEmpty());
+      QCOMPARE(editor->property("seconds").toInt(), 0);
+      QVERIFY(body->property("readOnly").toBool());
+      QVERIFY(!app.item("sendNowConnected")->isVisible());
+      QVERIFY(app.item("undoConnectedSend")->isVisible());
+      QCOMPARE(app.item("pendingSender")->property("text").toString(), QString("lab@example.invalid"));
+      QTRY_VERIFY(app.item("undoConnectedSend")->hasActiveFocus());
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty())
+        QVERIFY(app.win->grabWindow().save(dir + "/Pending-" + state + "-paused.png"));
+      QVERIFY(unavailable.remove());
+      app.providers.refresh();
+      QTRY_VERIFY(!app.providers.busy() && !editor->property("sender").toString().isEmpty());
+      QCOMPARE(editor->property("seconds").toInt(), 0);
+      QVERIFY(!app.item("sendNowConnected")->isVisible());
+      QVERIFY(app.item("draftStatus")->property("text").toString().contains("review"));
+      QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
+    };
+    QVERIFY(editor->property("seconds").toInt() > 0);
+    loseSender("queued");
     // Cocoa can expose a terminal-launched window without making it key.
     // Window shortcuts require activation. Exercise the focused button in
     // that case and keep the shortcut assertion on active windows.
@@ -2952,6 +2976,7 @@ else if (command === 'draft') {
     QTRY_VERIFY(app.item("undoConnectedSend")->isVisible());
     QVERIFY(!app.item("sendNowConnected")->isVisible());
     QVERIFY(app.item("draftStatus")->property("text").toString().contains("Scheduled"));
+    loseSender("scheduled");
     app.click("undoConnectedSend");
     QTRY_VERIFY(app.item("sendConnected")->isVisible() && app.item("sendConnected")->isEnabled());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));

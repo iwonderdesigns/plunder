@@ -87,15 +87,22 @@ Sheet {
     property string sendProblem: ""
     property int seconds: 0
     readonly property bool frozen: !!submission
+    // Reapproval does not release a message the service has held.
+    property bool senderInterrupted: false
     readonly property bool missingSender: frozen && !sender
     onMissingSenderChanged: {
         if (!missingSender) return
         seconds = 0
+        if (visible && (scheduled || submission === "queued")) {
+            senderInterrupted = true
+            undoSend.forceActiveFocus(Qt.TabFocusReason)
+        }
         if (visible && submission === "uncertain")
             cancelButton.forceActiveFocus(Qt.TabFocusReason)
     }
     function sendAction(action, immediate = false, at = null) {
         if (!visible || !connectedDraft || writing || saving || discarding || app.locked || !app.visible) return
+        if (action === "dispatch" && senderInterrupted) return
         if ((action === "dispatch" || action === "check-send") && !sender) return
         if (action === "queue" && (!canSave || !sender || conflict)) return
         if (action === "queue" && writingSettings?.warn !== false && !files.length &&
@@ -235,6 +242,7 @@ Sheet {
                 } else if (editor.notSent) {
                     undoSend.forceActiveFocus(Qt.TabFocusReason)
                 } else if (action === "undo-send") {
+                    editor.senderInterrupted = false
                     confirmedContent = ""
                     body.forceActiveFocus(Qt.TabFocusReason)
                 } else if (action === "queue" && editor.submission === "queued") {
@@ -275,6 +283,7 @@ Sheet {
         seconds = 0
         sendProblem = ""
         scheduleAt = draft?.scheduleAt ?? 0
+        senderInterrupted = false
         submission = draft?.submission ?? ""
         confirmedContent = ""
         choosingAccount = !draft && app.providers.accounts.length > 1
@@ -313,7 +322,8 @@ Sheet {
         original = draft?.seed ? JSON.stringify(["plain", account, "", "", "", "", "", []]) : contents()
         if (draft?.seed) heading = draft.seed
         open()
-        if (notSent) undoSend.forceActiveFocus(Qt.TabFocusReason)
+        if (missingSender && (scheduled || submission === "queued")) senderInterrupted = true
+        if (notSent || senderInterrupted) undoSend.forceActiveFocus(Qt.TabFocusReason)
         else if (submission === "uncertain") {
             const target = sender ? checkSent : cancelButton
             target.forceActiveFocus(Qt.TabFocusReason)
@@ -504,6 +514,7 @@ Sheet {
         confirmDiscard.close()
         seconds = 0
         submission = ""
+        senderInterrupted = false
         sendProblem = ""
         if (connectedDraft) {
             files = []
@@ -932,8 +943,8 @@ Sheet {
                 wrapMode: Text.Wrap
                 text: editor.externalEditing ? qsTr("Waiting for external editor…") : editor.externalError || editor.sendProblem || (editor.missingSender && editor.submission === "uncertain" ?
                     qsTr("Delivery unknown. Restore the original sender to check Sent.")
-                    : editor.missingSender && (editor.scheduled || editor.submission === "queued") ?
-                    qsTr("Sender unavailable. Cancel or undo to choose another address.")
+                    : editor.senderInterrupted && editor.scheduled ? qsTr("Sender changed. Cancel the schedule to review this draft.")
+                    : editor.senderInterrupted && editor.submission === "queued" ? qsTr("Sender changed. Undo send to review this draft.")
                     : editor.scheduled ? qsTr("Scheduled for %1. Close to allow delivery.").arg(new Date(editor.scheduleAt * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)) : editor.submission === "queued" ?
                     (editor.seconds ? qsTr("Sending from %1 in %2 s").arg(editor.sender).arg(editor.seconds) : qsTr("Queued. Review before sending."))
                     : editor.submission === "held" ? qsTr("Held for review. Edit the draft before sending again.")
@@ -975,7 +986,7 @@ Sheet {
             }
             Tool {
                 objectName: "sendNowConnected"
-                visible: editor.submission === "queued" && !!editor.sender
+                visible: editor.submission === "queued" && !!editor.sender && !editor.senderInterrupted
                 text: qsTr("Send now")
                 primary: true
                 onClicked: editor.sendAction("dispatch", true)
