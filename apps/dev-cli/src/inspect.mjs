@@ -71,7 +71,8 @@ function inspect(target, pin) {
     if (check.status !== 0) throw Error('Cannot parse ' + name)
   }
   const result = { id: m.id, version: m.version, permissions: m.permissions, events: m.events,
-    sha256: hash(JSON.stringify(files)) }
+    sha256: hash(JSON.stringify(files)),
+    fileSha256: Object.fromEntries(Object.keys(files).sort().map(name => [name, hash(files[name])])) }
   if (command === 'package') {
     result.path = m.id + '-' + m.version + '.plunder-source'
     writeFileSync(result.path, JSON.stringify({ format: 'plunder-source-1', files, sha256: result.sha256 }),

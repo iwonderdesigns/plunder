@@ -21,7 +21,10 @@ test('source archives check test syntax without executing either module', t => {
   writeFileSync(join(cwd, 'test.mjs'), 'throw Error("test executed")')
   const result = run('package', '.')
   assert.equal(result.status, 0, result.stderr)
-  const { path, sha256 } = JSON.parse(result.stdout)
+  const { path, sha256, fileSha256 } = JSON.parse(result.stdout)
+  const digests = Object.fromEntries(['index.mts', 'manifest.json', 'test.mjs'].map(name =>
+    [name, createHash('sha256').update(readFileSync(join(cwd, name))).digest('hex')]))
+  assert.deepEqual(fileSha256, digests)
   // Parser exceptions can quote the supplied text, even on failure.
   writeFileSync(join(cwd, 'broken'), 'private-archive-fragment')
   const broken = run('inspect', 'broken')
@@ -43,6 +46,7 @@ test('source archives check test syntax without executing either module', t => {
   const checked = run('inspect', path)
   assert.equal(checked.status, 0, checked.stderr)
   assert.equal(JSON.parse(checked.stdout).sha256, sha256)
+  assert.deepEqual(JSON.parse(checked.stdout).fileSha256, digests)
   const manifest = JSON.parse(read('../plugins/follow-ups/manifest.json'))
   manifest.version = '1.1.0'
   manifest.author = 'Another synthetic author'
@@ -94,6 +98,9 @@ test('source archives check test syntax without executing either module', t => {
   assert.equal(substituted.stdout, '')
   const sameVersion = run('inspect', 'repack', '--compare-to', path)
   assert.equal(sameVersion.status, 0, sameVersion.stderr)
+  const changed = JSON.parse(sameVersion.stdout).fileSha256
+  assert.notEqual(changed['index.mts'], digests['index.mts'])
+  assert.deepEqual(changed, { ...digests, 'index.mts': changed['index.mts'] })
   assert.deepEqual(JSON.parse(sameVersion.stdout).changes.metadata, [])
   assert.doesNotMatch(diff.stdout, /Another synthetic author|Updated label/)
   assert.equal(JSON.parse(sameVersion.stdout).changes.version, 'same')

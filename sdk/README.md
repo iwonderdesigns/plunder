@@ -143,7 +143,10 @@ for static manifest validation and syntax checks of the entry and test modules. 
 `npm run typecheck` separately for type checking. Replace `check` with `preview`
 to list declared contributions or `package` to write a deterministic source
 archive in the current directory. Run `build/plunder-dev plugin inspect FILE`
-to verify its content checksum and list requested permissions. These commands
+to verify its content checksum and list requested permissions. Compare
+`fileSha256` entries with SHA-256 digests of the original UTF-8 files to
+identify which sources need review. The separate `sha256` field covers the
+whole source set and is the value to use for pinning. These commands
 never import the submitted module. The checksum detects changes and cannot
 authenticate an author. To check a separately reviewed content digest, run
 `build/plunder-dev plugin inspect FILE --sha256 DIGEST` with the 64 lowercase
