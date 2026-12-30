@@ -306,14 +306,19 @@ Gmail uses the connected identity and JMAP accepts up to ten comma-separated sub
 leaves the message in **Pending** for manual review. Opening it does not restart
 the countdown.
 
-For SMTP, **Not sent** means Plunder could not start sending, for example
+**Not sent** means Plunder could not start submission, for example
 because it could not connect or sign in. **Rejected** means the server
 explicitly refused the transaction. In either case, open the message in
 **Pending** and choose **Edit draft** to keep the text and attachments.
 Check the sending account or correct the message before choosing Send
-again. A failed schedule also waits for review.
+again. A failed schedule also waits for review. JMAP imports a draft
+before requesting submission. Check provider Drafts for a leftover copy
+after a failed import or rejected submission.
 
-If delivery is uncertain, check Sent before taking further action. **Check Sent** requires an exact Message-ID match in Sent. For IMAP
+If delivery is uncertain, check Sent before taking further action.
+**Check Sent** requires one exact Message-ID match in Sent. Multiple
+matches, an incomplete result page or a message still marked as a draft
+cannot confirm acceptance. For IMAP
 it examines one unambiguous Sent folder read-only. Some SMTP servers do
 not store a copy, so a missing result leaves delivery uncertain.
 Plunder never automatically repeats the submission. SMTP acceptance
@@ -356,6 +361,33 @@ The last case uses simulated IMAP responses to distinguish a different
 Message-ID from the expected one. Repeating a confirmed receipt cannot
 create another local Sent message. This exercise does not test real
 provider delivery or server-side Sent synchronization.
+
+### Gmail and JMAP submission verification
+
+Run the [loopback HTTP tests](../crates/providers/live/src/submission/web_tests.rs)
+with the standard Rust test suite or select them directly.
+
+```sh
+cargo test --locked -p plunder-live --lib submission::web_tests
+```
+
+The tests queue synthetic mail in a temporary encrypted profile, remove
+the attachment source and reopen the profile before dispatch. They inspect
+the Gmail encoded MIME and the JMAP upload, imported draft, submission
+identity, recipient envelope and requested move to Sent. The Gmail request
+includes Bcc for addressing. JMAP carries the blind recipient in its
+envelope and omits the Bcc header from the uploaded message.
+
+After a lost reply, the tests restart again and exercise **Check Sent**.
+They verify that a different Message-ID, a draft flag, a paginated Gmail
+result and ambiguous JMAP responses cannot create a receipt. One exact
+match removes the pending entry. A second check cannot create a duplicate.
+The tests also cover a missing JMAP identity, an interrupted draft import,
+explicit rejection, HTTP 503 and malformed success replies.
+
+The fixtures replace login and provider endpoints only in Rust tests.
+They do not exercise OAuth, discovery, real account permissions, external
+delivery, provider-side handling of Bcc or live Sent synchronization.
 
 ## Reading offline
 
