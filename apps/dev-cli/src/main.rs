@@ -14,6 +14,7 @@ const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin preview (DIRECTORY | draft-tools --fixture FILE.json) --watch
        plunder-dev plugin check|preview plugins/my-tool [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
        plunder-dev plugin package plugins/my-tool [--executable] [--sha256 DIGEST]
+       plunder-dev plugin inspect FILE.plunder-plugin [--sha256 DIGEST]
        plunder-dev plugin inspect FILE.plunder-source [--preview] [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
 Run create from the Plunder repository root. Only test trusted local code.";
 

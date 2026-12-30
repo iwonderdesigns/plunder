@@ -293,6 +293,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Process tests verify native fixture results and a changing source digest without executing the scaffold.
 - The SDK and coding-agent guide link the fixture exercise to saved draft review and describe the scope of reloads.
 - Package --executable emits a self-contained .plunder-plugin and separate source and archive digests.
+- Inspect returns executable permissions, events, actions, views, preferences and checksums without loading the plugin.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**

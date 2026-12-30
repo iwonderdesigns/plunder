@@ -67,6 +67,21 @@ function compile(files, manifest) {
   return JSON.stringify({ format: 'plunder-plugin-1', manifest, bundle })
 }
 
+function executableArchive(path, pin) {
+  const payload = read(path, 8 * 1024 * 1024)
+  const sha256 = hash(payload)
+  if (pin !== undefined && sha256 !== pin) throw Error('Package does not match the reviewed SHA-256')
+  const archive = parse('executable archive', () => JSON.parse(payload))
+  if (!exactFields(archive, ['format', 'manifest', 'bundle']) || archive.format !== 'plunder-plugin-1' ||
+      typeof archive.bundle !== 'string' || !archive.bundle.trim())
+    throw Error('Invalid executable archive')
+  const manifest = parseManifest(JSON.stringify(archive.manifest), host)
+  if (manifest.entry !== 'bundle.js' || manifest.resources.length) throw Error('Unsupported package contents')
+  const { id, version, permissions, events, messageActions: actions, views, preferences } = manifest
+  return { payload, result: { id, version, permissions, events, actions, views, preferences,
+    sha256, bundleSha256: hash(archive.bundle) } }
+}
+
 function inspect(target, pin, isArchive) {
   const source = isArchive ? read(target, 8 * 1024 * 1024) : undefined
   const archive = source === undefined ? undefined : parse('source archive', () => JSON.parse(source))
@@ -115,7 +130,7 @@ function inspect(target, pin, isArchive) {
 
 const executable = command === 'package' && options[0] === '--executable'
 if (executable) options.shift()
-try {
+function run() {
   function take(flag) {
     if (options[0] !== flag) return
     options.shift()
@@ -128,6 +143,10 @@ try {
   const baselinePath = take('--compare-to')
   const baselinePin = baselinePath === undefined ? undefined : take('--baseline-sha256')
   if (options.length) throw Error('Unexpected inspection option')
+  if (command === 'inspect' && target.endsWith('.plunder-plugin')) {
+    if (baselinePath !== undefined) throw Error('Comparison requires source archives')
+    return executableArchive(target, pin).result
+  }
   const { result, files, manifest } = inspect(target, pin, command === 'inspect')
   if (command === 'preview' || preview) {
     result.translationKeys = Object.fromEntries(Object.keys(manifest.strings).sort()
@@ -175,7 +194,11 @@ try {
         fields(manifest.preferences[key], prior.preferences[key]).changed]))
     }
   }
-  console.log(JSON.stringify(result))
+  return result
+}
+
+try {
+  console.log(JSON.stringify(run()))
 } catch (error) {
   console.error('Plugin inspection failed:', JSON.stringify(error.message.slice(0, 180)))
   process.exitCode = 1
