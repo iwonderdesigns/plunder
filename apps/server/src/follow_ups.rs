@@ -10,6 +10,7 @@ use tokio::sync::Notify;
 #[derive(Default)]
 pub struct Worker {
     pub wake: Notify,
+    cancel: Notify,
 }
 
 fn valid_time(time: i64) -> bool {
@@ -50,8 +51,12 @@ impl Service {
                 key,
                 value,
             } => {
+                let cancel = key == "clear" || (key == "enabled" && value == false);
                 if !store.configure_follow_ups(version, &key, value)? {
                     return Ok(Err("Follow-ups settings changed or unavailable".into()));
+                }
+                if cancel {
+                    self.worker.cancel.notify_waiters();
                 }
                 if key == "enabled" || key == "clear" {
                     self.worker.wake.notify_one();
@@ -69,6 +74,9 @@ impl Service {
             }
             FollowUps::EnableWork | FollowUps::DisableWork => {
                 store.enable_follow_ups(matches!(action, FollowUps::EnableWork))?;
+                if matches!(action, FollowUps::DisableWork) {
+                    self.worker.cancel.notify_waiters();
+                }
                 self.changes.send_replace(());
                 self.worker.wake.notify_one();
             }
@@ -119,16 +127,32 @@ impl Service {
     }
 
     async fn next_follow_up(&self) -> io::Result<bool> {
-        let Some(job) = self.mailbox()?.follow_up_job()? else {
-            return Ok(false);
+        #[cfg(test)]
+        let run = |job| async move { execute(job) };
+        #[cfg(not(test))]
+        let run = dispatch;
+        self.deliver_follow_up(run).await
+    }
+
+    async fn deliver_follow_up<F>(&self, run: impl FnOnce(FollowUpJob) -> F) -> io::Result<bool>
+    where
+        F: Future<Output = Option<Value>>,
+    {
+        // Subscribe under the mailbox lock so clearing the queue cannot
+        // race the initial lookup. Never hold the lock while awaiting JS.
+        let (job, cancelled) = {
+            let store = self.mailbox()?;
+            let Some(job) = store.follow_up_job()? else {
+                return Ok(false);
+            };
+            (job, self.worker.cancel.notified())
         };
         let id = job.id;
-        // No store lock while the callback runs. Both outcomes refer only to
-        // this event, even if a grant was revoked while the worker was busy.
-        #[cfg(test)]
-        let result = execute(job);
-        #[cfg(not(test))]
-        let result = dispatch(job).await;
+        let result = tokio::select! {
+            biased;
+            _ = cancelled => return Ok(true),
+            result = run(job) => result,
+        };
         let mut store = self.mailbox()?;
         if let Some(items) = result
             && let Ok(applied) = store.finish_follow_up(id, &items)
@@ -451,6 +475,65 @@ mod tests {
             false
         );
         worker.abort();
+    }
+
+    fn service_with_pending_reply() -> Service {
+        let mut store = plunder_store::Store::disposable(
+            plunder_fake::messages(),
+            plunder_fake::NOW,
+            plunder_ipc::MAX_PAYLOAD,
+        )
+        .unwrap();
+        store.enable_follow_ups(true).unwrap();
+        store.receive(plunder_fake::reply()).unwrap();
+        Service {
+            mailbox: std::sync::Mutex::new(store),
+            changes: tokio::sync::watch::channel(()).0,
+            stop: Notify::new(),
+            new_mail: Box::new(|| {}),
+            worker: Worker::default(),
+        }
+    }
+
+    #[tokio::test]
+    async fn revocation_or_clear_cancels_a_stalled_worker_without_charging_a_retry() {
+        for action in [
+            FollowUps::DisableWork,
+            FollowUps::Configure {
+                version: 1,
+                key: "clear".into(),
+                value: json!(true),
+            },
+            FollowUps::Configure {
+                version: 1,
+                key: "enabled".into(),
+                value: json!(false),
+            },
+        ] {
+            let service = service_with_pending_reply();
+            let (started, ready) = tokio::sync::oneshot::channel();
+            let attempt = service.deliver_follow_up(|_| async {
+                started.send(()).unwrap();
+                std::future::pending().await
+            });
+            let revoke = async {
+                ready.await.unwrap();
+                assert_eq!(
+                    service.follow_ups(FollowUps::Status).unwrap().unwrap()["pending"],
+                    1
+                );
+                service.follow_ups(action).unwrap().unwrap();
+            };
+            let (outcome, ()) = tokio::time::timeout(Duration::from_secs(1), async {
+                tokio::join!(attempt, revoke)
+            })
+            .await
+            .unwrap();
+            assert!(outcome.unwrap());
+            let status = service.follow_ups(FollowUps::EnableWork).unwrap().unwrap();
+            assert_eq!(status["pending"], 0);
+            assert_eq!(status["paused"], false);
+        }
     }
 
     #[tokio::test]
