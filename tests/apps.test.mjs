@@ -226,9 +226,15 @@ test('running out of file descriptors does not stop the service', async t => {
   assert.equal(child.exitCode, null)
 })
 
+// These tests observe process state and CLI results. Forward Qt diagnostics
+// so a full, unread pipe can never stall the desktop before it connects.
+function startDesktop(args, options) {
+  return spawn(desktop, args, { ...options, stdio: ['ignore', 'inherit', 'inherit'] })
+}
+
 test('login without a tray leaves just the service running', async t => {
   const options = profile(t)
-  const child = spawn(desktop, ['--background'], options)
+  const child = startDesktop(['--background'], options)
   try {
     assert.deepEqual(await once(child, 'exit'), [0, null])
     const status = JSON.parse(execFileSync(cli, ['--json', 'status'], options))
@@ -254,7 +260,7 @@ test('desktop starts its own service alongside a legacy mailbox and leaves both 
   await once(legacy, 'listening')
   t.after(() => legacy.close())
   const original = statSync(oldSocket).ino
-  const child = spawn(desktop, [], options)
+  const child = startDesktop([], options)
   const done = once(child, 'exit')
   const call = (...args) => execFileSync(cli, args, options)
   try {

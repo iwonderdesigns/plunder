@@ -4,7 +4,9 @@
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The connected journal tests use synthetic consumers. Production delivery to plugins stays disabled.
 
-**Verification through `1b8d655`.** The locked Rust workspace suite passed 197 tests with 13 ignored. The implicit TLS SMTP restart test passed separately on loopback. Formatting, Clippy, TypeScript, all 39 SDK tests, both plugin suites and the design build check passed.
+**Verification through `1b8d655`.** The locked Rust workspace suite passed 197 tests with 13 ignored. Three of those tests passed separately. They cover implicit TLS SMTP restart, an IMAP download followed by a cached read, and activity search during sync. Formatting, Clippy, TypeScript, all 39 SDK tests, both plugin suites and the design build check passed.
+
+**Linux installation check.** The [process tests](tests/apps.test.mjs) now forward desktop diagnostics so Qt warnings cannot fill a pipe and stall background startup. Both build-tree and staged-install suites passed. The cloud build uses user-local Qt SVG support. The stripped installation environment lacks the system SVG plugin and reports icon decoding warnings. Its PNG capture verifies startup and rendering only. Icon fidelity remains open.
 
 **Resume at M4.3 sending.** Keep the M3.2 and M0 / M4.5 checks open. See the [session handoff](docs/session-handoff.md) for the next checks. Synthetic Linux runs covered progressive sync, image isolation and [reader latency](docs/reader-review.md#synthetic-reader-latency-on-linux). The [Mac frame probe](docs/reader-review.md#encrypted-reader-frames-on-macos) covers cached reads through Qt. Live download latency and clean-install WebEngine checks remain open. Continue with synthetic mail only.
 
