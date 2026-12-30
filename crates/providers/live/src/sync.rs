@@ -123,7 +123,7 @@ impl Profile {
                 (retry - Utc::now().timestamp()).max(1) as u64
             ));
         }
-        let password = || self.entry(a)?.get_password().map_err(storage);
+        let password = || self.entry(a)?.get_text().map_err(storage);
         #[cfg(test)]
         let password = || {
             if self.test_web.is_some() {

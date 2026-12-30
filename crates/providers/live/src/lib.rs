@@ -19,6 +19,7 @@ mod search;
 mod submission;
 mod sync;
 use auth::{Config, Session};
+use plunder_secrets::{Secret, Service};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde_json::{Value, json};
 use std::{
@@ -74,12 +75,8 @@ struct Profile {
     test_web: Option<std::net::SocketAddr>,
 }
 impl Profile {
-    fn entry(&self, id: &str) -> Result<keyring::Entry> {
-        keyring::Entry::new(
-            "org.plunder.readonly",
-            &format!("{}/{}", self.namespace, id),
-        )
-        .map_err(storage)
+    fn entry(&self, id: &str) -> Result<Secret> {
+        Secret::new(Service::Account, &format!("{}/{}", self.namespace, id)).map_err(storage)
     }
     fn open(dir: &Path) -> Result<Self> {
         let path = dir.join("readonly.sqlite");
@@ -89,13 +86,13 @@ impl Profile {
             .to_str()
             .ok_or(Error::Storage)?
             .to_owned();
-        let entry = keyring::Entry::new("org.plunder.readonly.key", &namespace).map_err(storage)?;
-        let key = match entry.get_secret() {
-            Ok(k) if k.len() == 32 => Zeroizing::new(k),
-            Err(keyring::Error::NoEntry) if !path.try_exists().map_err(storage)? => {
+        let entry = Secret::new(Service::ConnectedMailbox, &namespace).map_err(storage)?;
+        let key = match entry.get() {
+            Ok(k) if k.len() == 32 => k,
+            Err(plunder_secrets::Error::NoEntry) if !path.try_exists().map_err(storage)? => {
                 let mut k = Zeroizing::new(vec![0; 32]);
                 getrandom::fill(&mut k).map_err(storage)?;
-                entry.set_secret(&k).map_err(storage)?;
+                entry.set(&k).map_err(storage)?;
                 k
             }
             _ => return Err(Error::Storage),
@@ -233,8 +230,8 @@ impl Profile {
         if !remove {
             self.access(a, false)?;
         }
-        match self.entry(a)?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => (),
+        match self.entry(a)?.delete() {
+            Ok(()) | Err(plunder_secrets::Error::NoEntry) => (),
             _ => return Err(Error::Storage),
         }
         tx.commit()?;
@@ -367,7 +364,7 @@ impl Profile {
                 params![a, json!(roles).to_string()],
             )?;
         }
-        self.entry(a)?.set_password(&secret).map_err(storage)?;
+        self.entry(a)?.set(secret.as_bytes()).map_err(storage)?;
         tx.commit()?;
         Ok(())
     }

@@ -255,7 +255,7 @@ Sync is off by default. Choose a local path outside the profile, optionally in a
 
 On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. In **Preferences → Notifications**, toggle generic tray alerts for connected mail or pause alerts from 10 PM to 7 AM. The remaining General settings are read-only previews.
 
-Plunder writes a per-user LaunchAgent (`~/Library/LaunchAgents/org.plunder.preview.plist`) or XDG autostart entry (`$XDG_CONFIG_HOME/autostart/org.plunder.preview.desktop`, normally under `~/.config`). It starts the desktop with `--background` and leaves the window hidden. Without a tray, the desktop exits after connecting to the service.
+Plunder writes a per-user LaunchAgent (`~/Library/LaunchAgents/com.iwonderdesigns.plunder.login.plist`) or XDG autostart entry (`$XDG_CONFIG_HOME/autostart/com.iwonderdesigns.plunder.login.desktop`, normally under `~/.config`). It starts the desktop with `--background` and leaves the window hidden. Without a tray, the desktop exits after connecting to the service.
 
 Turning the switch off removes the entry for future logins. Removing the file outside Plunder also persists across launches. Plunder leaves edited entries alone. The switch reports the installed entry. OS permissions and session settings can still prevent it from running.
 

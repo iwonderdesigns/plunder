@@ -87,10 +87,10 @@ impl Store {
         let key = Database::profile_key(dir, false)?;
         restore(archive, target, &key, now, limit, |path| {
             let entry = Database::credential(path)?;
-            match entry.get_secret() {
-                Err(keyring::Error::NoEntry) => entry.set_secret(&key).map_err(unavailable),
+            match entry.get() {
+                Err(plunder_secrets::Error::NoEntry) => entry.set(&key).map_err(unavailable),
                 Ok(bytes) => {
-                    if Zeroizing::new(bytes).as_slice() == key.as_slice() {
+                    if bytes.as_slice() == key.as_slice() {
                         Ok(())
                     } else {
                         Err(io::Error::other("destination credential already in use"))

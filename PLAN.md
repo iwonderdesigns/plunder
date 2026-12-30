@@ -158,6 +158,7 @@ The table describes target responsibilities. See the [current workspace](Cargo.t
 | Path | Responsibility |
 | --- | --- |
 | `crates/domain` | Identifiers, immutable snapshots, state transitions, provider capabilities and validation. No Qt dependency. |
+| `crates/secrets` | Names and access for entries in the OS credential store, including the move from earlier names. |
 | `crates/store` | SQLite access, migrations, FTS, files, transactions and change journal. |
 | `crates/mail` | MIME parsing, safe display model, reply construction and serialization. |
 | `crates/providers/{fake,gmail,imap,jmap}` | Provider adapters and deterministic fixtures. |
