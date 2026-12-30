@@ -194,6 +194,30 @@ impl Profile {
         Ok(())
     }
 
+    // Local readiness only. No provider login, transport secret lookup,
+    // draft, tick or account identifiers in the report.
+    pub(super) fn send_setup_report(&self, a: &str) -> Result<Value> {
+        let (config, _, status) = self.account(a)?.ok_or(Error::Missing)?;
+        let provider = match config {
+            Config::Gmail => "gmail",
+            Config::Jmap { .. } => "jmap",
+            Config::Imap { .. } => "smtp-imap",
+        };
+        let connected = status == "connected";
+        let writable = self.writable(a)?;
+        let sender = self.sender(a)?.is_some();
+        let (policy, _) = self.subject_status(a)?;
+        let pending = self.pending_count(a)? > 0;
+        let guard = policy == "required"
+            && (self.subject_check)("Synthetic check") == Some(true)
+            && (self.subject_check)(" ") == Some(false);
+        Ok(
+            json!({"provider":provider,"sendingEnabled":enabled(),"connected":connected,
+            "writable":writable,"senderConfigured":sender,"policy":policy,"guardVerified":guard,
+            "pending":pending,"readyForControlledTest":enabled() && connected && writable && sender && guard && !pending}),
+        )
+    }
+
     pub(super) fn configure_sender(&self, a: &str, v: &Value) -> Result<()> {
         self.configure_sender_with(a, v, |h, user, password| {
             let mut connection = smtp(h, user, password)?;
@@ -1300,6 +1324,44 @@ mod tests {
         assert_eq!(
             p.dispatch_once("a", "other", 1, || panic!()).unwrap()["submission"],
             "held"
+        );
+    }
+
+    #[test]
+    fn setup_report_probes_only_fixed_subjects_and_never_dispatches() {
+        let (mut p, v) = setup();
+        p.subject_check = |_| panic!("no consent");
+        assert_eq!(
+            p.send_setup_report("a").unwrap()["readyForControlledTest"],
+            false
+        );
+        p.manage(
+            "a",
+            &json!({"action":"subject-check","generation":v["generation"],
+            "required":true,"permissions":["mail.headers","send.cancel"]}),
+        )
+        .unwrap();
+        p.subject_check = |_| None;
+        assert_eq!(
+            p.send_setup_report("a").unwrap()["readyForControlledTest"],
+            false
+        );
+        p.subject_check = |s| match s {
+            "Synthetic check" => Some(true),
+            " " => Some(false),
+            _ => panic!("private input"),
+        };
+        let report = p.send_setup_report("a").unwrap();
+        assert_eq!(report["readyForControlledTest"], true);
+        assert!(!report.to_string().contains('@'));
+        p.draft("a", &v).unwrap();
+        assert_eq!(
+            p.send_setup_report("a").unwrap()["readyForControlledTest"],
+            false
+        );
+        assert_eq!(
+            p.submission_state("a", "draft").unwrap().as_deref(),
+            Some("queued")
         );
     }
 

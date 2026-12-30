@@ -4,11 +4,11 @@
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
 
-**Linux verification after the send and worker changes.** The locked Rust workspace suite passed 244 tests with 13 ignored. Three of those tests passed separately. They cover implicit TLS SMTP restart, an IMAP download followed by a cached read, and activity search during sync. Formatting, Clippy, TypeScript, all 49 SDK tests, both plugin suites and the design build check passed.
+**Linux verification after the send and worker changes.** The locked Rust workspace suite passed 250 tests with 15 ignored. Five of those tests passed separately, including the two guarded transport exercises, implicit TLS SMTP restart, an IMAP download followed by a cached read and activity search during sync. Formatting, Clippy, TypeScript, all 49 SDK tests, both plugin suites and the design build check passed.
 
 **Qt 6.8.2 on Linux x86_64.** Offscreen checks passed all four two-window `pendingReauthorization` cases alongside `connectedDrafts`, `liveBulk`, `draftFormats`, `externalDraftRecovery` and `liveMailbox`. QML passed. A separate Qt 6.12.1 runtime check passed the four Pending cases, `externalDraftRecovery`, `draftFormats`, `connectedDrafts` and `liveBulk`. Image isolation was skipped because sandboxed Qt WebEngine Quick was unavailable. Compared Light Pending at 1440 × 1024, Compose at 800 × 680 and Markdown split at 1100 × 680 with the design references. At 640 × 480 the held editor keeps Edit draft visible. Pending still places recovery actions in the editor instead of the reference table. The current rich editor still shows source tags and the Markdown editor lacks inline live editing.
 
-**Linux installation check.** The [process tests](tests/apps.test.mjs) now forward desktop diagnostics so Qt warnings cannot fill a pipe and stall background startup. All 20 process tests passed in both the build tree and staged installation. The cloud build uses user-local Qt SVG support. The stripped installation environment lacks the system SVG plugin and reports icon decoding warnings. Its PNG capture verifies startup and rendering only. Icon fidelity remains open.
+**Linux installation check.** The [process tests](tests/apps.test.mjs) now forward desktop diagnostics so Qt warnings cannot fill a pipe and stall background startup. The prior 20 process tests passed in both the build tree and staged installation. The cloud build uses user-local Qt SVG support. The stripped installation environment lacks the system SVG plugin and reports icon decoding warnings. Its PNG capture verifies startup and rendering only. Icon fidelity remains open.
 
 **M4.3 recovery.** Queued and scheduled messages stay held after sender removal. Pending preserves removed sender addresses and refreshes stale rows and identities, and Check Sent recognizes acceptance in another window. Gmail and JMAP loopback tests cover reauthorization during lookup. Obsolete responses cannot confirm delivery or change the new grant’s retry state. Linux tests cover two encrypted connections, a late loopback response and the offscreen desktop fixture. Keep the M3.2 and M0 / M4.5 checks open. See the [session handoff](docs/session-handoff.md) for the next checks. Synthetic Linux runs covered progressive sync, image isolation and [reader latency](docs/reader-review.md#synthetic-reader-latency-on-linux). The [Mac frame probe](docs/reader-review.md#encrypted-reader-frames-on-macos) covers cached reads through Qt. Live download latency and clean-install WebEngine checks remain open. Continue with synthetic mail only.
 
@@ -91,7 +91,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 
 Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending disabled in normal releases pending acceptance.
 
-- [ ] Verify required plugin guards on the connected send path with the shipped worker.
+- [x] Verify the shipped Subject check on connected sends. [Reproduce the supervised checks and loopback transport tests](docs/read-only-alpha.md#m43-verification). Third-party activation remains under M5.
 - [ ] Verify controlled Gmail delivery and reconciliation.
 - [ ] Verify controlled SMTP delivery and IMAP reconciliation.
 - [ ] Verify controlled JMAP delivery and reconciliation.
@@ -106,6 +106,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - The release service self-test runs the same supervised callback used for dispatch. Synthetic allow, cancel and safe mode checks passed.
 - Gmail and JMAP loopback tests with the built worker passed acceptance, rejection, lost response and blank subject cancellation before provider contact.
 - Loopback SMTP passed cancellation before credential lookup, acceptance, auth and recipient failure, scheduled refusal and lost acknowledgment with simulated IMAP matching.
+- The local setup report checks sender, policy, worker and Pending without sending. No controlled profiles were available in the cloud. All three live acceptance rows remain open.
 <!-- m43-evidence -->
 
 ### Recovery backlog
@@ -127,7 +128,7 @@ The sample service never submits to a network provider. The table combines earli
 | --- | --- | --- |
 | M4.1 | 17a4b76 and f9512d4 add atomic account-scoped bulk actions, stale selection rejection and grouped Undo. [Store tests](crates/store/src/database/tests/edits.rs). ccd15a8 refreshes cached flags when provider changes prevent Undo. | Controlled grant and provider conflict verification |
 | M4.2 | 3abeeda adds CLI composition with Cc, quoted replies, forwards, signatures and bounded file copies in encrypted drafts. 57ac22e excludes the receiving account’s own aliases from Reply All. | Remaining attachment actions, compact inline replies and full recipient controls |
-| M4.3 | [Send checks and verification](#m43--completion-checklist) | Production send guards and controlled provider acceptance |
+| M4.3 | [Send checks and verification](#m43--completion-checklist) | [Controlled delivery and reconciliation](docs/read-only-alpha.md#m43-verification) for Gmail, SMTP/IMAP and JMAP |
 | M4.4 | 4ef904c and 93e20a1 add profile notification controls and keyboard navigation. 63c72f2 announces draft failures to assistive technology and suppresses announcements while masked or locked. | Remaining account rules and Preferences pages, screen reader and recovery review |
 | M4.5 | 05fd582 covers visual masking over drafts and [inert image and URL policy tests](crates/mail/src/privacy.rs). e40995b rejects ambiguous URLs and directional controls in the inert review policy. | OS sharing detection, trusted senders, original-link review, receipt prompts and warning attribution |
 | M4.6 | e4f401f checks automatic and explicit account selection and independent encrypted profiles with a checkpoint and pending send. fd51b7d selects a unique reply identity from To and Cc while preserving saved choices. | Cross-profile switching and live reconnect with multiple identities |

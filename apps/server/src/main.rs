@@ -445,7 +445,10 @@ async fn main() -> io::Result<()> {
         ));
     }
     if provider {
-        if !matches!(args[1].to_str(), Some("draft" | "tick")) {
+        if !matches!(
+            args[1].to_str(),
+            Some("draft" | "tick" | "check-send-setup")
+        ) {
             return plunder_live::run(dir, &args[1..], |_| None);
         }
         let dir = dir.to_owned();

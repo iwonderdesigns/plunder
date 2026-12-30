@@ -448,6 +448,10 @@ impl Profile {
             }
             ["read", a, id] => self.read(a, id, 0),
             ["attachment", a, id, part] => self.read(a, id, part.parse().map_err(invalid)?),
+            ["check-send-setup", a] if valid(a) => {
+                println!("{}", self.send_setup_report(a)?);
+                Ok(())
+            }
             ["status"] => self.status(false),
             ["status", "--desktop"] => self.status(true),
             ["browse", a] if valid(a) || *a == "*" => {
@@ -527,6 +531,9 @@ pub fn run(
         .collect();
     if args == ["desktop-reader"] {
         return reader::serve(dir);
+    }
+    if args.first() == Some(&"check-send-setup") && !dir.join("readonly.sqlite").is_file() {
+        return Err(io::Error::other("No connected test profile here"));
     }
     let _locks = lock_profile(dir, &args)?;
     Profile::open(dir)

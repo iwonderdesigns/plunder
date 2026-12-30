@@ -395,6 +395,65 @@ search cases and local TCP IMAP exchange. These tests use fictional mail.
 The server reads the exact MIME literal before acknowledging or dropping
 the connection. Reopening the encrypted profile verifies recovery.
 
+### M4.3 verification
+
+**Offline verification.** From the repository root, use the trusted local
+service binary built from the same checkout. These tests use fictional
+mailboxes, a loopback HTTP server and a local TLS SMTP listener. Python 3
+and OpenSSL are required. No mailbox credentials are needed.
+
+```sh
+build/plunderd --check-send-guard
+PLUNDER_TEST_GUARD_BIN="$PWD/build/plunderd" cargo test --locked -p plunder-live --lib -- --ignored --exact submission::web_tests::guarded_web_delivery submission::smtp_tests::guarded_smtp_delivery
+```
+
+The self-test verifies the supervised callback in the service. The transport
+tests invoke its subject worker directly and check cancellation before
+provider contact, successful acceptance, rejection and lost replies. IMAP
+matching uses a simulated Sent folder. Third-party plugin loading remains
+outside this exercise.
+
+**Controlled accounts.** Use [dedicated test accounts and an approved
+recipient](provider-and-release-readiness.md#prepare-a-controlled-test).
+Keep the private profile and its OS keyring together on the test machine.
+Set up sending and [require the subject check](#required-subject-check) in
+the test desktop. Quit the desktop before inspecting the profile. From the
+same checkout, build the debug service and substitute your existing profile
+directory and one synthetic alias below. Repeat for each available adapter.
+
+```sh
+cargo build --locked -p plunderd
+PLUNDER_RUNTIME_DIR="/absolute/path/to/test-profile" PLUNDER_TEST_SEND=1 \\
+  target/debug/plunderd provider check-send-setup gmail-lab
+```
+
+This checks the local account record and the guard with fixed synthetic
+inputs. It can apply ordinary profile migrations. It never sends, syncs,
+prints addresses or checks remote credentials. A missing mailbox fails
+without creating a database. Inspect `readyForControlledTest` in the JSON.
+A false value means to review the other fields, including outstanding
+Pending mail. A true value means the local prerequisites passed. It gives
+no permission to send and makes no claim about delivery.
+
+With explicit permission, use only synthetic content and the agreed
+recipient. Record results separately for Gmail, SMTP with IMAP and JMAP.
+
+1. Cancel during the countdown. Verify the draft remains editable and
+   nothing arrives. Confirm a malformed recipient cannot be submitted.
+2. Send one approved message with a unique synthetic marker. Check exactly
+   one arrival at the controlled recipient and one accepted submission
+   after restart. For SMTP distinguish the local Sent copy from a
+   provider-maintained IMAP copy.
+3. Test interruption only with a separately approved fault setup and send
+   budget. For an uncertain result, reopen Pending and choose Check Sent.
+   Confirm a single exact Sent match resolves the receipt without another
+   submission. If the server stores no Sent copy or the evidence is
+   ambiguous, record it as unresolved and never retry automatically.
+
+Share only the provider type, platform, commit, guard result, cancellation
+result, arrival count and reconciliation outcome. Keep incomplete cases open.
+Never share the database, keyring, message contents, addresses or tokens.
+
 ### Loopback SMTP verification
 
 Run the following test with Python 3 and the OpenSSL command available.

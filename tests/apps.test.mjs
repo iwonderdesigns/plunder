@@ -529,6 +529,14 @@ test('plugin safe mode blocks activation and leaves sample mail available', asyn
     assert.throws(() => execFileSync(server, ['--follow-ups-worker'], { ...options, input }))
 })
 
+test('send setup report refuses a missing profile without creating mailbox data', t => {
+  const options = profile(t)
+  delete options.env.PLUNDER_DISPOSABLE_SAMPLE
+  const run = () => execFileSync(server, ['provider', 'check-send-setup', 'lab'], options)
+  assert.throws(run, /No connected test profile here/)
+  assert.ok(!readdirSync(options.env.PLUNDER_RUNTIME_DIR).includes('readonly.sqlite'))
+})
+
 test('installed send guard verifies both decisions without opening a profile', t => {
   const options = profile(t)
   const before = readdirSync(options.cwd)
