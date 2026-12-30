@@ -95,7 +95,23 @@ mod tests {
         rustix::process::test_kill_process(pid).unwrap();
         std::fs::metadata("/").unwrap();
         std::os::unix::net::UnixStream::pair().unwrap();
+        let input = std::fs::File::open("/dev/zero").unwrap();
+        let output = std::fs::OpenOptions::new()
+            .write(true)
+            .open("/dev/null")
+            .unwrap();
+        let mut byte = [0_u8];
+        assert_eq!(rustix::io::read(&input, &mut byte), Ok(1));
+        assert_eq!(rustix::io::write(&output, &byte), Ok(1));
         confine().unwrap();
+        // Already open descriptors survive RLIMIT_NOFILE. No callback should
+        // be able to use them, including the process diagnostic stream.
+        let denied = Err(rustix::io::Errno::PERM);
+        assert_eq!(rustix::io::read(&input, &mut byte), denied);
+        assert_eq!(rustix::io::write(&output, &byte), denied);
+        assert_eq!(rustix::io::write(io::stderr(), &byte), denied);
+        assert_eq!(rustix::io::write(io::stdin(), &byte), denied);
+        assert_eq!(rustix::io::read(io::stdout(), &mut byte), denied);
         for err in [
             std::fs::metadata("/").unwrap_err(),
             std::fs::File::open("/dev/null").unwrap_err(),
