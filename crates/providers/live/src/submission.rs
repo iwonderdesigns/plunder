@@ -397,7 +397,13 @@ impl Profile {
             );
             smtp(host, user, &secret)
         });
-        if v["action"] == "check-send" && result == Err(Error::Stale) {
+        if v["action"] == "check-send"
+            && match &result {
+                Ok(status) => status["submission"] == "uncertain",
+                Err(Error::Stale | Error::Offline | Error::Throttled(_)) => true,
+                _ => false,
+            }
+        {
             return self.checked_receipt(a, id, v, result);
         }
         result

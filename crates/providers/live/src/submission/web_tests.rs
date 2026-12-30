@@ -789,3 +789,41 @@ fn second_window_can_read_the_exact_reconciled_receipt_only() {
         );
     }
 }
+
+#[test]
+fn local_acceptance_wins_over_a_late_empty_sent_lookup() {
+    let dir = tempfile::tempdir().unwrap();
+    let open =
+        || Profile::open_keyed(&dir.path().join("mail.db"), String::new(), &[8; 32]).unwrap();
+    let mut p = open();
+    let mut v = seed(&p, true, dir.path());
+    p.dispatch_once("a", "draft", 2, || Err(Error::Offline))
+        .unwrap();
+    v["action"] = json!("check-send");
+    let mut requests = 0;
+    let result = serve(
+        |line, _| {
+            assert!(line.starts_with("GET /messages?"));
+            requests += 1;
+            open()
+                .reconcile_submission("a", "draft", 2, Some("exact".into()))
+                .unwrap();
+            Some((200, json!({"messages":[]})))
+        },
+        |addr| {
+            p.test_web = Some(addr);
+            p.draft("a", &v)
+        },
+    )
+    .unwrap();
+    assert_eq!(requests, 1);
+    assert_eq!(result["submission"], "accepted");
+    assert_eq!(result["alreadyConfirmed"], true);
+    assert_eq!(p.pending_count("a").unwrap(), 0);
+    assert_eq!(
+        p.db.query_row("SELECT count(*) FROM after_send", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        1
+    );
+}
