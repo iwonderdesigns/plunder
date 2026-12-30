@@ -537,6 +537,43 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn timed_out_observer_retains_the_head_until_explicit_resume() {
+        let service = service_with_pending_reply();
+        let status = || service.follow_ups(FollowUps::Status).unwrap().unwrap();
+        let head = || {
+            service
+                .mailbox()
+                .unwrap()
+                .follow_up_job()
+                .unwrap()
+                .unwrap()
+                .id
+        };
+        let original = head();
+        for attempt in 1..=3 {
+            assert_eq!(head(), original);
+            let result = service
+                .deliver_follow_up(|_| async {
+                    tokio::time::timeout(Duration::ZERO, std::future::pending::<Value>())
+                        .await
+                        .ok()
+                })
+                .await;
+            assert!(result.is_err());
+            assert_eq!(status()["pending"], 1);
+            assert_eq!(status()["delivered"], 0);
+            assert_eq!(status()["paused"], attempt == 3);
+        }
+        assert!(!service.next_follow_up().await.unwrap());
+        service.follow_ups(FollowUps::EnableWork).unwrap().unwrap();
+        assert_eq!(head(), original);
+        assert!(service.next_follow_up().await.unwrap());
+        assert!(!service.next_follow_up().await.unwrap());
+        assert_eq!(status()["pending"], 0);
+        assert_eq!(status()["delivered"], 1);
+    }
+
+    #[tokio::test]
     async fn pending_work_resumes_and_bad_input_pauses_only_the_plugin() {
         let mut store = plunder_store::Store::disposable(
             plunder_fake::messages(),
