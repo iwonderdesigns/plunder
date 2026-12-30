@@ -130,8 +130,8 @@ public:
       if (const auto *list = block.textList()) {
         // QTextDocument stores the marker separately from the block text.
         const auto format = list->format();
-        if (!preview)
-          out += QString(qMax(0, format.indent() - 1) * 2, ' ');
+        const auto spaces = qMax(0, format.indent() - 1) * 2;
+        out += QString(spaces, preview ? QChar(QChar::Nbsp) : QChar(' '));
         out += format.style() == QTextListFormat::ListDecimal
             ? list->itemText(block).toHtmlEscaped() + " " : "- ";
         const auto marker = block.blockFormat().marker();

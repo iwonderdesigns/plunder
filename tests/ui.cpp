@@ -4944,6 +4944,10 @@ esac
     QCOMPARE(convert(list, "markdown", "plain"), "1. First\n2. Second\n- Last");
     QCOMPARE(convert(list, "markdown", "rich"), "1. <b>First</b>\n2. Second\n- Last");
     QCOMPARE(convert(list, "markdown", "preview"), "1. <b>First</b><br>2. Second<br>- Last");
+    const auto nested = QStringLiteral("- Parent\n    - **Child**\n- Next");
+    QCOMPARE(convert(nested, "markdown", "plain"), "- Parent\n  - Child\n- Next");
+    QCOMPARE(convert(nested, "markdown", "preview"),
+             QStringLiteral("- Parent<br>\u00a0\u00a0- <b>Child</b><br>- Next"));
     const auto tasks = QStringLiteral("- [x] **Sent**\n- [ ] Review\n- Other");
     QCOMPARE(convert(tasks, "markdown", "plain"), "- [x] Sent\n- [ ] Review\n- Other");
     QCOMPARE(convert(tasks, "markdown", "rich"), "- [x] <b>Sent</b>\n- [ ] Review\n- Other");
