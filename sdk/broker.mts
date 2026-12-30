@@ -137,18 +137,31 @@ export class Broker {
     if (required.some(id => !sessions.some(s => s.id === id && s.guard)))
       throw Error('Required send check unavailable')
     const current = (s: Session) => this.#sessions.get(key(s.id, mail.account)) === s
+    const deadline = performance.now() + 5000
     for (const s of sessions) {
       if (!s.guard) continue
-      const result = s.tail.then(() => {
-        if (!current(s)) throw Error('Send grants changed')
+      if (s.grant.signal.aborted) throw Error('Send check unavailable')
+      const remaining = deadline - performance.now()
+      if (remaining <= 0) throw new DeadlineExceeded('Send checks timed out')
+      const check = s.tail.then(() => {
+        if (!current(s) || s.grant.signal.aborted) throw Error('Send grants changed')
         return s.app.preflight(mail)
       })
+      // Include queue time. Leave the expired guard registered so subsequent
+      // sends stay held until the host explicitly replaces the failed grant.
+      const result = bounded(check, Math.min(remaining, this.#timeout), s.grant.signal)
+        .catch(error => {
+          if (error instanceof DeadlineExceeded) s.grant.abort()
+          if (!current(s)) throw Error('Send grants changed')
+          throw error
+        })
       // A failed check holds this send without poisoning receipt of later mail.
       s.tail = result.then(() => {}, () => {})
       const reason = await result
       if (reason) return { sent: false, reason }
     }
-    if (activating() || this.#for(mail.account).length !== sessions.length || !sessions.every(current))
+    if (sessions.some(s => s.guard && s.grant.signal.aborted) ||
+        activating() || this.#for(mail.account).length !== sessions.length || !sessions.every(current))
       throw Error('Send grants changed')
     const receipt = crypto.randomUUID()
     await transport()

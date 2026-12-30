@@ -334,3 +334,24 @@ test('a stalled shutdown cannot retain the registration or its storage', { timeo
   assert.equal(broker.shortcut('work', 'Ctrl+L'), undefined)
   assert.throws(() => storage.get('x'), /revoked/)
 })
+
+test('a timed out guard holds transport and cannot authorize a later send', { timeout: 2000 }, async () => {
+  const broker = new Broker(40)
+  const release = Promise.withResolvers()
+  let calls = 0
+  const plugin = { ...subject, activate: () => ({ hooks: {
+    beforeSend() { calls++; return release.promise }
+  } }) }
+  await broker.enable(JSON.stringify(subjectManifest), plugin, 'work', plugin.permissions)
+  let deliveries = 0
+  const send = () => broker.send(fixtures.headers, [plugin.id], async () => { deliveries++ })
+  await assert.rejects(send, /timed out/)
+  release.resolve()
+  await assert.rejects(send, /unavailable/)
+  assert.equal(calls, 1)
+  assert.equal(deliveries, 0)
+  await broker.revoke(plugin.id, 'work')
+  await broker.enable(JSON.stringify(subjectManifest), subject, 'work', subject.permissions)
+  await send()
+  assert.equal(deliveries, 1)
+})
