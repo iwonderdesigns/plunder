@@ -2456,6 +2456,21 @@ esac
       QVERIFY(!rejected[0].toBool());
       QVERIFY(rejected[1].toString().isEmpty());
     }
+    // Reject overflow even when an otherwise valid prefix was already read.
+    // A subsequent invocation must start with an empty buffer.
+    for (const int count : {2097153, 2097152, 5}) {
+      QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+      script.write("#!/bin/sh\ncat >/dev/null\nprintf '%");
+      script.write(QByteArray::number(count));
+      script.write("s' x\n");
+      script.close();
+      formats.editExternal("Original");
+      QTRY_COMPARE(done.size(), 1);
+      const auto result = done.takeFirst();
+      const bool accepted = count <= 2097152;
+      QCOMPARE(result[0].toBool(), accepted);
+      QCOMPARE(result[1].toString().size(), accepted ? count : 0);
+    }
     // Exit successfully with plausible output while most input is still queued.
     QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
     script.write("#!/bin/sh\nprintf 'partial'\n");

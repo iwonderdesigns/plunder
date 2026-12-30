@@ -20,11 +20,17 @@ class DraftFormats : public QObject {
   qint64 pendingInput = 0;
   bool running = false;
   bool canceled = false;
+  void readOutput() {
+    // Keep one overflow byte as a rejection marker. Never append the
+    // remainder of an oversized reply while the process is stopping.
+    if (output.size() <= limit && external.bytesAvailable() > 0)
+      output.append(external.read(limit + 1 - output.size()));
+  }
   void complete(bool ok) {
     if (!running)
       return;
     running = false;
-    output.append(external.readAllStandardOutput());
+    readOutput();
     ok = ok && pendingInput == 0 && !canceled && !output.isEmpty() && output.size() <= limit
          && output.isValidUtf8() && !output.contains('\0');
     const auto text = ok ? QString::fromUtf8(output) : QString();
@@ -46,7 +52,7 @@ public:
       pendingInput -= count;
     });
     connect(&external, &QProcess::readyReadStandardOutput, this, [this] {
-      output.append(external.readAllStandardOutput());
+      readOutput();
       if (output.size() > limit)
         stopExternal();
     });
