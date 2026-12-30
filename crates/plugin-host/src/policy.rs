@@ -12,6 +12,7 @@ pub struct Principal {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Permission {
+    Network { domain: String },
     DraftRead,
     DraftWrite { action: String },
     AttachmentRead,
@@ -25,6 +26,7 @@ fn valid(value: &str) -> bool {
 impl Permission {
     fn valid(&self) -> bool {
         match self {
+            Self::Network { domain } => dns_name(domain),
             Self::DraftWrite { action } => valid(action),
             Self::DraftRead | Self::AttachmentRead | Self::DecryptedContent => true,
         }
@@ -152,4 +154,95 @@ fn approvals_are_exact_and_sensitive_content_needs_separate_consent() {
     assert!(broker.read_attachment(&caller, true));
     broker.revoke();
     assert!(!broker.read_draft(&caller));
+}
+
+fn dns_name(name: &str) -> bool {
+    name.len() <= 253
+        && name.contains('.')
+        && name.split('.').all(|label| {
+            (1..=63).contains(&label.len())
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+        && matches!(url::Host::parse(name), Ok(url::Host::Domain(host)) if host==name)
+}
+
+impl Broker {
+    /// Call before the initial request and again before following each redirect.
+    /// Only the returned parsed URL is approved. Automatic redirects must be off.
+    pub fn destination(&self, caller: &Principal, hops: &[&str]) -> Option<url::Url> {
+        if hops.len() > 11 {
+            return None;
+        }
+        let mut base = None;
+        for hop in hops {
+            if !valid(hop) || hop.contains('\\') {
+                return None;
+            }
+            let target = url::Url::options()
+                .base_url(base.as_ref())
+                .parse(hop)
+                .ok()?;
+            let url::Host::Domain(domain) = target.host()? else {
+                return None;
+            };
+            if target.scheme() != "https"
+                || !target.username().is_empty()
+                || target.password().is_some()
+                || target.port().is_some()
+                || !self.permits(
+                    caller,
+                    &Permission::Network {
+                        domain: domain.into(),
+                    },
+                )
+            {
+                return None;
+            }
+            base = Some(target);
+        }
+        base
+    }
+}
+
+#[test]
+fn redirects_never_inherit_the_first_hosts_grant() {
+    let mut broker = Broker::default();
+    let grant = |domain: &str| {
+        [Permission::Network {
+            domain: domain.into(),
+        }]
+    };
+    for bad in [
+        "*",
+        "*.example.invalid",
+        "example.invalid.",
+        "127.0.0.1",
+        "127.1",
+        "example.invalid:443",
+    ] {
+        assert!(!broker.approve(work(), &grant(bad), &grant(bad)));
+    }
+    let allowed = grant("files.example.invalid");
+    assert!(broker.approve(work(), &allowed, &allowed));
+    let start = "https://files.example.invalid/a";
+    assert_eq!(
+        broker.destination(&work(), &[start, "/b"]).unwrap().path(),
+        "/b"
+    );
+    for bad in [
+        "//other.invalid",
+        "http://files.example.invalid",
+        "//files.example.invalid:444",
+        "//user@files.example.invalid",
+        "//files.example.invalid.other.invalid",
+        "//127.0.0.1",
+    ] {
+        assert!(broker.destination(&work(), &[start, bad, start]).is_none());
+    }
+    broker.revoke();
+    assert!(broker.destination(&work(), &[start]).is_none());
 }
