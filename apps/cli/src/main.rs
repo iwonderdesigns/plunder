@@ -29,6 +29,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   attachment status|fetch|evict work:1  Manage the sample attachment cache
   compose auto|work|personal [FILE ...]    Save a sample draft from JSON on stdin
   favorites | snooze ID MINUTES | wake ID | thread ID NAME | category ID NAME
+  draft-review ACCOUNT:ID    Preview Draft Tools substitutions on a saved sample draft
   draft-export ACCOUNT:ID | draft-import    Exchange a draft as JSON via stdout and stdin
   show ID                Read one sample message
   archive ID | trash ID | restore ID
@@ -377,6 +378,9 @@ async fn run() -> io::Result<()> {
             }
             Operation::Compose(account, Box::new(draft))
         }
+        ["draft-review", key] => Operation::DraftReview {
+            target: target(key).await?,
+        },
         ["draft-export", key] => {
             let target = target(key).await?;
             let original = call(Operation::Detail { target }).await?;
@@ -489,6 +493,14 @@ async fn run() -> io::Result<()> {
             ..,
         ] => println!("{reply}"),
         _ if json => println!("{reply}"),
+        ["draft-review", ..] => {
+            println!("{}", reply["body"].as_str().unwrap_or_default());
+            if let Some(issues) = reply["issues"].as_array() {
+                for issue in issues {
+                    println!("• {}", issue.as_str().unwrap_or_default());
+                }
+            }
+        }
         ["outbox", ..] => {
             let entries = reply
                 .as_array()

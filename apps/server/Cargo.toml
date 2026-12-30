@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+sha2 = "0.10"
 plunder-plugin-host.workspace = true
 plunder-store.workspace = true
 plunder-fake.workspace = true

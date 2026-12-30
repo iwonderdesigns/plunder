@@ -1,4 +1,5 @@
 //! Local sample mailbox. The process owns state independently of any window.
+mod draft_tools;
 mod extraction;
 mod follow_ups;
 mod notifications;
@@ -194,6 +195,7 @@ impl Service {
                 }
                 result
             }
+            Operation::DraftReview { target } => self.draft_review(target).await,
             Operation::Outbox(action) => self.outbox(Some(action)),
             Operation::Attachment { target, action } => self.attachment(target, action),
             Operation::FollowUps(action) => self.follow_ups(action)?,

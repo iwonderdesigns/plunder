@@ -61,6 +61,9 @@ pub enum AttachmentAction {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Operation {
+    DraftReview {
+        target: MessageKey,
+    },
     Search(plunder_domain::LocalSearch),
     Offline(plunder_domain::AccountId, plunder_domain::Offline),
     Outbox(Outbox),

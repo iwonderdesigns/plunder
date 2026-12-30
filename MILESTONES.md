@@ -279,6 +279,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The CLI exports an [11-check scenario](sdk/permission-checks.json) with --example. A process test covers positive and negative decisions, failed expectations and missing consent.
 - [Permission testing](sdk/README.md#check-plugin-permissions) is available to authors. Remaining platform review stays in the activation backlog. Additional permissions have no production executors yet.
 - Draft Tools expands subject, recipient and text file placeholders and reports missing inputs. The compiled worker and two JavaScript tests passed.
+- The new plunder draft-review command authorizes one draft read and shows the proposed body and missing fields without changing the draft. A disposable profile exercised the compiled worker.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**

@@ -2289,6 +2289,7 @@ dependencies = [
  "rustix",
  "seccompiler",
  "serde_json",
+ "sha2",
  "tokio",
  "zeroize",
 ]
