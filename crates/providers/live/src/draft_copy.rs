@@ -103,6 +103,7 @@ impl Profile {
             if !lookup && observed.is_some() {
                 return Ok(status("conflict", *source));
             }
+            self.check_copy_sender(a, field(v, "sender")?)?;
             let found = provider.lookup(mid);
             // Never hold SQLite across the provider request. Apply its result
             // only to the same local revision and the same copy attempt.
@@ -209,6 +210,7 @@ impl Profile {
         remote: Option<&str>,
     ) -> Result<()> {
         self.check_generation(a, v)?;
+        self.check_copy_sender(a, field(v, "sender")?)?;
         let current: bool = self.db.query_row(
             "SELECT EXISTS(SELECT 1 FROM local_drafts d JOIN draft_copies c USING(a,id)
                 WHERE d.a=? AND d.id=? AND d.revision=? AND c.mid=? AND c.remote IS ?
@@ -522,7 +524,7 @@ mod tests {
     #[test]
     fn jmap_sender_must_still_be_approved_after_preparation() {
         let p = sync::fixtures::profile();
-        let v = save(&p);
+        let mut v = save(&p);
         p.db.execute(
             "UPDATE accounts SET config=? WHERE alias='a'",
             [json!({"Jmap":{"host":"jmap.example.invalid"}}).to_string()],
@@ -552,8 +554,12 @@ mod tests {
                 );
                 Ok("Drafts".into())
             }
-            fn lookup(&mut self, _: &str) -> Result<Option<String>> {
-                panic!("unexpected lookup")
+            fn lookup(&mut self, mid: &str) -> Result<Option<String>> {
+                assert!(mid.ends_with("@plunder.invalid>"));
+                self.0
+                    .db
+                    .execute("DELETE FROM sender_aliases WHERE a='a'", [])?;
+                Ok(Some("different".into()))
             }
             fn create(&mut self, _: &str, _: &[u8]) -> Result<String> {
                 panic!("revoked sender")
@@ -578,6 +584,19 @@ mod tests {
             p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
             "confirmed"
         );
+        assert_eq!(f.created, 1);
+        v["action"] = json!("check-copy");
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut Revoke(&p)),
+            Err(Error::Stale)
+        );
+        assert_eq!(
+            p.db.query_row("SELECT count(*) FROM draft_copy_conflicts", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(p.copy_revision("a", "draft", &v, &mut f), Err(Error::Stale));
         assert_eq!(f.created, 1);
     }
 
