@@ -77,3 +77,39 @@ test('checks run in ID order, guard failures hold sending and receipt still work
   assert.ok(!log.includes('transport'))
   await broker.revoke('test.b', 'work')
 })
+
+test('delayed revisions bind the original grants and rerun current checks before transport', async () => {
+  const broker = new Broker()
+  const id = 'test.guard'
+  const permissions = ['mail.headers', 'send.cancel']
+  let hold = false
+  const plugin = { apiVersion: 1, id, name: id, version: '1.0.0', permissions, preferences: {},
+    events: ['beforeSend'], activate: () => ({ hooks: {
+      beforeSend() { if (hold) return { cancel: 'Review' } }
+    } }) }
+  const manifest = JSON.stringify({ ...plugin, author: 'Fixture', minimumHost: '0.1.0',
+    entry: 'bundle.js', views: [], messageActions: [], strings: {}, resources: [] })
+  const enable = () => broker.enable(manifest, plugin, 'work', permissions)
+  await enable()
+  const sent = []
+  const transport = async mail => { sent.push(mail) }
+  const headers = structuredClone(fixtures.headers)
+  const queued = broker.prepareSend(headers, 1, [id])
+  await broker.revoke(id, 'work')
+  await assert.rejects(queued(1, [], transport), /grants changed/)
+  await enable()
+  await assert.rejects(queued(1, [id], transport), /grants changed/)
+
+  const due = broker.prepareSend(headers, 2, [id])
+  headers.to.length = 0
+  await assert.rejects(due(3, [id], transport), /Stale/)
+  await assert.rejects(due(2, ['test.extra'], transport), /unavailable/)
+  hold = true
+  assert.deepEqual(await due(2, [], transport), { sent: false, reason: 'Review' })
+  assert.deepEqual(sent, [])
+  hold = false
+  await due(2, [], transport)
+  await assert.rejects(due(2, [], transport), /Stale/)
+  assert.deepEqual(sent, [fixtures.headers])
+  await broker.revoke(id, 'work')
+})

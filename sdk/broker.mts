@@ -50,6 +50,29 @@ export class Broker {
     return matches[0]?.id
   }
 
+  // A delayed send must keep its original required checks even if the host
+  // later changes policy. Re-enabling the same ID creates a new grant.
+  prepareSend(headers: Headers, revision: number, required: string[]) {
+    const mail = publicHeaders(headers)
+    const grants = required.map(id => {
+      const session = this.#sessions.get(key(id, mail.account))
+      if (!session?.guard) throw Error('Required send check unavailable')
+      return session
+    })
+    let claimed = false
+    return async (currentRevision: number, currentRequired: string[], transport: (mail: Headers) => Promise<void>) => {
+      if (claimed || revision !== currentRevision) throw Error('Stale submission')
+      if (grants.some(s => this.#sessions.get(key(s.id, mail.account)) !== s))
+        throw Error('Send grants changed')
+      const checks = [...currentRequired, ...grants.map(s => s.id)]
+      return this.send(mail, checks, async () => {
+        if (claimed) throw Error('Stale submission')
+        claimed = true
+        await transport(publicHeaders(mail))
+      })
+    }
+  }
+
   async send(headers: Headers, required: string[], transport: () => Promise<void>) {
     const mail = publicHeaders(headers)
     const sessions = this.#for(mail.account)
