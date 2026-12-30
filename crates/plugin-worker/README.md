@@ -38,9 +38,19 @@ New mappings must be private and anonymous. Mapping and protection changes
 cannot request PROT_EXEC. File opens, path operations, socket creation,
 process launches and signaling other tasks are outside the allowlist.
 
+## macOS
+
+The [pilot](../../apps/server/src/plugin_worker/macos.rs) installs Apple's
+named PureComputation profile in the child before reading stdin. Failure
+stops the worker. The profile API is deprecated. A supported, independently
+verified deployment strategy remains necessary for third-party activation.
+The macOS subprocess test checks file and loopback access before and after
+installation, verifies the output pipe and checks that the parent retains
+access. Use the native Apple Silicon preview job for runtime evidence.
+
 ## Reproduce the checks
 
-From the repository root on Linux run
+From the repository root on Linux or macOS run
 
 ```sh
 cargo test --locked -p plunderd plugin_worker
@@ -48,15 +58,14 @@ bin/test -R '^(apps|installed)$'
 build/plunderd --check-send-guard
 ```
 
-The native test installs the filter in a subprocess without lowering its
+The Linux native test installs the filter in a subprocess without lowering its
 descriptor or task limits. It probes blocked operations and verifies that
 the output pipe still works. The process suite compares the parent and
 child filter counts before sending synthetic input to each built and staged
 worker. This count check skips on kernels without `Seccomp_filters` in
 procfs. A pre-existing container filter alone cannot satisfy the check.
 
-These tests cover the reviewed callbacks on Linux x86_64. They do not
-certify arbitrary code, prevent all side channels or validate the contents
-of allowed replies. Independent review, Linux ARM64 execution, macOS
-containment and the general [grant broker](../plugin-host/) remain open.
-Third-party loading stays disabled.
+The [permission broker](../plugin-host/) covers the two reviewed bundles.
+These tests do not certify arbitrary code or prevent all side channels.
+Record native results separately for each architecture. Cross-compilation
+alone cannot establish runtime confinement. Third-party loading stays disabled.

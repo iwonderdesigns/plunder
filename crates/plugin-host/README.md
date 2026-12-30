@@ -1,3 +1,39 @@
-# Plugin host · planned
+# Plugin permission broker
 
-The service will use this crate to check grants, dispatch lifecycle events and validate UI contributions from [isolated workers](../plugin-worker/). The current [TypeScript simulator](../../sdk/) exercises the authoring contract separately. The Rust service currently brokers the reviewed Follow-ups and Subject check pilots through [Follow-ups](../../apps/server/src/follow_ups.rs) and [Subject check](../../apps/server/src/subject_check.rs).
+[The host](src/lib.rs) grants one operation at a time for reviewed bundles.
+The caller supplies the current account and operation independently of the
+stored approval. Unknown operations have no entry point. Permissions requested
+in callback data do not affect the broker.
+
+| Plugin | Operation | Data and action |
+| --- | --- | --- |
+| Subject check | beforeSend | Subject string and allow or cancel decision |
+| Follow-ups | afterSend, afterReceive, manual reminder | Work headers and Work reminder storage |
+| Follow-ups | Edit reminder | Work reminder storage without mail |
+
+[Connected sending](../providers/live/src/submission.rs) requires an account
+generation and a current approval ID. The service checks the approved bundle
+and subject projection before disclosure. The transaction checks the same
+approval again before dispatch. A revoked or changed requirement holds mail.
+
+[Follow-ups](../store/src/follow_ups.rs) uses the fixed Work account in the
+sample profile. It has no connected provider generation. Schema 11 records
+the approved scope with the encrypted reminder state. The migration pins
+old grants to the previously reviewed bundle. A different bundle leaves
+the stored reminders and existing queue dormant until explicit reapproval.
+New events are excluded during that interval. Removal discards dormant
+data. Restoring a backup always requires a new grant.
+
+The [consumer](../../apps/server/src/follow_ups.rs) requests a permit before
+projecting mail into the [worker](../plugin-worker/) payload. The store
+checks the active scope and queue head before accepting a reply or charging
+a failure. Run the regression tests with
+
+```sh
+cargo test --locked -p plunder-plugin-host -p plunderd
+cargo test --locked -p plunder-store
+cargo test --locked -p plunder-live submission::
+```
+
+The [simulator](../../sdk/) remains separate. Dynamic installation, external
+network and executable grants, and third-party callbacks remain unavailable.
