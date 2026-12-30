@@ -11,6 +11,8 @@ type Session = {
   shortcut: string
   app: ReturnType<typeof simulate>
   tail: Promise<void>
+  issued: number
+  acknowledged: number
 }
 const key = (id: string, account: string) => JSON.stringify([id, account])
 
@@ -34,7 +36,7 @@ export class Broker {
       if (grant.signal.aborted) throw Error('Activation revoked')
       // Queue incoming mail behind startup, including synchronous startup hooks.
       const started = Promise.resolve().then(() => app.start())
-      this.#sessions.set(slot, { id, account, shortcut, app, guard, grant, tail: started })
+      this.#sessions.set(slot, { id, account, shortcut, app, guard, grant, tail: started, issued: 0, acknowledged: 0 })
       await started
       if (grant.signal.aborted) {
         await app.shutdown()
@@ -132,14 +134,16 @@ export class Broker {
   // Only the synthetic host owns this handle. It never captures transport.
   #delivery(session: Session, mail: Headers, receipt: string) {
     const { id, account } = session
-    let acknowledged = false
+    const sequence = ++session.issued
     const current = () => this.#sessions.get(key(id, account)) === session
     const retry = () => {
       const attempt = session.tail.then(async () => {
         if (!current()) return false
-        if (acknowledged) return true
-        acknowledged = await session.app.accepted(mail, receipt) && current()
-        return acknowledged
+        if (sequence <= session.acknowledged) return true
+        if (sequence !== session.acknowledged + 1) return false
+        if (!await session.app.accepted(mail, receipt) || !current()) return false
+        session.acknowledged = sequence
+        return true
       })
       session.tail = attempt.then(() => {}, () => {})
       return attempt

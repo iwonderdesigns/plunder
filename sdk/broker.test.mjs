@@ -258,3 +258,32 @@ test('an observer failure retries the original receipt without another transport
   assert.equal(receipts.length, 2)
   assert.deepEqual(receipts[0], receipts[1])
 })
+
+test('acceptances stay in order and pending handles cannot reach a replacement grant', async () => {
+  const broker = new Broker()
+  const calls = []
+  let fail = true
+  const enable = () => observer(broker, () => ({ hooks: {
+    afterSend(mail) {
+      calls.push(mail.id)
+      if (fail) throw Error('offline')
+    }
+  } }))
+  await enable()
+  const send = async id => (await broker.send({ ...fixtures.headers, id }, [], async () => {})).pending[0]
+  const first = await send('one')
+  const next = await send('two')
+  assert.deepEqual(calls, ['one'])
+  fail = false
+  assert.equal(await next.retry(), false)
+  assert.equal(await first.retry(), true)
+  assert.equal(await next.retry(), true)
+  fail = true
+  const old = await send('three')
+  await broker.revoke(old.id, old.account)
+  await enable()
+  fail = false
+  assert.equal(await old.retry(), false)
+  assert.equal((await broker.send(fixtures.headers, [], async () => {})).sent, true)
+  assert.deepEqual(calls, ['one', 'one', 'two', 'three', fixtures.headers.id])
+})

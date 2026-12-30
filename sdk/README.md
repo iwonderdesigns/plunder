@@ -158,4 +158,7 @@ When transport succeeds and an observer fails, `Broker.send` returns
 account. Call its `retry()` method to deliver the frozen header snapshot
 with the original receipt again. Successful peers and transport are never
 called by this method. These handles belong to the trusted test host, last
-only for the session and cannot be serialized.
+only for the session and cannot be serialized. Retain pending entries in
+acceptance order for each plugin and account. A later receipt waits until
+earlier ones are acknowledged. Retrying out of order returns false. Revoking
+a grant invalidates all its handles, even after re-enabling the same plugin.
