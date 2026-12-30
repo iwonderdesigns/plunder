@@ -160,8 +160,8 @@ def main():
             subprocess.run(["cargo", "test", "--locked", "-p", "plunder-live",
                             "submission::delivery::controlled", "--", "--ignored"],
                            env=env, check=True, timeout=300)
-            expected = [json.loads((root / f"{name}.json").read_text())
-                        for name in ("smtp", "jmap")]
+            expected = [json.loads((root / f"{name}-{case}.json").read_text())
+                        for name in ("smtp", "jmap") for case in ("direct", "interrupted")]
             for _ in range(40):
                 observed = inbox(imap, tls, password)
                 if len(observed) >= len(expected):

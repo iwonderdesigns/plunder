@@ -115,6 +115,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - Both adapters pass the built Subject worker probes, reject malformed recipients and restore the canceled draft without delivery.
 - SMTP delivered one matching Message-ID and subject to the separate IMAP inbox. Reopening the encrypted profile found one acceptance event and one local copy.
 - Stalwart requires a recognized public suffix for JMAP identities. With example.org served locally, both adapters delivered unique markers exactly once and retained acceptance after restart.
+- A second real send per adapter aborts the local receipt transaction. Restart leaves one Pending row, zero acceptance events and no replay. The recipient sees exactly four distinct messages across the four attempts.
 <!-- m43-evidence -->
 
 ### Recovery backlog
