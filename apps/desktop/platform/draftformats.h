@@ -1,6 +1,7 @@
 #pragma once
 #include <utility>
 #include <QTextBlock>
+#include <QTextList>
 #include <QProcess>
 #include <QFileInfo>
 #include <QTextDocument>
@@ -94,15 +95,25 @@ public:
       doc.setHtml("<pre>" + text + "</pre>");
     } else
       doc.setPlainText(source);
-    if (to == "plain")
+    if (to == "plain" && from != "markdown")
       return doc.toPlainText();
     const bool preview = to == "preview";
     QString out;
     for (auto block = doc.begin(); block.isValid(); block = block.next()) {
       if (block != doc.begin())
         out += '\n';
-      if (block.textList())
-        out += "- ";
+      if (const auto *list = block.textList()) {
+        // QTextDocument stores the marker separately from the block text.
+        const auto format = list->format();
+        if (!preview)
+          out += QString(qMax(0, format.indent() - 1) * 2, ' ');
+        out += format.style() == QTextListFormat::ListDecimal
+            ? list->itemText(block).toHtmlEscaped() + " " : "- ";
+      }
+      if (to == "plain") {
+        out += block.text().replace(QChar::LineSeparator, '\n');
+        continue;
+      }
       for (auto it = block.begin(); !it.atEnd(); ++it) {
         const auto fragment = it.fragment();
         auto text = fragment.text().replace(QChar::LineSeparator, '\n');

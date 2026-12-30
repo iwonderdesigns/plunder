@@ -4546,6 +4546,10 @@ esac
     const auto literal = QStringLiteral("**literal** [name](url) _x_ \\path");
     for (const auto &from : {"plain", "rich"})
       QCOMPARE(convert(convert(literal, from, "markdown"), "markdown", "plain"), literal);
+    const auto list = QStringLiteral("1. **First**\n2. Second\n\n- Last");
+    QCOMPARE(convert(list, "markdown", "plain"), "1. First\n2. Second\n- Last");
+    QCOMPARE(convert(list, "markdown", "rich"), "1. <b>First</b>\n2. Second\n- Last");
+    QCOMPARE(convert(list, "markdown", "preview"), "1. <b>First</b><br>2. Second<br>- Last");
     QCOMPARE(convert("**proof**", "markdown", "rich"), "<b>proof</b>");
     QCOMPARE(convert("<b>proof</b>", "rich", "markdown"), "**proof**");
     QVERIFY(!convert("<img src='file:///tmp/ignore'>", "rich", "preview").contains("<img"));
