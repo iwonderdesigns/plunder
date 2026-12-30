@@ -193,7 +193,9 @@ Use `{}` for the newest entries. Each page returns up to 50 entries in
 descending sequence order. Pass a non-null `next` as `before` with the same
 filters to read the next page. Use `since` (inclusive) and `until` (exclusive)
 for Unix seconds. Exact filters are `source` (user or core), `action`,
-`outcome` and `batch`. The `query` field matches literal text in the source,
+`outcome`, `batch` and `reversal`. Use `{"batch":"fixtureBatch","reversal":false}`
+for original edits only, or set `reversal` to `true` to see Undo attempts.
+The `query` field matches literal text in the source,
 action, outcome or the word “undo” for a reversal. For example, use
 `{"query":"undo","source":"user"}` to review user reversals.
 

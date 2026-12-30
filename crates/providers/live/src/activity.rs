@@ -18,6 +18,7 @@ struct Filter {
     action: Option<String>,
     outcome: Option<String>,
     batch: Option<String>,
+    reversal: Option<bool>,
     query: String,
 }
 
@@ -89,6 +90,7 @@ impl Profile {
              AND (?7 IS NULL OR outcome=?7) AND (?8 IS NULL OR batch=?8)
              AND (?9='' OR instr(lower(source||' '||action||' '||outcome||
                  CASE WHEN reversal THEN ' undo' ELSE '' END),lower(?9))>0)
+             AND (?10 IS NULL OR reversal=?10)
              ORDER BY seq DESC LIMIT 51",
         )?;
         let mut rows = stmt
@@ -102,7 +104,8 @@ impl Profile {
                     f.action,
                     f.outcome,
                     f.batch,
-                    f.query
+                    f.query,
+                    f.reversal
                 ],
                 |r| {
                     Ok(json!({
@@ -176,6 +179,7 @@ fn history_survives_restart_and_pages_across_new_edits() {
         json!([])
     );
     for bad in [
+        json!({"reversal":"false"}),
         json!({"before":0}),
         json!({"since":3,"until":3}),
         json!({"query":"x".repeat(129)}),

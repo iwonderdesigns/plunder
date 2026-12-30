@@ -674,6 +674,12 @@ mod tests {
         assert_eq!(rows[2]["reversal"], false);
         assert_eq!(rows[2]["outcome"], "confirmed");
         assert!(!history.to_string().contains("same"));
+        for (reversal, expected) in [(true, &rows[..1]), (false, &rows[1..])] {
+            let filtered = p
+                .activity("*", json!({"batch":"selection","reversal":reversal}))
+                .unwrap();
+            assert_eq!(filtered["entries"], json!(expected));
+        }
         assert!(
             p.activity("a", json!({"outcome":"uncertain"})).unwrap()["entries"]
                 .as_array()
