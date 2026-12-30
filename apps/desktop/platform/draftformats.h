@@ -124,6 +124,9 @@ public:
     for (auto block = doc.begin(); block.isValid(); block = block.next()) {
       if (block != doc.begin())
         out += '\n';
+      const int level = block.blockFormat().intProperty(QTextFormat::BlockQuoteLevel);
+      const QString quote = level > 0 ? QString(level, '>') + " " : QString();
+      out += preview ? quote.toHtmlEscaped() : quote;
       if (const auto *list = block.textList()) {
         // QTextDocument stores the marker separately from the block text.
         const auto format = list->format();
@@ -158,6 +161,8 @@ public:
           if (text.isEmpty())
             text = tr("[Image]");
         }
+        if (!quote.isEmpty())
+          text.replace("\n", "\n" + quote);
         if (to == "plain") {
           // A single Markdown link may span multiple styled fragments.
           if (style.anchorHref() != href) {
