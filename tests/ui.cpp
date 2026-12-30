@@ -186,11 +186,16 @@ static bool writeImageResponse(const QTemporaryDir &dir, int paragraphs = 0) {
   return response.flush();
 }
 
-static bool hasFixtureImage(QQuickWindow *win) {
+static bool hasFixtureImage(QQuickWindow *win, bool includeFading = false) {
   const auto frame = win->grabWindow();
   for (int y = 0; y < frame.height(); y += 5)
-    for (int x = 0; x < frame.width(); x += 5)
-      if (frame.pixelColor(x, y) == QColor("#d900ab")) return true;
+    for (int x = 0; x < frame.width(); x += 5) {
+      const auto pixel = frame.pixelColor(x, y);
+      if (pixel == QColor("#d900ab")) return true;
+      // The synthetic raster is the only magenta element in this fixture.
+      if (includeFading && pixel.red() - pixel.green() > 40 &&
+          pixel.blue() - pixel.green() > 30) return true;
+    }
   return false;
 }
 
@@ -4030,17 +4035,26 @@ esac
         list->forceActiveFocus();
         timer.start();
         QTest::keyClick(app.win, Qt::Key_K);
-        while (!hasFixtureImage(app.win) && timer.elapsed() < 5000)
+        while (!hasFixtureImage(app.win, true) && timer.elapsed() < 5000)
           QTest::qWait(5);
         const auto elapsed = timer.elapsed();
-        QVERIFY(hasFixtureImage(app.win));
+        QTRY_VERIFY(hasFixtureImage(app.win));
         qInfo() << "Cached HTML visible (ms)" << elapsed;
         QVERIFY(sharedView && web() == sharedView);
       }
     }
+    auto *paper = visualChild(app.win->contentItem(), "newsletterSheet");
+    QVERIFY(paper);
+    QTRY_COMPARE(paper->opacity(), 1.);
+    // Navigation revokes the previous content immediately. Only a blank
+    // backdrop may remain while the next message loads.
     list->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_J);
+    QCOMPARE(paper->opacity(), 0.);
+    QVERIFY(!hasFixtureImage(app.win, true));
     blocked("two-v1");
+    QTRY_COMPARE(paper->opacity(), 1.);
+    QVERIFY(!hasFixtureImage(app.win, true));
     QVERIFY(sharedView && web() == sharedView);
     QVERIFY(!web()->property("canGoBack").toBool());
     QVERIFY(web()->property("url").toUrl().host() != beforeSwitch.host());

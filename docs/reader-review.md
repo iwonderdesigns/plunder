@@ -493,3 +493,26 @@ also passed. The Linux offscreen comparison with Html-Dark at 1100 × 800
 in the Mac dark palette kept the white sheet and 24 px inset. The connected
 fixture retains the list pane and shows a solid test raster after approval.
 Native Wayland, Cocoa and real account timings remain open.
+
+## HTML transitions on Linux
+
+On Omarchy x86-64 with Qt 6.12.1, offscreen captures while switching
+synthetic messages in `liveMailboxImageIsolation` showed the dark pane,
+then an empty white sheet for roughly 70 ms, then the formatted body.
+The sheet changed height during layout. The reader now clears old content
+immediately and fades just its empty background for 180 ms. The incoming
+sheet and browser fade in together for 120 ms when the private URL matches
+the completed load. Navigation stays available throughout. With the Qt
+reduced-motion hint, the reader allows 32 ms for Chromium to paint and
+reveals the document without animation. The reduced-motion branch was
+checked with a forced value in a temporary build.
+
+The fixture now checks that the outgoing raster disappears even at partial
+opacity. The optional timing loop detects the first recognizable magenta
+pixels and separately checks that the image reaches full opacity before
+the next switch. The historical table above used fully opaque pixels.
+For a message with both HTML and a local preview, the HTML viewport sets
+the scrollable height. The settled blocked and approved captures matched
+the previous Linux captures pixel for pixel at 1100 × 800 in the Mac dark
+palette. Physical display timing and native system motion settings still
+need checks on Wayland and Cocoa.

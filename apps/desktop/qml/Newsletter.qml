@@ -18,6 +18,10 @@ ColumnLayout {
     signal privacy()
     property bool failed: false
     readonly property bool showText: plain || failed
+    readonly property bool localPreview: !documentUrl && !!sheet
+    readonly property bool fadingOut: outgoing.running
+    // Older Qt versions do not expose the system motion preference.
+    readonly property bool reduceMotion: !!Qt.styleHints.accessibility?.motionPreference
     function loadDocument() {
         motion.stop()
         failed = false
@@ -39,10 +43,20 @@ ColumnLayout {
         loadDocument()
     }
     onPlainChanged: motion.stop()
-    onDocumentUrlChanged: if (initialized) loadDocument()
+    onDocumentUrlChanged: if (initialized) {
+        // Only the paper survives the switch. Never retain the old message as a texture.
+        if (!reduceMotion && !showText && paper.opacity > 0) {
+            backing.height = paper.height
+            backing.opacity = paper.opacity
+            outgoing.restart()
+        }
+        loadDocument()
+    }
     spacing: 16
     Rectangle {
         Layout.fillWidth: true
+        opacity: pane.documentUrl || pane.sheet ? 1 : 0
+        enabled: opacity > 0
         implicitHeight: Math.max(48, notice.implicitHeight + 12)
         radius: theme.assets.sizes["radius-md"]
         color: theme.colors["surface-raised"]
@@ -92,19 +106,54 @@ ColumnLayout {
             }
         }
     }
-    Rectangle {
-        objectName: "newsletterSheet"
+    Item {
         visible: !pane.showText
         Layout.fillWidth: true
-        implicitHeight: (pane.documentUrl ? browser.height : article.implicitHeight) + 48
-        radius: theme.assets.sizes["radius-md"]
-        color: theme.assets.palettes.light["surface-window"]
+        // Leave room for the outgoing sheet without stretching the new WebEngine viewport.
+        implicitHeight: Math.max(pane.fadingOut ? backing.height : 0, paper.height)
+        Rectangle {
+            id: backing
+            width: parent.width
+            radius: paper.radius
+            color: theme.assets.palettes.light["surface-window"]
+            opacity: 0
+            NumberAnimation on opacity {
+                id: outgoing
+                running: false
+                to: 0
+                duration: 180
+                easing.type: Easing.InQuad
+            }
+        }
+        Rectangle {
+            id: paper
+            objectName: "newsletterSheet"
+            width: parent.width
+            height: (pane.localPreview ? article.implicitHeight : browser.height) + 48
+            radius: theme.assets.sizes["radius-md"]
+            // WebEngine paints an opaque white page. Fade its surround once,
+            // without a second coat of white behind the web content.
+            border.width: !pane.reduceMotion && pane.documentUrl && opacity < 1 ? 24 : 0
+            border.color: backing.color
+            color: border.width ? "transparent" : backing.color
+            opacity: pane.localPreview || browser.showing ? 1 : 0
+            Behavior on opacity {
+                enabled: targetValue === 1 && !pane.localPreview
+                SequentialAnimation {
+                    // Load completion can precede the first Chromium paint.
+                    // Without a fade, allow that paint before the instant reveal.
+                    PauseAnimation { duration: pane.reduceMotion ? 32 : 0 }
+                    NumberAnimation { duration: pane.reduceMotion ? 0 : 120; easing.type: Easing.InOutQuad }
+                }
+            }
+        }
         Loader {
             id: browser
-            readonly property bool showing: !!pane.documentUrl && !!item?.ready
+            readonly property bool showing: !!pane.documentUrl && !!item?.ready &&
+                                             item.documentUrl.toString() === pane.documentUrl
             enabled: showing
-            opacity: showing ? 1 : 0
-            anchors.centerIn: parent
+            opacity: showing ? paper.opacity : 0
+            anchors.centerIn: paper
             width: Math.max(1, parent.width - 48)
             // Chromium reports at least the viewport height. Shrink before measuring a shorter page.
             height: showing ? Math.min(4096, Math.max(80, Math.ceil(item?.contentsSize?.height ?? 0))) : 80
@@ -194,7 +243,7 @@ ColumnLayout {
         }
         ColumnLayout {
             id: article
-            visible: !pane.documentUrl
+            visible: pane.localPreview
             width: parent.width - 48
             anchors.centerIn: parent
             spacing: 12

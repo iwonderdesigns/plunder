@@ -1534,7 +1534,7 @@ Pane {
                             // Drop it on close, lock or a plain-text-only response.
                             readonly property bool formatted: !!live.newsletterData || !!live.htmlUrl
                             active: !!live.openedId && !live.app.locked && (formatted || !live.body)
-                            visible: active && formatted
+                            visible: active && (formatted || !!item?.fadingOut)
                             sourceComponent: Newsletter {
                                 sheet: live.newsletterData
                                 documentUrl: live.htmlUrl
