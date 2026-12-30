@@ -39,8 +39,14 @@ function versionChange(next, previous) {
   return 'same'
 }
 
+// JSON and TypeScript diagnostics may quote untrusted source text.
+function parse(label, operation) {
+  try { return operation() } catch { throw Error('Cannot parse ' + label) }
+}
+
 function inspect(target, pin) {
-  const archive = command === 'inspect' ? JSON.parse(read(target, 8 * 1024 * 1024)) : undefined
+  const source = command === 'inspect' ? read(target, 8 * 1024 * 1024) : undefined
+  const archive = source === undefined ? undefined : parse('source archive', () => JSON.parse(source))
   if (command === 'inspect' && (archive?.format !== 'plunder-source-1' ||
       Object.keys(archive).sort().join() !== 'files,format,sha256' ||
       hash(JSON.stringify(archive.files)) !== archive.sha256)) throw Error('Invalid source archive')
@@ -55,10 +61,10 @@ function inspect(target, pin) {
       Object.values(files).some(value => typeof value !== 'string' || !value.isWellFormed() || !value.trim() ||
         Buffer.byteLength(value) > 524288) || Buffer.byteLength(files['manifest.json']) > 65536)
     throw Error('Invalid source files')
-  const m = parseManifest(files['manifest.json'], host)
+  const m = parse('manifest.json', () => parseManifest(files['manifest.json'], host))
   if (m.resources.length) throw Error('Source preview does not package resources')
   for (const name of ['index.mts', 'test.mjs']) {
-    const input = name === 'index.mts' ? stripTypeScriptTypes(files[name]) : files[name]
+    const input = name === 'index.mts' ? parse(name, () => stripTypeScriptTypes(files[name])) : files[name]
     const check = spawnSync(process.execPath, ['--check', '--input-type=module'], {
       input, stdio: ['pipe', 'ignore', 'ignore'], timeout: 10000
     })

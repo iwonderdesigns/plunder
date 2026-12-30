@@ -22,6 +22,24 @@ test('source archives check test syntax without executing either module', t => {
   const result = run('package', '.')
   assert.equal(result.status, 0, result.stderr)
   const { path, sha256 } = JSON.parse(result.stdout)
+  // Parser exceptions can quote the supplied text, even on failure.
+  writeFileSync(join(cwd, 'broken'), 'private-archive-fragment')
+  const broken = run('inspect', 'broken')
+  assert.notEqual(broken.status, 0)
+  assert.match(broken.stderr, /Cannot parse source archive/)
+  assert.doesNotMatch(broken.stderr, /private-/)
+  const invalid = JSON.parse(readFileSync(join(cwd, path), 'utf8'))
+  for (const [name, value] of [['manifest.json', 'private-manifest-fragment'],
+    ['index.mts', 'const hidden = ; // private-source-fragment']]) {
+    const files = { ...invalid.files, [name]: value }
+    const digest = createHash('sha256').update(JSON.stringify(files)).digest('hex')
+    writeFileSync(join(cwd, 'broken'), JSON.stringify({ ...invalid, files, sha256: digest }))
+    const failed = run('inspect', 'broken')
+    assert.notEqual(failed.status, 0)
+    assert.equal(failed.stdout, '')
+    assert.ok(failed.stderr.includes('Cannot parse ' + name))
+    assert.doesNotMatch(failed.stderr, /private-|const hidden/)
+  }
   const checked = run('inspect', path)
   assert.equal(checked.status, 0, checked.stderr)
   assert.equal(JSON.parse(checked.stdout).sha256, sha256)
