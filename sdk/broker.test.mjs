@@ -199,3 +199,35 @@ test('incoming mail waits for startup in account order', async () => {
   await Promise.all([enabling, first, second])
   assert.deepEqual(log, ['started', 'm1', 'm2'])
 })
+
+import subject from '../plugins/blank-subject/index.mts'
+import subjectManifest from '../plugins/blank-subject/manifest.json' with { type: 'json' }
+import followUps from '../plugins/follow-ups/index.mts'
+import followManifest from '../plugins/follow-ups/manifest.json' with { type: 'json' }
+
+test('bundled plugins coexist with an independently granted guard and share one acceptance', async () => {
+  const broker = new Broker()
+  const receipts = []
+  const extra = { ...subject, id: 'test.recipient', events: ['beforeSend', 'afterSend'],
+    activate: () => ({ hooks: {
+      beforeSend(mail) { if (!mail.to.length) return { cancel: 'Missing recipient' } },
+      afterSend(_, event) { receipts.push(event.id) }
+    } }) }
+  const enable = (manifest, plugin) => broker.enable(JSON.stringify(manifest), plugin, 'work', plugin.permissions)
+  await enable(subjectManifest, subject)
+  await enable(followManifest, followUps)
+  for (const id of [extra.id, 'test.second'])
+    await enable({ ...subjectManifest, id, events: extra.events }, { ...extra, id })
+  let deliveries = 0
+  const required = [subject.id, extra.id]
+  const send = patch => broker.send({ ...fixtures.headers, ...patch }, required, async () => { deliveries++ })
+  assert.equal((await send({ subject: '' })).reason, 'Add a subject before sending.')
+  assert.equal((await send({ to: [] })).reason, 'Missing recipient')
+  assert.deepEqual(receipts, [])
+  assert.equal((await send({})).sent, true)
+  assert.equal(receipts.length, 2)
+  assert.equal(receipts[0], receipts[1])
+  await broker.revoke(extra.id, 'work')
+  await assert.rejects(send({}), /unavailable/)
+  assert.equal(deliveries, 1)
+})
