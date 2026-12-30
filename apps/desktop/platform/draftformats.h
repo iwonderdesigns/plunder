@@ -202,8 +202,11 @@ public:
           }
           text = lines.join('\n');
         } else {
-          if (preview && from == "markdown" && style.fontFixedPitch())
+          if (preview && from == "markdown" &&
+              (style.fontFixedPitch() || block.blockFormat().hasProperty(QTextFormat::BlockCodeLanguage))) {
+            text.replace("\t", "    ").replace(' ', QChar::Nbsp);
             text = "<code>" + text + "</code>";
+          }
           if (preview && style.fontStrikeOut())
             text = "<s>" + text + "</s>";
           if (style.fontItalic())
