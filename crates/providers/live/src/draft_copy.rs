@@ -39,8 +39,13 @@ impl Profile {
         if self.copy_sender(a)?.is_none() {
             return Err(Error::Authorization);
         }
-        let mut session = self.ticket(a)?.login()?;
-        session.check_access()?;
+        self.check_generation(a, v)?;
+        let login = self.ticket(a)?.login();
+        self.check_generation(a, v)?;
+        let mut session = login?;
+        let access = session.check_access();
+        self.check_generation(a, v)?;
+        access?;
         self.copy_revision(a, id, v, &mut session)
     }
 
@@ -98,14 +103,16 @@ impl Profile {
             if !lookup && observed.is_some() {
                 return Ok(status("conflict", *source));
             }
-            let found = provider.lookup(mid)?;
-            if let Some(remote) = &found {
-                pages::safe_id(remote)?;
-            }
+            let found = provider.lookup(mid);
             // Never hold SQLite across the provider request. Apply its result
             // only to the same local revision and the same copy attempt.
             let tx = self.db.unchecked_transaction()?;
             self.check_copy_target(a, id, v, mid, expected.as_deref())?;
+            let found = found?;
+            if let Some(remote) = &found {
+                pages::safe_id(remote)?;
+            }
+
             if expected.is_some() && found != *expected {
                 tx.execute(
                     "INSERT OR IGNORE INTO draft_copy_conflicts VALUES(?)",
@@ -155,7 +162,7 @@ impl Profile {
         let raw = self
             .draft_message(a, id, &text, sender, &mid, true)?
             .formatted();
-        let folder = provider.prepare(sender)?;
+        let folder = provider.prepare(sender);
 
         // The saved text, grant and previous receipt can change during login.
         // Claim atomically, then release SQLite before any provider write.
@@ -167,6 +174,7 @@ impl Profile {
             params![a,id,revision,saved],|r|r.get::<_,bool>(0))? || self.submission_state(a,id)?.is_some(){
             return Err(Error::Stale);
         }
+        let folder = folder?;
         let claimed = if let Some((_, old, _)) = previous {
             tx.execute("UPDATE draft_copies SET revision=?,mid=?,remote=NULL WHERE a=? AND id=? AND mid=? AND remote IS NOT NULL
                 AND NOT EXISTS(SELECT 1 FROM draft_copy_conflicts c WHERE c.mid=draft_copies.mid)",
@@ -330,6 +338,41 @@ mod tests {
         assert_eq!(f.created, 1);
         assert_eq!(p.pending_count("a").unwrap(), 0);
     }
+    #[test]
+    fn obsolete_copy_errors_do_not_report_the_new_grant_offline() {
+        struct Reapprove<'a>(&'a Profile);
+        impl DraftProvider for Reapprove<'_> {
+            fn prepare(&mut self, _: &str) -> Result<String> {
+                self.0.access("a", true)?;
+                Err(Error::Offline)
+            }
+            fn lookup(&mut self, _: &str) -> Result<Option<String>> {
+                self.0.access("a", true)?;
+                Err(Error::Offline)
+            }
+            fn create(&mut self, _: &str, _: &[u8]) -> Result<String> {
+                panic!("obsolete authorization must never upload")
+            }
+        }
+        for lookup in [false, true] {
+            let p = sync::fixtures::profile();
+            let mut v = save(&p);
+            if lookup {
+                p.copy_revision("a", "draft", &v, &mut Fake::default())
+                    .unwrap();
+                v["action"] = json!("check-copy");
+            }
+            assert!(matches!(
+                p.copy_revision("a", "draft", &v, &mut Reapprove(&p)),
+                Err(Error::Stale)
+            ));
+            let copies: i64 =
+                p.db.query_row("SELECT count(*) FROM draft_copies", [], |r| r.get(0))
+                    .unwrap();
+            assert_eq!(copies, i64::from(lookup));
+        }
+    }
+
     #[test]
     fn delayed_lookup_cannot_confirm_after_an_edit_deletion_or_acceptance() {
         struct Delayed<'a>(&'a Profile, Value);
