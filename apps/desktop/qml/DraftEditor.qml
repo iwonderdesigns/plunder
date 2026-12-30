@@ -844,7 +844,19 @@ Sheet {
             spacing: 8
             Ink {
                 Layout.fillWidth: true
+                id: draftStatus
                 objectName: "draftStatus"
+                Accessible.role: Accessible.StaticText
+                Accessible.name: text
+                // Keep typing, autosave and the send countdown silent.
+                readonly property bool needsReview: !!editor.externalError || !!editor.sendProblem ||
+                    !!editor.fileProblem || editor.conflict || editor.saveFailed ||
+                    ["held", "subject-required", "blocked", "rejected", "uncertain"].includes(editor.submission)
+                onTextChanged: Qt.callLater(announceProblem)
+                function announceProblem() {
+                    if (visible && needsReview && editor.visible && !editor.app.masked && !editor.app.locked)
+                        draftStatus.Accessible.announce(text)
+                }
                 styleName: "small"
                 muted: true
                 wrapMode: Text.Wrap
