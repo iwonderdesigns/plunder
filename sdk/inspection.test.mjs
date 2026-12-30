@@ -81,7 +81,7 @@ test('source archives check test syntax without executing either module', t => {
   manifest.permissions = ['mail.headers', 'send.cancel']
   manifest.events = ['beforeSend']
   manifest.messageActions = ['review']
-  manifest.views = ['upcoming', 'today', 'later']
+  manifest.views = ['today', 'upcoming', 'later']
   manifest.preferences.time.default = '15:00'
   manifest.preferences.time.label = 'Private setting label'
   manifest.preferences.confirm = { type: 'toggle', label: 'Confirm', default: true }
@@ -109,6 +109,7 @@ test('source archives check test syntax without executing either module', t => {
       en: { added: [], removed: [], changed: ['name'] },
       fr: { added: ['name'], removed: [], changed: [] }
     },
+    reordered: [],
     locales: { added: ['fr'], removed: [], changed: ['en'] },
     permissions: { added: ['send.cancel'], removed: ['storage'] },
     events: { added: ['beforeSend'], removed: ['afterReceive', 'afterSend'] },
@@ -153,6 +154,11 @@ test('source archives check test syntax without executing either module', t => {
   assert.deepEqual(JSON.parse(sameVersion.stdout).changes.translationKeys, {})
   assert.deepEqual(JSON.parse(sameVersion.stdout).changes.files, ['index.mts'])
   assert.doesNotMatch(sameVersion.stdout, /never import/)
+  manifest.views.reverse()
+  writeFileSync(join(cwd, 'manifest.json'), JSON.stringify(manifest))
+  const reordered = run('check', '.', '--compare-to', update)
+  assert.deepEqual(JSON.parse(reordered.stdout).changes.reordered, ['views'])
+  assert.deepEqual(JSON.parse(reordered.stdout).changes.views, { added: [], removed: [] })
   manifest.id = 'example.other'
   assert.match(run('inspect', pack(), '--compare-to', path).stderr, /different plugin IDs/)
   // Invalid bytes inside comments would otherwise silently become replacement characters.

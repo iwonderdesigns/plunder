@@ -183,7 +183,10 @@ is valid. To pin both archives in one check, run
 `build/plunder-dev plugin inspect NEW --sha256 NEW_DIGEST --compare-to OLD --baseline-sha256 OLD_DIGEST`.
 Either mismatch stops the command before it prints a comparison. The JSON shows the
 baseline version and digest alongside added and removed permissions,
-events, message actions, views and preferences. Check `changes.preferences.changed`
+events, message actions, views and preferences. The `changes.reordered` list
+flags changes in the relative order of retained permissions, events,
+messageActions or views. Adding or removing an item alone does not count.
+Check `changes.preferences.changed`
 for existing settings whose type, label or default changed.
 `changes.preferenceFields` identifies those fields by name for each changed
 setting without printing their values. The `changes.files` list names every changed source file, including

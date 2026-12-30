@@ -120,6 +120,13 @@ try {
       changed: Object.keys(next).filter(key => Object.hasOwn(old, key) &&
         !isDeepStrictEqual(next[key], old[key])).sort()
     })
+    // Compare the relative order of retained declarations. An insertion
+    // or deletion alone should not count as a reorder.
+    const reordered = ['permissions', 'events', 'messageActions', 'views'].filter(key => {
+      const next = manifest[key]
+      const old = prior[key]
+      return !isDeepStrictEqual(next.filter(x => old.includes(x)), old.filter(x => next.includes(x)))
+    })
     const preferences = fields(manifest.preferences, prior.preferences)
     const locales = fields(manifest.strings, prior.strings)
     const affected = [...locales.added, ...locales.removed, ...locales.changed].sort()
@@ -133,6 +140,7 @@ try {
       events: delta(manifest.events, prior.events),
       actions: delta(manifest.messageActions, prior.messageActions),
       views: delta(manifest.views, prior.views),
+      reordered,
       locales,
       translationKeys: Object.fromEntries(affected.map(locale => [locale,
         fields(manifest.strings[locale] ?? {}, prior.strings[locale] ?? {})])),
