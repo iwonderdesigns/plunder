@@ -180,7 +180,13 @@ impl Profile {
                 }
             })?;
             self.reconcile_edits(a, s)?;
-            self.flush_views(a, s)
+            self.flush_views(a, s)?;
+            // Sent discovery changes the selected folder. Do it only after
+            // every INBOX operation and never use this session afterwards.
+            if let Session::Imap(client, _) = s {
+                self.file_sent(a, client.as_mut())?;
+            }
+            Ok(())
         })
     }
     pub(super) fn alert_mode(&self, a: &str) -> Result<String> {

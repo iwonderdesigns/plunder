@@ -652,6 +652,15 @@ impl Profile {
                 params![a, id],
             )?;
             self.index_smtp_copy(a, id)?;
+            // A Check Sent receipt already identifies a server copy. Only
+            // direct SMTP acceptance uses the original Message-ID as receipt.
+            tx.execute(
+                "INSERT INTO sent_jobs(a,mid,state,due)
+                 SELECT s.a,s.mid,'pending',unixepoch() FROM submissions s
+                 JOIN imap_filing f USING(a,generation)
+                 WHERE s.a=? AND s.id=? AND s.mid=?",
+                params![a, id, receipt],
+            )?;
         }
         tx.execute("DELETE FROM submissions WHERE a=? AND id=?", params![a, id])?;
         if tx.execute(

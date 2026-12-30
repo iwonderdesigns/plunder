@@ -1,6 +1,7 @@
 //! Read-only Sent discovery shared by SMTP recovery and server filing.
 //! Use this last in a session: EXAMINE changes the selected mailbox.
 use super::*;
+mod filing;
 use imap_proto::{
     AttributeValue, MailboxDatum, MessageSection, NameAttribute, Response, SectionPath,
 };

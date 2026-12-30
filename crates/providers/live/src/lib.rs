@@ -140,6 +140,10 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS submissions(a TEXT,id TEXT,revision INTEGER,generation TEXT,mid TEXT UNIQUE,raw BLOB,recipients TEXT,due INTEGER,state TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE RESTRICT);
  CREATE TABLE IF NOT EXISTS receipts(a TEXT REFERENCES accounts ON DELETE CASCADE,mid TEXT,provider_id TEXT,accepted INTEGER,draft_id TEXT,UNIQUE(a,draft_id),PRIMARY KEY(a,mid));
  CREATE TABLE IF NOT EXISTS smtp_copies(a TEXT,mid TEXT,raw BLOB NOT NULL,recipients TEXT NOT NULL,PRIMARY KEY(a,mid),FOREIGN KEY(a,mid) REFERENCES receipts ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS imap_filing(a TEXT PRIMARY KEY REFERENCES senders ON DELETE CASCADE,generation TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS sent_jobs(a TEXT REFERENCES imap_filing ON DELETE CASCADE,mid TEXT,state TEXT NOT NULL,due INTEGER NOT NULL,folder TEXT,epoch INTEGER,
+ PRIMARY KEY(a,mid),FOREIGN KEY(a,mid) REFERENCES smtp_copies ON DELETE CASCADE);
+ CREATE INDEX IF NOT EXISTS sent_jobs_due ON sent_jobs(a,due);
  CREATE TABLE IF NOT EXISTS draft_files(a TEXT,id TEXT,token TEXT,name TEXT NOT NULL,data BLOB NOT NULL,PRIMARY KEY(a,id,token),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE CASCADE DEFERRABLE INITIALLY DEFERRED);
  CREATE TABLE IF NOT EXISTS edit_undo(a TEXT,id TEXT,generation TEXT NOT NULL,batch TEXT NOT NULL,
     inverse TEXT NOT NULL,expected TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE,
@@ -305,6 +309,7 @@ impl Profile {
                 Ok(())
             }
             "writing" => self.set_writing(a, v),
+            "imap-filing" => self.configure_filing(a, v),
             "subject-check" => self.configure_subject_check(a, v),
             "sender" => self.configure_sender(a, v),
             "remove" => self.forget(a, true),
