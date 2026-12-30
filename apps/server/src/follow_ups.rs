@@ -235,8 +235,25 @@ fn validate(output: &str) -> Option<Value> {
 // persisted state must never be projected into another account's worker.
 fn valid_items(items: &Value) -> bool {
     items.as_array().is_some_and(|rows| {
-        rows.iter()
-            .all(|row| row["account"] == "work" && row["done"].is_boolean())
+        let mut ids = std::collections::HashSet::new();
+        rows.iter().all(|row| {
+            let Some(id) = row["id"].as_str() else {
+                return false;
+            };
+            row.as_object().is_some_and(|fields| fields.len() == 10)
+                && row["account"] == "work"
+                && row["thread"].as_str().is_some_and(|s| !s.is_empty())
+                && row["contact"].is_string()
+                && row["subtitle"] == row["contact"]
+                && row["title"].is_string()
+                && row["since"].is_i64()
+                && row["time"].is_i64()
+                && row["cancel"].is_boolean()
+                && row["done"].is_boolean()
+                && serde_json::to_string(&("work", &row["thread"], &row["contact"]))
+                    .is_ok_and(|key| key == id)
+                && ids.insert(id)
+        })
     })
 }
 
@@ -610,6 +627,31 @@ mod tests {
         assert_eq!(clean["pending"], 0);
         assert_eq!(clean["paused"], false);
         task.abort();
+    }
+
+    #[test]
+    fn worker_storage_requires_unique_consistent_reminders_in_both_directions() {
+        let valid = execute(event(false)).unwrap();
+        let row = &valid[0];
+        assert!(validate(&valid.to_string()).is_some());
+        let mut cases = vec![json!([row, row])];
+        for (key, value) in [
+            ("body", json!("private")),
+            ("thread", json!("other")),
+            ("cancel", json!("true")),
+            ("time", json!(null)),
+            ("contact", json!("other")),
+        ] {
+            let mut corrupt = valid.clone();
+            corrupt[0][key] = value;
+            cases.push(corrupt);
+        }
+        for items in cases {
+            let mut job = event(true);
+            job.items = items.clone();
+            assert!(request(job).is_none());
+            assert!(validate(&items.to_string()).is_none());
+        }
     }
 
     #[test]
