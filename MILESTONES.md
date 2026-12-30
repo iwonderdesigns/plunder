@@ -294,6 +294,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The SDK and coding-agent guide link the fixture exercise to saved draft review and describe the scope of reloads.
 - Package --executable emits a self-contained .plunder-plugin and separate source and archive digests.
 - Inspect returns executable permissions, events, actions, views, preferences and checksums without loading the plugin.
+- Install requires the executable SHA-256 and stores one version per plugin ID under the developer home without service activation.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**

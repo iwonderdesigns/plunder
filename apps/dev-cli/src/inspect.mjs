@@ -4,6 +4,8 @@ import { isDeepStrictEqual } from 'node:util'
 import { isUtf8 } from 'node:buffer'
 import { openSync, closeSync, readSync, writeFileSync, fstatSync, constants } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import { homedir } from 'node:os'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 
@@ -130,6 +132,12 @@ function inspect(target, pin, isArchive) {
 
 const executable = command === 'package' && options[0] === '--executable'
 if (executable) options.shift()
+const library = join(homedir(), '.plunder-dev', 'plugins')
+function installedPath(id) {
+  if (!/^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(id)) throw Error('Invalid plugin ID')
+  return join(library, id + '.plunder-plugin')
+}
+
 function run() {
   function take(flag) {
     if (options[0] !== flag) return
@@ -143,6 +151,14 @@ function run() {
   const baselinePath = take('--compare-to')
   const baselinePin = baselinePath === undefined ? undefined : take('--baseline-sha256')
   if (options.length) throw Error('Unexpected inspection option')
+  if (command === 'install') {
+    if (!pin || baselinePath !== undefined) throw Error('Install requires --sha256 DIGEST')
+    const { payload, result } = executableArchive(target, pin)
+    mkdirSync(library, { recursive: true, mode: 0o700 })
+    result.path = installedPath(result.id)
+    writeFileSync(result.path, payload, { flag: 'wx', mode: 0o600 })
+    return result
+  }
   if (command === 'inspect' && target.endsWith('.plunder-plugin')) {
     if (baselinePath !== undefined) throw Error('Comparison requires source archives')
     return executableArchive(target, pin).result
