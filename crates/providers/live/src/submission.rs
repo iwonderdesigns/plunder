@@ -470,9 +470,21 @@ impl Profile {
     }
 
     fn claim(&self, a: &str, id: &str, revision: i64, mid: &str) -> Result<()> {
+        // Selection and address validation can race with changes from another
+        // process. Check the current grant, sender and revision in the same
+        // statement that fences transport, including for unattended schedules.
         if self.db.execute(
             "UPDATE submissions SET state='uncertain' WHERE a=? AND id=? AND revision=? AND mid=?
             AND generation=(SELECT generation FROM connections WHERE a=submissions.a)
+            AND EXISTS (SELECT 1 FROM local_drafts d
+                WHERE d.a=submissions.a AND d.id=submissions.id AND d.revision=submissions.revision
+                AND d.saved IS NOT NULL AND d.recovery IS NULL)
+            AND EXISTS (SELECT 1 FROM senders s
+                JOIN edit_grants g ON g.a=s.a JOIN accounts acc ON acc.alias=s.a
+                WHERE s.a=submissions.a AND acc.status NOT IN ('revoked','disconnected')
+                AND (s.address=json_extract(submissions.recipients,'$[0]')
+                    OR EXISTS (SELECT 1 FROM sender_aliases alt WHERE alt.a=s.a
+                        AND alt.address=json_extract(submissions.recipients,'$[0]'))))
             AND (state='queued' OR (state='scheduled' AND due<=unixepoch()))",
             params![a, id, revision, mid],
         )? != 1
@@ -649,6 +661,48 @@ mod tests {
             Err(Error::Stale)
         );
         assert_eq!(p.pending_count("a").unwrap(), 2);
+    }
+
+    #[test]
+    fn final_claim_rechecks_permissions_and_draft_after_queue_or_schedule() {
+        for scheduled in [false, true] {
+            for change in [
+                "UPDATE accounts SET status='revoked'",
+                "UPDATE accounts SET status='disconnected'",
+                "DELETE FROM edit_grants",
+                "UPDATE senders SET address='other@example.invalid'",
+                "UPDATE local_drafts SET revision=revision+1",
+                "UPDATE local_drafts SET recovery=saved",
+            ] {
+                let (p, mut v) = setup();
+                if scheduled {
+                    v["scheduleAt"] = json!(chrono::Utc::now().timestamp() + 3600);
+                }
+                p.draft("a", &v).unwrap();
+                p.db.execute("UPDATE submissions SET due=0", []).unwrap();
+                // Simulate a change after selection, before the durable dispatch fence.
+                p.db.execute(change, []).unwrap();
+                assert_eq!(
+                    p.dispatch_once("a", "draft", 1, || panic!("transport after {change}")),
+                    Err(Error::Stale)
+                );
+                let expected = if scheduled { "scheduled" } else { "queued" };
+                assert_eq!(
+                    p.submission_state("a", "draft").unwrap().as_deref(),
+                    Some(expected)
+                );
+                p.submission("a", "draft", &json!({"action":"undo-send","revision":1}))
+                    .unwrap();
+                assert_eq!(p.pending_count("a").unwrap(), 0);
+                let saved: String =
+                    p.db.query_row("SELECT saved FROM local_drafts", [], |r| r.get(0))
+                        .unwrap();
+                assert_eq!(
+                    serde_json::from_str::<Value>(&saved).unwrap()["body"],
+                    "Hello"
+                );
+            }
+        }
     }
 
     #[test]
