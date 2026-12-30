@@ -2197,7 +2197,7 @@ else if (command === 'draft') {
   const saved = fs.existsSync('draft') && JSON.parse(fs.readFileSync('draft','utf8'))
   if (account === '*' ? v.action !== 'list' : v.generation !== 'v1') process.exit(1)
   if (v.action === 'list') {
-    emit({headers:saved ? [{account:'lab',generation:'v1',id:saved.id,revision:saved.revision,subject:'Draft',sender:'Lab',received:1}] : [], total:saved ? 1 : 0,offset:0})
+    emit({headers:saved ? [{account:'lab',generation:'v1',id:saved.id,revision:saved.revision,submission:saved.submission,subject:'Draft',sender:'Lab',received:1}] : [], total:saved ? 1 : 0,offset:0})
   } else {
     if (v.action === 'save' && fs.existsSync('conflict')) {
       fs.writeFileSync('stale-id',v.id)
@@ -2231,6 +2231,13 @@ else if (command === 'draft') {
       }
       if (v.action === 'dispatch') {
         if (saved.submission !== 'queued' || !v.now) process.exit(1)
+        if (fs.existsSync('send-hold')) {
+          saved.submission=fs.readFileSync('send-hold','utf8')
+          fs.unlinkSync('send-hold')
+          fs.writeFileSync('draft',JSON.stringify(saved))
+          emit(saved)
+          process.exit(0)
+        }
         result.submission='accepted'
         fs.writeFileSync('accepted','')
         fs.unlinkSync('draft')
@@ -2425,6 +2432,52 @@ else if (command === 'draft') {
     QTest::keyClick(app.win,Qt::Key_Return);
     QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
     QCOMPARE(editor->property("seconds").toInt(),0);
+    for (const auto state : {QByteArray("blocked"), QByteArray("rejected")}) {
+      QFile hold(app.dir.filePath("send-hold"));
+      QVERIFY(hold.open(QIODevice::WriteOnly));
+      QCOMPARE(hold.write(state),state.size());
+      hold.close();
+      app.click("sendNowConnected");
+      auto *edit = app.item("undoConnectedSend");
+      QTRY_COMPARE(edit->property("text").toString(),QString("Edit draft"));
+      QTRY_VERIFY(edit->hasActiveFocus());
+      QCOMPARE(edit->height(),36);
+      QVERIFY(!app.item("sendNowConnected")->isVisible());
+      QVERIFY(body->property("readOnly").toBool());
+      const auto status = state == "blocked" ? QString("Not sent") : QString("rejected");
+      QVERIFY(app.item("draftStatus")->property("text").toString().contains(status));
+      QVERIFY(QMetaObject::invokeMethod(editor, "close"));
+      QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
+      const auto preview = [&] {
+        auto *row = visualChild(app.item("liveList"), "providerRow-0");
+        return row ? row->property("message").value<QJSValue>().property("preview").toString() : QString();
+      };
+      QTRY_VERIFY(preview().contains(status,Qt::CaseInsensitive));
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(120);
+        QVERIFY(app.win->grabWindow().save(dir + "/Pending-" + QString::fromLatin1(state) + ".png"));
+      }
+      app.item("liveList")->forceActiveFocus();
+      QTest::keyClick(app.win,Qt::Key_Return);
+      QTRY_VERIFY(body->isVisible() && edit->isVisible());
+      QCOMPARE(edit->property("text").toString(),QString("Edit draft"));
+      app.win->resize(640,480);
+      QTRY_VERIFY(edit->mapToScene(QPointF(edit->width(),36)).x() <= 640);
+      edit->forceActiveFocus(Qt::TabFocusReason);
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(120);
+        QVERIFY(app.win->grabWindow().save(dir + "/Edit-" + QString::fromLatin1(state) + ".png"));
+      }
+      QTest::keyClick(app.win,Qt::Key_Space);
+      QTRY_VERIFY(body->hasActiveFocus() && !body->property("readOnly").toBool());
+      QCOMPARE(body->property("text").toString(),QString("See attached"));
+      QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
+      app.win->resize(1440,1024);
+      QTRY_VERIFY(app.item("sendConnected")->isEnabled());
+      app.click("sendConnected");
+      app.click("sendConnected");
+      QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
+    }
     app.click("sendNowConnected");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QVERIFY(QFileInfo::exists(app.dir.filePath("accepted")));

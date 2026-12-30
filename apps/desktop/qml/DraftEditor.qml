@@ -83,6 +83,7 @@ Sheet {
     property string submission: ""
     property double scheduleAt: 0
     readonly property bool scheduled: submission === "scheduled"
+    readonly property bool notSent: submission === "blocked" || submission === "rejected"
     property string sendProblem: ""
     property int seconds: 0
     readonly property bool frozen: !!submission
@@ -221,6 +222,10 @@ Sheet {
                 if (editor.submission === "accepted") {
                     editor.app.notifyAccepted()
                     editor.close()
+                } else if (editor.notSent) {
+                    undoSend.forceActiveFocus(Qt.TabFocusReason)
+                } else if (action === "undo-send") {
+                    body.forceActiveFocus(Qt.TabFocusReason)
                 } else if (action === "queue" && editor.submission === "queued") {
                     editor.seconds = result.undo ?? 10
                     undoSend.forceActiveFocus(Qt.TabFocusReason)
@@ -827,6 +832,8 @@ Sheet {
                 wrapMode: Text.Wrap
                 text: editor.externalEditing ? qsTr("Waiting for external editor…") : editor.externalError || editor.sendProblem || (editor.scheduled ? qsTr("Scheduled for %1. Close to allow delivery.").arg(new Date(editor.scheduleAt * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)) : editor.submission === "queued" ?
                     (editor.seconds ? qsTr("Sending from %1 in %2 s").arg(editor.sender).arg(editor.seconds) : qsTr("Queued. Review before sending."))
+                    : editor.submission === "blocked" ? qsTr("Not sent. Check your connection and sending account.")
+                    : editor.submission === "rejected" ? qsTr("The server rejected this message. Review the addresses and content.")
                     : editor.submission === "uncertain" ? qsTr("Acceptance unknown. Check Sent before sending another copy.")
                     : editor.fileProblem || (!editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
                     : editor.conflict ? qsTr("Draft or account changed. Save a copy or keep this window open.")
@@ -854,8 +861,8 @@ Sheet {
             Tool {
                 id: undoSend
                 objectName: "undoConnectedSend"
-                visible: editor.scheduled || editor.submission === "queued"
-                text: editor.scheduled ? qsTr("Cancel schedule") : qsTr("Undo send")
+                visible: editor.scheduled || editor.submission === "queued" || editor.notSent
+                text: editor.notSent ? qsTr("Edit draft") : editor.scheduled ? qsTr("Cancel schedule") : qsTr("Undo send")
                 framed: true
                 onClicked: editor.sendAction("undo-send")
             }
