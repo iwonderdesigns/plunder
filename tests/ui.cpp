@@ -2401,7 +2401,7 @@ esac
       script.write(output);
       script.write("'\n");
       script.close();
-      QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+      QVERIFY(script.setPermissions(QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
       formats.editExternal("Original draft");
       QTRY_COMPARE(done.size(), 1);
       const auto result = done.takeFirst();
