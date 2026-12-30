@@ -2654,7 +2654,9 @@ else if (command === 'draft') {
     // Closing the editor refreshes accounts before requesting the new list.
     // The provider can briefly be idle while the old revision is still shown.
     auto *draftsView = app.win->property("connectedMail").value<QObject *>();
-    QTRY_COMPARE(draftsView->property("current").value<QJSValue>().property("revision").toInt(), nextRevision);
+    // Qt 6.8 exposes this QML row as QJSValue and Qt 6.12 as QVariantMap.
+    // QVariant::toMap() handles both without losing the revision.
+    QTRY_COMPARE(draftsView->property("current").toMap().value("revision").toInt(), nextRevision);
     QTRY_VERIFY(!draftsView->property("busy").toBool() && !app.providers.busy());
     app.item("liveList")->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_Return);
