@@ -7,7 +7,8 @@
       plugin.permissions[0] !== 'mail.headers' || plugin.permissions[1] !== 'storage' ||
       !Array.isArray(plugin.events) || plugin.events.length !== 2 ||
       plugin.events[0] !== 'afterSend' || plugin.events[1] !== 'afterReceive') throw Error('Unexpected manifest')
-  const { mail, items, received, sent, reminder, edit, settings, event } = JSON.parse(input)
+  const request = JSON.parse(input)
+  const { mail, items, received, sent, reminder, edit, settings, event } = request
   if (!Array.isArray(items) || items.some(row => row?.account !== 'work' || typeof row.done !== 'boolean'))
     throw Error('Invalid storage scope')
   const fields = ['account', 'thread', 'id', 'from', 'subject']
@@ -19,8 +20,12 @@
   )) throw Error('Invalid header projection')
   const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
-  if ([sent, received].some(flag => flag !== undefined && typeof flag !== 'boolean') ||
-      (edit != null && (!exact(edit, ['time']) ||
+  const allowed = edit ? ['items', 'edit', 'settings'] :
+    ['mail', 'items', 'received', 'sent', 'reminder', 'settings', 'event']
+  if (Object.keys(request).some(key => !allowed.includes(key)) ||
+      [sent, received].some(flag => flag !== undefined && typeof flag !== 'boolean'))
+    throw Error('Unexpected callback fields')
+  if ((edit != null && (!exact(edit, ['time']) ||
         (edit.time !== null && !Number.isSafeInteger(edit.time)))) ||
       (reminder != null && (sent || received || edit || !exact(reminder, ['time', 'checked']) ||
         !Number.isSafeInteger(reminder.time) || typeof reminder.checked !== 'boolean')))

@@ -340,6 +340,28 @@ mod tests {
     }
 
     #[test]
+    fn worker_rejects_undeclared_fields_and_accepts_optional_defaults() {
+        let worker = crate::plugin_worker::Worker::FollowUps;
+        let input: Value = serde_json::from_str(&request(event(true)).unwrap()).unwrap();
+        assert!(worker.run(input.to_string()).is_some());
+        let mut compact = input.clone();
+        for key in ["sent", "reminder", "settings"] {
+            compact.as_object_mut().unwrap().remove(key);
+        }
+        assert!(worker.run(compact.to_string()).is_some());
+        for key in ["body", "bcc", "edit"] {
+            let mut invalid = input.clone();
+            invalid[key] = Value::Null;
+            assert!(worker.run(invalid.to_string()).is_none());
+        }
+        for key in ["mail", "items", "event", "received"] {
+            let mut invalid = input.clone();
+            invalid.as_object_mut().unwrap().remove(key);
+            assert!(worker.run(invalid.to_string()).is_none());
+        }
+    }
+
+    #[test]
     fn worker_rejects_receipts_from_another_callback_or_account() {
         let input: Value = serde_json::from_str(&request(event(true)).unwrap()).unwrap();
         for (key, bad) in [
