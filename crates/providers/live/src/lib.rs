@@ -8,6 +8,7 @@ mod draft_copy;
 mod drafts;
 mod edits;
 mod images;
+mod imap_sent;
 #[cfg(test)]
 mod latency;
 mod mailbox;

@@ -754,7 +754,7 @@ impl Session {
                 Ok(jmap_receipt(&message["list"][0], id, &sent, mid))
             }
             Self::Imap(_, _) if draft => Err(Error::Invalid),
-            Self::Imap(client, _) => imap_receipt(client.as_mut(), mid),
+            Self::Imap(client, _) => Ok(imap_sent::lookup(client, &format!("<{mid}>"))?.receipt()),
         }
     }
 }
@@ -786,55 +786,6 @@ fn jmap_receipt(m: &Value, id: &str, sent: &str, mid: &str) -> Option<String> {
         .then(|| id.to_owned())
 }
 
-// The account session is discarded immediately after Check Sent. Never select
-// a writable mailbox or use a translated folder name to infer the Sent role.
-fn imap_receipt<T: Read + Write>(
-    client: &mut imap::Session<T>,
-    mid: &str,
-) -> Result<Option<String>> {
-    use imap_proto::NameAttribute;
-    use mailparse::MailHeaderMap;
-    let names = client.list(None, Some("*")).map_err(offline)?;
-    let folder = destinations::unique(
-        names
-            .iter()
-            .filter(|n| {
-                n.attributes().contains(&NameAttribute::Sent)
-                    && !n.attributes().contains(&NameAttribute::NoSelect)
-                    && !n.name().eq_ignore_ascii_case("INBOX")
-            })
-            .map(|n| n.name().to_owned()),
-    );
-    let Some(folder) = folder else {
-        return Ok(None);
-    };
-    let selected = client.examine(folder).map_err(offline)?;
-    let ids = client
-        .uid_search(format!("HEADER Message-ID \"<{mid}>\""))
-        .map_err(offline)?;
-    if ids.len() != 1 {
-        return Ok(None);
-    }
-    let uid = *ids.iter().next().ok_or(Error::Missing)?;
-    let rows = client
-        .uid_fetch(uid.to_string(), "(UID BODY.PEEK[HEADER])")
-        .map_err(offline)?;
-    let Some(header) = rows
-        .iter()
-        .find(|r| r.uid == Some(uid))
-        .and_then(|r| r.header())
-    else {
-        return Ok(None);
-    };
-    let (headers, _) = mailparse::parse_headers(header).map_err(invalid)?;
-    if headers.get_all_values("Message-ID") != [format!("<{mid}>")] {
-        return Ok(None);
-    }
-    Ok(selected
-        .uid_validity
-        .map(|epoch| format!("sent-{epoch}-{uid}")))
-}
-
 #[test]
 fn only_exact_sent_receipts_confirm_delivery() {
     let mid = "test@plunder.invalid";
@@ -858,32 +809,9 @@ fn only_exact_sent_receipts_confirm_delivery() {
 
 #[cfg(test)]
 pub(super) fn simulated_sent_lookup(mid: &str, observed: &str) -> Result<Option<String>> {
-    use std::io;
-    struct Wire(io::Cursor<Vec<u8>>);
-    impl Read for Wire {
-        fn read(&mut self, b: &mut [u8]) -> io::Result<usize> {
-            self.0.read(b)
-        }
-    }
-    impl Write for Wire {
-        fn write(&mut self, b: &[u8]) -> io::Result<usize> {
-            let line = String::from_utf8_lossy(b);
-            assert!(!line.contains(" SELECT ") && !line.contains("BODY["));
-            Ok(b.len())
-        }
-        fn flush(&mut self) -> io::Result<()> {
-            Ok(())
-        }
-    }
-    let header = format!("Message-ID: {observed}\r\n\r\n");
-    let script = format!(
-        "* OK ready\r\na1 OK login\r\n* LIST (\\Sent) \"/\" \"Enviados\"\r\na2 OK list\r\n* OK [UIDVALIDITY 42] valid\r\na3 OK [READ-ONLY] examine\r\n* SEARCH 7\r\na4 OK search\r\n* 1 FETCH (UID 7 BODY[HEADER] {{{}}}\r\n{header})\r\na5 OK fetch\r\n",
-        header.len()
-    );
-    let mut client = imap::Client::new(Wire(io::Cursor::new(script.into_bytes())));
-    client.read_greeting().unwrap();
-    let mut session = client.login("fixture", "test").map_err(|_| ()).unwrap();
-    imap_receipt(&mut session, mid.trim_matches(['<', '>']))
+    let (mut session, _) =
+        imap_sent::fixture::session("7", &imap_sent::fixture::found(observed, r"\Seen"));
+    Ok(imap_sent::lookup(&mut session, mid)?.receipt())
 }
 
 #[test]
