@@ -237,6 +237,23 @@ mod tests {
     }
 
     #[test]
+    fn subject_requires_reviewed_manifest() {
+        let source = crate::subject_check::SOURCE;
+        for (old, new) in [
+            (
+                "['mail.headers', 'send.cancel']",
+                "['mail.headers,send.cancel']",
+            ),
+            ("['beforeSend']", "[['beforeSend']]"),
+            ("version: '1.0.0'", "version: '1.0.1'"),
+        ] {
+            let changed = source.replacen(old, new, 1);
+            assert_ne!(source, changed);
+            assert!(evaluate(Worker::Subject, &changed, r#""subject""#.into()).is_none());
+        }
+    }
+
+    #[test]
     fn worker_flags_select_only_one_bundled_script() {
         for worker in [Worker::Subject, Worker::FollowUps] {
             assert_eq!(Worker::parse(&[worker.flag().into()]), Some(worker));

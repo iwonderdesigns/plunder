@@ -6,8 +6,11 @@ pub(super) const SOURCE: &str = concat!(
     r#"
 ;(input => {
   if (plugin.id !== 'plunder.blank-subject' || plugin.apiVersion !== 1 ||
-      plugin.permissions.join(',') !== 'mail.headers,send.cancel' ||
-      plugin.events.join(',') !== 'beforeSend') throw Error('Unexpected manifest')
+      plugin.version !== '1.0.0' ||
+      !Array.isArray(plugin.permissions) || plugin.permissions.length !== 2 ||
+      plugin.permissions[0] !== 'mail.headers' || plugin.permissions[1] !== 'send.cancel' ||
+      !Array.isArray(plugin.events) || plugin.events.length !== 1 ||
+      plugin.events[0] !== 'beforeSend') throw Error('Unexpected manifest')
   const subject = JSON.parse(input)
   if (typeof subject !== 'string') throw Error('Invalid subject')
   const ui = plugin.activate({ settings: { enabled: true } })
