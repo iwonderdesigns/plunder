@@ -300,10 +300,15 @@ fn valid_items(items: &Value) -> bool {
 }
 
 #[cfg(test)]
+pub(super) fn manifest_test_input() -> String {
+    request(tests::event(true)).unwrap()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn event(received: bool) -> FollowUpJob {
+    pub(super) fn event(received: bool) -> FollowUpJob {
         FollowUpJob {
             id: 1,
             received,

@@ -2,8 +2,11 @@
 // No loaders, native callbacks, Node globals or OS modules are installed.
 ;(input => {
   if (plugin.id !== 'plunder.follow-ups' || plugin.apiVersion !== 1 ||
-      plugin.permissions.join(',') !== 'mail.headers,storage' ||
-      !plugin.events.includes('afterSend') || !plugin.events.includes('afterReceive')) throw Error('Unexpected manifest')
+      plugin.version !== '1.0.0' ||
+      !Array.isArray(plugin.permissions) || plugin.permissions.length !== 2 ||
+      plugin.permissions[0] !== 'mail.headers' || plugin.permissions[1] !== 'storage' ||
+      !Array.isArray(plugin.events) || plugin.events.length !== 2 ||
+      plugin.events[0] !== 'afterSend' || plugin.events[1] !== 'afterReceive') throw Error('Unexpected manifest')
   const { mail, items, received, sent, reminder, edit, settings, event } = JSON.parse(input)
   if (!Array.isArray(items) || items.some(row => row?.account !== 'work' || typeof row.done !== 'boolean'))
     throw Error('Invalid storage scope')

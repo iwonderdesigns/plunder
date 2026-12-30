@@ -254,6 +254,25 @@ mod tests {
     }
 
     #[test]
+    fn follow_ups_requires_reviewed_manifest() {
+        let source = crate::follow_ups::SOURCE;
+        let input = crate::follow_ups::manifest_test_input();
+        assert!(Worker::FollowUps.run(input.clone()).is_some());
+        for (old, new) in [
+            ("['mail.headers', 'storage']", "['mail.headers,storage']"),
+            (
+                "['afterSend', 'afterReceive']",
+                "['afterSend', 'afterReceive','beforeSend']",
+            ),
+            ("version: '1.0.0'", "version: '2.0.0'"),
+        ] {
+            let changed = source.replacen(old, new, 1);
+            assert_ne!(source, changed);
+            assert!(evaluate(Worker::FollowUps, &changed, input.clone()).is_none());
+        }
+    }
+
+    #[test]
     fn worker_flags_select_only_one_bundled_script() {
         for worker in [Worker::Subject, Worker::FollowUps] {
             assert_eq!(Worker::parse(&[worker.flag().into()]), Some(worker));
