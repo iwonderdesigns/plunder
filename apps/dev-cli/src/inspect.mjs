@@ -49,10 +49,10 @@ function exactFields(value, names) {
     Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name))
 }
 
-function inspect(target, pin) {
-  const source = command === 'inspect' ? read(target, 8 * 1024 * 1024) : undefined
+function inspect(target, pin, isArchive) {
+  const source = isArchive ? read(target, 8 * 1024 * 1024) : undefined
   const archive = source === undefined ? undefined : parse('source archive', () => JSON.parse(source))
-  if (command === 'inspect' && (archive?.format !== 'plunder-source-1' ||
+  if (isArchive && (archive?.format !== 'plunder-source-1' ||
       !exactFields(archive, ['files', 'format', 'sha256']) || typeof archive.sha256 !== 'string'))
     throw Error('Invalid source archive')
   const files = archive ? archive.files : {
@@ -102,12 +102,12 @@ try {
   const baselinePath = take('--compare-to')
   const baselinePin = baselinePath === undefined ? undefined : take('--baseline-sha256')
   if (options.length) throw Error('Unexpected inspection option')
-  const { result, files, manifest } = inspect(target, pin)
+  const { result, files, manifest } = inspect(target, pin, command === 'inspect')
   if (command === 'preview' || preview) {
     Object.assign(result, { actions: manifest.messageActions, views: manifest.views, preferences: manifest.preferences })
   }
   if (baselinePath !== undefined) {
-    const { result: baseline, files: previous, manifest: prior } = inspect(baselinePath, baselinePin)
+    const { result: baseline, files: previous, manifest: prior } = inspect(baselinePath, baselinePin, true)
     if (result.id !== baseline.id) throw Error('Cannot compare different plugin IDs')
     const delta = (next, old) => ({
       added: next.filter(name => !old.includes(name)).sort(),

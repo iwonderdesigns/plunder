@@ -93,6 +93,9 @@ test('source archives check test syntax without executing either module', t => {
   assert.match(run('inspect', update, '--sha256', sha256).stderr, /reviewed SHA-256/)
   const diff = run('inspect', update, '--compare-to', path)
   assert.equal(diff.status, 0, diff.stderr)
+  const local = run('preview', '.', '--compare-to', path, '--baseline-sha256', sha256)
+  assert.equal(local.status, 0, local.stderr)
+  assert.deepEqual(JSON.parse(local.stdout).changes, JSON.parse(diff.stdout).changes)
   assert.deepEqual(JSON.parse(diff.stdout).changes, {
     fromVersion: '1.0.0', fromSha256: sha256, version: 'upgrade', files: ['manifest.json'],
     metadata: ['author', 'minimumHost', 'name', 'strings'],

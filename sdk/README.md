@@ -168,6 +168,10 @@ To preview a packaged plugin without extracting it, run
 The result includes declared message actions, views and preferences. Treat
 labels and defaults as untrusted text. The command never runs the plugin.
 
+To compare local edits with an existing archive before packaging, run
+`build/plunder-dev plugin preview plugins/follow-ups --compare-to OLD --baseline-sha256 DIGEST`.
+Use `check` in place of `preview` to omit the UI declarations from the summary.
+
 Before reviewing an update, run
 `build/plunder-dev plugin inspect NEW --compare-to OLD`. Both paths must
 contain valid source archives for the same plugin ID. Append `--baseline-sha256 DIGEST`
