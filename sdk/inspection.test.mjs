@@ -104,6 +104,10 @@ test('source archives check test syntax without executing either module', t => {
   assert.deepEqual(JSON.parse(diff.stdout).changes, {
     fromVersion: '1.0.0', fromSha256: sha256, version: 'upgrade', files: ['manifest.json'],
     metadata: ['author', 'minimumHost', 'name', 'strings'],
+    translationKeys: {
+      en: { added: [], removed: [], changed: ['name'] },
+      fr: { added: ['name'], removed: [], changed: [] }
+    },
     locales: { added: ['fr'], removed: [], changed: ['en'] },
     permissions: { added: ['send.cancel'], removed: ['storage'] },
     events: { added: ['beforeSend'], removed: ['afterReceive', 'afterSend'] },
@@ -141,6 +145,9 @@ test('source archives check test syntax without executing either module', t => {
   assert.equal(JSON.parse(downgrade.stdout).changes.version, 'downgrade')
   assert.deepEqual(JSON.parse(downgrade.stdout).changes.locales,
     { added: [], removed: ['fr'], changed: ['en'] })
+  assert.deepEqual(JSON.parse(downgrade.stdout).changes.translationKeys.fr,
+    { added: [], removed: ['name'], changed: [] })
+  assert.deepEqual(JSON.parse(sameVersion.stdout).changes.translationKeys, {})
   assert.deepEqual(JSON.parse(sameVersion.stdout).changes.files, ['index.mts'])
   assert.doesNotMatch(sameVersion.stdout, /never import/)
   manifest.id = 'example.other'

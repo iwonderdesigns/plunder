@@ -189,7 +189,9 @@ same-version replacements. Check `changes.version` for `upgrade`, `downgrade`
 or `same` based on the numeric version components. The `changes.metadata`
 list names changed author, entry, minimumHost, name and strings fields
 without printing their values. Check `changes.locales` for added, removed
-and edited translations by locale code. An author label is self-reported. Review
+and edited translations by locale code. For each affected locale,
+`changes.translationKeys` lists added, removed and changed keys.
+An author label is self-reported. Review
 the contents separately. This command
 grants no access.
 

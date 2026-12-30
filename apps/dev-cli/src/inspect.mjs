@@ -120,6 +120,8 @@ try {
       changed: Object.keys(next).filter(key => Object.hasOwn(old, key) &&
         !isDeepStrictEqual(next[key], old[key])).sort()
     })
+    const locales = fields(manifest.strings, prior.strings)
+    const affected = [...locales.added, ...locales.removed, ...locales.changed].sort()
     result.changes = {
       fromVersion: baseline.version, fromSha256: baseline.sha256,
       version: versionChange(result.version, baseline.version),
@@ -130,7 +132,9 @@ try {
       events: delta(manifest.events, prior.events),
       actions: delta(manifest.messageActions, prior.messageActions),
       views: delta(manifest.views, prior.views),
-      locales: fields(manifest.strings, prior.strings),
+      locales,
+      translationKeys: Object.fromEntries(affected.map(locale => [locale,
+        fields(manifest.strings[locale] ?? {}, prior.strings[locale] ?? {})])),
       preferences: fields(manifest.preferences, prior.preferences)
     }
   }
