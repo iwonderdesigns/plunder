@@ -467,7 +467,12 @@ impl Profile {
             return Err(Error::Stale);
         }
         if action == "check-send" && state == "uncertain" {
-            let receipt = self.online(a, |s| s.find_sent(&mid))?;
+            let ticket = self.ticket(a)?;
+            self.check_generation(a, v)?;
+            let lookup = ticket.login().and_then(|mut session| {
+                self.check_generation(a, v)?;
+                session.find_sent(&mid)
+            });
             // This is a read-only lookup, not a direct transport acceptance.
             // A new grant must perform its own check, even for the same sender.
             let tx = self.db.unchecked_transaction()?;
@@ -475,8 +480,15 @@ impl Profile {
             if !self.identities(a)?.contains(&from) {
                 return Err(Error::Stale);
             }
-            let Some(receipt) = receipt else {
-                return Ok(json!({"id":id,"revision":revision,"submission":"uncertain"}));
+            // Apply account status and receipt together under the original grant.
+            self.stage_status(&tx, a, &lookup)?;
+            let receipt = match lookup {
+                Ok(Some(receipt)) => receipt,
+                other => {
+                    tx.commit()?;
+                    return other
+                        .map(|_| json!({"id":id,"revision":revision,"submission":"uncertain"}));
+                }
             };
             self.stage_accept(&tx, a, id, revision, &receipt)?;
             tx.commit()?;

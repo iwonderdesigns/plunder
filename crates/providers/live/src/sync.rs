@@ -142,6 +142,17 @@ impl Profile {
         })
     }
     pub fn record<T>(&self, a: &str, result: &Result<T>) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        self.stage_status(&tx, a, result)?;
+        tx.commit()?;
+        Ok(())
+    }
+    pub(super) fn stage_status<T>(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        a: &str,
+        result: &Result<T>,
+    ) -> Result<()> {
         let (status, wait) = match &result {
             Err(Error::Authorization) => ("revoked", 0),
             Err(Error::Offline) => ("offline", 30),
@@ -152,7 +163,6 @@ impl Profile {
         // A read and a sync may finish in either order. A late success
         // must not lift a newer retry deadline or reauthorize an account.
         let until = Utc::now().timestamp() + wait;
-        let tx = self.db.unchecked_transaction()?;
         tx.execute(
             "UPDATE accounts SET status=?1 WHERE alias=?2 AND status NOT IN ('revoked','disconnected')
              AND (?1='revoked' OR NOT EXISTS(SELECT 1 FROM progress WHERE a=?2 AND retry>?3))",
@@ -162,7 +172,6 @@ impl Profile {
             "UPDATE progress SET retry=max(retry,?) WHERE a=?",
             params![until, a],
         )?;
-        tx.commit()?;
         Ok(())
     }
     pub fn sync(&self, a: &str, view: Option<&View>) -> Result<()> {

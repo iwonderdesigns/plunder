@@ -882,3 +882,46 @@ fn sent_lookup_cannot_accept_after_authorization_changes() {
         assert_eq!(draft["content"]["files"], v["content"]["files"]);
     }
 }
+
+#[test]
+fn old_lookup_cannot_revoke_or_throttle_a_replacement_connection() {
+    for code in [401, 429, 200] {
+        let dir = tempfile::tempdir().unwrap();
+        let open =
+            || Profile::open_keyed(&dir.path().join("mail.db"), String::new(), &[8; 32]).unwrap();
+        let mut p = open();
+        let mut v = seed(&p, true, dir.path());
+        p.dispatch_once("a", "draft", 2, || Err(Error::Offline))
+            .unwrap();
+        v["action"] = json!("check-send");
+        let result = serve(
+            |line, _| {
+                assert!(line.starts_with("GET /messages?"));
+                let other = open();
+                other.access("a", true).unwrap();
+                other
+                    .db
+                    .execute("UPDATE accounts SET status='connected' WHERE alias='a'", [])
+                    .unwrap();
+                other
+                    .db
+                    .execute("UPDATE progress SET retry=0 WHERE a='a'", [])
+                    .unwrap();
+                Some((code, json!({"messages":[]})))
+            },
+            |addr| {
+                p.test_web = Some(addr);
+                p.draft("a", &v)
+            },
+        );
+        assert_eq!(p.account("a").unwrap().unwrap().2, "connected");
+        assert_eq!(
+            p.db.query_row("SELECT retry FROM progress WHERE a='a'", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+        assert_eq!(result, Err(Error::Stale));
+        assert_eq!(p.pending_count("a").unwrap(), 1);
+    }
+}
