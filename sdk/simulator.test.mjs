@@ -37,3 +37,35 @@ test('observer errors do not lose mail or interrupt shutdown', async () => {
   assert.equal(app.errors.length, 1)
   assert.deepEqual(calls, ['received','closing','closed'])
 })
+
+test('activation cannot expand grants or replace a registered send guard', async () => {
+  const permissions = ['mail.headers']
+  const hooks = { beforeSend: () => ({ cancel: 'Hold' }) }
+  let storage
+  const host = simulate({ ...plugin, permissions, events: ['beforeSend'],
+    activate(ctx) {
+      storage = ctx.storage
+      permissions.push('storage', 'send.cancel')
+      return { hooks }
+    }
+  })
+  await host.start()
+  assert.throws(() => storage.set('key', true), /Missing permission: storage/)
+  delete hooks.beforeSend
+  await assert.rejects(host.send(mail, async () => assert.fail('guard removed')), /send.cancel/)
+})
+
+test('only hooks declared before activation can receive mail', async () => {
+  const events = []
+  assert.throws(() => simulate({ ...plugin, events, activate() {
+    events.push('afterSend')
+    return { hooks: { afterSend() {} } }
+  } }), /Undeclared event/)
+  const calls = []
+  const hooks = {}
+  const host = simulate({ ...plugin, events: [], activate: () => ({ hooks }) })
+  hooks.afterReceive = () => calls.push('unexpected')
+  await host.start()
+  await host.receive(mail)
+  assert.deepEqual(calls, [])
+})

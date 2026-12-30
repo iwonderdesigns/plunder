@@ -10,10 +10,13 @@ export function publicHeaders({ account, thread, id, from, to, subject, timestam
 
 export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Partial<Context<S>['settings']> = {}) {
   if (plugin.apiVersion !== 1) throw Error('Incompatible API')
+  // Capture the reviewed declarations before calling any plugin code.
+  const grants = new Set(plugin.permissions)
+  const events = new Set(plugin.events)
   const values = new Map<string, unknown>()
   const settings = Object.fromEntries(Object.entries(plugin.preferences).map(([k, f]) => [k, f.default]))
   const requireAccess = (permission: Plugin<S>['permissions'][number]) => {
-    if (!plugin.permissions.includes(permission)) throw Error('Missing permission: ' + permission)
+    if (!grants.has(permission)) throw Error('Missing permission: ' + permission)
   }
   const ui: Contributions = plugin.activate({
     settings: Object.assign(settings, overrides) as Context<S>['settings'],
@@ -23,8 +26,10 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
     }
   })
   if (ui.messageActions) requireAccess('mail.headers')
-  for (const key of Object.keys(ui.hooks ?? {}) as Event[]) {
-    if (!plugin.events.includes(key)) throw Error('Undeclared event: ' + key)
+  const hooks: NonNullable<Contributions['hooks']> = Object.freeze({ ...ui.hooks })
+  for (const key of Object.keys(hooks) as Event[]) {
+    if (!events.has(key)) throw Error('Undeclared event: ' + key)
+    if (typeof hooks[key] !== 'function') throw Error('Invalid hook: ' + key)
     if (/Send|Receive/.test(key)) requireAccess('mail.headers')
   }
   const trace: string[] = []
@@ -32,8 +37,9 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
   let phase: 'cold' | 'starting' | 'ready' | 'closing' | 'closed' = 'cold'
   async function emit<K extends Event>(key: K, data: Events[K]) {
     trace.push(key)
+    if (!Object.hasOwn(hooks, key)) return
     try {
-      const result = await ui.hooks?.[key]?.(structuredClone(data))
+      const result = await hooks[key]?.(structuredClone(data))
       if (key === 'beforeSend' && result !== undefined) {
         if (!result || typeof result.cancel !== 'string') throw Error('Invalid send decision')
         requireAccess('send.cancel')
@@ -50,7 +56,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
   }
   const received = new Set<string>()
   return {
-    ui, trace, errors,
+    ui: { ...ui, hooks }, trace, errors,
     async start() {
       check('cold')
       phase = 'starting'
