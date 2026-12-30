@@ -23,16 +23,22 @@
 #include "statustray.h"
 #include "theme.h"
 #include "translator.h"
+#include <cstdio>
 #include <optional>
 
 int main(int argc, char *argv[]) {
+  // Answer without a display.
+  if (argc == 2 && qstrcmp(argv[1], "--version") == 0) {
+    std::puts("plunder-desktop " PLUNDER_VERSION);
+    return 0;
+  }
   // Qt can contact the Wayland desktop portal during construction. Register
   // the desktop ID before that first use of the session bus.
   QGuiApplication::setDesktopFileName("plunder");
   initializeMailRenderer();
   QApplication app(argc, argv);
   app.setApplicationName("Plunder");
-  app.setApplicationVersion("0.1.0");
+  app.setApplicationVersion(PLUNDER_VERSION);
 
   app.setWindowIcon(QIcon::fromTheme("internet-mail"));
 

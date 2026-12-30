@@ -37,8 +37,14 @@ endfunction()
 
 qt_add_executable(plunder-desktop MACOSX_BUNDLE platform/main.cpp)
 setup_client(plunder-desktop)
+target_compile_definitions(plunder-desktop PRIVATE PLUNDER_VERSION="${PROJECT_VERSION}")
 if(APPLE)
-    set_target_properties(plunder-desktop PROPERTIES MACOSX_BUNDLE_BUNDLE_NAME Plunder)
+    set_target_properties(plunder-desktop PROPERTIES
+        MACOSX_BUNDLE_BUNDLE_NAME Plunder
+        MACOSX_BUNDLE_GUI_IDENTIFIER org.plunder.desktop
+        MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
+        MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
+    )
     add_custom_target(bundle_service ALL
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:plunderd>" "$<TARGET_FILE_DIR:plunder-desktop>/plunderd"

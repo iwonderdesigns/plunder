@@ -175,7 +175,7 @@ impl Service {
             Operation::Status => {
                 let state = self.mailbox()?;
                 Ok(
-                    json!({"version": VERSION, "mode": "sample", "running": true, "supportsBulk":true,"supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,"supportsOffline":true,"supportsLocalSearch":true,
+                    json!({"version": VERSION, "appVersion": env!("CARGO_PKG_VERSION"), "mode": "sample", "running": true, "supportsBulk":true,"supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,"supportsOffline":true,"supportsLocalSearch":true,
                     "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
                     "revision": state.latest()["revision"], "unread": state.unified_unread()}),
                 )
@@ -394,6 +394,10 @@ async fn main() -> io::Result<()> {
             println!(
                 "{USAGE}\nSet PLUNDER_RUNTIME_DIR to select the source profile. Quit Plunder before backup or restore. Restore needs the original profile key and a new directory."
             );
+            return Ok(());
+        }
+        [arg] if matches!(arg.to_str(), Some("--version" | "-V")) => {
+            println!("plunderd {}", env!("CARGO_PKG_VERSION"));
             return Ok(());
         }
         [] => {}

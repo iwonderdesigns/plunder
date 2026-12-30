@@ -247,7 +247,7 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 
 | Needed by | Decision |
 | --- | --- |
-| Before publishing source | Choose the exact permissive license and review bundled dependencies and assets. |
+| Before publishing source | Review bundled dependencies and assets. The [MIT license](LICENSE) is chosen. |
 | Before real-data beta | Decide what encrypted backup and master-password recovery can restore. |
 | After core mail stabilizes | Schedule OpenPGP and S/MIME implementation and decide how decrypted content may be cached. |
 

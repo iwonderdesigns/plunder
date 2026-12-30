@@ -3,6 +3,7 @@ name = "plunder-ipc"
 version.workspace = true
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
 
 [dependencies]
 plunder-domain.workspace = true

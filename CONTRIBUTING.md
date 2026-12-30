@@ -1,6 +1,6 @@
 # Contributing to Plunder
 
-Plunder is a private preview. Use fictional mail for every example, test and screenshot. Report suspected vulnerabilities or exposed private data privately to the maintainer or the person who invited you. Follow [SECURITY.md](SECURITY.md) and keep the report out of GitHub issues.
+Plunder is an early preview under the [MIT license](LICENSE). Use fictional mail for every example, test and screenshot. Report suspected vulnerabilities or exposed private data privately to the maintainer or the person who invited you. Follow [SECURITY.md](SECURITY.md) and keep the report out of GitHub issues.
 
 ## Choose a change
 

@@ -10,6 +10,7 @@ This repository contains a Qt Quick desktop app, a mail CLI, a local Rust servic
 - [Plugin authoring guide](sdk/README.md) · [Follow-ups example](plugins/follow-ups/index.mts)
 - [Contributing and review](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Report a security issue privately](SECURITY.md)
 - [Provider and release prerequisites](docs/provider-and-release-readiness.md)
+- [How to publish a release](docs/releasing.md)
 - [Controlled provider alpha](docs/read-only-alpha.md)
 - [Coding agent guide](AGENTS.md) · [Plunder skills](.agents/skills/) · [Optional external skills](.agents/external-skills.md)
 
@@ -359,7 +360,8 @@ The [loopback SMTP test](docs/read-only-alpha.md#loopback-smtp-verification) use
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
 - The full-width connected Pending table with inline actions. Connected failures and plugin holds reopen in the draft editor. Inline plugin review and retry remain open.
-- Release delivery, automatic two-way provider draft synchronization, importing Sent mail from other IMAP clients, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
+- Automatic updates, package repositories and beta or nightly channels. [Releases](docs/releasing.md) are direct downloads
+- Automatic two-way provider draft synchronization, importing Sent mail from other IMAP clients, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)

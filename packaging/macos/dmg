@@ -1,0 +1,10 @@
+#!/bin/bash
+# Put a signed Plunder.app into a compressed disk image.
+set -euo pipefail
+app=$1
+output=$2
+root=$(mktemp -d)
+trap 'rm -rf "$root"' EXIT
+ditto "$app" "$root/Plunder.app"
+ln -s /Applications "$root/Applications"
+hdiutil create -quiet -volname Plunder -srcfolder "$root" -format UDZO -fs HFS+ "$output"
