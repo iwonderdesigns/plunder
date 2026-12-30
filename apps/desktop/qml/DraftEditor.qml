@@ -365,8 +365,14 @@ Sheet {
         const stop = end < 0 ? text.length : end
         const lines = text.slice(start, stop).split("\n")
         const bullet = format === "markdown" ? "- " : "• "
-        const remove = lines.every(line => line.startsWith(bullet))
-        const next = lines.map(line => remove ? line.slice(bullet.length) : bullet + line).join("\n")
+        const filled = lines.filter(line => line.trim())
+        const remove = filled.length > 0 && filled.every(line => line.replace(/^[ \t]*/, "").startsWith(bullet))
+        const next = lines.map(line => {
+            if (lines.length > 1 && !line.trim()) return line
+            const content = line.replace(/^[ \t]*/, "")
+            const indent = line.slice(0, line.length - content.length)
+            return indent + (remove ? content.slice(bullet.length) : bullet + content)
+        }).join("\n")
         body.remove(start, stop)
         body.insert(start, next)
         if (lines.length > 1) body.select(start, start + next.length)

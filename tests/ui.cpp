@@ -4662,6 +4662,12 @@ esac
     QCOMPARE(body->property("text").toString(),QString("- First\n- Second"));
     app.click("draftList");
     QCOMPARE(body->property("text").toString(),QString("First\nSecond"));
+    body->setProperty("text", "First\n\n  Second");
+    QMetaObject::invokeMethod(body, "selectAll");
+    app.click("draftList");
+    QCOMPARE(body->property("text").toString(), "- First\n\n  - Second");
+    app.click("draftList");
+    QCOMPARE(body->property("text").toString(), "First\n\n  Second");
     {
 #ifdef Q_OS_MACOS
       if (QGuiApplication::platformName() == "cocoa") {
