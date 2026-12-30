@@ -29,6 +29,11 @@ test('source archives check test syntax without executing either module', t => {
   manifest.version = '1.1.0'
   manifest.permissions = ['mail.headers', 'send.cancel']
   manifest.events = ['beforeSend']
+  manifest.messageActions = ['review']
+  manifest.views = ['upcoming', 'today', 'later']
+  manifest.preferences.time.default = '15:00'
+  manifest.preferences.confirm = { type: 'toggle', label: 'Confirm', default: true }
+  delete manifest.preferences.cancel
   const pack = () => {
     writeFileSync(join(cwd, 'manifest.json'), JSON.stringify(manifest))
     const result = run('package', '.')
@@ -42,7 +47,10 @@ test('source archives check test syntax without executing either module', t => {
   assert.deepEqual(JSON.parse(diff.stdout).changes, {
     fromVersion: '1.0.0', fromSha256: sha256, files: ['manifest.json'],
     permissions: { added: ['send.cancel'], removed: ['storage'] },
-    events: { added: ['beforeSend'], removed: ['afterReceive', 'afterSend'] }
+    events: { added: ['beforeSend'], removed: ['afterReceive', 'afterSend'] },
+    actions: { added: ['review'], removed: ['remind'] },
+    views: { added: ['later'], removed: ['completed'] },
+    preferences: { added: ['confirm'], removed: ['cancel'], changed: ['time'] }
   })
   // A repack can change executable source without bumping the manifest version.
   const repack = JSON.parse(readFileSync(join(cwd, path), 'utf8'))

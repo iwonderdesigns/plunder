@@ -1,5 +1,6 @@
 // The validator is embedded by Rust. Never import code from the inspected folder.
 import { stripTypeScriptTypes } from 'node:module'
+import { isDeepStrictEqual } from 'node:util'
 import { isUtf8 } from 'node:buffer'
 import { openSync, closeSync, readSync, writeFileSync, fstatSync, constants } from 'node:fs'
 import { spawnSync } from 'node:child_process'
@@ -62,22 +63,31 @@ function inspect(target, pin) {
       { flag: 'wx', mode: 0o600 })
   }
   if (command === 'preview') Object.assign(result, { actions: m.messageActions, views: m.views, preferences: m.preferences })
-  return { result, files }
+  return { result, files, manifest: m }
 }
 
 try {
-  const { result, files } = inspect(target, option === '--sha256' ? expected : undefined)
+  const { result, files, manifest } = inspect(target, option === '--sha256' ? expected : undefined)
   if (option === '--compare-to') {
-    const { result: baseline, files: previous } = inspect(expected)
+    const { result: baseline, files: previous, manifest: prior } = inspect(expected)
     if (result.id !== baseline.id) throw Error('Cannot compare different plugin IDs')
-    const delta = key => ({
-      added: result[key].filter(name => !baseline[key].includes(name)).sort(),
-      removed: baseline[key].filter(name => !result[key].includes(name)).sort()
+    const delta = (next, old) => ({
+      added: next.filter(name => !old.includes(name)).sort(),
+      removed: old.filter(name => !next.includes(name)).sort()
     })
+    const keys = Object.keys(manifest.preferences)
     result.changes = {
       fromVersion: baseline.version, fromSha256: baseline.sha256,
       files: Object.keys(files).filter(key => files[key] !== previous[key]).sort(),
-      permissions: delta('permissions'), events: delta('events')
+      permissions: delta(manifest.permissions, prior.permissions),
+      events: delta(manifest.events, prior.events),
+      actions: delta(manifest.messageActions, prior.messageActions),
+      views: delta(manifest.views, prior.views),
+      preferences: {
+        ...delta(keys, Object.keys(prior.preferences)),
+        changed: keys.filter(key => Object.hasOwn(prior.preferences, key) &&
+          !isDeepStrictEqual(manifest.preferences[key], prior.preferences[key])).sort()
+      }
     }
   }
   console.log(JSON.stringify(result))
