@@ -62,6 +62,13 @@ test('source archives check test syntax without executing either module', t => {
   assert.equal(checked.status, 0, checked.stderr)
   assert.equal(JSON.parse(checked.stdout).sha256, sha256)
   assert.deepEqual(JSON.parse(checked.stdout).fileSha256, digests)
+  const preview = run('inspect', path, '--preview', '--sha256', sha256)
+  assert.equal(preview.status, 0, preview.stderr)
+  assert.deepEqual(JSON.parse(preview.stdout), JSON.parse(run('preview', '.').stdout))
+  assert.ok(!('preferences' in JSON.parse(checked.stdout)))
+  const mismatch = run('inspect', path, '--preview', '--sha256', '0'.repeat(64))
+  assert.notEqual(mismatch.status, 0)
+  assert.equal(mismatch.stdout, '')
   const manifest = JSON.parse(read('../plugins/follow-ups/manifest.json'))
   manifest.version = '1.1.0'
   manifest.author = 'Another synthetic author'

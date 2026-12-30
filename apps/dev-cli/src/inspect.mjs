@@ -86,7 +86,6 @@ function inspect(target, pin) {
     writeFileSync(result.path, JSON.stringify({ format: 'plunder-source-1', files, sha256: result.sha256 }),
       { flag: 'wx', mode: 0o600 })
   }
-  if (command === 'preview') Object.assign(result, { actions: m.messageActions, views: m.views, preferences: m.preferences })
   return { result, files, manifest: m }
 }
 
@@ -97,11 +96,16 @@ try {
     if (!options.length) throw Error('Missing value for ' + flag)
     return options.shift()
   }
+  const preview = command === 'inspect' && options[0] === '--preview'
+  if (preview) options.shift()
   const pin = take('--sha256')
   const baselinePath = take('--compare-to')
   const baselinePin = baselinePath === undefined ? undefined : take('--baseline-sha256')
   if (options.length) throw Error('Unexpected inspection option')
   const { result, files, manifest } = inspect(target, pin)
+  if (command === 'preview' || preview) {
+    Object.assign(result, { actions: manifest.messageActions, views: manifest.views, preferences: manifest.preferences })
+  }
   if (baselinePath !== undefined) {
     const { result: baseline, files: previous, manifest: prior } = inspect(baselinePath, baselinePin)
     if (result.id !== baseline.id) throw Error('Cannot compare different plugin IDs')

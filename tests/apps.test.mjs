@@ -315,6 +315,8 @@ test('developer CLI scaffolds, refuses overwrites and runs the plugin smoke test
   assert.equal(reviewed, pkg.sha256)
   assert.equal(JSON.parse(run('inspect', pkg.path)).sha256, pkg.sha256)
   assert.equal(JSON.parse(run('inspect', pkg.path, '--sha256', pkg.sha256)).sha256, pkg.sha256)
+  assert.deepEqual(JSON.parse(run('inspect', pkg.path, '--preview', '--sha256', pkg.sha256)),
+    JSON.parse(run('preview', dir)))
   const compare = ['inspect', pkg.path, '--compare-to', pkg.path, '--baseline-sha256']
   assert.equal(JSON.parse(run(...compare, pkg.sha256)).changes.fromSha256, pkg.sha256)
   assert.equal(JSON.parse(run('inspect', pkg.path, '--sha256', pkg.sha256,

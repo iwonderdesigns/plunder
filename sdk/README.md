@@ -158,6 +158,11 @@ To package exactly the files you reviewed, record `sha256` from `plugin check`
 and run `build/plunder-dev plugin package plugins/follow-ups --sha256 DIGEST`.
 A mismatch stops packaging before it creates an archive.
 
+To preview a packaged plugin without extracting it, run
+`build/plunder-dev plugin inspect FILE --preview --sha256 DIGEST`.
+The result includes declared message actions, views and preferences. Treat
+labels and defaults as untrusted text. The command never runs the plugin.
+
 Before reviewing an update, run
 `build/plunder-dev plugin inspect NEW --compare-to OLD`. Both paths must
 contain valid source archives for the same plugin ID. Append `--baseline-sha256 DIGEST`
