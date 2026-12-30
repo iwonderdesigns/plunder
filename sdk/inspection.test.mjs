@@ -83,6 +83,7 @@ test('source archives check test syntax without executing either module', t => {
   manifest.messageActions = ['review']
   manifest.views = ['upcoming', 'today', 'later']
   manifest.preferences.time.default = '15:00'
+  manifest.preferences.time.label = 'Private setting label'
   manifest.preferences.confirm = { type: 'toggle', label: 'Confirm', default: true }
   delete manifest.preferences.cancel
   const pack = () => {
@@ -113,6 +114,7 @@ test('source archives check test syntax without executing either module', t => {
     events: { added: ['beforeSend'], removed: ['afterReceive', 'afterSend'] },
     actions: { added: ['review'], removed: ['remind'] },
     views: { added: ['later'], removed: ['completed'] },
+    preferenceFields: { time: ['default', 'label'] },
     preferences: { added: ['confirm'], removed: ['cancel'], changed: ['time'] }
   })
   // A repack can change executable source without bumping the manifest version.
@@ -139,7 +141,8 @@ test('source archives check test syntax without executing either module', t => {
   assert.notEqual(changed['index.mts'], digests['index.mts'])
   assert.deepEqual(changed, { ...digests, 'index.mts': changed['index.mts'] })
   assert.deepEqual(JSON.parse(sameVersion.stdout).changes.metadata, [])
-  assert.doesNotMatch(diff.stdout, /Another synthetic author|Updated label|Updated translation|Suivis/)
+  assert.deepEqual(JSON.parse(sameVersion.stdout).changes.preferenceFields, {})
+  assert.doesNotMatch(diff.stdout, /Private setting label|Another synthetic author|Updated label|Updated translation|Suivis/)
   assert.equal(JSON.parse(sameVersion.stdout).changes.version, 'same')
   const downgrade = run('inspect', path, '--compare-to', update)
   assert.equal(JSON.parse(downgrade.stdout).changes.version, 'downgrade')

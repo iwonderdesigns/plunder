@@ -120,6 +120,7 @@ try {
       changed: Object.keys(next).filter(key => Object.hasOwn(old, key) &&
         !isDeepStrictEqual(next[key], old[key])).sort()
     })
+    const preferences = fields(manifest.preferences, prior.preferences)
     const locales = fields(manifest.strings, prior.strings)
     const affected = [...locales.added, ...locales.removed, ...locales.changed].sort()
     result.changes = {
@@ -135,7 +136,9 @@ try {
       locales,
       translationKeys: Object.fromEntries(affected.map(locale => [locale,
         fields(manifest.strings[locale] ?? {}, prior.strings[locale] ?? {})])),
-      preferences: fields(manifest.preferences, prior.preferences)
+      preferences,
+      preferenceFields: Object.fromEntries(preferences.changed.map(key => [key,
+        fields(manifest.preferences[key], prior.preferences[key]).changed]))
     }
   }
   console.log(JSON.stringify(result))

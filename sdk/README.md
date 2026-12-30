@@ -184,7 +184,9 @@ is valid. To pin both archives in one check, run
 Either mismatch stops the command before it prints a comparison. The JSON shows the
 baseline version and digest alongside added and removed permissions,
 events, message actions, views and preferences. Check `changes.preferences.changed`
-for existing settings whose type, label or default changed. The `changes.files` list names every changed source file, including
+for existing settings whose type, label or default changed.
+`changes.preferenceFields` identifies those fields by name for each changed
+setting without printing their values. The `changes.files` list names every changed source file, including
 same-version replacements. Check `changes.version` for `upgrade`, `downgrade`
 or `same` based on the numeric version components. The `changes.metadata`
 list names changed author, entry, minimumHost, name and strings fields
