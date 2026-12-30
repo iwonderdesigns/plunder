@@ -45,7 +45,7 @@ test('source archives check test syntax without executing either module', t => {
   const diff = run('inspect', update, '--compare-to', path)
   assert.equal(diff.status, 0, diff.stderr)
   assert.deepEqual(JSON.parse(diff.stdout).changes, {
-    fromVersion: '1.0.0', fromSha256: sha256, files: ['manifest.json'],
+    fromVersion: '1.0.0', fromSha256: sha256, version: 'upgrade', files: ['manifest.json'],
     permissions: { added: ['send.cancel'], removed: ['storage'] },
     events: { added: ['beforeSend'], removed: ['afterReceive', 'afterSend'] },
     actions: { added: ['review'], removed: ['remind'] },
@@ -65,6 +65,9 @@ test('source archives check test syntax without executing either module', t => {
   assert.equal(substituted.stdout, '')
   const sameVersion = run('inspect', 'repack', '--compare-to', path)
   assert.equal(sameVersion.status, 0, sameVersion.stderr)
+  assert.equal(JSON.parse(sameVersion.stdout).changes.version, 'same')
+  const downgrade = run('inspect', path, '--compare-to', update)
+  assert.equal(JSON.parse(downgrade.stdout).changes.version, 'downgrade')
   assert.deepEqual(JSON.parse(sameVersion.stdout).changes.files, ['index.mts'])
   assert.doesNotMatch(sameVersion.stdout, /never import/)
   manifest.id = 'example.other'

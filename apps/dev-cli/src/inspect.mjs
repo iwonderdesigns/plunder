@@ -30,6 +30,15 @@ function read(path, limit) {
   } finally { closeSync(fd) }
 }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+function versionChange(next, previous) {
+  const before = previous.split('.').map(BigInt)
+  for (const [i, value] of next.split('.').map(BigInt).entries()) {
+    if (value > before[i]) return 'upgrade'
+    if (value < before[i]) return 'downgrade'
+  }
+  return 'same'
+}
+
 function inspect(target, pin) {
   const archive = command === 'inspect' ? JSON.parse(read(target, 8 * 1024 * 1024)) : undefined
   if (command === 'inspect' && (archive?.format !== 'plunder-source-1' ||
@@ -80,6 +89,7 @@ try {
     const keys = Object.keys(manifest.preferences)
     result.changes = {
       fromVersion: baseline.version, fromSha256: baseline.sha256,
+      version: versionChange(result.version, baseline.version),
       files: Object.keys(files).filter(key => files[key] !== previous[key]).sort(),
       permissions: delta(manifest.permissions, prior.permissions),
       events: delta(manifest.events, prior.events),
