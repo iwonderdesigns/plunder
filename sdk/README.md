@@ -162,3 +162,17 @@ only for the session and cannot be serialized. Retain pending entries in
 acceptance order for each plugin and account. A later receipt waits until
 earlier ones are acknowledged. Retrying out of order returns false. Revoking
 a grant invalidates all its handles, even after re-enabling the same plugin.
+
+### Callback deadlines
+
+The trusted SDK broker waits up to two seconds per asynchronous callback
+operation, with a five-second total for send checks. Tests can shorten the
+per-operation limit with `new Broker(milliseconds)`. An expired send check
+holds transport. If an observer times out after acceptance, the message stays
+sent. Check `broker.timedOut(pluginId, account)` before retrying. A timed-out
+session loses storage and shortcuts. Its old handles cannot resume delivery.
+Revoke it and enable a new session to process future events.
+
+These timers require a responsive JavaScript event loop. A synchronous loop
+can block the simulator. Only run trusted fixtures. The reviewed service pilot
+uses a QuickJS interrupt and a separate process with a host deadline.

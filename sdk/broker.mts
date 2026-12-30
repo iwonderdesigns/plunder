@@ -100,8 +100,24 @@ export class Broker {
       .sort((a, b) => a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   }
 
+  timedOut(id: string, account: string) {
+    return this.#sessions.get(key(id, account))?.grant.signal.reason instanceof DeadlineExceeded
+  }
+
+  async #observe(session: Session, work: () => Promise<boolean>) {
+    const { grant } = session
+    if (grant.signal.aborted) return false
+    try {
+      return await bounded(work(), this.#timeout, grant.signal)
+    } catch (error) {
+      if (error instanceof DeadlineExceeded) grant.abort(error)
+      if (!grant.signal.aborted) throw error
+      return false
+    }
+  }
+
   shortcut(account: string, chord: string) {
-    const matches = this.#for(account).filter(s => chord && s.shortcut === chord)
+    const matches = this.#for(account).filter(s => !s.grant.signal.aborted && chord && s.shortcut === chord)
     if (matches.length > 1) throw Error('Shortcut conflict')
     return matches[0]?.id
   }
@@ -151,7 +167,7 @@ export class Broker {
       // sends stay held until the host explicitly replaces the failed grant.
       const result = bounded(check, Math.min(remaining, this.#timeout), s.grant.signal)
         .catch(error => {
-          if (error instanceof DeadlineExceeded) s.grant.abort()
+          if (error instanceof DeadlineExceeded) s.grant.abort(error)
           if (!current(s)) throw Error('Send grants changed')
           throw error
         })
@@ -165,7 +181,7 @@ export class Broker {
       throw Error('Send grants changed')
     const receipt = crypto.randomUUID()
     await transport()
-    const observers = sessions.filter(s => current(s) && s.app.ui.hooks.afterSend)
+    const observers = sessions.filter(s => current(s) && !s.grant.signal.aborted && s.app.ui.hooks.afterSend)
     const attempts = observers.map(s => this.#delivery(s, mail, receipt))
     const results = await Promise.all(attempts.map(attempt => attempt.retry()))
     const pending = attempts.filter((_, i) => !results[i] && current(observers[i]))
@@ -182,7 +198,8 @@ export class Broker {
         if (!current()) return false
         if (sequence <= session.acknowledged) return true
         if (sequence !== session.acknowledged + 1) return false
-        if (!await session.app.accepted(mail, receipt) || !current()) return false
+        const done = await this.#observe(session, () => session.app.accepted(mail, receipt))
+        if (!done || !current()) return false
         session.acknowledged = sequence
         return true
       })
@@ -196,7 +213,11 @@ export class Broker {
     const mail = publicHeaders(headers)
     await Promise.all(this.#for(mail.account).map(s => {
       s.tail = s.tail.then(async () => {
-        if (this.#sessions.get(key(s.id, mail.account)) === s) await s.app.receive(mail)
+        if (this.#sessions.get(key(s.id, mail.account)) !== s) return
+        await this.#observe(s, async () => {
+          await s.app.receive(mail)
+          return true
+        })
       })
       return s.tail
     }))

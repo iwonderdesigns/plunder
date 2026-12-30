@@ -355,3 +355,55 @@ test('a timed out guard holds transport and cannot authorize a later send', { ti
   await send()
   assert.equal(deliveries, 1)
 })
+
+test('a stalled receipt cannot undo transport or regain storage after timeout', { timeout: 2000 }, async () => {
+  const broker = new Broker(40)
+  const release = Promise.withResolvers()
+  let store
+  let deliveries = 0
+  await observer(broker, ctx => {
+    store = ctx.storage
+    return { hooks: { afterSend: () => release.promise } }
+  })
+  const result = await broker.send(fixtures.headers, [], async () => { deliveries++ })
+  assert.equal(result.sent, true)
+  assert.equal(broker.timedOut('test.lifecycle', 'work'), true)
+  assert.equal(broker.timedOut('test.lifecycle', 'home'), false)
+  assert.equal(broker.shortcut('work', 'Ctrl+L'), undefined)
+  assert.throws(() => store.set('late', true), /revoked/)
+  release.resolve()
+  assert.equal(await result.pending[0].retry(), false)
+  assert.equal(deliveries, 1)
+  await broker.revoke('test.lifecycle', 'work')
+  await observer(broker, () => ({}))
+  assert.equal(broker.timedOut('test.lifecycle', 'work'), false)
+})
+
+test('incoming timeout drops queued callbacks and leaves the host responsive', { timeout: 2000 }, async () => {
+  const broker = new Broker(40)
+  const calls = []
+  await observer(broker, () => ({ hooks: {
+    beforeReceive(mail) { calls.push(mail.id); return new Promise(() => {}) },
+    afterReceive() { calls.push('unexpected') }
+  } }))
+  await Promise.all([broker.receive(fixtures.headers), broker.receive({ ...fixtures.headers, id: 'later' })])
+  assert.deepEqual(calls, [fixtures.headers.id])
+  assert.equal(broker.timedOut('test.lifecycle', 'work'), true)
+  await broker.revoke('test.lifecycle', 'work')
+})
+
+test('revoking a stalled acceptance releases the host without replay or timeout', { timeout: 1500 }, async () => {
+  const broker = new Broker()
+  const started = Promise.withResolvers()
+  await observer(broker, () => ({ hooks: {
+    afterSend() { started.resolve(); return new Promise(() => {}) }
+  } }))
+  let deliveries = 0
+  const send = broker.send(fixtures.headers, [], async () => { deliveries++ })
+  await started.promise
+  await broker.revoke('test.lifecycle', 'work')
+  assert.deepEqual(await send, { sent: true })
+  assert.equal(deliveries, 1)
+  await observer(broker, () => ({}))
+  assert.equal(broker.timedOut('test.lifecycle', 'work'), false)
+})
