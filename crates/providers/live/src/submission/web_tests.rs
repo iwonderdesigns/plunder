@@ -925,3 +925,63 @@ fn old_lookup_cannot_revoke_or_throttle_a_replacement_connection() {
         assert_eq!(p.pending_count("a").unwrap(), 1);
     }
 }
+
+#[test]
+fn jmap_reapproval_requires_a_new_check_after_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let open =
+        || Profile::open_keyed(&dir.path().join("mail.db"), String::new(), &[8; 32]).unwrap();
+    let mut p = open();
+    let mut v = seed(&p, false, dir.path());
+    p.dispatch_once("a", "draft", 2, || Err(Error::Offline))
+        .unwrap();
+    v["action"] = json!("check-send");
+    let mid: String =
+        p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
+            .unwrap();
+    let result = serve(
+        |_, bytes| {
+            let (method, _) = call(bytes);
+            let response = match method.as_str() {
+                "Mailbox/get" => folders(),
+                "Email/query" => json!({"total":1,"ids":["m"]}),
+                "Email/get" => {
+                    let other = open();
+                    other.access("a", true).unwrap();
+                    other
+                        .db
+                        .execute(
+                            "INSERT INTO senders VALUES('a','sender@example.invalid',NULL,NULL)",
+                            [],
+                        )
+                        .unwrap();
+                    json!({"list":[{"id":"m","messageId":[mid.trim_matches(['<','>'])],"mailboxIds":{"s":true},"keywords":{}}]})
+                }
+                _ => panic!("unexpected JMAP write"),
+            };
+            jmap(&method, response)
+        },
+        |addr| {
+            p.test_web = Some(addr);
+            p.draft("a", &v)
+        },
+    );
+    assert_eq!(result, Err(Error::Stale));
+    drop(p);
+    let mut fresh = open();
+    assert_events(&fresh, "a", &mid, 0);
+    assert_eq!(fresh.draft("a", &v), Err(Error::Stale));
+    let original = v["generation"].clone();
+    v["generation"] = json!(fresh.generation("a").unwrap());
+    assert_ne!(original, v["generation"]);
+    verify_recovery(&mut fresh, false, &v, &mid);
+    let recorded: String = fresh
+        .db
+        .query_row(
+            "SELECT generation FROM after_send WHERE mid=?",
+            [&mid],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(original, recorded);
+}
