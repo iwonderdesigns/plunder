@@ -335,10 +335,18 @@ fn background_job(args: &[PathBuf]) -> bool {
     }
 }
 
+fn main() -> io::Result<()> {
+    // Synchronous plugin children need no service runtime or reactor descriptors.
+    let args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    if let Some(worker) = plugin_worker::Worker::parse(&args) {
+        return plugin_worker::child(worker);
+    }
+    service_main(args)
+}
+
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> io::Result<()> {
+async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
     const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd --check-send-guard | plunderd provider COMMAND | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
-    let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
     if args.len() == 1 && args[0].as_os_str() == "--check-send-guard" {
         // Exercise the actual blocking dispatch callback, subprocess and
         // watchdog with fixed probes, without opening any mailbox.
@@ -360,9 +368,6 @@ async fn main() -> io::Result<()> {
     if background_job(&args) {
         // Scheduling is best effort. A restricted environment must still sync.
         let _ = rustix::process::nice(5);
-    }
-    if let Some(worker) = plugin_worker::Worker::parse(&args) {
-        return plugin_worker::child(worker);
     }
     if args.len() == 1 && args[0].as_os_str() == "--extract-pdf" {
         return extraction::pdf_child();

@@ -94,7 +94,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending disabled in normal releases pending acceptance.
 
 - [x] Verify the shipped Subject check on connected sends. [Reproduce the supervised checks and loopback transport tests](docs/read-only-alpha.md#m43-verification). Third-party activation remains under M5.
-- [ ] Verify controlled Gmail delivery and reconciliation.
+- [ ] Verify controlled Gmail delivery and reconciliation. Deferred while M5.2 proceeds.
 - [x] Verify controlled SMTP delivery and IMAP reconciliation on local Stalwart 0.15.5.
 - [x] Verify controlled JMAP delivery and reconciliation on local Stalwart 0.15.5.
 
@@ -255,6 +255,12 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 | **Preview release · applicable M6 checks** after the M4 subset | Prepare a signed, notarized Apple Silicon DMG and native Arch-family packages for x86-64 and ARM64. Test clean install, upgrade, rollback and removal. | Complete the [preview checklist](REVIEW.md#preview-checklist) across the target matrix. Mail works without AI, third-party plugins or a Plunder account. Document limitations by provider and platform. |
 
 ## M5 · Plugin beta verification
+
+**M5.2 Linux worker isolation**
+
+- Both worker modes bypass the service runtime and its reactor descriptors. The worker flag test passed.
+<!-- m52-linux -->
+
 
 The reviewed Follow-ups bundle runs in the sample service. Controlled sending supports the bundled Subject check with separate account approval. The [developer CLI](sdk/README.md#local-source-review)
 can inspect source archives. The [trusted simulator](sdk/simulator.mts) runs separately.
