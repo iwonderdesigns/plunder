@@ -1963,13 +1963,16 @@ private slots:
         "case \"$2\" in\n"
         "status) echo '{\"account\":\"other\",\"status\":\"connected\"}'\n"
         "test ! -e removed || exit 0\n"
+        "guard=off; test ! -e required || guard=required\n"
         "write=false; test ! -e editable || write=true\n"
         "state=connected; test ! -e paused || state=disconnected\n"
-        "echo '{\"account\":\"lab\",\"writable\":'\"$write\"',\"provider\":\"imap\",\"policy\":{\"days\":90,\"minutes\":15,\"mode\":\"manual\"},\"generation\":\"v1\",\"status\":\"'\"$state\"'\"}' ;;\n"
+        "echo '{\"account\":\"lab\",\"sendSetup\":true,\"subjectCheck\":\"'\"$guard\"'\",\"writable\":'\"$write\"',\"provider\":\"imap\",\"policy\":{\"days\":90,\"minutes\":15,\"mode\":\"manual\"},\"generation\":\"v1\",\"status\":\"'\"$state\"'\"}' ;;\n"
         "manage) test \"$3\" = lab; data=$(cat)\n"
         "case \"$data\" in *'\"generation\":\"v1\"'*) ;; *) exit 1;; esac\n"
         "case \"$data\" in\n"
         "*'\"action\":\"configure\"'*'\"days\":null'*'\"mode\":\"poll\"'*) touch configured ;;\n"
+        "*'\"action\":\"subject-check\"'*'\"permissions\":[\"mail.headers\",\"send.cancel\"]'*'\"required\":true'*) touch required ;;\n"
+        "*'\"action\":\"subject-check\"'*'\"required\":false'*) mv required revoked ;;\n"
         "*'\"action\":\"disconnect\"'*) touch paused ;;\n"
         "*'\"action\":\"reauthorize\"'*'\"secret\":\"test\"'*) mv paused resumed ;;\n"
         "*'\"action\":\"enable-edits\"'*'\"secret\":\"test\"'*) touch editable ;;\n"
@@ -1980,7 +1983,7 @@ private slots:
     runner.close();
     QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
     app.theme.setChoice("tokyo-night");
-    QVERIFY(app.open());
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa"));
     app.win->resize(1100, 800);
     app.call("preferences");
     QTRY_COMPARE(app.providers.accounts().size(), 2);
@@ -2029,6 +2032,24 @@ private slots:
     app.item("reauthorizeSecret")->setProperty("text", "test");
     app.click("confirmManage");
     QTRY_VERIFY(app.providers.accounts().last().toMap()["writable"].toBool());
+    choose("subjectCheckSettings");
+    QTRY_VERIFY(app.item("cancelManage")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.item("confirmManage")->isVisible());
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("required")));
+    for (const auto expected : {QString("required"), QString("off")}) {
+      choose("subjectCheckSettings");
+      QTRY_VERIFY(app.item("cancelManage")->hasActiveFocus());
+      auto *confirm = app.item("confirmManage");
+      QCOMPARE(confirm->height(),36.);
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(120);
+        QVERIFY(app.win->grabWindow().save(dir + "/Check-" + expected + ".png"));
+      }
+      confirm->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTRY_COMPARE(app.providers.accounts().last().toMap()["subjectCheck"].toString(), expected);
+    }
     choose("editAccess");
     QTRY_VERIFY(!app.item("reauthorizeSecret")->isVisible());
     app.item("confirmManage")->forceActiveFocus(Qt::TabFocusReason);
@@ -2258,7 +2279,7 @@ else if (command === 'draft') {
     runner.close();
     QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
     app.theme.setChoice("light");
-    QVERIFY(app.open());
+    QVERIFY(app.open(QGuiApplication::platformName() == "cocoa"));
     const auto sample = app.ids();
     QTRY_COMPARE(app.providers.accounts().size(), 2);
     QTRY_VERIFY(app.item("liveCompose")->isVisible() && !app.providers.busy());
@@ -2391,7 +2412,15 @@ else if (command === 'draft') {
     app.click("sendConnected");
     QTRY_VERIFY(app.item("undoConnectedSend")->isVisible());
     QVERIFY(body->property("readOnly").toBool());
-    QTest::keyClick(app.win,Qt::Key_Z,Qt::ControlModifier);
+    // Cocoa can expose a terminal-launched window without making it key.
+    // Window shortcuts require activation. Exercise the focused button in
+    // that case and keep the shortcut assertion on active windows.
+    if (QGuiApplication::platformName() == "cocoa" && !app.win->isActive()) {
+      QTRY_VERIFY(app.item("undoConnectedSend")->hasActiveFocus());
+      QTest::keyClick(app.win, Qt::Key_Space);
+    } else {
+      QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    }
     QTRY_VERIFY(app.item("sendConnected")->isVisible() && app.item("sendConnected")->isEnabled());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
     app.click("scheduleSend");
@@ -2432,7 +2461,7 @@ else if (command === 'draft') {
     QTest::keyClick(app.win,Qt::Key_Return);
     QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
     QCOMPARE(editor->property("seconds").toInt(),0);
-    for (const auto state : {QByteArray("blocked"), QByteArray("rejected")}) {
+    for (const auto state : {QByteArray("blocked"), QByteArray("rejected"), QByteArray("held"), QByteArray("subject-required")}) {
       QFile hold(app.dir.filePath("send-hold"));
       QVERIFY(hold.open(QIODevice::WriteOnly));
       QCOMPARE(hold.write(state),state.size());
@@ -2444,7 +2473,9 @@ else if (command === 'draft') {
       QCOMPARE(edit->height(),36);
       QVERIFY(!app.item("sendNowConnected")->isVisible());
       QVERIFY(body->property("readOnly").toBool());
-      const auto status = state == "blocked" ? QString("Not sent") : QString("rejected");
+      const auto status = state == "held" ? QString("Held for review") :
+                          state == "subject-required" ? QString("Subject required") :
+                          state == "blocked" ? QString("Not sent") : QString("rejected");
       QVERIFY(app.item("draftStatus")->property("text").toString().contains(status));
       QVERIFY(QMetaObject::invokeMethod(editor, "close"));
       QTRY_VERIFY(!body->isVisible() && !app.providers.busy());

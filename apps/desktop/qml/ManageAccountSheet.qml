@@ -10,6 +10,8 @@ Sheet {
     property string action: ""
     property string error: ""
     readonly property bool sending: action === "sender"
+    readonly property bool subjectCheck: action === "subject-check"
+    readonly property bool revokeCheck: account.subjectCheck === "required"
     readonly property bool smtp: sending && account.provider === "imap" && !account.sender
     readonly property bool configuring: action === "configure"
     readonly property bool enabling: action === "enable-edits"
@@ -44,7 +46,10 @@ Sheet {
     function submit() {
         if (busy) return
         const data = {action, generation: account.generation}
-        if (sending) {
+        if (subjectCheck) {
+            data.required = !revokeCheck
+            if (data.required) data.permissions = ["mail.headers", "send.cancel"]
+        } else if (sending) {
             data.disable = !!account.sender
             data.address = sendAddress.text.trim()
             if (smtp) {
@@ -104,7 +109,7 @@ Sheet {
             Layout.fillWidth: true
             styleName: "heading"
             wrapMode: Text.Wrap
-            text: (dialog.sending ? qsTr("Outgoing mail for %1") : dialog.configuring ? qsTr("Sync settings for %1") : dialog.removing ? qsTr("Remove %1 from this computer?") :
+            text: (dialog.subjectCheck ? qsTr("Subject check for %1") : dialog.sending ? qsTr("Outgoing mail for %1") : dialog.configuring ? qsTr("Sync settings for %1") : dialog.removing ? qsTr("Remove %1 from this computer?") :
                    dialog.enabling ? qsTr("Allow edits for %1?") :
                    dialog.disabling ? qsTr("Make %1 read-only?") :
                    dialog.signing ? qsTr("Sign in to %1") :
@@ -115,7 +120,10 @@ Sheet {
             Layout.fillWidth: true
             visible: !!dialog.action && !dialog.configuring
             wrapMode: Text.Wrap
-            text: dialog.sending ? (dialog.account.sender ? qsTr("Disable sending from %1?").arg(dialog.account.sender) :
+            text: dialog.subjectCheck ? (dialog.revokeCheck ?
+                      qsTr("Stop checking subjects? Queued and scheduled messages will stay in Pending until you review them.") :
+                      qsTr("Allow Plunder’s bundled Subject check to read the subject and stop sending if it’s blank. If the check can’t run, the message stays in Pending for review.")) :
+                  dialog.sending ? (dialog.account.sender ? qsTr("Disable sending from %1?").arg(dialog.account.sender) :
                       qsTr("Use an approved test identity. Send will submit real mail after the countdown.")) :
                   dialog.removing && dialog.account.drafts > 0 ? qsTr("Delete or copy your local drafts before removing this account.") :
                   dialog.removing ? qsTr("Downloaded mail, local settings and credentials for this account will be deleted. Mail on the server won’t change.") :
@@ -141,6 +149,14 @@ Sheet {
                 Layout.fillWidth: true
                 text: dialog.account.sender ? qsTr("Disable sending…") : qsTr("Set up sending…")
                 onClicked: dialog.choose("sender")
+            }
+            Tool {
+                objectName: "subjectCheckSettings"
+                visible: !!dialog.account.sendSetup && !!dialog.account.writable
+                Layout.fillWidth: true
+                text: dialog.revokeCheck ? qsTr("Disable subject check…") :
+                      dialog.account.subjectCheck === "review" ? qsTr("Review subject check…") : qsTr("Require a subject check…")
+                onClicked: dialog.choose("subject-check")
             }
             Tool {
                 objectName: "reauthorizeAccount"
@@ -295,6 +311,7 @@ Sheet {
                 visible: !!dialog.action
                 text: dialog.busy ? qsTr("Working…") : dialog.removing ? qsTr("Remove account") :
                       dialog.disabling ? qsTr("Make read-only") : dialog.enabling ? qsTr("Sign in and allow edits") :
+                      dialog.subjectCheck ? (dialog.revokeCheck ? qsTr("Disable check") : qsTr("Allow and require check")) :
                       dialog.sending ? (dialog.account.sender ? qsTr("Disable sending") : qsTr("Enable sending")) :
                       dialog.configuring ? qsTr("Save") : dialog.signing ? qsTr("Sign in") : qsTr("Disconnect")
                 enabled: !dialog.busy && !(dialog.removing && dialog.account.drafts > 0)

@@ -1171,6 +1171,8 @@ Pane {
                             preview: modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, hh:mm")) :
                                      modelData.submission === "scheduled" ? qsTr("Scheduled · %1").arg(modelData.account) :
                                      modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
+                                     modelData.submission === "held" ? qsTr("Held for review · %1").arg(modelData.account) :
+                                     modelData.submission === "subject-required" ? qsTr("Subject required · %1").arg(modelData.account) :
                                      modelData.submission === "blocked" ? qsTr("Not sent · %1").arg(modelData.account) :
                                      modelData.submission === "rejected" ? qsTr("Rejected · %1").arg(modelData.account) :
                                      modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :

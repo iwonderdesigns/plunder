@@ -83,7 +83,7 @@ Sheet {
     property string submission: ""
     property double scheduleAt: 0
     readonly property bool scheduled: submission === "scheduled"
-    readonly property bool notSent: submission === "blocked" || submission === "rejected"
+    readonly property bool notSent: ["blocked", "rejected", "held", "subject-required"].includes(submission)
     property string sendProblem: ""
     property int seconds: 0
     readonly property bool frozen: !!submission
@@ -832,6 +832,8 @@ Sheet {
                 wrapMode: Text.Wrap
                 text: editor.externalEditing ? qsTr("Waiting for external editor…") : editor.externalError || editor.sendProblem || (editor.scheduled ? qsTr("Scheduled for %1. Close to allow delivery.").arg(new Date(editor.scheduleAt * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)) : editor.submission === "queued" ?
                     (editor.seconds ? qsTr("Sending from %1 in %2 s").arg(editor.sender).arg(editor.seconds) : qsTr("Queued. Review before sending."))
+                    : editor.submission === "held" ? qsTr("Held for review. Check plugin access in Accounts.")
+                    : editor.submission === "subject-required" ? qsTr("Subject required. Edit the draft to add one.")
                     : editor.submission === "blocked" ? qsTr("Not sent. Check your connection and sending account.")
                     : editor.submission === "rejected" ? qsTr("The server rejected this message. Review the addresses and content.")
                     : editor.submission === "uncertain" ? qsTr("Acceptance unknown. Check Sent before sending another copy.")
