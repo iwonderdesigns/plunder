@@ -2585,13 +2585,13 @@ esac
       QCOMPARE(result[1].toString(), valid ? QString("valid") : QString());
     }
     QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
-    script.write("#!/bin/sh\ncat >/dev/null\nprintf 'One\\r\\nTwo\\rThree\\n'\n");
+    script.write("#!/bin/sh\ncat >/dev/null\nprintf 'One\\r\\nTwo\\rThree\\342\\200\\250Four\\342\\200\\251Five\\n'\n");
     script.close();
     formats.editExternal("Original");
     QTRY_COMPARE(done.size(), 1);
     const auto lines = done.takeFirst();
     QVERIFY(lines[0].toBool());
-    QCOMPARE(lines[1].toString(), "One\nTwo\nThree\n");
+    QCOMPARE(lines[1].toString(), "One\nTwo\nThree\nFour\nFive\n");
     // Neither a failed edit nor cancellation may return a partial result
     // or leave it in the next editor session.
     for (bool cancel : {false, true}) {

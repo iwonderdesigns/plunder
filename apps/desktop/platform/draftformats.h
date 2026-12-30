@@ -37,6 +37,7 @@ class DraftFormats : public QObject {
     auto text = ok ? QString::fromUtf8(output) : QString();
     // Match the line separators used by the editor and its checkpoints.
     text.replace("\r\n", "\n").replace('\r', '\n');
+    text.replace(QChar::LineSeparator, '\n').replace(QChar::ParagraphSeparator, '\n');
     output.clear();
     // A UTF-8 byte order mark alone decodes to an empty document.
     emit externalFinished(ok && !text.isEmpty(), text);
