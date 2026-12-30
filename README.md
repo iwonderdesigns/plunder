@@ -71,7 +71,7 @@ bin/run
 
 Both copies of `plunderd` use the same signature. The build caches the signed helper under `build/development-signing` and seals the outer app ad hoc. This is for local development only. macOS may request access to the signing key and ask once per existing item when switching identities. Only grant persistent access if you trust the requesting service and the builds signed with that identity. Leave the variable unset for the default build. Never delete profile keys to clear prompts.
 
-Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
+Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. The layout stays in place with bars over names, subjects and text, and connected accounts are numbered. Times, labels and unread counts stay visible. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
 
 Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
 

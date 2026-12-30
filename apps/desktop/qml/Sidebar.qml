@@ -5,6 +5,8 @@ import "controls"
 Rectangle {
     id: side
     required property var app
+    // Shown on the privacy screen, with the names of connected accounts hidden.
+    property bool masked: false
     color: theme.colors["surface-sidebar"]
     // Put keyboard focus on the current mailbox.
     function reveal() { nav.focusRow(app.views.findIndex(item => item.key === app.activeView)) }
@@ -27,6 +29,7 @@ Rectangle {
             Layout.fillWidth: true
             Layout.bottomMargin: 8
             objectName: "composeButton"
+            inert: side.masked
             text: qsTr("Compose")
             glyph: "square-pen"
             glyphSize: 18
@@ -68,7 +71,8 @@ Rectangle {
                     width: parent.width
                     objectName: "nav-" + entry.modelData.key
                     spacing: 12
-                    text: entry.modelData.name
+                    inert: side.masked
+                    text: side.masked ? side.app.maskedName(entry.modelData.key) : entry.modelData.name
                     glyph: entry.modelData.icon
                     current: side.app.activeView === entry.modelData.key
                     iconInk: theme.colors[entry.modelData.hue ? "hue-" + entry.modelData.hue : current ? "accent-text" : "text-muted"]
@@ -97,6 +101,7 @@ Rectangle {
             glyph: "settings"
             iconInk: theme.colors["text-muted"]
             action: side.app.commands.preferences
+            inert: side.masked
             showKeys: false
         }
     }

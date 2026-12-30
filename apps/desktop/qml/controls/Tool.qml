@@ -20,6 +20,8 @@ AbstractButton {
     property bool current: false
     // For the highlighted choice of a list whose text field keeps the focus.
     property bool ringed: false
+    // Part of a picture of the window, so disabled without looking it.
+    property bool inert: false
     property bool filled: false
     property string badge: ""
     property color fill: "transparent"
@@ -33,7 +35,7 @@ AbstractButton {
     verticalPadding: 0
     horizontalPadding: iconOnly ? 8 : primary || (framed && !muted) ? 14 : 12
     spacing: 8
-    opacity: enabled ? 1 : 0.5
+    opacity: enabled || inert ? 1 : 0.5
     focusPolicy: Qt.StrongFocus
     Accessible.name: text
     ToolTip.text: text + (hint ? " (" + shortcutText.split(" → ").map(s => s.split(" ").join("+")).join(", ") + ")" : "")

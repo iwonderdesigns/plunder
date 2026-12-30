@@ -20,6 +20,8 @@ Rectangle {
     required property bool listFocused
     required property string accountHue
     property bool selecting: false
+    // Draw bars over the scrubbed sender, subject and preview.
+    property bool masked: false
     readonly property int gutter: selecting ? 36 : 24
     signal activated(int modifiers)
     // Checkboxes need contrast, so multi-selection keeps the quiet fill and
@@ -35,7 +37,8 @@ Rectangle {
     border.width: outlined ? 2 : 0
     border.color: theme.colors[selecting ? "focus" : "selection-outline"]
     Accessible.role: Accessible.ListItem
-    Accessible.name: [message.sender, message.subject, message.time,
+    Accessible.ignored: masked
+    Accessible.name: masked ? "" : [message.sender, message.subject, message.time,
                       message.unread ? qsTr("Unread") : "", message.starred ? qsTr("Starred") : "",
                       message.attachment ? qsTr("Attachment") : ""].filter(Boolean).join(", ")
     Accessible.selected: selected
@@ -60,7 +63,7 @@ Rectangle {
     Avatar {
         id: avatar
         visible: row.app.senderPhotos
-        name: row.message.sender ?? ""
+        name: row.masked ? "" : row.message.sender ?? ""
         anchors.left: parent.left
         anchors.leftMargin: row.gutter
         y: row.singleLine ? 4 : 8
@@ -77,19 +80,23 @@ Rectangle {
         RowLayout {
             spacing: 8
             Ink {
+                id: lead
                 Layout.fillWidth: !row.singleLine
                 Layout.preferredWidth: row.singleLine ? Math.min(104, row.width * 0.19) : -1
                 Layout.minimumWidth: 0
                 text: row.swap ? row.subject : row.sender
-                color: row.normal
+                color: row.masked ? "transparent" : row.normal
+                Loader { anchors.fill: parent; active: row.masked; sourceComponent: Mask { over: lead } }
                 styleName: !row.swap && row.message.unread ? "ui-strong" : "ui"
             }
             Ink {
+                id: inlineSubject
                 visible: row.singleLine
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: row.subject
-                color: row.dense ? row.quiet : row.normal
+                color: row.masked ? "transparent" : row.dense ? row.quiet : row.normal
+                Loader { anchors.fill: parent; active: row.masked; sourceComponent: Mask { over: inlineSubject } }
             }
             AccountMark {
                 visible: row.singleLine
@@ -119,10 +126,12 @@ Rectangle {
             visible: !row.singleLine
             spacing: 8
             Ink {
+                id: second
                 Layout.fillWidth: true
                 styleName: row.swap && row.message.unread ? "ui-strong" : "ui"
                 text: row.swap ? row.sender : row.subject
-                color: row.normal
+                color: row.masked ? "transparent" : row.normal
+                Loader { anchors.fill: parent; active: row.masked; sourceComponent: Mask { over: second } }
             }
             AccountMark {
                 Layout.fillWidth: false
@@ -133,12 +142,14 @@ Rectangle {
             }
         }
         Ink {
+            id: excerpt
             Layout.fillWidth: true
             visible: row.lines > 0
             Layout.preferredHeight: 18 * row.lines
             styleName: "small"
             text: (row.message.preview || "").replace(/\s+/g, " ")
-            color: row.quiet
+            color: row.masked ? "transparent" : row.quiet
+            Loader { anchors.fill: parent; active: row.masked; sourceComponent: Mask { over: excerpt } }
             wrapMode: Text.Wrap
             maximumLineCount: Math.max(1, row.lines)
             verticalAlignment: Text.AlignTop

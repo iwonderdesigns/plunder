@@ -45,6 +45,18 @@ static QQuickItem *visualChild(QQuickItem *root, const QString &name) {
   return nullptr;
 }
 
+// Every string drawn under an item.
+static QStringList drawnText(QQuickItem *root) {
+  QStringList result;
+  if (!root->isVisible())
+    return result;
+  if (root->inherits("QQuickText"))
+    result.append(root->property("text").toString());
+  for (auto *item : root->childItems())
+    result += drawnText(item);
+  return result;
+}
+
 struct FixtureFormats final : DraftFormats {
   using DraftFormats::DraftFormats;
   bool spellingAvailable() const override { return true; }
@@ -590,6 +602,24 @@ private slots:
     QVERIFY(lock.locked());
   }
 
+  void messageDateStays() {
+    Desktop app;
+    QVERIFY(app.open());
+    for (const int width : {1440, 1120, 900, 640}) {
+      app.win->resize(width, 800);
+      QTRY_COMPARE(app.win->contentItem()->width(), qreal(width));
+      QTest::qWait(50);
+      if (app.win->property("narrow").toBool())
+        app.win->setProperty("reading", true);
+      auto *date = app.item("messageDate");
+      QTRY_VERIFY(date->isVisible());
+      QVERIFY(!date->property("text").toString().isEmpty());
+      QVERIFY(!date->property("truncated").toBool());
+      QVERIFY(date->mapToScene({date->width(), 0}).x() <= width);
+    }
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void privacyMask() {
     Desktop app;
     app.theme.setChoice("light");
@@ -601,11 +631,49 @@ private slots:
       QTest::qWait(150);
       QVERIFY(app.win->grabWindow().save(path));
     }
+    // The layout stays: sidebar, a row per message and the open message. None
+    // of its names, subjects or text are drawn.
+    auto *cover = app.win->contentItem();
+    auto *rows = visualChild(cover, "maskedRows");
+    QVERIFY(rows);
+    QCOMPARE(rows->property("count").toInt(), app.ids().size());
+    QCOMPARE(app.item("maskedTitle")->property("text").toString(), QString("Unified inbox"));
+    auto *surface = app.win->findChild<QObject *>("privacyMask")->property("contentItem").value<QQuickItem *>();
+    QVERIFY(surface);
+    QTRY_VERIFY(drawnText(surface).contains("Starred"));
+    const auto drawn = drawnText(surface).join('\n');
+    QVERIFY(drawn.contains("10:42") && drawn.contains("Work") && drawn.contains("Starred"));
+    for (const auto *key : {"sender", "subject", "address"})
+      QVERIFY2(!app.current(key).toString().isEmpty() && !drawn.contains(app.current(key).toString()), key);
+    for (const auto *text : {"Daniel", "January", "proofs", "crop"})
+      QVERIFY2(!drawn.contains(text), text);
+    // It opens where the real list is scrolled to.
+    app.click("revealMail");
+    QTRY_VERIFY(!app.popupVisible("privacyMask"));
+    auto *list = app.win->property("rowView").value<QQuickItem *>();
+    QVERIFY(list);
+    app.win->resize(1440, 600);
+    QTRY_COMPARE(app.win->contentItem()->height(), 600.);
+    list->setProperty("contentY", 200);
+    const auto offset = list->property("contentY").toDouble() - list->property("originY").toDouble();
+    QVERIFY(offset > 0);
+    toggle();
+    QTRY_VERIFY(app.popupVisible("privacyMask"));
+    rows = visualChild(cover, "maskedRows");
+    QVERIFY(rows);
+    QTRY_COMPARE(rows->property("contentY").toDouble() - rows->property("originY").toDouble(), offset);
     app.win->setProperty("screenSharing", true);
     QTRY_VERIFY(!app.item("revealMail")->isEnabled());
     app.win->setProperty("screenSharing", false);
     QVERIFY(app.popupVisible("privacyMask"));
     app.click("revealMail");
+    QTRY_VERIFY(!app.popupVisible("privacyMask"));
+    // Tabs are part of the layout too.
+    QTest::keyClick(app.win, Qt::Key_T, Qt::ControlModifier);
+    toggle();
+    QTRY_VERIFY(app.popupVisible("privacyMask"));
+    QTRY_VERIFY(visualChild(cover, "maskedTabs"));
+    toggle();
     QTRY_VERIFY(!app.popupVisible("privacyMask"));
     app.call("compose", false);
     auto *body = app.item("draftBody");
@@ -1915,6 +1983,27 @@ esac
     QCOMPARE(day(noon.addDays(-1)), QString("Yesterday"));
     const QDate past(QDate::currentDate().year() - 1, 3, 4);
     QCOMPARE(day(past.startOfDay()), QString("Mar 4, %1").arg(past.year()));
+
+    // An account name can be an address, so the privacy screen numbers them.
+    app.win->resize(1440, 800);
+    app.win->setProperty("manualPrivacy", true);
+    QTRY_VERIFY(app.popupVisible("privacyMask"));
+    const auto masked = [&](const QString &key) {
+      QVariant name;
+      QMetaObject::invokeMethod(app.win, "maskedName", Q_RETURN_ARG(QVariant, name), Q_ARG(QVariant, key));
+      return name.toString();
+    };
+    QCOMPARE(masked("provider:b"), QString("Account 2"));
+    QCOMPARE(masked("provider:*"), QString("Unified inbox"));
+    QCOMPARE(masked("provider:"), QString());
+    auto *cover = app.win->findChild<QObject *>("privacyMask")->property("contentItem").value<QQuickItem *>();
+    QVERIFY(cover);
+    QTRY_VERIFY(drawnText(cover).contains("Account 3"));
+    const auto drawn = drawnText(cover);
+    for (const auto *name : {"a", "b", "c"})
+      QVERIFY(!drawn.contains(name));
+    app.win->setProperty("manualPrivacy", false);
+    QTRY_VERIFY(!app.popupVisible("privacyMask"));
 
     app.win->resize(1100, 800);
     app.call("preferences");
@@ -3571,6 +3660,12 @@ esac
     QVERIFY(app.item("liveAddressDetails")->property("text").toString().contains("studio@example.invalid"));
     app.click("liveAddresses");
     capture("Main");
+    app.win->setProperty("manualPrivacy", true);
+    QTRY_VERIFY(app.popupVisible("privacyMask"));
+    QVERIFY(visualChild(app.item("revealMail")->window()->contentItem(), "maskedSubject"));
+    capture("Privacy");
+    app.win->setProperty("manualPrivacy", false);
+    QTRY_VERIFY(!app.popupVisible("privacyMask"));
     // Message actions start at the pane boundary, search ends the row.
     const auto x = [&](const char *name) { return app.item(name)->mapToScene({}).x(); };
     QVERIFY(x("liveSync") < x("liveArchive") && x("liveUnread") < x("liveArchive"));

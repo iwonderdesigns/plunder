@@ -764,79 +764,24 @@ ApplicationWindow {
         visible: win.masked
         closePolicy: Popup.NoAutoClose
         background: Rectangle { color: theme.colors["surface-window"] }
-        onOpened: revealMail.forceActiveFocus(Qt.TabFocusReason)
-        contentItem: RowLayout {
-            spacing: 0
-            Rectangle {
-                visible: win.wide
-                Layout.preferredWidth: win.sidebarWidth
-                Layout.fillHeight: true
-                color: theme.colors["surface-sidebar"]
-                Ink { x: 20; y: 20; text: "Plunder"; styleName: "ui-strong" }
-            }
-            Column {
-                visible: win.width >= 900
-                Layout.preferredWidth: 360
-                Layout.fillHeight: true
-                clip: true
-                topPadding: 64
-                Repeater {
-                    model: 12
-                    Column {
-                        x: 20
-                        height: 98
-                        spacing: 9
-                        Repeater {
-                            model: [120, 240, 290]
-                            Rectangle {
-                                required property int modelData
-                                width: modelData; height: 12; radius: 6
-                                color: theme.colors["accent-fill"]; opacity: 0.28
-                            }
-                        }
-                    }
-                }
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.fillHeight: true
-                Layout.margins: 24
-                spacing: 16
-                RowLayout {
-                    Layout.fillWidth: true
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        Ink { styleName: "heading"; text: qsTr("Privacy screen is on") }
-                        Ink {
-                            Layout.fillWidth: true
-                            muted: true
-                            wrapMode: Text.Wrap
-                            text: win.screenSharing ? qsTr("Screen sharing is active.") :
-                                qsTr("Automatic screen sharing detection is unavailable.")
-                        }
-                    }
-                    Tool {
-                        id: revealMail
-                        objectName: "revealMail"
-                        framed: true
-                        enabled: !win.screenSharing
-                        text: qsTr("Show mail")
-                        onClicked: win.manualPrivacy = false
-                    }
-                }
-                Divider {}
-                Repeater {
-                    model: [0.5, 0.3, 0.85, 0.92, 0.7]
-                    Rectangle {
-                        required property real modelData
-                        Layout.preferredWidth: modelData * parent.width
-                        implicitHeight: 16; radius: 8
-                        color: theme.colors["accent-fill"]; opacity: 0.28
-                    }
-                }
-                Item { Layout.fillHeight: true }
-            }
+        onOpened: privacyScreen.item?.reveal()
+        contentItem: Loader {
+            id: privacyScreen
+            active: win.masked
+            sourceComponent: PrivacyScreen { app: win }
         }
+    }
+    readonly property var mailTabStrip: connected ? mailTabs : tabs
+    readonly property alias rowView: list.rowView
+    // An alias can be an address or a person's name, so masked views number
+    // connected accounts instead.
+    function accountLabel(name) {
+        const index = (providers?.accounts ?? []).findIndex(a => a.account === name)
+        return index < 0 ? "" : qsTr("Account %1").arg(index + 1)
+    }
+    function maskedName(key) {
+        if (key.startsWith("provider:") && key !== "provider:*") return accountLabel(key.slice(9))
+        return views.find(v => v.key === key)?.name ?? ""
     }
     readonly property bool mailActive: !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry

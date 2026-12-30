@@ -84,7 +84,7 @@ FocusScope {
                     }
                     Item { Layout.fillWidth: true }
                     Ink {
-                        visible: reader.width >= 560
+                        objectName: "messageDate"
                         text: reader.mail.date ?? ""
                         muted: true
                     }

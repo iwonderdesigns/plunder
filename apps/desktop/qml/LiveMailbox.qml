@@ -325,6 +325,26 @@ Pane {
                 body: "\n\n" + body.split("\n").map(line => "> " + line).join("\n") }
         })
     }
+    readonly property alias rowView: list
+    // What a list row shows for a stored header.
+    function rowMessage(modelData) {
+        if (!modelData) return null
+        return Object.assign({}, modelData, {
+            unread: !!modelData.unread && !live.viewed(modelData),
+            attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
+                modelData.id === live.openedId && live.files.length > 0),
+            time: live.day(modelData.received) || live.clock(modelData.received),
+            preview: modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, h:mm AP")) :
+                     modelData.submission === "scheduled" ? qsTr("Scheduled · %1").arg(modelData.account) :
+                     modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
+                     modelData.submission === "held" ? qsTr("Held for review · %1").arg(modelData.account) :
+                     modelData.submission === "subject-required" ? qsTr("Subject required · %1").arg(modelData.account) :
+                     modelData.submission === "blocked" ? qsTr("Not sent · %1").arg(modelData.account) :
+                     modelData.submission === "rejected" ? qsTr("Rejected · %1").arg(modelData.account) :
+                     modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :
+                     modelData.recovered ? qsTr("Recovery copy") : ""
+        })
+    }
     property string openedId: ""
     readonly property var current: {
         const row = headers[list.currentIndex]
@@ -1285,21 +1305,7 @@ Pane {
                         required property int index
                         app: live.app
                         width: list.width
-                        message: Object.assign({}, modelData, {
-                            unread: !!modelData.unread && !live.viewed(modelData),
-                            attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
-                                modelData.id === live.openedId && live.files.length > 0),
-                            time: live.day(modelData.received) || live.clock(modelData.received),
-                            preview: modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, h:mm AP")) :
-                                     modelData.submission === "scheduled" ? qsTr("Scheduled · %1").arg(modelData.account) :
-                                     modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
-                                     modelData.submission === "held" ? qsTr("Held for review · %1").arg(modelData.account) :
-                                     modelData.submission === "subject-required" ? qsTr("Subject required · %1").arg(modelData.account) :
-                                     modelData.submission === "blocked" ? qsTr("Not sent · %1").arg(modelData.account) :
-                                     modelData.submission === "rejected" ? qsTr("Rejected · %1").arg(modelData.account) :
-                                     modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :
-                                     modelData.recovered ? qsTr("Recovery copy") : ""
-                        })
+                        message: live.rowMessage(modelData)
                         accountHue: live.app.accountHue(modelData.account)
                         objectName: "providerRow-" + index
                         selecting: live.selecting
@@ -1399,7 +1405,6 @@ Pane {
                     contentHeight: textColumn.implicitHeight + 48
                     ColumnLayout {
                         id: textColumn
-                        readonly property bool roomy: width >= 512
                         x: 24
                         y: 24
                         width: article.width - 48
@@ -1425,7 +1430,7 @@ Pane {
                             Item { Layout.fillWidth: true }
                             Ink {
                                 objectName: "liveDate"
-                                visible: textColumn.roomy && !!live.current
+                                visible: !!live.current
                                 muted: true
                                 text: live.current ? Qt.formatDateTime(new Date(live.current.received * 1000), "ddd, MMM d, yyyy") : ""
                             }
@@ -1454,8 +1459,7 @@ Pane {
                                 styleName: "key"
                                 font.weight: Font.Normal
                                 muted: true
-                                // The date moves here when it has no room beside the subject.
-                                text: !live.current ? "" : [textColumn.roomy ? "" : live.day(live.current.received), live.clock(live.current.received)].filter(Boolean).join(", ")
+                                text: live.current ? live.clock(live.current.received) : ""
                             }
                             Tool {
                                 id: star

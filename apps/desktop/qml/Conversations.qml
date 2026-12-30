@@ -6,6 +6,7 @@ import "controls"
 FocusScope {
     id: pane
     required property var app
+    readonly property alias rowView: rows
     function reveal() {
         rows.forceActiveFocus()
         rows.showCurrent()
