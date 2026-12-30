@@ -1,4 +1,5 @@
 //! The host chooses the operation. No plugin-provided name confers authority.
+pub mod policy;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Plugin {
     Subject,

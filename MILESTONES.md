@@ -269,6 +269,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The native macOS test checks file and loopback socket access before and after confinement and verifies parent access. Its Apple Silicon object compiled. Linux ARM64 policy and probe code passed a target check.
 - The [broker guide](crates/plugin-host/README.md) describes the two reviewed integrations and reapproval rules. Other grant types and independently verified platform containment remain open.
 - [Desktop preview on 5b8c54a](https://github.com/iwonderdesigns/plunder/actions/runs/52841795099) passed on Arch Linux x86_64, Arch Linux ARM64 and macOS Apple Silicon. Native CI covers the reviewed pilots. Independent confinement review remains open.
+- [Extended policy](crates/plugin-host/src/policy.rs) checks plugin, artifact, account and generation. Draft read, per-action edits, attachment reads and decrypted access require separate grants. The bundled pilots cannot opt in.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**
