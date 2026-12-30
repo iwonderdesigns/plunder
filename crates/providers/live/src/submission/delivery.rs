@@ -128,12 +128,11 @@ fn attempt(config: &Config, interrupted: bool) {
             p.submit_with_smtp("lab", "draft", &v, |_, _| panic!("replayed")),
             Err(Error::Stale)
         );
-        if !smtp {
-            return;
-        }
         v["action"] = json!("check-send");
-        assert_eq!(p.draft("lab", &v).unwrap()["submission"], "uncertain");
-        supply_sent_copy(&p, &mid);
+        if smtp {
+            assert_eq!(p.draft("lab", &v).unwrap()["submission"], "uncertain");
+            supply_sent_copy(&p, &mid);
+        }
         check_sent(&p, &v);
     } else {
         assert_eq!(result.unwrap()["submission"], "accepted");

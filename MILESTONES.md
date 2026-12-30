@@ -96,7 +96,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - [x] Verify the shipped Subject check on connected sends. [Reproduce the supervised checks and loopback transport tests](docs/read-only-alpha.md#m43-verification). Third-party activation remains under M5.
 - [ ] Verify controlled Gmail delivery and reconciliation.
 - [x] Verify controlled SMTP delivery and IMAP reconciliation on local Stalwart 0.15.5.
-- [ ] Verify controlled JMAP delivery and reconciliation.
+- [x] Verify controlled JMAP delivery and reconciliation on local Stalwart 0.15.5.
 
 ### Guard and transport evidence
 
@@ -117,6 +117,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - Stalwart requires a recognized public suffix for JMAP identities. With example.org served locally, both adapters delivered unique markers exactly once and retained acceptance after restart.
 - A second real send per adapter aborts the local receipt transaction. Restart leaves one Pending row, zero acceptance events and no replay. The recipient sees exactly four distinct messages across the four attempts.
 - IMAP Check Sent stays uncertain without a copy and reconciles one exact client-filed Sent copy once indexed. [Setup notes](docs/local-stalwart.md#message-id-indexing-for-check-sent) explain the required header index.
+- Stalwart returned unrelated JMAP candidates. Check Sent now checks up to 16 complete metadata rows for a single exact match. Ambiguous or incomplete results stay pending. Controlled restart and 139 provider tests passed.
 <!-- m43-evidence -->
 
 ### Recovery backlog

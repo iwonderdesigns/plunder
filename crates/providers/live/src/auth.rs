@@ -841,29 +841,20 @@ impl Session {
                     url,
                     a,
                     "Email/query",
-                    json!({"filter":{"inMailbox":sent,"header":["Message-ID",mid]},"calculateTotal":true}),
+                    json!({"filter":{"inMailbox":sent,"header":["Message-ID",mid]},"calculateTotal":true,"limit":MAX_CANDIDATES}),
                 )?;
-                let Some(id) = result["ids"][0].as_str() else {
+                // Some servers return a broad set of header matches. Inspect only
+                // a bounded, complete page. Keep the single-result draft policy.
+                let Some(ids) = candidates(&result, draft) else {
                     return Ok(None);
                 };
-                if result["total"] != 1 || result["ids"].as_array().is_none_or(|ids| ids.len() != 1)
-                {
-                    return Ok(None);
-                }
                 let message = w.call(
                     url,
                     a,
                     "Email/get",
-                    json!({"ids":[id],"properties":["id","messageId","mailboxIds","keywords"]}),
+                    json!({"ids":ids,"properties":["id","messageId","mailboxIds","keywords"]}),
                 )?;
-                if message["list"]
-                    .as_array()
-                    .is_none_or(|rows| rows.len() != 1)
-                    || (message["list"][0]["keywords"]["$draft"] == true) != draft
-                {
-                    return Ok(None);
-                }
-                Ok(jmap_receipt(&message["list"][0], id, &sent, mid))
+                Ok(jmap_receipt(&message, ids, &sent, mid, draft))
             }
             Self::Imap(_, _) if draft => Err(Error::Invalid),
             Self::Imap(client, _) => Ok(imap_sent::lookup(client, &format!("<{mid}>"))?.receipt()),
@@ -893,9 +884,64 @@ fn gmail_match(m: &Value, id: &str, mid: &str, draft: bool) -> Option<String> {
         && ids.next().is_none())
     .then(|| id.to_owned())
 }
-fn jmap_receipt(m: &Value, id: &str, sent: &str, mid: &str) -> Option<String> {
-    (m["id"] == id && m["messageId"] == json!([mid]) && m["mailboxIds"][sent] == true)
-        .then(|| id.to_owned())
+const MAX_CANDIDATES: usize = 16;
+
+fn candidates(result: &Value, draft: bool) -> Option<&[Value]> {
+    let ids = result["ids"].as_array()?;
+    if ids.is_empty()
+        || ids.len() > MAX_CANDIDATES
+        || (draft && ids.len() != 1)
+        || result["total"] != ids.len()
+        || result.get("position").is_some_and(|pos| pos != 0)
+        || ids
+            .iter()
+            .enumerate()
+            .any(|(i, id)| id.as_str().is_none_or(str::is_empty) || ids[..i].contains(id))
+    {
+        return None;
+    }
+    Some(ids)
+}
+
+fn jmap_receipt(
+    message: &Value,
+    ids: &[Value],
+    folder: &str,
+    mid: &str,
+    draft: bool,
+) -> Option<String> {
+    let rows = message["list"].as_array()?;
+    if rows.len() != ids.len()
+        || message
+            .get("notFound")
+            .is_some_and(|v| !v.is_null() && v.as_array().is_none_or(|a| !a.is_empty()))
+    {
+        return None;
+    }
+    let mut receipt = None;
+    for id in ids {
+        // Every requested ID must occur exactly once, even if returned out of order.
+        let row = rows.iter().find(|row| row["id"] == *id)?;
+        let [header] = row["messageId"].as_array()?.as_slice() else {
+            return None;
+        };
+        if row["mailboxIds"][folder] != true
+            || !row["keywords"].is_object()
+            || row["keywords"]
+                .get("$draft")
+                .is_some_and(|value| !value.is_boolean())
+            || (row["keywords"]["$draft"] == true) != draft
+        {
+            return None;
+        }
+        if header.as_str()? == mid {
+            if receipt.is_some() {
+                return None;
+            }
+            receipt = Some(id.as_str()?.to_owned());
+        }
+    }
+    receipt
 }
 
 #[test]
@@ -913,10 +959,14 @@ fn only_exact_sent_receipts_confirm_delivery() {
     assert!(gmail_match(&g, "m", "other", false).is_none());
     g["labelIds"] = json!(["DRAFT"]);
     assert!(gmail_match(&g, "m", mid, false).is_none());
-    let j = json!({"id":"m","mailboxIds":{"s":true},"messageId":[mid]});
-    assert_eq!(jmap_receipt(&j, "m", "s", mid).as_deref(), Some("m"));
-    assert!(jmap_receipt(&j, "m", "draft", mid).is_none());
-    assert!(jmap_receipt(&j, "other", "s", mid).is_none());
+    let j = json!({"list":[{"id":"m","mailboxIds":{"s":true},"messageId":[mid],"keywords":{}}]});
+    let ids = [json!("m")];
+    assert_eq!(
+        jmap_receipt(&j, &ids, "s", mid, false).as_deref(),
+        Some("m")
+    );
+    assert!(jmap_receipt(&j, &ids, "draft", mid, false).is_none());
+    assert!(jmap_receipt(&j, &[json!("other")], "s", mid, false).is_none());
 }
 
 #[cfg(test)]
@@ -1025,4 +1075,33 @@ fn jmap_discovery_rejects_changed_origins_and_credentials() {
         jmap_authorization(None, "synthetic").as_str(),
         "Bearer synthetic"
     );
+}
+
+#[test]
+fn broad_jmap_results_require_one_exact_match_on_a_complete_page() {
+    let query = json!({"ids":["a","b"],"total":2,"position":0});
+    let ids = candidates(&query, false).unwrap();
+    assert!(candidates(&query, true).is_none());
+    for bad in [
+        json!({"ids":["a","a"],"total":2}),
+        json!({"ids":["a"],"total":2}),
+        json!({"ids":["a"],"total":1,"position":1}),
+        json!({"ids":(0..17).map(|i|i.to_string()).collect::<Vec<_>>(),"total":17}),
+    ] {
+        assert!(candidates(&bad, false).is_none());
+    }
+    let row = |id: &str, mid: &str| json!({"id":id,"messageId":[mid],"mailboxIds":{"s":true},"keywords":{}});
+    let check = |message: Value| jmap_receipt(&message, ids, "s", "exact", false);
+    let exact = row("b", "exact");
+    let other = row("a", "other");
+    assert_eq!(check(json!({"list":[exact,other]})).as_deref(), Some("b"));
+    for bad in [
+        json!({"list":[exact,row("a","exact")]}),
+        json!({"list":[exact]}),
+        json!({"list":[exact,exact]}),
+        json!({"list":[exact,other],"notFound":["a"]}),
+        json!({"list":[exact,row("c","other")]}),
+    ] {
+        assert_eq!(check(bad), None);
+    }
 }

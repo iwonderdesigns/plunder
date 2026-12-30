@@ -401,7 +401,9 @@ after a failed import or rejected submission.
 If delivery is uncertain, check Sent before taking further action.
 **Check Sent** requires one exact Message-ID match in Sent. Multiple
 matches, an incomplete result page or a message still marked as a draft
-cannot confirm acceptance. For IMAP
+cannot confirm acceptance. When JMAP returns broad search results, Plunder
+checks metadata for up to 16 candidates on one complete page. Larger or
+inconsistent results stay uncertain. For IMAP
 it examines one unambiguous Sent folder read-only. Some SMTP servers do
 not store a copy, so a missing result leaves delivery uncertain.
 Plunder never automatically repeats the submission. SMTP acceptance
