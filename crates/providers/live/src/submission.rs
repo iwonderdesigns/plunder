@@ -2,10 +2,15 @@
 //! before transport I/O. Losing a reply must never cause automatic replay.
 use super::*;
 use lettre::{
-    Message, SmtpTransport, Transport,
+    Message,
     address::Envelope,
     message::{Attachment, Mailbox, Mailboxes, MultiPart, SinglePart, header::ContentType},
-    transport::smtp::authentication::Credentials,
+    transport::smtp::{
+        SUBMISSIONS_PORT,
+        authentication::{Credentials, DEFAULT_MECHANISMS},
+        client::{SmtpConnection, TlsParameters},
+        extension::ClientId,
+    },
 };
 
 pub(super) fn enabled() -> bool {
@@ -24,7 +29,7 @@ fn recipients(value: &str) -> Result<Vec<Mailbox>> {
     Ok(items.into_iter().collect())
 }
 
-fn smtp(host: &str, user: &str, password: &str) -> Result<SmtpTransport> {
+fn smtp(host: &str, user: &str, password: &str) -> Result<SmtpConnection> {
     if host.is_empty()
         || !host
             .bytes()
@@ -32,11 +37,36 @@ fn smtp(host: &str, user: &str, password: &str) -> Result<SmtpTransport> {
     {
         return Err(Error::Invalid);
     }
-    Ok(SmtpTransport::relay(host)
-        .map_err(invalid)?
-        .credentials(Credentials::new(user.into(), password.into()))
-        .timeout(Some(std::time::Duration::from_secs(25)))
-        .build())
+    let tls = TlsParameters::new(host.into()).map_err(invalid)?;
+    connect_smtp((host, SUBMISSIONS_PORT), &tls, user, password)
+}
+
+// Keep connection setup distinct from MAIL/RCPT/DATA. An authentication
+// failure here cannot mean that the server accepted a message.
+fn connect_smtp(
+    endpoint: (&str, u16),
+    tls: &TlsParameters,
+    user: &str,
+    password: &str,
+) -> Result<SmtpConnection> {
+    let mut conn = SmtpConnection::connect(
+        endpoint,
+        Some(std::time::Duration::from_secs(25)),
+        &ClientId::default(),
+        Some(tls),
+        None,
+    )
+    .map_err(offline)?;
+    let reply = conn
+        .auth(
+            DEFAULT_MECHANISMS,
+            &Credentials::new(user.into(), password.into()),
+        )
+        .map_err(offline)?;
+    if !reply.has_code(235) {
+        return Err(Error::Authorization);
+    }
+    Ok(conn)
 }
 
 impl Profile {
@@ -127,10 +157,10 @@ impl Profile {
                 let h = field(v, "host")?;
                 let user = field(v, "login")?;
                 let password = field(v, "secret")?;
-                if !smtp(h, user, password)?
-                    .test_connection()
-                    .map_err(offline)?
-                {
+                let mut connection = smtp(h, user, password)?;
+                let ready = connection.test_connected();
+                connection.abort();
+                if !ready {
                     return Err(Error::Authorization);
                 }
                 self.entry(&format!("{a}/smtp"))?
@@ -314,12 +344,29 @@ impl Profile {
     }
 
     pub(super) fn submission(&self, a: &str, id: &str, v: &Value) -> Result<Value> {
+        self.submit_with_smtp(a, id, v, |host, user| {
+            let secret = Zeroizing::new(
+                self.entry(&format!("{a}/smtp"))?
+                    .get_password()
+                    .map_err(storage)?,
+            );
+            smtp(host, user, &secret)
+        })
+    }
+
+    fn submit_with_smtp(
+        &self,
+        a: &str,
+        id: &str,
+        v: &Value,
+        connect: impl FnOnce(&str, &str) -> Result<SmtpConnection>,
+    ) -> Result<Value> {
         let revision = v["revision"].as_i64().ok_or(Error::Invalid)?;
         let action = field(v, "action")?;
         let state = self.submission_state(a, id)?.ok_or(Error::Stale)?;
         if action == "undo-send" {
             if self.db.execute(
-                "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state IN ('queued','scheduled')",
+                "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state IN ('queued','scheduled','blocked','rejected')",
                 params![a, id, revision],
             )? != 1
             {
@@ -367,19 +414,28 @@ impl Profile {
                     Ok((r.get(0)?, r.get(1)?))
                 })?;
         if let (Some(h), Some(user)) = (host, login) {
-            let secret = Zeroizing::new(
-                self.entry(&format!("{a}/smtp"))?
-                    .get_password()
-                    .map_err(storage)?,
-            );
-            let transport = smtp(&h, &user, &secret)?;
-            self.claim_and_dispatch(a, id, revision, &mid, || {
-                let r = transport.send_raw(&envelope, &raw).map_err(offline)?;
-                if !r.is_positive() {
-                    return Err(Error::Invalid);
+            self.claim(a, id, revision, &mid)?;
+            // Only definite non-delivery permits editing the original draft.
+            // A crash or ambiguous response leaves the durable fence intact.
+            let hold = |state: &str| {
+                if self.db.execute(
+                    "UPDATE submissions SET state=? WHERE a=? AND id=? AND revision=? AND mid=? AND state='uncertain'",
+                    params![state,a,id,revision,mid],
+                )? != 1 {
+                    return Err(Error::Stale);
                 }
-                Ok(mid.clone())
-            })
+                Ok(json!({"id":id,"revision":revision,"submission":state}))
+            };
+            let Ok(mut conn) = connect(&h, &user) else {
+                return hold("blocked");
+            };
+            let result = match conn.send(&envelope, &raw) {
+                Ok(_) => self.accept(a, id, revision, &mid),
+                Err(e) if e.is_permanent() || e.is_transient() => hold("rejected"),
+                Err(_) => Ok(json!({"id":id,"revision":revision,"submission":"uncertain"})),
+            };
+            conn.abort();
+            result
         } else {
             let mut session = self.ticket(a)?.login()?;
             session.check_sender(&from)?;
@@ -406,14 +462,7 @@ impl Profile {
         self.claim_and_dispatch(a, id, revision, &mid, transport)
     }
 
-    fn claim_and_dispatch(
-        &self,
-        a: &str,
-        id: &str,
-        revision: i64,
-        mid: &str,
-        transport: impl FnOnce() -> Result<String>,
-    ) -> Result<Value> {
+    fn claim(&self, a: &str, id: &str, revision: i64, mid: &str) -> Result<()> {
         if self.db.execute(
             "UPDATE submissions SET state='uncertain' WHERE a=? AND id=? AND revision=? AND mid=?
             AND generation=(SELECT generation FROM connections WHERE a=submissions.a)
@@ -423,6 +472,18 @@ impl Profile {
         {
             return Err(Error::Stale);
         }
+        Ok(())
+    }
+
+    fn claim_and_dispatch(
+        &self,
+        a: &str,
+        id: &str,
+        revision: i64,
+        mid: &str,
+        transport: impl FnOnce() -> Result<String>,
+    ) -> Result<Value> {
+        self.claim(a, id, revision, mid)?;
         match transport() {
             Ok(receipt) => self.accept(a, id, revision, &receipt),
             Err(_) => Ok(json!({"id":id,"revision":revision,"submission":"uncertain"})),
@@ -773,3 +834,6 @@ mod tests {
         assert_eq!(p.draft_count("a").unwrap(), 0);
     }
 }
+
+#[cfg(test)]
+mod smtp_tests;

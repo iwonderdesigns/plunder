@@ -24,7 +24,7 @@ jobs:
     steps:
       - name: Check runner architecture
         run: test "$(uname -m)" = "${{ matrix.arch }}"
-      - run: pacman -Syu --noconfirm --needed base-devel cmake git rustup nodejs npm dbus openssl pam qt6-base qt6-declarative qt6-svg noto-fonts
+      - run: pacman -Syu --noconfirm --needed base-devel cmake git rustup nodejs npm dbus openssl python pam qt6-base qt6-declarative qt6-svg noto-fonts
       - uses: actions/checkout@v4
       - run: rustup default stable
       - run: rustup component add rustfmt clippy
@@ -36,6 +36,8 @@ jobs:
           cmake --version
           node --version
           pacman -Q qt6-base qt6-declarative
+      - name: Exercise SMTP delivery and recovery on loopback
+        run: cargo test --locked -p plunder-live --lib submission::smtp_tests::implicit_tls_delivery_and_restart -- --ignored --exact
       - name: Check workspace and installed applications
         run: bin/check
   macos:
@@ -58,6 +60,8 @@ jobs:
           cmake --version
           node --version
           brew list --versions | grep '^qt'
+      - name: Exercise SMTP delivery and recovery on loopback
+        run: cargo test --locked -p plunder-live --lib submission::smtp_tests::implicit_tls_delivery_and_restart -- --ignored --exact
       - name: Test build tree and installed app bundle
         env:
           PLUNDER_REQUIRE_WEBENGINE: "1"
