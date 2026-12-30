@@ -76,8 +76,13 @@ public:
   // Only the configured executable can start. Mail never supplies command
   // arguments, and neither standard stream is written to a temporary file.
   Q_INVOKABLE void editExternal(const QString &body) {
+    if (running || !externalAvailable() || body.size() > limit ||
+        !body.isValidUtf16() || body.contains(QChar::Null)) {
+      emit externalFinished(false, {});
+      return;
+    }
     const auto bytes = body.toUtf8();
-    if (running || !externalAvailable() || bytes.size() > limit) {
+    if (bytes.size() > limit) {
       emit externalFinished(false, {});
       return;
     }

@@ -2448,6 +2448,14 @@ esac
       QCOMPARE(result[0].toBool(), valid);
       QCOMPARE(result[1].toString(), valid ? QString("valid") : QString());
     }
+    // Invalid UTF-16 would be silently replaced while encoding stdin.
+    for (const auto &input : {QString(QChar(0xd800)), QString(QChar(0)), QString(2 * 1024 * 1024 + 1, 'x')}) {
+      formats.editExternal(input);
+      QCOMPARE(done.size(), 1);
+      const auto rejected = done.takeFirst();
+      QVERIFY(!rejected[0].toBool());
+      QVERIFY(rejected[1].toString().isEmpty());
+    }
     // Exit successfully with plausible output while most input is still queued.
     QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
     script.write("#!/bin/sh\nprintf 'partial'\n");

@@ -274,6 +274,7 @@ replacement UTF-8 body to standard output. No arguments or shell are used.
 The adapter runs with your user permissions and can store or transmit
 anything it reads. Plunder creates no plaintext exchange file.
 
+Invalid text, embedded NUL characters and input over 2 MiB prevent launch.
 Stop, nonzero exit, empty output, invalid UTF-8 or more than 2 MiB leaves the
 original unchanged. Successful output enters the normal revision-checked
 recovery flow. If another window changed the draft, use **Save a copy**.
