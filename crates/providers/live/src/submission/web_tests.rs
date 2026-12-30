@@ -732,7 +732,7 @@ fn sender_replacement_during_check_requires_review_after_restart() {
         });
         assert_eq!(result, Err(Error::Stale));
         drop(p);
-        let p = open();
+        let mut p = open();
         v["action"] = json!("open");
         let draft = p.draft("a", &v).unwrap();
         assert_eq!(draft["submission"], "held");
@@ -742,6 +742,40 @@ fn sender_replacement_during_check_requires_review_after_restart() {
             p.dispatch_once("a", "draft", 2, || panic!("late transport")),
             Err(Error::Stale)
         );
+        // Requeue under the restored sender. Only the reviewed revision may
+        // reach transport and the durable acceptance journal.
+        v["action"] = json!("undo-send");
+        p.draft("a", &v).unwrap();
+        v["action"] = json!("queue");
+        v["content"] = draft["content"].clone();
+        v["content"]["subject"] = json!("Reviewed sender");
+        let revision = p.draft("a", &v).unwrap()["revision"].as_i64().unwrap();
+        assert_eq!(revision, 3);
+        p.subject_check = |subject| {
+            assert_eq!(subject, "Reviewed sender");
+            Some(true)
+        };
+        assert_eq!(
+            p.dispatch_once("a", "draft", 2, || panic!("obsolete revision")),
+            Err(Error::Stale)
+        );
+        assert_eq!(
+            p.dispatch_once("a", "draft", revision, || Ok("accepted".into()))
+                .unwrap()["submission"],
+            "accepted"
+        );
+        drop(p);
+        let p = open();
+        assert_eq!(
+            p.dispatch_once("a", "draft", revision, || panic!("duplicate")),
+            Err(Error::Stale)
+        );
+        let events: (i64, i64) =
+            p.db.query_row("SELECT count(*),max(revision) FROM after_send", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(events, (1, revision));
     }
 }
 
