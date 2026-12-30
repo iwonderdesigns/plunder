@@ -194,6 +194,22 @@ fn request(job: FollowUpJob) -> Option<String> {
     if job.header["account"] != "work" || !valid_items(&job.items) {
         return None;
     }
+    // Validate the captured options before any persisted data crosses the pipe.
+    let settings = &job.header["settings"];
+    if !settings.is_null()
+        && !settings
+            .as_object()?
+            .iter()
+            .all(|(key, value)| match key.as_str() {
+                "time" => value
+                    .as_str()
+                    .is_some_and(plunder_store::valid_follow_up_time),
+                "action" | "sidebar" | "automatic" | "cancel" => value.is_boolean(),
+                _ => false,
+            })
+    {
+        return None;
+    }
     let input = if let Some(edit) = job.header.get("edit") {
         if job.received || job.header.get("sent").is_some() {
             return None;
@@ -366,6 +382,20 @@ mod tests {
         reply.header["from"] = scheduled[0]["contact"].clone();
         reply.items = scheduled.clone();
         assert_eq!(execute(reply).unwrap(), scheduled);
+    }
+
+    #[test]
+    fn invalid_options_never_cross_the_worker_pipe() {
+        for settings in [
+            json!({"body":"private"}),
+            json!({"time":"09:01"}),
+            json!({"automatic":"true"}),
+            json!([]),
+        ] {
+            let mut job = event(false);
+            job.header["settings"] = settings;
+            assert!(request(job).is_none());
+        }
     }
 
     #[test]

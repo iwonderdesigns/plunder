@@ -11,7 +11,7 @@ mod portable;
 mod window;
 use database::Database;
 pub use database::selection::ArchivePlan;
-pub use follow_ups::FollowUpJob;
+pub use follow_ups::{FollowUpJob, valid_default_time as valid_follow_up_time};
 use plunder_core::Mailbox;
 use plunder_domain::Command;
 use plunder_mail::{Message, MessageKey, SampleTime};

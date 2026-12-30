@@ -15,7 +15,7 @@ pub struct FollowUpJob {
 }
 
 // The desktop offers half-hour slots. Keep persisted values in that domain.
-pub(crate) fn valid_default_time(time: &str) -> bool {
+pub fn valid_default_time(time: &str) -> bool {
     let Some((hour, minute)) = time.split_once(':') else {
         return false;
     };
