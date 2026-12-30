@@ -547,6 +547,41 @@ test('installed send guard verifies both decisions without opening a profile', t
   assert.deepEqual(readdirSync(options.cwd), before)
 })
 
+test('Linux workers add a seccomp filter before receiving callback data', {
+  skip: process.platform !== 'linux'
+}, async t => {
+  // Containers can already have filters, so mode 2 alone proves nothing.
+  const status = pid => readFileSync(`/proc/${pid}/status`, 'utf8')
+  const count = text => Number(/^Seccomp_filters:\s+(\d+)$/m.exec(text)?.[1])
+  const inherited = count(status('self'))
+  if (!Number.isFinite(inherited)) return t.skip('Kernel lacks Seccomp_filters in procfs')
+  const { headers } = JSON.parse(readFileSync(new URL('../sdk/conformance.json', import.meta.url), 'utf8'))
+  for (const [flag, input] of [
+    ['--subject-worker', 'Synthetic subject'],
+    ['--follow-ups-worker', { mail: headers, items: [] }]
+  ]) {
+    const child = spawn(server, [flag], profile(t))
+    t.after(() => { if (child.exitCode === null) child.kill() })
+    const done = once(child, 'close')
+    let reply = ''
+    child.stdout.setEncoding('utf8').on('data', chunk => { reply += chunk })
+    let snapshot
+    for (let i = 0; i < 200; i++) {
+      snapshot = status(child.pid)
+      if (count(snapshot) > inherited) break
+      await sleep(10)
+    }
+    assert.ok(count(snapshot) > inherited, flag)
+    assert.match(snapshot, /^NoNewPrivs:\s+1$/m)
+    assert.match(snapshot, /^Seccomp:\s+2$/m)
+    child.stdin.end(JSON.stringify(input))
+    assert.deepEqual(await done, [0, null])
+    if (flag === '--subject-worker') assert.equal(reply, 'allow')
+    else assert.equal(JSON.parse(reply).length, 1)
+  }
+  assert.equal(count(status('self')), inherited)
+})
+
 test('bundled subject worker returns only a decision and rejects invalid input', t => {
   const options = profile(t)
   const run = input => execFileSync(server, ['--subject-worker'], { ...options, input }).toString()
