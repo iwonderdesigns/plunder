@@ -1091,3 +1091,6 @@ mod smtp_tests;
 
 #[cfg(test)]
 mod web_tests;
+
+#[cfg(test)]
+mod after_send_tests;
