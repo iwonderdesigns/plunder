@@ -434,3 +434,38 @@ fn denied_append_does_not_fail_inbox_sync_or_resend_mail() {
         assert_eq!(p.browse("lab", 0, "sent", "", false).unwrap()["total"], 1);
     }
 }
+
+#[test]
+fn guard_timeout_precedes_smtp_credentials_and_requires_review() {
+    let mut p = sync::fixtures::profile();
+    let mut v = seed(&p);
+    p.manage(
+        "lab",
+        &json!({"action":"subject-check","generation":v["generation"],
+      "required":true,"permissions":["mail.headers","send.cancel"]}),
+    )
+    .unwrap();
+    p.draft("lab", &v).unwrap();
+    v["action"] = json!("dispatch");
+    v["revision"] = json!(1);
+    v["now"] = json!(true);
+    p.subject_check = |s| {
+        assert_eq!(s, "Résumé");
+        None
+    };
+    let attempt = |profile: &Profile| {
+        profile.submit_with_smtp("lab", "draft", &v, |_, _| {
+            panic!("unexpected credential lookup")
+        })
+    };
+    assert_eq!(attempt(&p).unwrap()["submission"], "held");
+    p.subject_check = |_| Some(true);
+    assert_eq!(attempt(&p), Err(Error::Stale));
+    assert_eq!(
+        p.submission_state("lab", "draft").unwrap().as_deref(),
+        Some("held")
+    );
+    v["action"] = json!("undo-send");
+    p.draft("lab", &v).unwrap();
+    assert_eq!(p.submission_state("lab", "draft").unwrap(), None);
+}
