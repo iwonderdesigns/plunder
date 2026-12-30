@@ -1963,14 +1963,17 @@ private slots:
         "case \"$2\" in\n"
         "status) echo '{\"account\":\"other\",\"status\":\"connected\"}'\n"
         "test ! -e removed || exit 0\n"
+        "filing=null; test ! -e filing || filing='{\"pending\":2,\"unconfirmed\":1}'\n"
         "guard=off; test ! -e required || guard=required\n"
         "write=false; test ! -e editable || write=true\n"
         "state=connected; test ! -e paused || state=disconnected\n"
-        "echo '{\"account\":\"lab\",\"sendSetup\":true,\"subjectCheck\":\"'\"$guard\"'\",\"writable\":'\"$write\"',\"provider\":\"imap\",\"policy\":{\"days\":90,\"minutes\":15,\"mode\":\"manual\"},\"generation\":\"v1\",\"status\":\"'\"$state\"'\"}' ;;\n"
+        "echo '{\"account\":\"lab\",\"sendSetup\":true,\"sender\":\"lab@example.invalid\",\"imapFiling\":'\"$filing\"',\"subjectCheck\":\"'\"$guard\"'\",\"writable\":'\"$write\"',\"provider\":\"imap\",\"policy\":{\"days\":90,\"minutes\":15,\"mode\":\"manual\"},\"generation\":\"v1\",\"status\":\"'\"$state\"'\"}' ;;\n"
         "manage) test \"$3\" = lab; data=$(cat)\n"
         "case \"$data\" in *'\"generation\":\"v1\"'*) ;; *) exit 1;; esac\n"
         "case \"$data\" in\n"
         "*'\"action\":\"configure\"'*'\"days\":null'*'\"mode\":\"poll\"'*) touch configured ;;\n"
+        "'{\"action\":\"imap-filing\",\"enabled\":true,\"generation\":\"v1\",\"sender\":\"lab@example.invalid\"}') touch filing ;;\n"
+        "'{\"action\":\"imap-filing\",\"enabled\":false,\"generation\":\"v1\"}') mv filing stopped ;;\n"
         "*'\"action\":\"subject-check\"'*'\"permissions\":[\"mail.headers\",\"send.cancel\"]'*'\"required\":true'*) touch required ;;\n"
         "*'\"action\":\"subject-check\"'*'\"required\":false'*) mv required revoked ;;\n"
         "*'\"action\":\"disconnect\"'*) touch paused ;;\n"
@@ -1994,6 +1997,11 @@ private slots:
       QVERIFY(button);
       QTest::mouseClick(app.win, Qt::LeftButton, {}, button->mapToScene(button->boundingRect().center()).toPoint());
       QTRY_VERIFY(app.item(action)->isVisible());
+      // The sheet recenters after account-specific actions become visible.
+      // Resolve the pointer position only after that layout is rendered.
+      QSignalSpy rendered(app.win, &QQuickWindow::frameSwapped);
+      app.win->update();
+      QTRY_VERIFY(!rendered.isEmpty());
       app.click(action);
       QTRY_VERIFY(app.item("confirmManage")->isVisible());
     };
@@ -2032,6 +2040,35 @@ private slots:
     app.item("reauthorizeSecret")->setProperty("text", "test");
     app.click("confirmManage");
     QTRY_VERIFY(app.providers.accounts().last().toMap()["writable"].toBool());
+    choose("sentCopySettings");
+    QTRY_VERIFY(app.item("cancelManage")->hasActiveFocus());
+    QCOMPARE(app.item("confirmManage")->property("text").toString(), QString("Save copies"));
+    app.win->resize(640,480);
+    auto *filingButton = app.item("confirmManage");
+    QTRY_VERIFY(filingButton->mapToScene(QPointF(filingButton->width(),36)).x() <= 640 &&
+                filingButton->mapToScene(QPointF(0,36)).y() <= 480);
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(120);
+      QVERIFY(app.win->grabWindow().save(dir + "/Filing-small.png"));
+    }
+    app.win->resize(1100,800);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.item("confirmManage")->isVisible());
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("filing")));
+    for (bool enable : {true,false}) {
+      choose("sentCopySettings");
+      auto *confirm = app.item("confirmManage");
+      QTRY_VERIFY(app.item("cancelManage")->hasActiveFocus());
+      QCOMPARE(confirm->height(),36.);
+      QCOMPARE(confirm->property("text").toString(),enable ? QString("Save copies") : QString("Stop saving copies"));
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(120);
+        QVERIFY(app.win->grabWindow().save(dir + (enable ? "/Filing.png" : "/Stop-filing.png")));
+      }
+      confirm->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTRY_COMPARE(!app.providers.accounts().last().toMap()["imapFiling"].toMap().isEmpty(), enable);
+    }
     choose("subjectCheckSettings");
     QTRY_VERIFY(app.item("cancelManage")->hasActiveFocus());
     QTest::keyClick(app.win, Qt::Key_Escape);

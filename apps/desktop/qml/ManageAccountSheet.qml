@@ -10,6 +10,8 @@ Sheet {
     property string action: ""
     property string error: ""
     readonly property bool sending: action === "sender"
+    readonly property bool filing: action === "imap-filing"
+    readonly property bool filesSent: !!account.imapFiling
     readonly property bool subjectCheck: action === "subject-check"
     readonly property bool revokeCheck: account.subjectCheck === "required"
     readonly property bool smtp: sending && account.provider === "imap" && !account.sender
@@ -46,7 +48,10 @@ Sheet {
     function submit() {
         if (busy) return
         const data = {action, generation: account.generation}
-        if (subjectCheck) {
+        if (filing) {
+            data.enabled = !filesSent
+            if (data.enabled) data.sender = account.sender
+        } else if (subjectCheck) {
             data.required = !revokeCheck
             if (data.required) data.permissions = ["mail.headers", "send.cancel"]
         } else if (sending) {
@@ -109,7 +114,8 @@ Sheet {
             Layout.fillWidth: true
             styleName: "heading"
             wrapMode: Text.Wrap
-            text: (dialog.subjectCheck ? qsTr("Subject check for %1") : dialog.sending ? qsTr("Outgoing mail for %1") : dialog.configuring ? qsTr("Sync settings for %1") : dialog.removing ? qsTr("Remove %1 from this computer?") :
+            text: (dialog.filing ? qsTr("Sent copies for %1") :
+                   dialog.subjectCheck ? qsTr("Subject check for %1") : dialog.sending ? qsTr("Outgoing mail for %1") : dialog.configuring ? qsTr("Sync settings for %1") : dialog.removing ? qsTr("Remove %1 from this computer?") :
                    dialog.enabling ? qsTr("Allow edits for %1?") :
                    dialog.disabling ? qsTr("Make %1 read-only?") :
                    dialog.signing ? qsTr("Sign in to %1") :
@@ -120,7 +126,11 @@ Sheet {
             Layout.fillWidth: true
             visible: !!dialog.action && !dialog.configuring
             wrapMode: Text.Wrap
-            text: dialog.subjectCheck ? (dialog.revokeCheck ?
+            text: dialog.filing ? (dialog.filesSent ?
+                      qsTr("Pending copies: %1. Unconfirmed: %2. Stopping cancels pending work and keeps existing copies on this device and the server.")
+                          .arg(dialog.account.imapFiling.pending).arg(dialog.account.imapFiling.unconfirmed) :
+                      qsTr("Save new mail sent from %1 to this account’s IMAP Sent folder during sync, including attachments. Enable this only if your provider doesn’t save a copy. Delayed provider copies can cause duplicates.").arg(dialog.account.sender ?? "")) :
+                  dialog.subjectCheck ? (dialog.revokeCheck ?
                       qsTr("Stop checking subjects? Queued and scheduled messages will stay in Pending until you review them.") :
                       qsTr("Allow Plunder’s bundled Subject check to read the subject and stop sending if it’s blank. If the check can’t run, the message stays in Pending for review.")) :
                   dialog.sending ? (dialog.account.sender ? qsTr("Disable sending from %1?").arg(dialog.account.sender) :
@@ -136,7 +146,7 @@ Sheet {
         }
         ColumnLayout {
             visible: !dialog.action
-            spacing: 8
+            spacing: dialog.parent.height < 540 ? 4 : 8
             Tool {
                 objectName: "syncSettings"
                 Layout.fillWidth: true
@@ -149,6 +159,13 @@ Sheet {
                 Layout.fillWidth: true
                 text: dialog.account.sender ? qsTr("Disable sending…") : qsTr("Set up sending…")
                 onClicked: dialog.choose("sender")
+            }
+            Tool {
+                objectName: "sentCopySettings"
+                visible: dialog.account.provider === "imap" && (dialog.filesSent || (!!dialog.account.sendSetup && !!dialog.account.sender && !!dialog.account.writable))
+                Layout.fillWidth: true
+                text: dialog.filesSent ? qsTr("Manage IMAP Sent copies…") : qsTr("Save IMAP Sent copies…")
+                onClicked: dialog.choose("imap-filing")
             }
             Tool {
                 objectName: "subjectCheckSettings"
@@ -311,6 +328,7 @@ Sheet {
                 visible: !!dialog.action
                 text: dialog.busy ? qsTr("Working…") : dialog.removing ? qsTr("Remove account") :
                       dialog.disabling ? qsTr("Make read-only") : dialog.enabling ? qsTr("Sign in and allow edits") :
+                      dialog.filing ? (dialog.filesSent ? qsTr("Stop saving copies") : qsTr("Save copies")) :
                       dialog.subjectCheck ? (dialog.revokeCheck ? qsTr("Disable check") : qsTr("Allow and require check")) :
                       dialog.sending ? (dialog.account.sender ? qsTr("Disable sending") : qsTr("Enable sending")) :
                       dialog.configuring ? qsTr("Save") : dialog.signing ? qsTr("Sign in") : qsTr("Disconnect")
