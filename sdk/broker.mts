@@ -6,6 +6,7 @@ import { simulate, publicHeaders } from './simulator.mts'
 type Session = {
   id: string
   account: string
+  grant: AbortController
   guard: boolean
   shortcut: string
   app: ReturnType<typeof simulate>
@@ -14,6 +15,7 @@ type Session = {
 const key = (id: string, account: string) => JSON.stringify([id, account])
 
 export class Broker {
+  #starting = new Map<string, { account: string, grant: AbortController }>()
   #sessions = new Map<string, Session>()
 
   async enable(json: string, plugin: Plugin<Settings>, account: string, approved: string[], shortcut = '') {
@@ -21,20 +23,44 @@ export class Broker {
     if (!account || manifest.permissions.some(p => !approved.includes(p))) throw Error('Review grants')
     const id = manifest.id
     const slot = key(id, account)
-    if (this.#sessions.has(slot)) throw Error('Disable previous version first')
-    const app = simulate(bindManifest(manifest, plugin))
-    const guard = manifest.events.includes('beforeSend')
-    if (guard && !app.ui.hooks?.beforeSend) throw Error('Missing send check')
-    const session = { id, account, shortcut, app, guard, tail: app.start() }
-    this.#sessions.set(slot, session)
-    await session.tail
+    if (this.#sessions.has(slot) || this.#starting.has(slot)) throw Error('Disable previous version first')
+    // Reserve the slot before activation. A hook may revoke its own startup.
+    const grant = new AbortController()
+    this.#starting.set(slot, { account, grant })
+    try {
+      const app = simulate(bindManifest(manifest, plugin), {}, grant.signal)
+      const guard = manifest.events.includes('beforeSend')
+      if (guard && !app.ui.hooks.beforeSend) throw Error('Missing send check')
+      if (grant.signal.aborted) throw Error('Activation revoked')
+      // Queue incoming mail behind startup, including synchronous startup hooks.
+      const started = Promise.resolve().then(() => app.start())
+      this.#sessions.set(slot, { id, account, shortcut, app, guard, grant, tail: started })
+      await started
+      if (grant.signal.aborted) {
+        await app.shutdown()
+        throw Error('Activation revoked')
+      }
+    } catch (error) {
+      this.#sessions.delete(slot)
+      grant.abort()
+      throw error
+    } finally {
+      this.#starting.delete(slot)
+    }
   }
 
   async revoke(id: string, account: string) {
     const slot = key(id, account)
+    const starting = this.#starting.get(slot)
+    if (starting) {
+      starting.grant.abort()
+      this.#sessions.delete(slot)
+      return
+    }
     const session = this.#sessions.get(slot)
     if (!session) return
     this.#sessions.delete(slot)
+    session.grant.abort()
     await session.tail
     await session.app.shutdown()
   }
@@ -75,6 +101,8 @@ export class Broker {
 
   async send(headers: Headers, required: string[], transport: () => Promise<void>) {
     const mail = publicHeaders(headers)
+    const activating = () => [...this.#starting.values()].some(s => s.account === mail.account)
+    if (activating()) throw Error('Send checks starting')
     const sessions = this.#for(mail.account)
     if (required.some(id => !sessions.some(s => s.id === id && s.guard)))
       throw Error('Required send check unavailable')
@@ -90,7 +118,7 @@ export class Broker {
       const reason = await result
       if (reason) return { sent: false, reason }
     }
-    if (this.#for(mail.account).length !== sessions.length || !sessions.every(current))
+    if (activating() || this.#for(mail.account).length !== sessions.length || !sessions.every(current))
       throw Error('Send grants changed')
     await transport()
     await Promise.all(sessions.map(s => {

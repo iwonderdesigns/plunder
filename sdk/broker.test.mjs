@@ -113,3 +113,89 @@ test('delayed revisions bind the original grants and rerun current checks before
   assert.deepEqual(sent, [fixtures.headers])
   await broker.revoke(id, 'work')
 })
+
+function observer(broker, activate) {
+  const plugin = { apiVersion: 1, id: 'test.lifecycle', name: 'Lifecycle', version: '1.0.0',
+    permissions: ['mail.headers', 'storage'], preferences: {},
+    events: ['beforeStartup', 'afterStartup', 'beforeReceive', 'afterReceive', 'afterSend'], activate }
+  const json = JSON.stringify({ ...plugin, author: 'Fixture', minimumHost: '0.1.0',
+    entry: 'bundle.js', views: [], messageActions: [], strings: {}, resources: [] })
+  return broker.enable(json, plugin, 'work', plugin.permissions, 'Ctrl+L')
+}
+
+test('revocation during activation or startup cannot leave a registered session', async () => {
+  for (const phase of ['activate', 'beforeStartup']) {
+    const broker = new Broker()
+    const log = []
+    const revoke = () => broker.revoke('test.lifecycle', 'work')
+    await assert.rejects(observer(broker, () => {
+      if (phase === 'activate') void revoke()
+      return { hooks: {
+        async beforeStartup() { if (phase === 'beforeStartup') await revoke() },
+        afterStartup() { log.push('started') },
+        afterReceive() { log.push('received') }
+      } }
+    }), /revoked/)
+    await broker.receive(fixtures.headers)
+    assert.equal(broker.shortcut('work', 'Ctrl+L'), undefined)
+    assert.deepEqual(log, [])
+    await observer(broker, () => ({}))
+    await revoke()
+  }
+})
+
+test('revoking during a receive drops its remaining hook and queued acceptance', async () => {
+  const broker = new Broker()
+  const log = []
+  const started = Promise.withResolvers()
+  const release = Promise.withResolvers()
+  let store
+  await observer(broker, ({ storage }) => {
+    store = storage
+    return { hooks: {
+      async beforeReceive() { started.resolve(); await release.promise },
+      afterReceive() { log.push('received') },
+      afterSend() { log.push('sent') }
+    } }
+  })
+  const receive = broker.receive(fixtures.headers)
+  await started.promise
+  const transport = Promise.withResolvers()
+  const send = broker.send(fixtures.headers, [], async () => { transport.resolve() })
+  await transport.promise
+  const revoke = broker.revoke('test.lifecycle', 'work')
+  release.resolve()
+  await Promise.all([receive, send, revoke])
+  assert.deepEqual(log, [])
+  assert.throws(() => store.set('late', true), /revoked/)
+})
+
+test('a send cannot bypass activation on its account', async () => {
+  const broker = new Broker()
+  const ready = Promise.withResolvers()
+  const enabling = observer(broker, () => ({ hooks: { beforeStartup: () => ready.promise } }))
+  const sent = []
+  const send = account => broker.send({ ...fixtures.headers, account }, [], async () => { sent.push(account) })
+  await assert.rejects(send('work'), /starting/)
+  await send('home')
+  ready.resolve()
+  await enabling
+  await send('work')
+  assert.deepEqual(sent, ['home', 'work'])
+})
+
+test('incoming mail waits for startup in account order', async () => {
+  const broker = new Broker()
+  const ready = Promise.withResolvers()
+  const log = []
+  const enabling = observer(broker, () => ({ hooks: {
+    beforeStartup: () => ready.promise,
+    afterStartup() { log.push('started') },
+    afterReceive(mail) { log.push(mail.id) }
+  } }))
+  const first = broker.receive(fixtures.headers)
+  const second = broker.receive({ ...fixtures.headers, id: 'm2' })
+  ready.resolve()
+  await Promise.all([enabling, first, second])
+  assert.deepEqual(log, ['started', 'm1', 'm2'])
+})

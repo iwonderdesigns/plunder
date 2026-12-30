@@ -8,7 +8,7 @@ export function publicHeaders({ account, thread, id, from, to, subject, timestam
   return { account, thread, id, from, to: [...to], subject, timestamp }
 }
 
-export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Partial<Context<S>['settings']> = {}) {
+export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Partial<Context<S>['settings']> = {}, grant?: AbortSignal) {
   if (plugin.apiVersion !== 1) throw Error('Incompatible API')
   // Capture the reviewed declarations before calling any plugin code.
   const grants = new Set(plugin.permissions)
@@ -16,6 +16,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
   const values = new Map<string, unknown>()
   const settings = Object.fromEntries(Object.entries(plugin.preferences).map(([k, f]) => [k, f.default]))
   const requireAccess = (permission: Plugin<S>['permissions'][number]) => {
+    if (grant?.aborted) throw Error('Grant revoked')
     if (!grants.has(permission)) throw Error('Missing permission: ' + permission)
   }
   const ui: Contributions = plugin.activate({
@@ -36,6 +37,10 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
   const errors: unknown[] = []
   let phase: 'cold' | 'starting' | 'ready' | 'closing' | 'closed' = 'cold'
   async function emit<K extends Event>(key: K, data: Events[K]) {
+    if (grant?.aborted && key !== 'beforeShutdown' && key !== 'afterShutdown') {
+      if (key === 'beforeSend') throw Error('Grant revoked')
+      return
+    }
     trace.push(key)
     if (!Object.hasOwn(hooks, key)) return
     try {
