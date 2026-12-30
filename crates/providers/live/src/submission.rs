@@ -378,14 +378,28 @@ impl Profile {
         if !enabled() {
             return Ok(vec![]);
         }
-        let mut query = self.db.prepare("SELECT s.a,s.id,s.revision FROM submissions s
+        // Older profiles can contain schedules whose original sender is
+        // no longer approved. Do not revive them when that address returns.
+        let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "UPDATE submissions SET state='held' WHERE state='scheduled' AND due<=unixepoch()
+             AND NOT EXISTS (SELECT 1 FROM senders s WHERE s.a=submissions.a AND
+                (s.address=json_extract(submissions.recipients,'$[0]') OR EXISTS
+                    (SELECT 1 FROM sender_aliases alt WHERE alt.a=s.a
+                     AND alt.address=json_extract(submissions.recipients,'$[0]'))))",
+            [],
+        )?;
+        let mut query = tx.prepare("SELECT s.a,s.id,s.revision FROM submissions s
             JOIN connections c ON c.a=s.a AND c.generation=s.generation
             JOIN edit_grants g ON g.a=s.a JOIN accounts acc ON acc.alias=s.a
             WHERE state='scheduled' AND due<=unixepoch() AND acc.status NOT IN ('revoked','disconnected')
             ORDER BY due,s.a,s.id")?;
-        Ok(query
+        let due = query
             .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
-            .collect::<rusqlite::Result<_>>()?)
+            .collect::<rusqlite::Result<_>>()?;
+        drop(query);
+        tx.commit()?;
+        Ok(due)
     }
 
     pub(super) fn submission(&self, a: &str, id: &str, v: &Value) -> Result<Value> {
@@ -857,6 +871,35 @@ mod tests {
             p.dispatch_once("a", "draft", 2, || panic!()),
             Err(Error::Stale)
         );
+    }
+
+    #[test]
+    fn overdue_schedule_with_missing_sender_requires_review_after_restoration() {
+        let (p, mut v) = setup();
+        v["scheduleAt"] = json!(chrono::Utc::now().timestamp() + 3600);
+        p.draft("a", &v).unwrap();
+        p.db.execute_batch(
+            "UPDATE submissions SET due=0;
+            UPDATE senders SET address='other@example.invalid'",
+        )
+        .unwrap();
+        assert!(p.due_schedules().unwrap().is_empty());
+        assert_eq!(
+            p.submission_state("a", "draft").unwrap().as_deref(),
+            Some("held")
+        );
+        p.db.execute("UPDATE senders SET address='lab@example.invalid'", [])
+            .unwrap();
+        assert!(p.due_schedules().unwrap().is_empty());
+        assert_eq!(
+            p.dispatch_once("a", "draft", 1, || panic!()),
+            Err(Error::Stale)
+        );
+        v["action"] = json!("undo-send");
+        v["revision"] = json!(1);
+        p.draft("a", &v).unwrap();
+        v["action"] = json!("open");
+        assert_eq!(p.draft("a", &v).unwrap()["content"]["body"], "Hello");
     }
 
     #[test]
