@@ -2505,9 +2505,11 @@ else if (command === 'draft') {
       if (v.action === 'dispatch') {
         if (saved.submission !== 'queued' || !v.now) process.exit(1)
         if (fs.existsSync('send-hold')) {
-          saved.submission=fs.readFileSync('send-hold','utf8')
+          const outcome = fs.readFileSync('send-hold','utf8')
+          saved.submission = outcome === 'interrupted' ? 'held' : outcome
           fs.unlinkSync('send-hold')
           fs.writeFileSync('draft',JSON.stringify(saved))
+          if (outcome === 'interrupted') process.exit(42)
           emit(saved)
           process.exit(0)
         }
@@ -2711,6 +2713,14 @@ else if (command === 'draft') {
       const auto center = app.win->contentItem()->boundingRect().center().toPoint();
       QVERIFY(app.win->grabWindow().copy(QRect(center - QPoint(400,340), QSize(800,680))).save(dir + "/SendCountdown.png"));
     }
+    auto closeAndRefresh = [&] {
+      QSignalSpy replies(&app.providers, &ProviderSetup::mailReady);
+      QVERIFY(QMetaObject::invokeMethod(editor, "close"));
+      QTRY_VERIFY(std::any_of(replies.cbegin(), replies.cend(), [](const auto &reply) {
+        return reply.at(0).toString() == "draft" && reply.at(2).toString() == "list";
+      }));
+      QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
+    };
     QVERIFY(QMetaObject::invokeMethod(editor, "close"));
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     app.call("navigate", "live:pending");
@@ -2718,28 +2728,42 @@ else if (command === 'draft') {
     QTest::keyClick(app.win,Qt::Key_Return);
     QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
     QCOMPARE(editor->property("seconds").toInt(),0);
-    for (const auto state : {QByteArray("blocked"), QByteArray("rejected"), QByteArray("held"), QByteArray("subject-required")}) {
+    for (const auto state : {QByteArray("blocked"), QByteArray("rejected"), QByteArray("held"), QByteArray("interrupted"), QByteArray("subject-required")}) {
       QFile hold(app.dir.filePath("send-hold"));
       QVERIFY(hold.open(QIODevice::WriteOnly));
       QCOMPARE(hold.write(state),state.size());
       hold.close();
       app.click("sendNowConnected");
       auto *edit = app.item("undoConnectedSend");
+      const auto preview = [&] {
+        auto *row = visualChild(app.item("liveList"), "providerRow-0");
+        return row ? row->property("message").value<QJSValue>().property("preview").toString() : QString();
+      };
+      if (state == "interrupted") {
+        QTRY_COMPARE(editor->property("submission").toString(), QString("review"));
+        QVERIFY(body->property("readOnly").toBool());
+        QVERIFY(!app.item("sendNowConnected")->isVisible());
+        QVERIFY(!app.item("sendConnected")->isVisible());
+        QCOMPARE(editor->property("seconds").toInt(), 0);
+        closeAndRefresh();
+        QTRY_VERIFY(preview().contains("Held for review"));
+        app.item("liveList")->forceActiveFocus();
+        QTest::keyClick(app.win,Qt::Key_Return);
+        QTRY_VERIFY(body->isVisible() && edit->isVisible());
+        QCOMPARE(app.item("draftTo")->property("text").toString(), QString("to@example.invalid"));
+        QCOMPARE(body->property("text").toString(), QString("See attached"));
+        QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
+      }
       QTRY_COMPARE(edit->property("text").toString(),QString("Edit draft"));
       QTRY_VERIFY(edit->hasActiveFocus());
       QCOMPARE(edit->height(),36);
       QVERIFY(!app.item("sendNowConnected")->isVisible());
       QVERIFY(body->property("readOnly").toBool());
-      const auto status = state == "held" ? QString("Held for review") :
+      const auto status = (state == "held" || state == "interrupted") ? QString("Held for review") :
                           state == "subject-required" ? QString("Subject required") :
                           state == "blocked" ? QString("Not sent") : QString("rejected");
       QVERIFY(app.item("draftStatus")->property("text").toString().contains(status));
-      QVERIFY(QMetaObject::invokeMethod(editor, "close"));
-      QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
-      const auto preview = [&] {
-        auto *row = visualChild(app.item("liveList"), "providerRow-0");
-        return row ? row->property("message").value<QJSValue>().property("preview").toString() : QString();
-      };
+      closeAndRefresh();
       QTRY_VERIFY(preview().contains(status,Qt::CaseInsensitive));
       if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
         QTest::qWait(120);

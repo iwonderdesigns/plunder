@@ -302,7 +302,8 @@ Sheet {
         original = draft?.seed ? JSON.stringify(["plain", account, "", "", "", "", "", []]) : contents()
         if (draft?.seed) heading = draft.seed
         open()
-        if (draft) { body.cursorPosition = 0; body.forceActiveFocus() }
+        if (notSent) undoSend.forceActiveFocus(Qt.TabFocusReason)
+        else if (draft) { body.cursorPosition = 0; body.forceActiveFocus() }
         else recipient.forceActiveFocus()
     }
     function recoveryResult(ok) {
@@ -862,7 +863,7 @@ Sheet {
                 wrapMode: Text.Wrap
                 text: editor.externalEditing ? qsTr("Waiting for external editor…") : editor.externalError || editor.sendProblem || (editor.scheduled ? qsTr("Scheduled for %1. Close to allow delivery.").arg(new Date(editor.scheduleAt * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)) : editor.submission === "queued" ?
                     (editor.seconds ? qsTr("Sending from %1 in %2 s").arg(editor.sender).arg(editor.seconds) : qsTr("Queued. Review before sending."))
-                    : editor.submission === "held" ? qsTr("Held for review. Check plugin access in Accounts.")
+                    : editor.submission === "held" ? qsTr("Held for review. Edit the draft before sending again.")
                     : editor.submission === "subject-required" ? qsTr("Subject required. Edit the draft to add one.")
                     : editor.submission === "blocked" ? qsTr("Not sent. Check your connection and sending account.")
                     : editor.submission === "rejected" ? qsTr("The server rejected this message. Review the addresses and content.")
