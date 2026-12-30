@@ -5041,6 +5041,9 @@ esac
     QCOMPARE(convert(nested, "markdown", "plain"), "- Parent\n  - Child\n- Next");
     QCOMPARE(convert(nested, "markdown", "preview"),
              QStringLiteral("- Parent<br>\u00a0\u00a0- <b>Child</b><br>- Next"));
+    QCOMPARE(convert("Use `a < b` here", "markdown", "preview"), "Use <code>a &lt; b</code> here");
+    QCOMPARE(convert("`<img>`", "markdown", "preview"), "<code>&lt;img&gt;</code>");
+    QCOMPARE(convert("`a < b`", "markdown", "plain"), "a < b");
     QCOMPARE(convert("~~Old & gone~~", "markdown", "preview"), "<s>Old &amp; gone</s>");
     QCOMPARE(convert("~~Old~~", "markdown", "rich"), "Old");
     QCOMPARE(convert("<s>literal</s>", "rich", "preview"), "&lt;s&gt;literal&lt;/s&gt;");

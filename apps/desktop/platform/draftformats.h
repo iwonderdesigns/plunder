@@ -8,7 +8,7 @@
 #include <QTextDocument>
 #include <QUrl>
 
-// Only emit escaped text, emphasis and explicit line breaks to the preview.
+// Preview uses escaped text and fixed formatting tags only.
 // The scratch document must never load files or network resources.
 class DraftFormats : public QObject {
   Q_OBJECT
@@ -202,6 +202,8 @@ public:
           }
           text = lines.join('\n');
         } else {
+          if (preview && from == "markdown" && style.fontFixedPitch())
+            text = "<code>" + text + "</code>";
           if (preview && style.fontStrikeOut())
             text = "<s>" + text + "</s>";
           if (style.fontItalic())
