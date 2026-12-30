@@ -2,6 +2,7 @@
 //! in the encrypted journal across worker and service restarts.
 use super::Service;
 use plunder_ipc::{FollowUps, Reply};
+use plunder_plugin_host::{Capability, Grant, Operation, Plugin};
 use plunder_store::FollowUpJob;
 use serde_json::{Value, json};
 use std::{io, sync::Arc, time::Duration};
@@ -191,7 +192,28 @@ fn execute(job: FollowUpJob) -> Option<Value> {
 }
 
 fn request(job: FollowUpJob) -> Option<String> {
-    if job.header["account"] != "work" || !valid_storage(&job.items) {
+    let operation = if job.header.get("edit").is_some() {
+        Operation::EditReminder
+    } else if job.received {
+        Operation::AfterReceive
+    } else if job.header.get("sent").is_some() {
+        Operation::AfterSend
+    } else {
+        Operation::Remind
+    };
+    // Work is a fixed sample account, with no connected provider generation.
+    let grant = Grant {
+        account: "work",
+        generation: None,
+        scope: &job.scope,
+    };
+    let permit = grant.authorize(
+        Plugin::FollowUps,
+        job.header["account"].as_str()?,
+        None,
+        operation,
+    )?;
+    if !permit.allows(Capability::Storage) || !valid_storage(&job.items) {
         return None;
     }
     // Validate the captured options before any persisted data crosses the pipe.
@@ -230,6 +252,9 @@ fn request(job: FollowUpJob) -> Option<String> {
         }
         json!({"items":job.items,"edit":edit,"settings":job.header["settings"]})
     } else {
+        if !permit.allows(Capability::Headers) {
+            return None;
+        }
         let mail = plunder_fake::follow_up_headers(&job.header)?;
         let sent = job.header.get("sent").is_some();
         if sent && (job.received || !job.header["sent"].is_string()) {
@@ -318,6 +343,7 @@ mod tests {
 
     pub(super) fn event(received: bool) -> FollowUpJob {
         FollowUpJob {
+            scope: Plugin::FollowUps.scope().into(),
             id: 1,
             received,
             header: json!({"account":"work","id":if received {"16"} else {"1"},
@@ -325,6 +351,21 @@ mod tests {
                 "providerId":if received {Some("sample-winter-proofs-reply")} else {None}}),
             items: json!([]),
         }
+    }
+
+    #[test]
+    fn grant_is_separate_from_mail_and_edit_omits_headers() {
+        let mut job = event(false);
+        job.scope = Plugin::Subject.scope().into();
+        job.header["scope"] = json!(Plugin::FollowUps.scope());
+        assert!(request(job).is_none());
+        let mut edit = event(false);
+        edit.header["edit"] = json!({"time":null});
+        let request: Value = serde_json::from_str(&request(edit).unwrap()).unwrap();
+        assert_eq!(
+            request,
+            json!({"items":[],"edit":{"time":null},"settings":null})
+        );
     }
 
     #[test]

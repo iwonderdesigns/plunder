@@ -83,12 +83,17 @@ impl SubjectGrant {
         };
         let grant = Grant {
             account: &self.account,
-            generation: &self.generation,
+            generation: Some(&self.generation),
             scope,
         };
         self.approval.as_ref().is_some_and(|id| !id.is_empty())
             && grant
-                .authorize(Plugin::Subject, account, generation, Operation::BeforeSend)
+                .authorize(
+                    Plugin::Subject,
+                    account,
+                    Some(generation),
+                    Operation::BeforeSend,
+                )
                 .is_some_and(|permit| {
                     permit.allows(Capability::Subject) && permit.allows(Capability::CancelSend)
                 })

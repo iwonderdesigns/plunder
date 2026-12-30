@@ -92,7 +92,7 @@ impl Plugin {
 /// Reconstruct from the selected profile's trusted records, never callback input.
 pub struct Grant<'a> {
     pub account: &'a str,
-    pub generation: &'a str,
+    pub generation: Option<&'a str>,
     pub scope: &'a str,
 }
 
@@ -101,11 +101,12 @@ impl Grant<'_> {
         &self,
         plugin: Plugin,
         account: &str,
-        generation: &str,
+        generation: Option<&str>,
         operation: Operation,
     ) -> Option<Permit> {
         if account.is_empty()
-            || generation.is_empty()
+            || generation.is_some_and(str::is_empty)
+            || (plugin == Plugin::Subject) != generation.is_some()
             || self.account != account
             || self.generation != generation
             || self.scope != plugin.scope()
@@ -130,10 +131,10 @@ impl Permit {
 fn approvals_cannot_transfer_between_connections_or_bundles() {
     let grant = Grant {
         account: "work",
-        generation: "one",
+        generation: Some("one"),
         scope: Plugin::Subject.scope(),
     };
-    let check = |p, a, g| grant.authorize(p, a, g, Operation::BeforeSend);
+    let check = |p, a, g| grant.authorize(p, a, Some(g), Operation::BeforeSend);
     assert!(
         check(Plugin::Subject, "work", "one")
             .unwrap()
@@ -144,17 +145,12 @@ fn approvals_cannot_transfer_between_connections_or_bundles() {
     assert!(check(Plugin::FollowUps, "work", "one").is_none());
     let other = Grant {
         account: "personal",
-        generation: "one",
+        generation: None,
         scope: Plugin::FollowUps.scope(),
     };
     assert!(
         other
-            .authorize(
-                Plugin::FollowUps,
-                "personal",
-                "one",
-                Operation::AfterReceive
-            )
+            .authorize(Plugin::FollowUps, "personal", None, Operation::AfterReceive)
             .is_none()
     );
     let stale = Grant {
@@ -163,7 +159,7 @@ fn approvals_cannot_transfer_between_connections_or_bundles() {
     };
     assert!(
         stale
-            .authorize(Plugin::Subject, "work", "one", Operation::BeforeSend)
+            .authorize(Plugin::Subject, "work", Some("one"), Operation::BeforeSend)
             .is_none()
     );
 }

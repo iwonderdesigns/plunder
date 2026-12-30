@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+plunder-plugin-host.workspace = true
 plunder-store.workspace = true
 plunder-fake.workspace = true
 plunder-ipc.workspace = true

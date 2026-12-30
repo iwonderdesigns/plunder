@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use std::io;
 
 pub struct FollowUpJob {
+    pub scope: String,
     pub id: i64,
     pub received: bool,
     pub header: Value,
@@ -328,7 +329,7 @@ impl Store {
             .database
             .connection
             .query_row(
-                "SELECT e.id,e.received,e.header,w.items FROM follow_up_events e
+                "SELECT e.id,e.received,e.header,w.items,w.scope FROM follow_up_events e
              CROSS JOIN follow_up_work w CROSS JOIN follow_up_progress p
              WHERE w.scope=? AND p.failures<3 AND e.id>p.acknowledged ORDER BY e.id LIMIT 1",
                 [Plugin::FollowUps.scope()],
@@ -338,6 +339,7 @@ impl Store {
                         row.get(1)?,
                         row.get::<_, Vec<u8>>(2)?,
                         row.get::<_, Vec<u8>>(3)?,
+                        row.get(4)?,
                     ))
                 },
             )
@@ -345,7 +347,8 @@ impl Store {
             .map_err(unavailable)?;
         // Keep the event ID even if a payload cannot be decoded. The worker
         // rejects null input before execution and pauses that exact event.
-        Ok(job.map(|(id, received, header, items)| FollowUpJob {
+        Ok(job.map(|(id, received, header, items, scope)| FollowUpJob {
+            scope,
             id,
             received,
             header: serde_json::from_slice(&header).unwrap_or(Value::Null),

@@ -2275,6 +2275,7 @@ dependencies = [
  "plunder-fake",
  "plunder-ipc",
  "plunder-live",
+ "plunder-plugin-host",
  "plunder-store",
  "rquickjs",
  "rustix",
