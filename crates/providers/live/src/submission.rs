@@ -152,10 +152,14 @@ impl Profile {
     }
 
     pub(super) fn configure_sender(&self, a: &str, v: &Value) -> Result<()> {
+        let original = self.identities(a)?;
         let validate = || {
             self.check_generation(a, v)?;
             if !enabled() || !self.writable(a)? {
                 return Err(Error::Authorization);
+            }
+            if self.identities(a)? != original {
+                return Err(Error::Stale);
             }
             if self.db.query_row(
                 "SELECT EXISTS(SELECT 1 FROM submissions WHERE a=? AND state IN ('queued','scheduled','checking'))",

@@ -1172,3 +1172,46 @@ fn obsolete_sender_probe_cannot_change_reauthorized_account() {
         );
     }
 }
+
+#[test]
+fn sender_change_stops_remaining_alias_probes() {
+    let dir = tempfile::tempdir().unwrap();
+    let open =
+        || Profile::open_keyed(&dir.path().join("mail.db"), String::new(), &[9; 32]).unwrap();
+    let mut p = open();
+    let mut v = seed(&p, false, dir.path());
+    v["action"] = json!("undo-send");
+    p.draft("a", &v).unwrap();
+    v["action"] = json!("sender");
+    v["address"] = json!("sender@example.invalid,alias@example.invalid");
+    let mut calls = 0;
+    let result = serve(
+        |_, bytes| {
+            calls += 1;
+            assert_eq!(calls, 1);
+            let (method, _) = call(bytes);
+            assert_eq!(method, "Identity/get");
+            open()
+                .db
+                .execute(
+                    "INSERT INTO sender_aliases VALUES('a','other@example.invalid')",
+                    [],
+                )
+                .unwrap();
+            jmap(
+                &method,
+                json!({"list":[{"id":"me","email":"sender@example.invalid"}]}),
+            )
+        },
+        |addr| {
+            p.test_web = Some(addr);
+            p.manage("a", &v)
+        },
+    );
+    assert_eq!(calls, 1);
+    assert_eq!(result, Err(Error::Stale));
+    assert_eq!(
+        p.identities("a").unwrap(),
+        ["sender@example.invalid", "other@example.invalid"]
+    );
+}
