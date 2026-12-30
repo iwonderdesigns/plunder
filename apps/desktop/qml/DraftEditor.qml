@@ -379,11 +379,13 @@ Sheet {
         const lines = text.slice(start, stop).split("\n")
         const bullet = format === "markdown" ? "- " : "• "
         const filled = lines.filter(line => line.trim())
-        const remove = filled.length > 0 && filled.every(line => line.replace(/^[ \t]*/, "").startsWith(bullet))
+        const marked = content => format === "markdown" ? /^[-+*] /.test(content) : content.startsWith(bullet)
+        const remove = filled.length > 0 && filled.every(line => marked(line.replace(/^[ \t]*/, "")))
         const next = lines.map(line => {
             if (lines.length > 1 && !line.trim()) return line
             const content = line.replace(/^[ \t]*/, "")
             const indent = line.slice(0, line.length - content.length)
+            if (!remove && marked(content)) return line
             return indent + (remove ? content.slice(bullet.length) : bullet + content)
         }).join("\n")
         body.remove(start, stop)

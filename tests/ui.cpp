@@ -4932,6 +4932,12 @@ esac
     QCOMPARE(body->property("text").toString(),QString("- First\n- Second"));
     app.click("draftList");
     QCOMPARE(body->property("text").toString(),QString("First\nSecond"));
+    body->setProperty("text", "- First\nSecond\n  * Third\n+ Fourth");
+    QMetaObject::invokeMethod(body, "selectAll");
+    app.click("draftList");
+    QCOMPARE(body->property("text").toString(), "- First\n- Second\n  * Third\n+ Fourth");
+    app.click("draftList");
+    QCOMPARE(body->property("text").toString(), "First\nSecond\n  Third\nFourth");
     body->setProperty("text", "First\n\n  Second");
     QMetaObject::invokeMethod(body, "selectAll");
     app.click("draftList");
