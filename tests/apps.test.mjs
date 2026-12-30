@@ -524,7 +524,13 @@ test('fresh Follow-ups workers replay one committed receipt without duplicating 
   assert.throws(() => run(first, fixtures.committed))
 })
 
-test('reconciled Work receipt survives a service restart before acknowledgment', async t => {
+for (const revoke of [false, true]) {
+  test(revoke ? 'revoked Work receipts stay discarded across restart and reapproval'
+    : 'reconciled Work receipt survives a service restart before acknowledgment',
+  t => restartWithReceipt(t, revoke))
+}
+
+async function restartWithReceipt(t, revoke) {
   const options = profile(t)
   delete options.env.PLUNDER_DISPOSABLE_SAMPLE
   const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))
@@ -555,13 +561,23 @@ test('reconciled Work receipt survives a service restart before acknowledgment',
   const pending = call('follow-ups')
   assert.equal(pending.paused, true)
   assert.equal(pending.pending, 1)
+  if (revoke) {
+    assert.equal(call('follow-ups', 'disable', 'work').enabled, false)
+    assert.throws(() => call('follow-ups', 'enable', 'work'), /safe mode/)
+  }
   await stopPaused()
 
   const stopResumed = await start(false)
+  if (revoke) {
+    assert.equal(call('follow-ups').enabled, false)
+    const replacement = call('follow-ups', 'enable', 'work')
+    assert.equal(replacement.pending, 0)
+    assert.equal(replacement.active, 0)
+  }
   for (let i = 0; i < 100 && call('follow-ups').pending; i++) await sleep(20)
   assert.equal(call('follow-ups').pending, 0)
   assert.equal(call('outbox', 'check', operation).attempts, 1)
   assert.equal(call('follow-ups').pending, 0)
   assert.deepEqual(call('outbox'), [])
   await stopResumed()
-})
+}
