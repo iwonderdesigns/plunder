@@ -163,7 +163,7 @@ public:
         }
         if (!quote.isEmpty())
           text.replace("\n", "\n" + quote);
-        if (to == "plain" || preview) {
+        if (from == "markdown" && to != "markdown") {
           // A single Markdown link may span multiple styled fragments.
           if (style.anchorHref() != href) {
             finishLink();
