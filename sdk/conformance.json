@@ -17,6 +17,7 @@
     "apiVersion": 1, "kind": "afterReceive", "account": "work",
     "id": "[\"afterReceive\",\"work\",\"m1\"]"
   },
+  "accepted": {"apiVersion": 1, "kind": "afterSend", "account": "work", "id": "[\"afterSend\",\"work\",\"m1\"]"},
   "traces": {
     "accepted": ["beforeSend", "afterSend"],
     "held": ["beforeSend"],

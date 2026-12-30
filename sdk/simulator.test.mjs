@@ -85,6 +85,8 @@ test('committed events identify replay, separate acceptances and account boundar
   assert.deepEqual(observed[0], fixtures.committed)
   assert.ok(Object.isFrozen(observed[0]))
   await a.accepted(fixtures.headers, 'm1')
+  assert.deepEqual(observed[1], fixtures.accepted)
+  assert.ok(Object.isFrozen(observed[1]))
   const b = await start()
   await b.accepted(fixtures.headers, 'm1')
   assert.deepEqual(observed[1], observed[2])
