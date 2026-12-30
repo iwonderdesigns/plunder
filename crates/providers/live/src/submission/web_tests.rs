@@ -643,3 +643,58 @@ fn upgrading_does_not_publish_historical_receipts() {
             .unwrap();
     assert_events(&p, "a", &mid, 0);
 }
+
+#[test]
+fn crash_during_required_check_never_releases_a_schedule() {
+    const CHILD: &str = "PLUNDER_TEST_GUARD_EXIT";
+    let open = |dir: &Path| {
+        Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[7; 32]).unwrap()
+    };
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let mut p = open(Path::new(&dir));
+        p.subject_check = |_| std::process::exit(42);
+        p.dispatch_once("a", "draft", 2, || panic!("unexpected transport"))
+            .unwrap();
+        panic!("guard did not run");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let p = open(dir.path());
+    let mut v = seed(&p, true, dir.path());
+    p.manage(
+        "a",
+        &json!({"action":"subject-check","generation":v["generation"],
+        "required":true,"permissions":["mail.headers","send.cancel"]}),
+    )
+    .unwrap();
+    p.db.execute("UPDATE submissions SET state='scheduled',due=0", [])
+        .unwrap();
+    assert_eq!(p.due_schedules().unwrap().len(), 1);
+    drop(p);
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "submission::web_tests::crash_during_required_check_never_releases_a_schedule",
+        ])
+        .env(CHILD, dir.path())
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(42));
+    let mut p = open(dir.path());
+    p.subject_check = |_| panic!("automatic guard replay");
+    assert!(p.due_schedules().unwrap().is_empty());
+    assert_eq!(
+        p.dispatch_once("a", "draft", 2, || panic!()),
+        Err(Error::Stale)
+    );
+    let pending = p
+        .draft("*", &json!({"action":"list","pending":true}))
+        .unwrap();
+    assert_eq!(pending["headers"][0]["submission"], "held");
+    v["action"] = json!("open");
+    let draft = p.draft("a", &v).unwrap();
+    assert_eq!(draft["submission"], "held");
+    assert_eq!(draft["content"]["body"], "Hello, 世界");
+    v["action"] = json!("undo-send");
+    p.draft("a", &v).unwrap();
+    assert_eq!(p.pending_count("a").unwrap(), 0);
+}

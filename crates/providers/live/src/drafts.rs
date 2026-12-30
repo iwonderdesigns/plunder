@@ -171,7 +171,7 @@ impl Profile {
                 "SELECT id,revision,modified,recovery IS NOT NULL,
                  substr(json_extract(coalesce(recovery,saved),'$.subject'),1,1024),
                  substr(json_extract(coalesce(recovery,saved),'$.recipient'),1,512),
-                 d.a,c.generation,(SELECT state FROM submissions s WHERE s.a=d.a AND s.id=d.id) AS submission
+                 d.a,c.generation,(SELECT CASE state WHEN 'checking' THEN 'held' ELSE state END FROM submissions s WHERE s.a=d.a AND s.id=d.id) AS submission
                  FROM local_drafts d JOIN connections c ON c.a=d.a
                  WHERE (?1='*' OR d.a=?1) AND (NOT ?3 OR submission IS NOT NULL) ORDER BY modified DESC,d.a,id LIMIT 50 OFFSET ?2",
             )?;

@@ -143,7 +143,7 @@ impl Profile {
         } else if tx.execute("DELETE FROM subject_checks WHERE a=?", [a])? == 1 {
             // Revoking a requirement must never release an existing schedule.
             tx.execute(
-                "UPDATE submissions SET state='held' WHERE a=? AND state IN ('queued','scheduled')",
+                "UPDATE submissions SET state='held' WHERE a=? AND state IN ('queued','scheduled','checking')",
                 [a],
             )?;
         }
@@ -156,7 +156,7 @@ impl Profile {
             return Err(Error::Authorization);
         }
         if self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM submissions WHERE a=? AND state IN ('queued','scheduled'))",
+            "SELECT EXISTS(SELECT 1 FROM submissions WHERE a=? AND state IN ('queued','scheduled','checking'))",
             [a],
             |r| r.get::<_, bool>(0),
         )? {
@@ -230,7 +230,7 @@ impl Profile {
         Ok(self
             .db
             .query_row(
-                "SELECT state FROM submissions WHERE a=? AND id=?",
+                "SELECT CASE state WHEN 'checking' THEN 'held' ELSE state END FROM submissions WHERE a=? AND id=?",
                 params![a, id],
                 |r| r.get(0),
             )
@@ -411,7 +411,7 @@ impl Profile {
         let state = self.submission_state(a, id)?.ok_or(Error::Stale)?;
         if action == "undo-send" {
             if self.db.execute(
-                "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state IN ('queued','scheduled','blocked','rejected','held','subject-required')",
+                "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state IN ('queued','scheduled','checking','blocked','rejected','held','subject-required')",
                 params![a, id, revision],
             )? != 1
             {
@@ -522,36 +522,12 @@ impl Profile {
         // No database transaction spans a worker call. Only an approved,
         // current connection may disclose the subject of this exact revision.
         let grant = self.subject_grant(a)?;
-        let held = match &grant {
-            None => None,
-            Some(g) if *g == self.generation(a)? && self.writable(a)? => {
-                let subject: String = self
-                    .db
-                    .query_row(
-                        "SELECT json_extract(d.saved,'$.subject') FROM submissions s
-                     JOIN local_drafts d USING(a,id,revision)
-                     JOIN subject_checks g USING(a,generation)
-                     JOIN connections c USING(a,generation)
-                     WHERE s.a=? AND s.id=? AND s.revision=? AND s.mid=? AND d.recovery IS NULL
-                     AND (s.state='queued' OR (s.state='scheduled' AND s.due<=unixepoch()))",
-                        params![a, id, revision, mid],
-                        |r| r.get(0),
-                    )
-                    .optional()?
-                    .ok_or(Error::Stale)?;
-                match (self.subject_check)(&subject) {
-                    Some(true) => None,
-                    Some(false) => Some("subject-required"),
-                    None => Some("held"),
-                }
-            }
-            _ => Some("held"),
-        };
         // Selection and address validation can race with changes from another
         // process. Check the current grant, sender and revision in the same
         // statement that fences transport, including for unattended schedules.
-        if self.db.execute(
-            "UPDATE submissions SET state=? WHERE a=? AND id=? AND revision=? AND mid=?
+        let transition = |next: &str, checked: bool| -> Result<()> {
+            if self.db.execute(
+                "UPDATE submissions SET state=? WHERE a=? AND id=? AND revision=? AND mid=?
             AND (SELECT generation FROM subject_checks WHERE a=submissions.a) IS ?
             AND generation=(SELECT generation FROM connections WHERE a=submissions.a)
             AND EXISTS (SELECT 1 FROM local_drafts d
@@ -563,12 +539,45 @@ impl Profile {
                 AND (s.address=json_extract(submissions.recipients,'$[0]')
                     OR EXISTS (SELECT 1 FROM sender_aliases alt WHERE alt.a=s.a
                         AND alt.address=json_extract(submissions.recipients,'$[0]'))))
-            AND (state='queued' OR (state='scheduled' AND due<=unixepoch()))",
-            params![held.unwrap_or("uncertain"), a, id, revision, mid, grant],
-        )? != 1
-        {
-            return Err(Error::Stale);
-        }
+            AND ((?7 AND state='checking') OR
+                 (NOT ?7 AND (state='queued' OR (state='scheduled' AND due<=unixepoch()))))",
+                params![next, a, id, revision, mid, grant, checked],
+            )? != 1
+            {
+                return Err(Error::Stale);
+            }
+            Ok(())
+        };
+        let (held, checked) = match &grant {
+            None => (None, false),
+            Some(g) if *g == self.generation(a)? && self.writable(a)? => {
+                // Reserve before invoking the worker. An interrupted check
+                // must require review, even if a later check would succeed.
+                transition("checking", false)?;
+                let subject: String = self
+                    .db
+                    .query_row(
+                        "SELECT json_extract(d.saved,'$.subject') FROM submissions s
+                     JOIN local_drafts d USING(a,id,revision)
+                     JOIN subject_checks g USING(a,generation)
+                     JOIN connections c USING(a,generation)
+                     WHERE s.a=? AND s.id=? AND s.revision=? AND s.mid=? AND d.recovery IS NULL
+                     AND s.state='checking'",
+                        params![a, id, revision, mid],
+                        |r| r.get(0),
+                    )
+                    .optional()?
+                    .ok_or(Error::Stale)?;
+                let decision = match (self.subject_check)(&subject) {
+                    Some(true) => None,
+                    Some(false) => Some("subject-required"),
+                    None => Some("held"),
+                };
+                (decision, true)
+            }
+            _ => (Some("held"), false),
+        };
+        transition(held.unwrap_or("uncertain"), checked)?;
         Ok(held)
     }
 

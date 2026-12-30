@@ -451,7 +451,8 @@ blank one. It receives no addresses, body or attachments. The editor already
 requires a subject. The service checks again when dispatching queued or
 scheduled mail, including **Send now**.
 
-A cancellation shows **Subject required**. If the worker fails, times out,
+A cancellation shows **Subject required**. If the service exits during the
+check or the worker fails, times out,
 or is disabled by `PLUNDER_SAFE_MODE`, the message stays **Held for review**.
 Signing in again requires fresh approval under **Review subject check**.
 Disabling the check holds outstanding queued and scheduled mail for that
