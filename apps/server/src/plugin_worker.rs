@@ -84,7 +84,11 @@ fn restrict_worker() -> io::Result<()> {
         )?;
     }
     #[cfg(target_os = "linux")]
-    rustix::thread::set_no_new_privs(true)?;
+    {
+        rustix::thread::set_no_new_privs(true)?;
+        // A zero core size alone does not cover piped Linux core handlers.
+        rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
+    }
     Ok(())
 }
 
@@ -137,7 +141,13 @@ mod tests {
                 assert_eq!((limit.current, limit.maximum), (Some(0), Some(0)));
             }
             #[cfg(target_os = "linux")]
-            assert!(rustix::thread::no_new_privs().unwrap());
+            {
+                assert!(rustix::thread::no_new_privs().unwrap());
+                assert_eq!(
+                    rustix::process::dumpable_behavior().unwrap(),
+                    rustix::process::DumpableBehavior::NotDumpable
+                );
+            }
             return;
         }
         let before = resources.map(getrlimit);
