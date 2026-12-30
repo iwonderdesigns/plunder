@@ -124,7 +124,9 @@ Use that ID to deduplicate side effects. Incoming IDs track the account and
 message. Each successful send has its own ID, shared across broker observers.
 To simulate replay across restarts, pass the same synthetic receipt ID to
 `app.accepted(headers, receiptId)` each time. Use a different receipt ID for
-each new acceptance. The bundled Work pilot also supplies this metadata. For an
+each new acceptance. The returned boolean is true only when the registered
+observer completes under an active grant. A false result never authorizes
+another transport attempt. The bundled Work pilot also supplies this metadata. For an
 accepted sample send it reuses the original operation ID across retries.
 Connected provider events remain in the encrypted journal.
 

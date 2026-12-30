@@ -95,3 +95,21 @@ test('committed events identify replay, separate acceptances and account boundar
   await b.send(fixtures.headers)
   assert.equal(new Set(observed.map(e => e.id)).size, 5)
 })
+
+test('acceptance acknowledges only a completed observer under a current grant', async () => {
+  const grant = new AbortController()
+  let attempts = 0
+  const app = simulate({ ...plugin, events: ['afterSend'], activate: () => ({ hooks: {
+    async afterSend() {
+      if (++attempts === 1) throw Error('transient')
+      if (attempts === 3) grant.abort()
+    }
+  } }) }, {}, grant.signal)
+  await app.start()
+  assert.equal(await app.accepted(mail, 'one'), false)
+  assert.equal(app.errors.length, 1)
+  assert.equal(await app.accepted(mail, 'one'), true)
+  assert.equal(await app.accepted(mail, 'two'), false)
+  assert.equal(await app.accepted(mail, 'two'), false)
+  assert.equal(attempts, 3)
+})

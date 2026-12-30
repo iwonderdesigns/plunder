@@ -56,6 +56,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
         if (!result.cancel?.trim()) throw Error('Cancellation needs a reason')
         return result.cancel
       }
+      if (key === 'afterSend') return !grant?.aborted
     } catch (error) {
       if (key === 'beforeSend') throw error
       errors.push(error)
@@ -80,7 +81,7 @@ export function simulate<S extends Settings>(plugin: Plugin<S>, overrides: Parti
     },
     async accepted(mail: Headers, receipt: string = crypto.randomUUID()) {
       check('ready')
-      await committed('afterSend', publicHeaders(mail), receipt)
+      return (await committed('afterSend', publicHeaders(mail), receipt)) === true
     },
     async send(mail: Headers, transport: () => Promise<void> = async () => {}) {
       check('ready')
