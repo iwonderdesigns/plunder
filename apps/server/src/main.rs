@@ -195,7 +195,7 @@ impl Service {
                 }
                 result
             }
-            Operation::DraftReview { target } => self.draft_review(target).await,
+            Operation::DraftReview { target, action } => self.draft_review(target, action).await,
             Operation::Outbox(action) => self.outbox(Some(action)),
             Operation::Attachment { target, action } => self.attachment(target, action),
             Operation::FollowUps(action) => self.follow_ups(action)?,

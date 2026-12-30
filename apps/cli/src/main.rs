@@ -29,7 +29,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   attachment status|fetch|evict work:1  Manage the sample attachment cache
   compose auto|work|personal [FILE ...]    Save a sample draft from JSON on stdin
   favorites | snooze ID MINUTES | wake ID | thread ID NAME | category ID NAME
-  draft-review ACCOUNT:ID    Preview Draft Tools substitutions on a saved sample draft
+  draft-review ACCOUNT:ID [--apply TOKEN]    Preview or apply Draft Tools substitutions on a saved sample draft
   draft-export ACCOUNT:ID | draft-import    Exchange a draft as JSON via stdout and stdin
   show ID                Read one sample message
   archive ID | trash ID | restore ID
@@ -378,7 +378,12 @@ async fn run() -> io::Result<()> {
             }
             Operation::Compose(account, Box::new(draft))
         }
-        ["draft-review", key] => Operation::DraftReview {
+        ["draft-review", key, rest @ ..] => Operation::DraftReview {
+            action: match rest {
+                [] => ipc::DraftAction::Preview,
+                ["--apply", token] => ipc::DraftAction::Apply(token.to_string()),
+                _ => return Err(io::Error::other(USAGE)),
+            },
             target: target(key).await?,
         },
         ["draft-export", key] => {
@@ -499,6 +504,14 @@ async fn run() -> io::Result<()> {
                 for issue in issues {
                     println!("• {}", issue.as_str().unwrap_or_default());
                 }
+            }
+            if reply["applied"] == true {
+                println!("Draft saved");
+            } else if reply["changed"] == true {
+                println!(
+                    "Apply with --apply {}",
+                    reply["token"].as_str().unwrap_or_default()
+                );
             }
         }
         ["outbox", ..] => {
