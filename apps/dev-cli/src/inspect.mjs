@@ -50,8 +50,6 @@ function inspect(target, pin) {
   if (command === 'inspect' && (archive?.format !== 'plunder-source-1' ||
       Object.keys(archive).sort().join() !== 'files,format,sha256' ||
       hash(JSON.stringify(archive.files)) !== archive.sha256)) throw Error('Invalid source archive')
-  if (pin !== undefined && (!/^[0-9a-f]{64}$/.test(pin) || archive.sha256 !== pin))
-    throw Error('Archive does not match the reviewed SHA-256')
   const files = archive ? archive.files : {
     'manifest.json': read(join(target, 'manifest.json'), 65536),
     'index.mts': read(join(target, 'index.mts'), 524288),
@@ -61,6 +59,9 @@ function inspect(target, pin) {
       Object.values(files).some(value => typeof value !== 'string' || !value.isWellFormed() || !value.trim() ||
         Buffer.byteLength(value) > 524288) || Buffer.byteLength(files['manifest.json']) > 65536)
     throw Error('Invalid source files')
+  const sha256 = hash(JSON.stringify(files))
+  if (pin !== undefined && (!/^[0-9a-f]{64}$/.test(pin) || sha256 !== pin))
+    throw Error('Source does not match the reviewed SHA-256')
   const m = parse('manifest.json', () => parseManifest(files['manifest.json'], host))
   if (m.resources.length) throw Error('Source preview does not package resources')
   for (const name of ['index.mts', 'test.mjs']) {
@@ -71,7 +72,7 @@ function inspect(target, pin) {
     if (check.status !== 0) throw Error('Cannot parse ' + name)
   }
   const result = { id: m.id, version: m.version, permissions: m.permissions, events: m.events,
-    sha256: hash(JSON.stringify(files)),
+    sha256,
     fileSha256: Object.fromEntries(Object.keys(files).sort().map(name => [name, hash(files[name])])) }
   if (command === 'package') {
     result.path = m.id + '-' + m.version + '.plunder-source'

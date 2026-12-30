@@ -19,7 +19,14 @@ test('source archives check test syntax without executing either module', t => {
   writeFileSync(join(cwd, 'manifest.json'), read('../plugins/follow-ups/manifest.json'))
   writeFileSync(join(cwd, 'index.mts'), 'throw Error("entry executed")')
   writeFileSync(join(cwd, 'test.mjs'), 'throw Error("test executed")')
-  const result = run('package', '.')
+  const reviewed = JSON.parse(run('check', '.').stdout).sha256
+  writeFileSync(join(cwd, 'test.mjs'), 'throw Error("changed after review")')
+  const stale = run('package', '.', '--sha256', reviewed)
+  assert.notEqual(stale.status, 0)
+  assert.match(stale.stderr, /reviewed SHA-256/)
+  assert.equal(stale.stdout, '')
+  writeFileSync(join(cwd, 'test.mjs'), 'throw Error("test executed")')
+  const result = run('package', '.', '--sha256', reviewed)
   assert.equal(result.status, 0, result.stderr)
   const { path, sha256, fileSha256 } = JSON.parse(result.stdout)
   const digests = Object.fromEntries(['index.mts', 'manifest.json', 'test.mjs'].map(name =>

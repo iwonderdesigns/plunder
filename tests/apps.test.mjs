@@ -308,8 +308,11 @@ test('developer CLI scaffolds, refuses overwrites and runs the plugin smoke test
   const dir = 'plugins/subject-check'
   writeFileSync(join(options.cwd, dir, 'index.mts'), 'throw Error("never execute during inspection")')
   assert.deepEqual(JSON.parse(run('preview', dir)).views, [])
-  const pkg = JSON.parse(run('package', dir))
-  assert.equal(JSON.parse(run('check', dir)).sha256, pkg.sha256)
+  const reviewed = JSON.parse(run('check', dir)).sha256
+  assert.throws(() => run('package', dir, '--sha256', '0'.repeat(64)), /reviewed SHA-256/)
+  assert.throws(() => run('package', dir, '--compare-to', dir))
+  const pkg = JSON.parse(run('package', dir, '--sha256', reviewed))
+  assert.equal(reviewed, pkg.sha256)
   assert.equal(JSON.parse(run('inspect', pkg.path)).sha256, pkg.sha256)
   assert.equal(JSON.parse(run('inspect', pkg.path, '--sha256', pkg.sha256)).sha256, pkg.sha256)
   const compare = ['inspect', pkg.path, '--compare-to', pkg.path, '--baseline-sha256']

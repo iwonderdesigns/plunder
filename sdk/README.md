@@ -154,6 +154,10 @@ hex characters from a trusted review. The digest covers the serialized source
 files. Changing the envelope checksum alongside edited files cannot bypass
 this check.
 
+To package exactly the files you reviewed, record `sha256` from `plugin check`
+and run `build/plunder-dev plugin package plugins/follow-ups --sha256 DIGEST`.
+A mismatch stops packaging before it creates an archive.
+
 Before reviewing an update, run
 `build/plunder-dev plugin inspect NEW --compare-to OLD`. Both paths must
 contain valid source archives for the same plugin ID. Append `--baseline-sha256 DIGEST`
