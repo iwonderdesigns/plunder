@@ -348,6 +348,18 @@ Changed account permissions require canceling and scheduling again.
 An interrupted submission requires review in **Pending** and is never retried
 automatically after the transport starts.
 
+### Connected acceptance journal
+
+When the provider confirms a send directly or **Check Sent** finds an exact
+match, Plunder records one `afterSend` event in the encrypted profile. The
+receipt, event and draft removal commit together. The event links to the
+receipt and records the original connection generation and draft revision.
+It adds no copy of the message body, recipients or attachments.
+
+Uncertain and rejected sends produce no event. Filing a Sent copy and
+upgrading a profile with existing receipts produce no additional events.
+Plunder does not deliver these events to plugins yet.
+
 ### Optional IMAP Sent copies
 
 Leave this off when the provider saves outgoing mail. In a sending-enabled

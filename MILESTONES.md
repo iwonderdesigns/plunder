@@ -59,6 +59,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 ### Latest M4 checks · synthetic mail on macOS arm64 unless noted
 
 - [x] **M4.1** · `76d9654` verifies grouped Undo against confirmed provider state. [Bulk workflow tests](tests/ui.cpp) include partial completion and cancellation.
+- [x] **M4.3 / M5.1 · Connected acceptance journal.** In `8bb41e6` and `9f638aa`, [afterSend](docs/read-only-alpha.md#connected-acceptance-journal) commits with the receipt, including after **Check Sent**. Synthetic tests cover process exits on both sides of commit, replay and upgrades. Plugin delivery remains disabled.
 - [x] **M4.3 · Optional IMAP Sent copies.** In `6f57392`, `0c74a78`, `89f6aba` and `bbbd274`, [account approval](docs/read-only-alpha.md#optional-imap-sent-copies) enables filing for future SMTP acceptances. Scripted IMAP and loopback TCP tests cover existing copies, delayed filing, folder and UID validity changes, lost replies, refusal and recovery without a second upload. The default stays off. Other clients’ sent mail and live provider verification remain open.
 - [x] **M4.3 / M5.5 · Bundled Subject check.** In `ccd4f68` and `77e321f`, [account approval](docs/read-only-alpha.md#required-subject-check) enables a bounded QuickJS check before queued and scheduled dispatch. The encrypted restart fixture verifies an unavailable check holds mail until explicit editing and resubmission. Mac tests cover cancellation, revocation and preserved drafts. The connected editor already rejects empty subjects. The worker and service also check delayed submissions independently.
 - [x] **M4.3 · Final dispatch checks.** In `9e7b8ea`, queued and scheduled mail stays cancelable when access, sender or draft state changes before the dispatch transaction. In `3256ffc`, [SDK tests](sdk/broker.test.mjs) cover replaced grants, new requirements, revision changes, cancellation and replay. Native plugin enforcement remains open under M5.5.
@@ -199,7 +200,7 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 
 | Section | Verified path | Still needed before release |
 | --- | --- | --- |
-| M5.1 | [Static v1 schema](sdk/manifest.schema.json), adapter, migration guide and shared event cases | Production event envelopes, journal integration and compatibility review |
+| M5.1 | [Static v1 schema](sdk/manifest.schema.json), adapter, migration guide, shared event cases and connected acceptance journal | Production event envelopes, authorized delivery, acknowledgements and compatibility review |
 | M5.2 | [Work-only service](apps/server/src/follow_ups.rs), fresh bounded QuickJS child, safe mode, encrypted retries and revocation | General grant broker, OS containment and independent verification on macOS and both Linux architectures |
 | M5.3 | Scaffold, static check, contribution list, deterministic source archive and checksum inspection | Executable packaging, install and removal, native preview, hot reload and independent author exercise |
 | M5.4 | [Concurrent sessions](sdk/broker.test.mjs), conflicting shortcuts, scope reduction and incompatible upgrades | Multiple production workers and desktop command registration |
