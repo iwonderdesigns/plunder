@@ -74,8 +74,10 @@ struct Desktop {
   FixtureFormats formats{dir.filePath("draft-editor")};
   // Existing command fixtures read until EOF. The session fixture below
   // explicitly uses the same persistent pipe as the bundled provider.
-  explicit Desktop(ProviderSetup::ReaderMode mode = ProviderSetup::ReaderMode::OneShot)
-      : providers(dir.path(), dir.filePath("provider-test"), mode) {}
+  explicit Desktop(ProviderSetup::ReaderMode mode = ProviderSetup::ReaderMode::OneShot,
+                   const QString &shared = {})
+      : providers(shared.isEmpty() ? dir.path() : shared,
+                  QDir(shared.isEmpty() ? dir.path() : shared).filePath("provider-test"), mode) {}
   ProviderSetup providers;
   QStringList errors;
   OfflineNetwork network;
@@ -2455,6 +2457,76 @@ esac
     const auto partial = done.takeFirst();
     QVERIFY(!partial[0].toBool());
     QVERIFY(partial[1].toString().isEmpty());
+  }
+
+  void pendingReauthorization() {
+    Desktop old;
+    Desktop fresh(ProviderSetup::ReaderMode::OneShot, old.dir.path());
+    QFile marker(old.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(old.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"JS(#!/usr/bin/env node
+const fs = require('node:fs')
+process.chdir(process.env.PLUNDER_RUNTIME_DIR)
+const [, , provider, command, account] = process.argv
+const emit = value => console.log(JSON.stringify(value))
+const generation = fs.existsSync('approved') ? 'new' : 'old'
+const sender = 'lab@example.invalid'
+const row = {account:'lab', generation, id:'held', revision:2, submission:'uncertain',
+  subject:'Check delivery', sender, received:1}
+if (command === 'status') emit({account:'lab', generation, sender, identities:[sender], status:'connected'})
+else if (command === 'headers') emit({account, generation, status:'connected', headers:[], total:0, offset:0})
+else if (command === 'draft') {
+  const v = JSON.parse(fs.readFileSync(0,'utf8'))
+  if (v.action === 'list') {
+    const headers = fs.existsSync('accepted') ? [] : [row]
+    emit({headers, total:headers.length, offset:0})
+  } else if (account !== 'lab' || v.id !== row.id || v.revision !== row.revision) process.exit(1)
+  else if (v.generation !== generation) {
+    console.error('Stale')
+    process.exit(1)
+  } else if (v.action === 'open') {
+    emit({...row, content:{recipient:'to@example.invalid',subject:row.subject,body:'Original',format:'plain'}})
+  } else if (v.action === 'check-send' && generation === 'new') {
+    fs.writeFileSync('accepted',generation,{flag:'wx'})
+    emit({...row,submission:'accepted'})
+  } else {
+    fs.writeFileSync('unexpected', v.action)
+    process.exit(1)
+  }
+} else process.exit(1)
+)JS");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    auto pending = [](Desktop &window) {
+      window.theme.setChoice("light");
+      QVERIFY(window.open(QGuiApplication::platformName() == "cocoa"));
+      QTRY_VERIFY(window.providers.accounts().size() == 1 && !window.providers.busy());
+      window.call("navigate", "live:pending");
+      QTRY_COMPARE(window.item("liveList")->property("count").toInt(), 1);
+    };
+    pending(old);
+    QFile approved(old.dir.filePath("approved"));
+    QVERIFY(approved.open(QIODevice::WriteOnly));
+    approved.close();
+    pending(fresh);
+    old.win->requestActivate();
+    QTRY_VERIFY(old.win->isActive());
+    auto *list = old.item("liveList");
+    list->forceActiveFocus();
+    QTRY_VERIFY(list->hasActiveFocus());
+    QTest::keyClick(old.win, Qt::Key_Return);
+    QTRY_COMPARE(old.providers.accounts().first().toMap().value("generation").toString(), QString("new"));
+    QTRY_VERIFY(!old.providers.busy() && list->hasActiveFocus());
+    QVERIFY(!old.item("draftBody")->isVisible());
+    QTest::keyClick(old.win, Qt::Key_Return);
+    QTRY_VERIFY(old.item("checkConnectedSend")->hasActiveFocus());
+    QVERIFY(old.item("draftBody")->property("readOnly").toBool());
+    QVERIFY(!old.item("sendNowConnected")->isVisible());
+    QVERIFY(!QFileInfo::exists(old.dir.filePath("accepted")));
+    QVERIFY(!QFileInfo::exists(old.dir.filePath("unexpected")));
   }
 
   void connectedDrafts() {

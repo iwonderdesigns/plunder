@@ -827,7 +827,9 @@ Pane {
             if (error) {
                 if (action === "draft" && arg === "open" && live.folder === "pending" && error === "stale") {
                     feedback.post(qsTr("This message changed. Refreshing Pending."), false)
-                    live.request("headers", String(live.offset))
+                    // A replacement grant changes both row and sender identity.
+                    live.refreshDue = true
+                    live.service.refresh()
                     return
                 }
                 live.problem = action === "read" && live.refreshHtml && live.body && error === "missing"
