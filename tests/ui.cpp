@@ -2459,7 +2459,14 @@ esac
     QVERIFY(partial[1].toString().isEmpty());
   }
 
+  void pendingReauthorization_data() {
+    QTest::addColumn<bool>("inFlight");
+    QTest::newRow("before-open") << false;
+    QTest::newRow("during-lookup") << true;
+  }
+
   void pendingReauthorization() {
+    QFETCH(bool, inFlight);
     Desktop old;
     Desktop fresh(ProviderSetup::ReaderMode::OneShot, old.dir.path());
     QFile marker(old.dir.filePath("readonly.sqlite"));
@@ -2489,6 +2496,15 @@ else if (command === 'draft') {
     process.exit(1)
   } else if (v.action === 'open') {
     emit({...row, content:{recipient:'to@example.invalid',subject:row.subject,body:'Original',format:'plain'}})
+  } else if (v.action === 'check-send' && generation === 'old') {
+    fs.writeFileSync('checking','',{flag:'wx'})
+    const timer = setInterval(() => {
+      if (!fs.existsSync('release')) return
+      clearInterval(timer)
+      console.error('Stale')
+      process.exit(1)
+    }, 20)
+    setTimeout(() => process.exit(1), 15000).unref()
   } else if (v.action === 'check-send' && generation === 'new') {
     fs.writeFileSync('accepted',generation,{flag:'wx'})
     emit({...row,submission:'accepted'})
@@ -2508,16 +2524,42 @@ else if (command === 'draft') {
       QTRY_COMPARE(window.item("liveList")->property("count").toInt(), 1);
     };
     pending(old);
+    if (inFlight) {
+      old.item("liveList")->forceActiveFocus();
+      QTest::keyClick(old.win, Qt::Key_Return);
+      QTRY_VERIFY(old.item("checkConnectedSend")->hasActiveFocus());
+      QTest::keyClick(old.win, Qt::Key_Space);
+      QTRY_VERIFY(QFileInfo::exists(old.dir.filePath("checking")));
+    }
     QFile approved(old.dir.filePath("approved"));
     QVERIFY(approved.open(QIODevice::WriteOnly));
     approved.close();
     pending(fresh);
     old.win->requestActivate();
     QTRY_VERIFY(old.win->isActive());
+    QSignalSpy refresh(&old.providers, &ProviderSetup::mailReady);
     auto *list = old.item("liveList");
-    list->forceActiveFocus();
-    QTRY_VERIFY(list->hasActiveFocus());
-    QTest::keyClick(old.win, Qt::Key_Return);
+    if (inFlight) {
+      QFile release(old.dir.filePath("release"));
+      QVERIFY(release.open(QIODevice::WriteOnly));
+      release.close();
+      QTRY_VERIFY(old.item("draftStatus")->property("text").toString().contains("Pending"));
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty())
+        QVERIFY(old.win->grabWindow().save(dir + "/Pending-reauthorized.png"));
+      QVERIFY(!old.item("checkConnectedSend")->isVisible());
+      QVERIFY(old.item("draftBody")->property("readOnly").toBool());
+      QCOMPARE(old.item("draftBody")->property("text").toString(), QString("Original"));
+      QTest::keyClick(old.win, Qt::Key_Escape);
+    } else {
+      list->forceActiveFocus();
+      QTRY_VERIFY(list->hasActiveFocus());
+      QTest::keyClick(old.win, Qt::Key_Return);
+    }
+    // Account refresh schedules the list reload on the next event turn.
+    QTRY_VERIFY(std::any_of(refresh.cbegin(), refresh.cend(), [](const auto &reply) {
+      return reply.at(0).toString() == "draft" && reply.at(2).toString() == "list" &&
+             reply.at(4).toString().isEmpty();
+    }));
     QTRY_COMPARE(old.providers.accounts().first().toMap().value("generation").toString(), QString("new"));
     QTRY_VERIFY(!old.providers.busy() && list->hasActiveFocus());
     QVERIFY(!old.item("draftBody")->isVisible());

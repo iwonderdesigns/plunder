@@ -211,7 +211,9 @@ Sheet {
                         editor.conflict = failure === "stale"
                     } else {
                         editor.submission = "review"
-                        editor.sendProblem = qsTr("Reopen the draft to check its status before trying again.")
+                        editor.sendProblem = action === "check-send" && failure === "stale"
+                            ? qsTr("Status changed. Close and reopen Pending to check delivery.")
+                            : qsTr("Reopen the draft to check its status before trying again.")
                     }
                     return
                 }
