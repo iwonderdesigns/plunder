@@ -12,6 +12,9 @@ pub struct Principal {
 
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Permission {
+    MailSend {
+        recipient: String,
+    },
     Command {
         executable: String,
         args: Vec<String>,
@@ -34,6 +37,14 @@ fn valid(value: &str) -> bool {
 impl Permission {
     fn valid(&self) -> bool {
         match self {
+            Self::MailSend { recipient } => {
+                valid(recipient)
+                    && recipient
+                        .parse::<email_address::EmailAddress>()
+                        .is_ok_and(|addr| {
+                            addr.email() == *recipient && addr.display_part().is_empty()
+                        })
+            }
             Self::Command { executable, args } => {
                 valid(executable)
                     && executable.starts_with('/')
@@ -297,4 +308,69 @@ fn commands_match_one_exact_argument_vector() {
     assert!(!broker.command(&work(), tool, &["--label two words".into()]));
     assert!(!broker.command(&work(), tool, &args[..1]));
     assert!(!broker.command(&work(), tool, &[args[1].clone(), args[0].clone()]));
+}
+
+/// Keep blind recipients and automation history out of debug output.
+#[derive(Default, Clone, PartialEq, Eq)]
+pub struct Envelope {
+    pub to: Vec<String>,
+    pub cc: Vec<String>,
+    pub bcc: Vec<String>,
+    pub generated_by: Vec<String>,
+}
+
+impl Broker {
+    pub fn permits_mail(&self, caller: &Principal, mail: &Envelope) -> bool {
+        let mut seen = BTreeSet::new();
+        let recipients = mail.to.iter().chain(&mail.cc).chain(&mail.bcc);
+        for recipient in recipients {
+            if seen.len() >= 100
+                || !seen.insert(recipient.to_lowercase())
+                || !self.permits(
+                    caller,
+                    &Permission::MailSend {
+                        recipient: recipient.clone(),
+                    },
+                )
+            {
+                return false;
+            }
+        }
+        if seen.is_empty() || mail.generated_by.len() >= 4 {
+            return false;
+        }
+        let mut history = BTreeSet::new();
+        mail.generated_by
+            .iter()
+            .all(|id| valid(id) && id != &caller.plugin && history.insert(id))
+    }
+}
+
+#[test]
+fn mail_consent_covers_the_entire_envelope_and_origin_chain() {
+    let mut broker = Broker::default();
+    let recipient = "person@example.invalid".to_owned();
+    let rules = [Permission::MailSend {
+        recipient: recipient.clone(),
+    }];
+    assert!(broker.approve(work(), &rules, &rules));
+    let mut mail = Envelope::default();
+    assert!(!broker.permits_mail(&work(), &mail));
+    mail.bcc.push(recipient.clone());
+    assert!(broker.permits_mail(&work(), &mail));
+    mail.to.push(recipient);
+    assert!(!broker.permits_mail(&work(), &mail));
+    mail.to.clear();
+    mail.cc.push("other@example.invalid".into());
+    assert!(!broker.permits_mail(&work(), &mail));
+    mail.cc.clear();
+    for history in [
+        vec![work().plugin],
+        vec!["a".into(), "a".into()],
+        vec![" ".into()],
+        vec!["a".into(), "b".into(), "c".into(), "d".into()],
+    ] {
+        mail.generated_by = history;
+        assert!(!broker.permits_mail(&work(), &mail));
+    }
 }
