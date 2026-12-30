@@ -300,6 +300,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Preview --installed runs trusted plugin lifecycle callbacks and reports activated settings, actions and views in a fresh QuickJS runtime.
 - Fixture callbacks run with temporary storage, settings and synthetic headers. Preview reports resulting view rows and beforeSend decisions.
 - Preview --native compiles SDK source in memory. Watch mode refreshes native previews on code, package and fixture saves.
+- An authored send hook reloads and matches the installed preview. Follow-ups exercises action results and storage reset.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**

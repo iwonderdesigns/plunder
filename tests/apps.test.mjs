@@ -4,6 +4,7 @@ import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createInterface } from 'node:readline'
+import { fileURLToPath } from 'node:url'
 import { connect, createServer } from 'node:net'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -811,4 +812,46 @@ test('executable plugin packages survive installation and removal independently 
   assert.deepEqual(run('list'), [])
   assert.throws(() => statSync(installed.path), /ENOENT/)
   assert.equal(run('inspect', pkg.path).id, id)
+})
+
+test('native authored preview reloads a send hook and matches its installed package', async t => {
+  const options = profile(t)
+  setupPluginWorkspace(options)
+  const run = (...args) => JSON.parse(execFileSync(dev, ['plugin', ...args], options))
+  const id = 'example.guard'
+  const dir = 'plugins/guard'
+  execFileSync(dev, ['plugin', 'create', id], options)
+  const manifest = join(options.cwd, dir, 'manifest.json')
+  const fields = { events: ['beforeSend'], permissions: ['mail.headers', 'send.cancel'] }
+  writeFileSync(manifest, JSON.stringify({ ...JSON.parse(readFileSync(manifest)), ...fields }))
+  const entry = join(options.cwd, dir, 'index.mts')
+  const source = readFileSync(entry, 'utf8').replace('permissions: []', "permissions: ['mail.headers', 'send.cancel']")
+    .replace('events: []', "events: ['beforeSend']")
+  const save = reason => writeFileSync(entry, source.replace('return {}',
+    `return { hooks: { async beforeSend(mail) { if (!mail.subject) return { cancel: '${reason}' } } } }`))
+  save('Missing')
+  const fixture = ['--fixture', 'empty.json']
+  writeFileSync(join(options.cwd, 'empty.json'), JSON.stringify({ event: 'beforeSend', message: { subject: '' } }))
+  const child = spawn(dev, ['plugin', 'preview', '--native', dir, ...fixture, '--watch'], options)
+  t.after(() => child.kill())
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  assert.equal(JSON.parse((await lines.next()).value).decision.cancel, 'Missing')
+  save('Add a subject')
+  const updated = JSON.parse((await lines.next()).value)
+  assert.equal(updated.decision.cancel, 'Add a subject')
+  const pkg = run('package', dir, '--executable')
+  run('install', pkg.path, '--sha256', pkg.sha256)
+  assert.deepEqual(run('preview', '--installed', id, ...fixture), updated)
+  run('remove', id)
+  assert.throws(() => run('preview', '--installed', id), /ENOENT/)
+})
+
+test('native authored preview renders action results with fresh storage', t => {
+  const options = profile(t)
+  const dir = fileURLToPath(new URL('../plugins/follow-ups/', import.meta.url))
+  const run = (...args) => JSON.parse(execFileSync(dev, ['plugin', 'preview', '--native', dir, ...args], options))
+  writeFileSync(join(options.cwd, 'remind.json'), JSON.stringify({ action: 'remind' }))
+  const today = result => result.views.find(view => view.id === 'today').rows
+  assert.equal(today(run('--fixture', 'remind.json'))[0].title, 'Planning')
+  assert.deepEqual(today(run()), [])
 })
