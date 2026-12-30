@@ -376,7 +376,11 @@ fn encrypted_draft_survives_restart_and_rejects_conflicting_edits() {
 }
 
 impl Profile {
-    pub fn reply_targets(&self, a: &str, id: &str) -> Result<(String, String)> {
+    pub(super) fn reply_context(
+        &self,
+        a: &str,
+        id: &str,
+    ) -> Result<(String, String, Option<String>)> {
         let (sender,reply,others,identity):(String,String,String,String)=self.db.query_row(
             "SELECT h.sender,coalesce(r.reply_to,''),coalesce(r.recipients,''),identity FROM headers h
              JOIN accounts ON alias=h.a LEFT JOIN reply_headers r ON h.a=r.a AND h.id=r.id WHERE h.a=? AND h.id=?",
@@ -388,15 +392,55 @@ impl Profile {
              SELECT address FROM sender_aliases WHERE a=?1",
         )?;
         let mut own = std::collections::HashSet::from([identity.to_ascii_lowercase()]);
-        for address in addresses.query_map([a], |row| row.get::<_, String>(0))? {
-            own.insert(address?.to_ascii_lowercase());
-        }
-        Ok(targets(
+        let configured = addresses
+            .query_map([a], |row| row.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        own.extend(configured.iter().map(|s| s.to_ascii_lowercase()));
+        let (to, cc) = targets(
             if reply.is_empty() { &sender } else { &reply },
             &others,
             own,
-        ))
+        );
+        Ok((to, cc, reply_identity(&others, &configured)))
     }
+}
+
+// Never infer a sender from Reply-To or a display name. An ambiguous
+// recipient list leaves the account default and manual selector in charge.
+fn reply_identity(recipients: &str, configured: &[String]) -> Option<String> {
+    if configured.len() < 2 || recipients.len() > 16384 || recipients.chars().any(char::is_control)
+    {
+        return None;
+    }
+    let parsed = mailparse::addrparse(recipients).ok()?;
+    let mut matches = configured.iter().filter(|address| {
+        parsed.iter().any(|entry| {
+            matches!(entry, mailparse::MailAddr::Single(single)
+            if address.eq_ignore_ascii_case(&single.addr))
+        })
+    });
+    let found = matches.next()?;
+    matches.next().is_none().then(|| found.clone())
+}
+
+#[test]
+fn replies_choose_one_known_address_and_preserve_its_spelling() {
+    let senders = [
+        "lab@example.invalid".to_owned(),
+        "Alias@example.invalid".to_owned(),
+    ];
+    let pick = |s| reply_identity(s, &senders);
+    assert_eq!(
+        pick("Team <alias@example.invalid>, ALIAS@example.invalid"),
+        Some(senders[1].clone())
+    );
+    assert_eq!(pick("lab@example.invalid, alias@example.invalid"), None);
+    assert_eq!(pick("Alias@example.invalid <other@example.invalid>"), None);
+    assert_eq!(
+        pick("alias@example.invalid\r\nBcc: other@example.invalid"),
+        None
+    );
+    assert_eq!(pick(""), None);
 }
 
 fn targets(
@@ -440,10 +484,11 @@ fn reply_all_deduplicates_known_identity_and_rejects_header_injection() {
     p.pull("a", &mut page).unwrap();
     p.db.execute("UPDATE reply_headers SET reply_to='Team <team@example.invalid>', recipients='Me@example.invalid, Team@example.invalid, other@example.invalid'",[]).unwrap();
     assert_eq!(
-        p.reply_targets("a", "same").unwrap(),
+        p.reply_context("a", "same").unwrap(),
         (
             "team@example.invalid".into(),
-            "other@example.invalid".into()
+            "other@example.invalid".into(),
+            None
         )
     );
     assert_eq!(
@@ -474,10 +519,11 @@ fn reply_all_excludes_only_the_receiving_accounts_senders() {
             WHERE a='a';"
     ).unwrap();
     assert_eq!(
-        p.reply_targets("a", "same").unwrap(),
+        p.reply_context("a", "same").unwrap(),
         (
             "team@example.invalid".into(),
-            "guest@example.invalid, other@example.invalid".into()
+            "guest@example.invalid, other@example.invalid".into(),
+            Some("primary@example.invalid".into())
         )
     );
 }

@@ -276,7 +276,10 @@ Sheet {
         saved = null
         draftId = 0
         fromId = account
-        selectedIdentity = value?.identity || sourceAccount?.sender || ""
+        // A reply hint may have gone stale since the reader opened. Saved
+        // drafts keep their explicit choice even if it is no longer available.
+        const choice = draft?.seed && !identities.includes(value?.identity) ? "" : value?.identity
+        selectedIdentity = choice || sourceAccount?.sender || ""
         heading = draft?.recovered ? qsTr("Recovered local draft") : draft ? qsTr("Edit local draft") : qsTr("New local draft")
         recipient.text = value?.recipient ?? ""
         cc.text = value?.cc ?? ""

@@ -225,8 +225,11 @@ choose **More → New message** or **More → Local drafts**. Explicit deletion 
 the draft ID in that account so a delayed save cannot recreate it. Clearing
 an unsaved recovery checkpoint leaves the open editor usable.
 Reply and forward from an open message. Reply all uses the recipient headers
-available after the updated sync fetches a message. Review addresses before
-saving, particularly when the login ID differs from the sending address.
+available after the updated sync fetches a message. Replies exclude the
+account login and its configured sending addresses. If exactly one sending
+address matches the original To or Cc headers, the desktop suggests it in
+From. Otherwise it uses the account default. Review From and the recipients
+before saving or sending.
 Forwarding quotes the plain text and excludes attachments. Plain, rich
 source and Markdown drafts, Cc and Bcc and recovery copies stay in the
 account’s local encrypted database. Local saves and recovery never upload

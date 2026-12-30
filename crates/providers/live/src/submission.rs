@@ -1021,8 +1021,12 @@ mod tests {
         assert_eq!(p.browse("*", 0, "inbox", "", false).unwrap()["total"], 0);
         assert_eq!(p.cached("a", id, 0).unwrap().unwrap(), b"Hello");
         assert_eq!(
-            p.reply_targets("a", id).unwrap(),
-            ("to@example.invalid".into(), "cc@example.invalid".into())
+            p.reply_context("a", id).unwrap(),
+            (
+                "to@example.invalid".into(),
+                "cc@example.invalid".into(),
+                None
+            )
         );
         let generation = p.generation("a").unwrap();
         p.export_part(

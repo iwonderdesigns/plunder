@@ -235,6 +235,7 @@ Pane {
     property string status: ""
     property string replyAddress: ""
     property string copies: ""
+    property string replyIdentity: ""
     property bool showAddress: false
     readonly property int position: list.currentIndex
     readonly property bool canNavigate: !busy || operation === "read"
@@ -321,6 +322,7 @@ Pane {
             reply: !forward,
             seed: forward ? qsTr("Forward") : kind === "all" ? qsTr("Reply all") : qsTr("Reply"),
             content: { recipient: forward ? "" : replyAddress, cc: kind === "all" ? copies : "",
+                identity: forward ? "" : replyIdentity,
                 format: "plain", subject: prefix + subject,
                 body: "\n\n" + body.split("\n").map(line => "> " + line).join("\n") }
         })
@@ -573,6 +575,7 @@ Pane {
         showAddress = false
         replyAddress = ""
         copies = ""
+        replyIdentity = ""
         openedAccount = current.account
         openedGeneration = current.generation ?? ""
         openedId = current.id
@@ -656,6 +659,7 @@ Pane {
         showAddress = false
         replyAddress = ""
         copies = ""
+        replyIdentity = ""
         openedAccount = ""
         openedGeneration = ""
         body = ""
@@ -842,6 +846,7 @@ Pane {
             } else if (action === "read" && arg === live.openedId) {
                 live.replyAddress = result.reply ?? ""
                 live.copies = result.cc ?? ""
+                live.replyIdentity = result.replyIdentity ?? ""
                 live.files = result.files ?? []
                 const checked = live.refreshHtml && !!live.body
                 live.releaseDocument()

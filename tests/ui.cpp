@@ -3571,7 +3571,7 @@ esac
         "test \"$1\" = provider\n"
         "case \"$2\" in\n"
         " status) while test -e hold-status; do sleep 0.05; done\n"
-        " echo '{\"account\":\"lab\",\"status\":\"connected\",\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
+        " echo '{\"account\":\"lab\",\"status\":\"connected\",\"generation\":\"v1\",\"sender\":\"lab@example.invalid\",\"identities\":[\"lab@example.invalid\",\"alias@example.invalid\"],\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
         " tick) echo '{\"headers\":42,\"arrivals\":0}' >&2; exec sleep 15 ;;\n"
         " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced\n"
         " for page in 1 2; do echo '{\"headers\":1,\"arrivals\":1}' >&2; done ;;\n"
@@ -3607,7 +3607,7 @@ esac
         " if test \"$3\" = two; then echo '{\"text\":\"Second account\",\"imageCount\":2,\"document\":\"<center><h1>The winter issue is here</h1><p>New fiction, poetry and interviews, for the long evenings.</p><table><tr><td style=\\\"background:#16181d;color:#fff;padding:8px 20px;\\\">Read the issue</td></tr></table></center>LONG_ARTICLE\",\"html\":true,\"sheet\":{\"heading\":\"The winter issue is here\",\"paragraphs\":[\"New fiction, poetry and interviews.\"],\"imagesBlocked\":true}}'; exit 0; fi\n"
         " test \"$3\" = lab; touch fetched\n"
         " if test -e delay; then echo 'Fetching requested part' >&2; echo '{\"receivedBytes\":32768}' >&2; touch downloading; exec sleep 10; fi\n"
-        " echo '{\"files\":[{\"name\":\"Proof.pdf\",\"size\":8192,\"part\":1}],\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"refreshHtml\":true,\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
+        " echo '{\"files\":[{\"name\":\"Proof.pdf\",\"size\":8192,\"part\":1}],\"replyIdentity\":\"alias@example.invalid\",\"reply\":\"maya@example.invalid\",\"cc\":\"studio@example.invalid\",\"refreshHtml\":true,\"text\":\"Here are the updated proofs. <b>Review</b> by Friday.\"}' ;;\n"
         " *) exit 1 ;;\n"
         "esac\n");
     runner.write(QByteArray(script).replace("LONG_ARTICLE", QByteArray("<p>More reading</p>").repeated(140)));
@@ -3797,6 +3797,7 @@ esac
     QTRY_VERIFY(app.item("draftBody")->isVisible());
     QCOMPARE(app.item("draftTo")->property("text").toString(), QString("maya@example.invalid"));
     QCOMPARE(app.item("draftCc")->property("text").toString(), QString("studio@example.invalid"));
+    QTRY_COMPARE(app.item("connectedIdentity")->property("currentText").toString(), QString("alias@example.invalid"));
     auto *reply=app.item("draftBody");
     QTRY_VERIFY(reply->hasActiveFocus() && app.item("showQuote")->isVisible());
     QVERIFY(reply->property("text").toString().isEmpty());

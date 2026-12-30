@@ -766,10 +766,12 @@ impl Profile {
                 params![a, id],
                 |r| r.get(0),
             )?;
-            let (reply, cc) = self.reply_targets(a, id)?;
-            Ok(
-                json!({"imageCount":count.unwrap_or(-1),"document":document,"refreshHtml":desktop && remote && document.is_none(),"sheet":self.reader_sheet(a,id)?,"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc}),
-            )
+            let (reply, cc, identity) = self.reply_context(a, id)?;
+            let mut result = json!({"imageCount":count.unwrap_or(-1),"document":document,"refreshHtml":desktop && remote && document.is_none(),"sheet":self.reader_sheet(a,id)?,"legacy":legacy,"files":files,"html":html,"text":String::from_utf8_lossy(&data),"reply":reply,"cc":cc});
+            if desktop && let Some(identity) = identity {
+                result["replyIdentity"] = json!(identity);
+            }
+            Ok(result)
         } else {
             Ok(json!({"bytes":data.len(),"base64url":auth::encode(&data)}))
         }
