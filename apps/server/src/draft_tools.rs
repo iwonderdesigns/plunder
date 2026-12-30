@@ -14,6 +14,7 @@ impl Service {
         &self,
         target: ipc::MessageKey,
         action: ipc::DraftAction,
+        file: Option<String>,
     ) -> ipc::Reply {
         if std::env::var_os("PLUNDER_SAFE_MODE").is_some() {
             return Err("Plugins disabled in safe mode".into());
@@ -27,6 +28,9 @@ impl Service {
         };
         let mut broker = Broker::default();
         let mut rules = vec![Permission::DraftRead];
+        if file.is_some() {
+            rules.push(Permission::AttachmentRead);
+        }
         if matches!(action, ipc::DraftAction::Apply(_)) {
             rules.push(Permission::DraftWrite {
                 action: "expand-template".into(),
@@ -39,8 +43,30 @@ impl Service {
         if draft["folder"] != "drafts" {
             return Err("Expected a saved sample draft".into());
         }
-        let input =
-            json!({"subject":draft["subject"],"recipient":draft["address"],"body":draft["body"]});
+        // Only read the explicitly selected saved attachment. Never resolve a local path.
+        let text = if let Some(name) = &file {
+            if !broker.read_attachment(&owner, false) {
+                return Err("Attachment read not approved".into());
+            }
+            let mut files = draft["envelope"]["files"]
+                .as_array()
+                .ok_or("No attachments")?
+                .iter()
+                .filter(|item| item["name"] == name.as_str());
+            let selected = files.next().ok_or("No attachment with that name")?;
+            if files.next().is_some() {
+                return Err("Attachment name is ambiguous".into());
+            }
+            let bytes: Vec<u8> = serde_json::from_value(selected["bytes"].clone())
+                .map_err(|_| "Cannot read attachment")?;
+            if bytes.len() > 32768 || bytes.contains(&0) {
+                return Err("Choose a UTF-8 text attachment up to 32 KiB".into());
+            }
+            Some(String::from_utf8(bytes).map_err(|_| "Expected UTF-8 text")?)
+        } else {
+            None
+        };
+        let input = json!({"subject":draft["subject"],"recipient":draft["address"],"body":draft["body"],"file":text});
         let result = plugin_worker::invoke(Worker::DraftTools, input.to_string())
             .await
             .ok_or("Draft Tools unavailable or draft too large")?;
@@ -49,7 +75,7 @@ impl Service {
         let body = proposal["body"].as_str().ok_or("Missing proposed text")?;
         let changed = draft["body"] != body;
         // Bind confirmation to the artifact, complete saved snapshot and proposal.
-        let bytes = serde_json::to_vec(&(&owner.artifact, &draft, &proposal))
+        let bytes = serde_json::to_vec(&(&owner.artifact, &draft, &file, &proposal))
             .map_err(|_| "Cannot review draft")?;
         let token = format!("{:x}", Sha256::digest(bytes));
         let mut report = json!({"body":body,"issues":proposal["issues"],"changed":changed,

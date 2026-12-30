@@ -71,6 +71,7 @@ pub enum Operation {
     DraftReview {
         target: MessageKey,
         action: DraftAction,
+        file: Option<String>,
     },
     Search(plunder_domain::LocalSearch),
     Offline(plunder_domain::AccountId, plunder_domain::Offline),

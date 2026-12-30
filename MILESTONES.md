@@ -281,6 +281,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Draft Tools expands subject, recipient and text file placeholders and reports missing inputs. The compiled worker and two JavaScript tests passed.
 - The new plunder draft-review command authorizes one draft read and shows the proposed body and missing fields without changing the draft. A disposable profile exercised the compiled worker.
 - Draft Tools can save an approved expansion with --apply. The existing import transaction preserves other fields and rejects a changed draft. A live sample run saved once and rejected a stale token.
+- The --file option grants access to one saved UTF-8 attachment for the file placeholder. A sample run inserted the selected text without reading a filesystem path in the worker.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**

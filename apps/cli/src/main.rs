@@ -29,7 +29,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   attachment status|fetch|evict work:1  Manage the sample attachment cache
   compose auto|work|personal [FILE ...]    Save a sample draft from JSON on stdin
   favorites | snooze ID MINUTES | wake ID | thread ID NAME | category ID NAME
-  draft-review ACCOUNT:ID [--apply TOKEN]    Preview or apply Draft Tools substitutions on a saved sample draft
+  draft-review ACCOUNT:ID [--file NAME] [--apply TOKEN]    Preview or apply Draft Tools substitutions on a saved sample draft
   draft-export ACCOUNT:ID | draft-import    Exchange a draft as JSON via stdout and stdin
   show ID                Read one sample message
   archive ID | trash ID | restore ID
@@ -378,14 +378,21 @@ async fn run() -> io::Result<()> {
             }
             Operation::Compose(account, Box::new(draft))
         }
-        ["draft-review", key, rest @ ..] => Operation::DraftReview {
-            action: match rest {
-                [] => ipc::DraftAction::Preview,
-                ["--apply", token] => ipc::DraftAction::Apply(token.to_string()),
-                _ => return Err(io::Error::other(USAGE)),
-            },
-            target: target(key).await?,
-        },
+        ["draft-review", key, rest @ ..] => {
+            let (file, rest) = match rest {
+                ["--file", name, more @ ..] => (Some(name.to_string()), more),
+                _ => (None, rest),
+            };
+            Operation::DraftReview {
+                file,
+                action: match rest {
+                    [] => ipc::DraftAction::Preview,
+                    ["--apply", token] => ipc::DraftAction::Apply(token.to_string()),
+                    _ => return Err(io::Error::other(USAGE)),
+                },
+                target: target(key).await?,
+            }
+        }
         ["draft-export", key] => {
             let target = target(key).await?;
             let original = call(Operation::Detail { target }).await?;
