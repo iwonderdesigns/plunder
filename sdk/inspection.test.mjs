@@ -38,6 +38,14 @@ test('source archives check test syntax without executing either module', t => {
   assert.notEqual(broken.status, 0)
   assert.match(broken.stderr, /Cannot parse source archive/)
   assert.doesNotMatch(broken.stderr, /private-/)
+  for (const files of ['null', '[]', '{"index.mts,manifest.json,test.mjs":"combined"}',
+    '['.repeat(12000) + '0' + ']'.repeat(12000)]) {
+    writeFileSync(join(cwd, 'broken'), '{"format":"plunder-source-1","files":' + files + ',"sha256":"invalid"}')
+    const malformed = run('inspect', 'broken')
+    assert.notEqual(malformed.status, 0)
+    assert.equal(malformed.stdout, '')
+    assert.match(malformed.stderr, /Invalid source files/)
+  }
   const invalid = JSON.parse(readFileSync(join(cwd, path), 'utf8'))
   for (const [name, value] of [['manifest.json', 'private-manifest-fragment'],
     ['index.mts', 'const hidden = ; // private-source-fragment']]) {

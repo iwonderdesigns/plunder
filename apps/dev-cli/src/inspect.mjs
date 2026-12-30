@@ -44,22 +44,29 @@ function parse(label, operation) {
   try { return operation() } catch { throw Error('Cannot parse ' + label) }
 }
 
+function exactFields(value, names) {
+  return value !== null && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name))
+}
+
 function inspect(target, pin) {
   const source = command === 'inspect' ? read(target, 8 * 1024 * 1024) : undefined
   const archive = source === undefined ? undefined : parse('source archive', () => JSON.parse(source))
   if (command === 'inspect' && (archive?.format !== 'plunder-source-1' ||
-      Object.keys(archive).sort().join() !== 'files,format,sha256' ||
-      hash(JSON.stringify(archive.files)) !== archive.sha256)) throw Error('Invalid source archive')
+      !exactFields(archive, ['files', 'format', 'sha256']) || typeof archive.sha256 !== 'string'))
+    throw Error('Invalid source archive')
   const files = archive ? archive.files : {
     'manifest.json': read(join(target, 'manifest.json'), 65536),
     'index.mts': read(join(target, 'index.mts'), 524288),
     'test.mjs': read(join(target, 'test.mjs'), 524288)
   }
-  if (Object.keys(files).sort().join() !== 'index.mts,manifest.json,test.mjs' ||
+  if (!exactFields(files, ['index.mts', 'manifest.json', 'test.mjs']) ||
       Object.values(files).some(value => typeof value !== 'string' || !value.isWellFormed() || !value.trim() ||
         Buffer.byteLength(value) > 524288) || Buffer.byteLength(files['manifest.json']) > 65536)
     throw Error('Invalid source files')
+  // Serialize only the three bounded strings, never arbitrary nested input.
   const sha256 = hash(JSON.stringify(files))
+  if (archive && sha256 !== archive.sha256) throw Error('Invalid source archive')
   if (pin !== undefined && (!/^[0-9a-f]{64}$/.test(pin) || sha256 !== pin))
     throw Error('Source does not match the reviewed SHA-256')
   const m = parse('manifest.json', () => parseManifest(files['manifest.json'], host))
