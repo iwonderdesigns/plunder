@@ -39,14 +39,23 @@ impl Profile {
         if self.copy_sender(a)?.is_none() {
             return Err(Error::Authorization);
         }
-        self.check_generation(a, v)?;
-        let login = self.ticket(a)?.login();
-        self.check_generation(a, v)?;
-        let mut session = login?;
-        let access = session.check_access();
-        self.check_generation(a, v)?;
-        access?;
+        let mut session = self.copy_probe(a, v, || self.ticket(a)?.login())?;
+        self.copy_probe(a, v, || session.check_access())?;
         self.copy_revision(a, id, v, &mut session)
+    }
+
+    fn copy_probe<T>(&self, a: &str, v: &Value, probe: impl FnOnce() -> Result<T>) -> Result<T> {
+        let validate = || {
+            self.check_generation(a, v)?;
+            if !self.writable(a)? {
+                return Err(Error::Stale);
+            }
+            self.check_copy_sender(a, field(v, "sender")?)
+        };
+        validate()?;
+        let result = probe();
+        validate()?;
+        result
     }
 
     fn check_copy_sender(&self, a: &str, sender: &str) -> Result<()> {
@@ -519,6 +528,33 @@ mod tests {
         assert_eq!(checked["copyState"], "confirmed");
         assert_eq!(checked["copyRevision"], 1);
         assert_eq!(f.created, 0);
+    }
+
+    #[test]
+    fn losing_copy_sender_during_login_stops_access_probe() {
+        for reply in [Ok(()), Err(Error::Offline)] {
+            let p = sync::fixtures::profile();
+            let v = save(&p);
+            p.db.execute(
+                "UPDATE accounts SET config=? WHERE alias='a'",
+                [json!({"Jmap":{"host":"jmap.example.invalid"}}).to_string()],
+            )
+            .unwrap();
+            p.db.execute(
+                "INSERT INTO senders VALUES('a','me@example.invalid',NULL,NULL)",
+                [],
+            )
+            .unwrap();
+            let result = p.copy_probe("a", &v, || {
+                p.clear_sender("a")?;
+                reply
+            });
+            assert_eq!(result, Err(Error::Stale));
+            assert_eq!(
+                p.copy_probe::<()>("a", &v, || panic!("obsolete probe")),
+                Err(Error::Stale)
+            );
+        }
     }
 
     #[test]
