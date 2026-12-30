@@ -2,6 +2,10 @@
 
 ## Current checkpoint · 30 December 2026
 
+**Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The connected journal tests use synthetic consumers. Production delivery to plugins stays disabled.
+
+**Verification through `1b8d655`.** The locked Rust workspace suite passed 197 tests with 13 ignored. The implicit TLS SMTP restart test passed separately on loopback. Formatting, Clippy, TypeScript, all 39 SDK tests, both plugin suites and the design build check passed.
+
 **Resume at M4.3 sending.** Keep the M3.2 and M0 / M4.5 checks open. See the [session handoff](docs/session-handoff.md) for the next checks. Synthetic Linux runs covered progressive sync, image isolation and [reader latency](docs/reader-review.md#synthetic-reader-latency-on-linux). The [Mac frame probe](docs/reader-review.md#encrypted-reader-frames-on-macos) covers cached reads through Qt. Live download latency and clean-install WebEngine checks remain open. Continue with synthetic mail only.
 
 | Milestone | Current evidence | Still needed |
@@ -81,21 +85,21 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 
 ## M4 · Synthetic daily workflow
 
-The sample service never submits to a network provider. These commits exercise parts of each [M4 section](PLAN.md#m4--complete-daily-mail-workflow) on macOS arm64. Controlled provider acceptance, Linux verification and the two release-artifact demonstrations remain open.
+The sample service never submits to a network provider. The table combines earlier macOS arm64 work with synthetic Linux x86_64 coverage of each [M4 section](PLAN.md#m4--complete-daily-mail-workflow). Controlled provider acceptance, native platform checks and the two release-artifact demonstrations remain open.
 
 | Section | Working sample path and evidence | Remaining work |
 | --- | --- | --- |
-| M4.1 | 17a4b76 and f9512d4 add atomic account-scoped bulk actions, stale selection rejection and grouped Undo. [Store tests](crates/store/src/database/tests/edits.rs) | Controlled grant and provider conflict verification |
-| M4.2 | 3abeeda adds CLI composition with Cc, quoted replies, forwards, signatures and bounded file copies in encrypted drafts. | Remaining attachment actions, compact inline replies and full recipient controls |
-| M4.3 | 53a69c6 tests preflight holds, invalid Cc, lost replies and receipt reconciliation in the [simulated outbox](crates/store/src/database/tests/outbox.rs). | Controlled Gmail, SMTP and JMAP delivery verification and production plugin guards |
-| M4.4 | 4ef904c and 93e20a1 add profile notification controls and keyboard navigation. | Remaining account rules and Preferences pages, screen reader and recovery review |
-| M4.5 | 05fd582 covers visual masking over drafts and [inert image and URL policy tests](crates/mail/src/privacy.rs). | OS sharing detection, trusted senders, original-link review, receipt prompts and warning attribution |
-| M4.6 | e4f401f checks automatic and explicit account selection and independent encrypted profiles with a checkpoint and pending send. | Automatic switching, multiple identities per account and live reconnect |
-| M4.7 | f47daf2 adds local groups, category search, snooze, wake and Favorites across archive and unstar. | Mixed-provider reconciliation, provider snooze, native grouping and category controls |
-| M4.8 | 80bdb06 adds three source formats, emphasis, split preview and recovery format persistence. | Full rich and inline Markdown editing, cross-platform spelling review and detachable editors |
-| M4.9 | c691ffc tests offline JSON draft exchange, late edits and conflicts after discard or acceptance. | Automatic exchange and two-way provider draft reconciliation |
-| M4.10 | e2d5514 and 3815310 cover per-account delays, local schedules, simple templates, attachment checks and [desktop simulation](tests/ui.cpp). | Provider scheduling, advanced rules, multiple templates and send checks after recipient changes |
-| M4.11 | e5aca8a adds three palette modes, built-in view tabs, reader position restoration, mouse navigation, previews and partial Undo. | Pinned and detachable tabs, independent split views, configurable gestures, remaining background cancellation and activity history |
+| M4.1 | 17a4b76 and f9512d4 add atomic account-scoped bulk actions, stale selection rejection and grouped Undo. [Store tests](crates/store/src/database/tests/edits.rs). ccd15a8 refreshes cached flags when provider changes prevent Undo. | Controlled grant and provider conflict verification |
+| M4.2 | 3abeeda adds CLI composition with Cc, quoted replies, forwards, signatures and bounded file copies in encrypted drafts. 57ac22e excludes the receiving account’s own aliases from Reply All. | Remaining attachment actions, compact inline replies and full recipient controls |
+| M4.3 | 53a69c6 tests preflight holds, invalid Cc, lost replies and receipt reconciliation in the [simulated outbox](crates/store/src/database/tests/outbox.rs). 9e5dbf1 and 1cecceb test ordered afterSend replay, revocation and late acknowledgments across encrypted restarts with synthetic consumers. | Controlled Gmail, SMTP and JMAP delivery verification and production plugin guards |
+| M4.4 | 4ef904c and 93e20a1 add profile notification controls and keyboard navigation. 63c72f2 announces draft failures to assistive technology and suppresses announcements while masked or locked. | Remaining account rules and Preferences pages, screen reader and recovery review |
+| M4.5 | 05fd582 covers visual masking over drafts and [inert image and URL policy tests](crates/mail/src/privacy.rs). e40995b rejects ambiguous URLs and directional controls in the inert review policy. | OS sharing detection, trusted senders, original-link review, receipt prompts and warning attribution |
+| M4.6 | e4f401f checks automatic and explicit account selection and independent encrypted profiles with a checkpoint and pending send. fd51b7d selects a unique reply identity from To and Cc while preserving saved choices. | Cross-profile switching and live reconnect with multiple identities |
+| M4.7 | f47daf2 adds local groups, category search, snooze, wake and Favorites across archive and unstar. 1b8d655 checks Favorites against local search across matching message IDs in two accounts and a restart. | Mixed-provider reconciliation, provider snooze, native grouping and category controls |
+| M4.8 | 80bdb06 adds three source formats, emphasis, split preview and recovery format persistence. 72cfa75 preserves literal inline delimiters when converting to Markdown. | Full rich and inline Markdown editing, cross-platform spelling review and detachable editors |
+| M4.9 | c691ffc tests offline JSON draft exchange, late edits and conflicts after discard or acceptance. 9f8a595 rejects empty decoded external edits and checks recovery on the next editor run. | Automatic exchange and two-way provider draft reconciliation |
+| M4.10 | e2d5514 and 3815310 cover per-account delays, local schedules, simple templates, attachment checks and [desktop simulation](tests/ui.cpp). 9dc1bf6 checks revised recipients after Undo Send, stale dispatch rejection and one acceptance event. | Provider scheduling, advanced rules, multiple templates and provider checks after recipient changes |
+| M4.11 | e5aca8a adds three palette modes, built-in view tabs, reader position restoration, mouse navigation, previews and partial Undo. 5bec655 filters connected activity by original edits or Undo attempts. | Pinned and detachable tabs, independent split views, configurable gestures, remaining background cancellation and desktop activity history |
 
 The [README](README.md#simulate-an-outgoing-message) explains how to try the simulations with fictional mail.
 
@@ -200,18 +204,18 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 
 | Section | Verified path | Still needed before release |
 | --- | --- | --- |
-| M5.1 | [Static v1 schema](sdk/manifest.schema.json), adapter, migration guide, shared event cases and connected acceptance journal | Production event envelopes, authorized delivery, acknowledgements and compatibility review |
-| M5.2 | [Work-only service](apps/server/src/follow_ups.rs), fresh bounded QuickJS child, safe mode, encrypted retries and revocation | General grant broker, OS containment and independent verification on macOS and both Linux architectures |
-| M5.3 | Scaffold, static check, contribution list, deterministic source archive and checksum inspection | Executable packaging, install and removal, native preview, hot reload and independent author exercise |
-| M5.4 | [Concurrent sessions](sdk/broker.test.mjs), conflicting shortcuts, scope reduction and incompatible upgrades | Multiple production workers and desktop command registration |
-| M5.5 | [Follow-ups](plugins/follow-ups/index.mts) uses SDK views and hooks. [Blank subject](plugins/blank-subject/index.mts) runs in the simulator and debug outbox | Replace pilot-specific service wiring and support multiple independently approved guards |
-| M5.6 | Header filtering, ordered send checks, revocation, failure, loop, redirect, argument and recipient tests | Independently verify every external capability at dispatch before enabling it |
-| M5.7 | [Alias and privacy fixtures](sdk/privacy.mts) cover scope, optional reporting and disabled reports | Identity service and bundled dashboard |
-| M5.8 | [Schedule fixtures](sdk/automation.test.mjs) cover replay, profile preferences and notification rules | Persistent scheduler, real profile switching and automation plugin |
-| M5.9 | Manual reminders survive automatic tracking. Focus, private quotes and disabled conditions have fixture tests | Encrypted notes, native Focus and full Waiting for view |
-| M5.10 | [Composition fixtures](sdk/composition.mts) cover snippets, local attachment selection, upload consent and recurring approvals | Durable recurring actions and transport reconciliation through the service |
-| M5.11 | [Search fixtures](sdk/search.mts) cover OCR access, unavailable conditions, previews and replay | Integrate extraction, eviction and smart folder triggers with the encrypted index |
-| M5.12 | [Command fixtures](sdk/commands.mts) cover stale editor results, macro approval, routing and removal | Host command registration, external editor integration and provider execution |
+| M5.1 | [Static v1 schema](sdk/manifest.schema.json), adapter, migration guide, shared event cases and connected acceptance journal. 683c553 adds simulator event IDs shared across observers and stable on receipt replay. | Production event envelopes, authorized delivery, acknowledgements and compatibility review |
+| M5.2 | [Work-only service](apps/server/src/follow_ups.rs), fresh bounded QuickJS child, safe mode, encrypted retries and revocation. 7017ef1 snapshots approved permissions and hooks in the simulator. | General grant broker, OS containment and independent verification on macOS and both Linux architectures |
+| M5.3 | Scaffold, static check, contribution list, deterministic source archive and checksum inspection. ebd9070 checks entry and test syntax without executing either module. | Executable packaging, install and removal, native preview, hot reload and independent author exercise |
+| M5.4 | [Concurrent sessions](sdk/broker.test.mjs), conflicting shortcuts, scope reduction and incompatible upgrades. 6af8a3e checks revocation during activation, startup and queued callbacks. | Multiple production workers and desktop command registration |
+| M5.5 | [Follow-ups](plugins/follow-ups/index.mts) uses SDK views and hooks. [Blank subject](plugins/blank-subject/index.mts) runs in the simulator and debug outbox. 3671fee runs both bundles alongside separate guards in the SDK broker. | Replace pilot-specific service wiring and support multiple independently approved guards |
+| M5.6 | Header filtering, ordered send checks, revocation, failure, loop, redirect, argument and recipient tests. 29d9b97 rejects malformed recipient lists, duplicates and mail loops. | Independently verify every external capability at dispatch before enabling it |
+| M5.7 | [Alias and privacy fixtures](sdk/privacy.mts) cover scope, optional reporting and disabled reports. a57910e rechecks the sending alias at dispatch and binds it to recurring approval. | Identity service and bundled dashboard |
+| M5.8 | [Schedule fixtures](sdk/automation.test.mjs) cover replay, profile preferences and notification rules. 553b522 rejects invalid clocks and ambiguous schedule or profile IDs. | Persistent scheduler, real profile switching and automation plugin |
+| M5.9 | Manual reminders survive automatic tracking. Focus, private quotes and disabled conditions have fixture tests. 727092f keeps late replies from clearing newer requests in the bundled Follow-ups plugin. | Encrypted notes, native Focus and full Waiting for view |
+| M5.10 | [Composition fixtures](sdk/composition.mts) cover snippets, local attachment selection, upload consent and recurring approvals. 40359e8 binds approval to recipient roles and message origin across checkpoint replay. | Durable recurring actions and transport reconciliation through the service |
+| M5.11 | [Search fixtures](sdk/search.mts) cover OCR access, unavailable conditions, previews and replay. c489471 applies Focus and mute rules to smart folder arrivals and suppresses replay after unmuting. | Integrate extraction, eviction and smart folder triggers with the encrypted index |
+| M5.12 | [Command fixtures](sdk/commands.mts) cover stale editor results, macro approval, routing and removal. ac13f78 binds each editor session to its original scope and accepts its result only once. | Host command registration, external editor integration and provider execution |
 
 ## M5 and M6 · Plugins and stable v1
 
