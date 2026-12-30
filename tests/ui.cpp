@@ -2470,14 +2470,17 @@ esac
   void pendingReauthorization_data() {
     QTest::addColumn<bool>("inFlight");
     QTest::addColumn<bool>("confirmed");
-    QTest::newRow("before-open") << false << false;
-    QTest::newRow("during-lookup") << true << false;
-    QTest::newRow("confirmed-while-checking") << true << true;
+    QTest::addColumn<bool>("removed");
+    QTest::newRow("before-open") << false << false << false;
+    QTest::newRow("during-lookup") << true << false << false;
+    QTest::newRow("confirmed-while-checking") << true << true << false;
+    QTest::newRow("sender-removed") << true << false << true;
   }
 
   void pendingReauthorization() {
     QFETCH(bool, inFlight);
     QFETCH(bool, confirmed);
+    QFETCH(bool, removed);
     Desktop old;
     Desktop fresh(ProviderSetup::ReaderMode::OneShot, old.dir.path());
     QFile marker(old.dir.filePath("readonly.sqlite"));
@@ -2491,9 +2494,10 @@ process.chdir(process.env.PLUNDER_RUNTIME_DIR)
 const [, , provider, command, account] = process.argv
 const emit = value => console.log(JSON.stringify(value))
 const generation = fs.existsSync('approved') ? 'new' : 'old'
-const sender = 'lab@example.invalid'
+const original = 'lab@example.invalid'
+const sender = fs.existsSync('removed') ? 'replacement@example.invalid' : original
 const row = {account:'lab', generation, id:'held', revision:2, submission:'uncertain',
-  subject:'Check delivery', sender, received:1}
+  subject:'Check delivery', sender:'to@example.invalid', received:1}
 if (command === 'status') emit({account:'lab', generation, sender, identities:[sender], status:'connected'})
 else if (command === 'headers') emit({account, generation, status:'connected', headers:[], total:0, offset:0})
 else if (command === 'draft') {
@@ -2506,7 +2510,7 @@ else if (command === 'draft') {
     console.error('Stale')
     process.exit(1)
   } else if (v.action === 'open') {
-    emit({...row, content:{recipient:'to@example.invalid',subject:row.subject,body:'Original',format:'plain'}})
+    emit({...row, content:{identity:original, recipient:'to@example.invalid',subject:row.subject,body:'Original',format:'plain'}})
   } else if (v.action === 'check-send' && generation === 'old') {
     fs.writeFileSync('checking','',{flag:'wx'})
     const timer = setInterval(() => {
@@ -2541,6 +2545,11 @@ else if (command === 'draft') {
       QTRY_VERIFY(old.item("checkConnectedSend")->hasActiveFocus());
       QTest::keyClick(old.win, Qt::Key_Space);
       QTRY_VERIFY(QFileInfo::exists(old.dir.filePath("checking")));
+    }
+    QFile removedSender(old.dir.filePath("removed"));
+    if (removed) {
+      QVERIFY(removedSender.open(QIODevice::WriteOnly));
+      removedSender.close();
     }
     QFile approved(old.dir.filePath("approved"));
     QVERIFY(approved.open(QIODevice::WriteOnly));
@@ -2590,6 +2599,22 @@ else if (command === 'draft') {
     QTRY_VERIFY(!old.providers.busy() && list->hasActiveFocus());
     QVERIFY(!old.item("draftBody")->isVisible());
     QTest::keyClick(old.win, Qt::Key_Return);
+    if (removed) {
+      QTRY_VERIFY(old.item("draftBody")->isVisible());
+      QVERIFY(!old.item("checkConnectedSend")->isVisible());
+      QVERIFY(!old.item("undoConnectedSend")->isVisible());
+      QVERIFY(!old.item("sendNowConnected")->isVisible());
+      QVERIFY(old.item("draftBody")->property("readOnly").toBool());
+      QVERIFY(old.item("pendingSender"));
+      QCOMPARE(old.item("pendingSender")->property("text").toString(), QString("lab@example.invalid"));
+      QTRY_VERIFY(old.item("draftStatus")->property("text").toString().contains("original sender"));
+      QTRY_VERIFY(old.item("closeDraft")->hasActiveFocus());
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty())
+        QVERIFY(old.win->grabWindow().save(dir + "/Pending-removed.png"));
+      QVERIFY(!QFileInfo::exists(old.dir.filePath("accepted")));
+      QVERIFY(!QFileInfo::exists(old.dir.filePath("unexpected")));
+      return;
+    }
     QTRY_VERIFY(old.item("checkConnectedSend")->hasActiveFocus());
     QVERIFY(old.item("draftBody")->property("readOnly").toBool());
     QVERIFY(!old.item("sendNowConnected")->isVisible());

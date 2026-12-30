@@ -87,8 +87,16 @@ Sheet {
     property string sendProblem: ""
     property int seconds: 0
     readonly property bool frozen: !!submission
+    readonly property bool missingSender: frozen && !sender
+    onMissingSenderChanged: {
+        if (!missingSender) return
+        seconds = 0
+        if (visible && submission === "uncertain")
+            cancelButton.forceActiveFocus(Qt.TabFocusReason)
+    }
     function sendAction(action, immediate = false, at = null) {
         if (!visible || !connectedDraft || writing || saving || discarding || app.locked || !app.visible) return
+        if ((action === "dispatch" || action === "check-send") && !sender) return
         if (action === "queue" && (!canSave || !sender || conflict)) return
         if (action === "queue" && writingSettings?.warn !== false && !files.length &&
                 /\battach(?:ed|ing|ments?)?\b/i.test(subject.text + " " + body.text.split("\n>").shift()) &&
@@ -230,7 +238,7 @@ Sheet {
                     confirmedContent = ""
                     body.forceActiveFocus(Qt.TabFocusReason)
                 } else if (action === "queue" && editor.submission === "queued") {
-                    editor.seconds = result.undo ?? 10
+                    editor.seconds = editor.sender ? (result.undo ?? 10) : 0
                     undoSend.forceActiveFocus(Qt.TabFocusReason)
                 }
                 return
@@ -306,7 +314,10 @@ Sheet {
         if (draft?.seed) heading = draft.seed
         open()
         if (notSent) undoSend.forceActiveFocus(Qt.TabFocusReason)
-        else if (submission === "uncertain" && sender) checkSent.forceActiveFocus(Qt.TabFocusReason)
+        else if (submission === "uncertain") {
+            const target = sender ? checkSent : cancelButton
+            target.forceActiveFocus(Qt.TabFocusReason)
+        }
         else if (draft) { body.cursorPosition = 0; body.forceActiveFocus() }
         else recipient.forceActiveFocus()
     }
@@ -607,7 +618,7 @@ Sheet {
             Select {
                 id: addressChoice
                 objectName: "connectedIdentity"
-                visible: editor.identities.length > 1 || (!!editor.selectedIdentity && !editor.sender && editor.identities.length > 0)
+                visible: !editor.frozen && (editor.identities.length > 1 || (!!editor.selectedIdentity && !editor.sender && editor.identities.length > 0))
                 Layout.preferredWidth: Math.min(240, editor.width * 0.36)
                 model: editor.identities
                 currentIndex: editor.identities.indexOf(editor.selectedIdentity)
@@ -615,9 +626,11 @@ Sheet {
                 onActivated: index => editor.selectedIdentity = editor.identities[index]
             }
             Ink {
-                visible: !!editor.connectedDraft && !editor.choosingAccount && !addressChoice.visible && !!editor.sender
+                objectName: "pendingSender"
+                visible: !!editor.connectedDraft && !editor.choosingAccount && !addressChoice.visible && !!text
                 Layout.maximumWidth: editor.width * 0.4
-                text: editor.sender
+                text: editor.frozen ? editor.selectedIdentity : editor.sender
+                elide: Text.ElideMiddle
             }
             Item { Layout.fillWidth: true }
             Tool {
@@ -893,7 +906,7 @@ Sheet {
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
                 // Keep typing, autosave and the send countdown silent.
-                readonly property bool needsReview: !!editor.externalError || !!editor.sendProblem ||
+                readonly property bool needsReview: editor.missingSender || !!editor.externalError || !!editor.sendProblem ||
                     !!editor.fileProblem || editor.conflict || editor.saveFailed ||
                     ["held", "subject-required", "blocked", "rejected", "uncertain"].includes(editor.submission)
                 onTextChanged: Qt.callLater(announceProblem)
@@ -904,7 +917,11 @@ Sheet {
                 styleName: "small"
                 muted: true
                 wrapMode: Text.Wrap
-                text: editor.externalEditing ? qsTr("Waiting for external editor…") : editor.externalError || editor.sendProblem || (editor.scheduled ? qsTr("Scheduled for %1. Close to allow delivery.").arg(new Date(editor.scheduleAt * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)) : editor.submission === "queued" ?
+                text: editor.externalEditing ? qsTr("Waiting for external editor…") : editor.externalError || editor.sendProblem || (editor.missingSender && editor.submission === "uncertain" ?
+                    qsTr("Delivery unknown. Restore the original sender to check Sent.")
+                    : editor.missingSender && (editor.scheduled || editor.submission === "queued") ?
+                    qsTr("Sender unavailable. Cancel or undo to choose another address.")
+                    : editor.scheduled ? qsTr("Scheduled for %1. Close to allow delivery.").arg(new Date(editor.scheduleAt * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)) : editor.submission === "queued" ?
                     (editor.seconds ? qsTr("Sending from %1 in %2 s").arg(editor.sender).arg(editor.seconds) : qsTr("Queued. Review before sending."))
                     : editor.submission === "held" ? qsTr("Held for review. Edit the draft before sending again.")
                     : editor.submission === "subject-required" ? qsTr("Subject required. Edit the draft to add one.")
@@ -930,6 +947,7 @@ Sheet {
             }
             Tool {
                 id: cancelButton
+                objectName: "closeDraft"
                 framed: true
                 text: editor.externalEditing ? qsTr("Stop editor") : editor.frozen ? qsTr("Close") : qsTr("Cancel")
                 onClicked: if (editor.externalEditing) editor.app.formats.stopExternal(); else if (editor.frozen) editor.close(); else editor.cancel()
