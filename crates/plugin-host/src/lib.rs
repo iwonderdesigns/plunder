@@ -67,3 +67,103 @@ fn callback_scope_is_narrower_than_installation() {
             .contains(&Capability::Headers)
     );
 }
+
+impl Plugin {
+    /// Durable approval keys include the reviewed projection and bundle.
+    /// Preserve the existing connected Subject approval format.
+    pub fn scope(self) -> &'static str {
+        use sha2::{Digest, Sha256};
+        use std::sync::OnceLock;
+        static SUBJECT: OnceLock<String> = OnceLock::new();
+        static FOLLOW_UPS: OnceLock<String> = OnceLock::new();
+        match self {
+            Self::Subject => SUBJECT.get_or_init(|| {
+                let hash=Sha256::digest(include_bytes!("../../../plugins/blank-subject/bundle.js"));
+                format!("plunder.blank-subject:beforeSend:mail.headers.subject:send.cancel:{hash:x}")
+            }),
+            Self::FollowUps => FOLLOW_UPS.get_or_init(|| {
+                let hash=Sha256::digest(include_bytes!("../../../plugins/follow-ups/bundle.js"));
+                format!("plunder.follow-ups:work:afterSend:afterReceive:remind:edit:mail.headers:storage:{hash:x}")
+            }),
+        }
+    }
+}
+
+/// Reconstruct from the selected profile's trusted records, never callback input.
+pub struct Grant<'a> {
+    pub account: &'a str,
+    pub generation: &'a str,
+    pub scope: &'a str,
+}
+
+impl Grant<'_> {
+    pub fn authorize(
+        &self,
+        plugin: Plugin,
+        account: &str,
+        generation: &str,
+        operation: Operation,
+    ) -> Option<Permit> {
+        if account.is_empty()
+            || generation.is_empty()
+            || self.account != account
+            || self.generation != generation
+            || self.scope != plugin.scope()
+            || (plugin == Plugin::FollowUps && account != "work")
+        {
+            return None;
+        }
+        Some(Permit(plugin.capabilities(operation)?))
+    }
+}
+
+#[derive(Debug)]
+pub struct Permit(&'static [Capability]);
+
+impl Permit {
+    pub fn allows(&self, capability: Capability) -> bool {
+        self.0.contains(&capability)
+    }
+}
+
+#[test]
+fn approvals_cannot_transfer_between_connections_or_bundles() {
+    let grant = Grant {
+        account: "work",
+        generation: "one",
+        scope: Plugin::Subject.scope(),
+    };
+    let check = |p, a, g| grant.authorize(p, a, g, Operation::BeforeSend);
+    assert!(
+        check(Plugin::Subject, "work", "one")
+            .unwrap()
+            .allows(Capability::CancelSend)
+    );
+    assert!(check(Plugin::Subject, "work", "two").is_none());
+    assert!(check(Plugin::Subject, "personal", "one").is_none());
+    assert!(check(Plugin::FollowUps, "work", "one").is_none());
+    let other = Grant {
+        account: "personal",
+        generation: "one",
+        scope: Plugin::FollowUps.scope(),
+    };
+    assert!(
+        other
+            .authorize(
+                Plugin::FollowUps,
+                "personal",
+                "one",
+                Operation::AfterReceive
+            )
+            .is_none()
+    );
+    let stale = Grant {
+        scope: "old",
+        ..grant
+    };
+    assert!(
+        stale
+            .authorize(Plugin::Subject, "work", "one", Operation::BeforeSend)
+            .is_none()
+    );
+}

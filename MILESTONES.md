@@ -259,6 +259,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 **M5.2 permission broker and platform checks**
 
 - The [host policy](crates/plugin-host/src/lib.rs) denies cross-plugin operations. Reminder edits need storage alone and the send check receives only the subject.
+- The broker checks the selected account, connection generation, bundle fingerprint and callback before granting capabilities. Tests reject stale scopes and Personal access by Follow-ups.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**
