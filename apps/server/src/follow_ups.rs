@@ -210,8 +210,22 @@ fn request(job: FollowUpJob) -> Option<String> {
     {
         return None;
     }
+    if let Some(reminder) = job.header.get("reminder")
+        && (job.received
+            || job.header.get("sent").is_some()
+            || job.header.get("edit").is_some()
+            || reminder.as_object()?.len() != 2
+            || !reminder["checked"].is_boolean()
+            || !valid_time(reminder["time"].as_i64()?))
+    {
+        return None;
+    }
     let input = if let Some(edit) = job.header.get("edit") {
-        if job.received || job.header.get("sent").is_some() {
+        if job.received
+            || job.header.get("sent").is_some()
+            || edit.as_object()?.len() != 1
+            || !(edit.get("time")?.is_null() || valid_time(edit["time"].as_i64()?))
+        {
             return None;
         }
         json!({"items":job.items,"edit":edit,"settings":job.header["settings"]})
@@ -692,6 +706,30 @@ mod tests {
         let mut job = event(false);
         job.items = Value::Null;
         assert!(execute(job).is_none());
+    }
+
+    #[test]
+    fn reminder_commands_only_project_one_valid_operation() {
+        let time = 1_798_470_000_000_i64;
+        for (key, value) in [
+            ("edit", json!({"time":null,"body":"private"})),
+            ("edit", json!({"other":null})),
+            ("edit", json!({"time":0})),
+            (
+                "reminder",
+                json!({"checked":true,"time":time,"body":"private"}),
+            ),
+            ("reminder", json!({"checked":false,"time":i64::MAX})),
+            ("reminder", json!({"checked":"true","time":time})),
+        ] {
+            let mut job = event(false);
+            job.header[key] = value;
+            assert!(request(job).is_none());
+        }
+        let mut mixed = event(false);
+        mixed.header["edit"] = json!({"time":null});
+        mixed.header["reminder"] = json!({"time":time,"checked":true});
+        assert!(request(mixed).is_none());
     }
 
     #[test]
