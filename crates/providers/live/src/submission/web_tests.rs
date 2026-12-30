@@ -1120,3 +1120,55 @@ fn jmap_reapproval_requires_a_new_check_after_restart() {
         .unwrap();
     assert_eq!(original, recorded);
 }
+
+#[test]
+fn obsolete_sender_probe_cannot_change_reauthorized_account() {
+    for code in [200, 401, 429] {
+        let dir = tempfile::tempdir().unwrap();
+        let open =
+            || Profile::open_keyed(&dir.path().join("mail.db"), String::new(), &[7; 32]).unwrap();
+        let mut p = open();
+        let mut v = seed(&p, false, dir.path());
+        v["action"] = json!("undo-send");
+        p.draft("a", &v).unwrap();
+        v["action"] = json!("sender");
+        v["address"] = json!("sender@example.invalid");
+        let result = serve(
+            |_, bytes| {
+                let (method, _) = call(bytes);
+                assert_eq!(method, "Identity/get");
+                let other = open();
+                other.access("a", true).unwrap();
+                other
+                    .db
+                    .execute(
+                        "INSERT INTO senders VALUES('a','new@example.invalid',NULL,NULL)",
+                        [],
+                    )
+                    .unwrap();
+                if code != 200 {
+                    return Some((code, json!({})));
+                }
+                jmap(
+                    &method,
+                    json!({"list":[{"id":"me","email":"sender@example.invalid"}]}),
+                )
+            },
+            |addr| {
+                p.test_web = Some(addr);
+                p.manage("a", &v)
+            },
+        );
+        assert_eq!(result, Err(Error::Stale));
+        drop(p);
+        let p = open();
+        assert_eq!(p.identities("a").unwrap(), ["new@example.invalid"]);
+        assert_eq!(p.account("a").unwrap().unwrap().2, "connected");
+        assert_eq!(
+            p.db.query_row("SELECT retry FROM progress WHERE a='a'", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            0
+        );
+    }
+}

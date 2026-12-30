@@ -398,7 +398,7 @@ mod tests {
             p.copy_revision("a", "draft", &v, &mut Fake::default())
                 .unwrap();
             if action == "queue" {
-                p.configure_sender("a", &json!({"address":"me@example.invalid"}))
+                p.configure_sender("a", &json!({"generation":p.generation("a").unwrap(),"address":"me@example.invalid"}))
                     .unwrap();
             }
             v["action"] = json!("check-copy");

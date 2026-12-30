@@ -152,16 +152,21 @@ impl Profile {
     }
 
     pub(super) fn configure_sender(&self, a: &str, v: &Value) -> Result<()> {
-        if !enabled() || !self.writable(a)? {
-            return Err(Error::Authorization);
-        }
-        if self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM submissions WHERE a=? AND state IN ('queued','scheduled','checking'))",
-            [a],
-            |r| r.get::<_, bool>(0),
-        )? {
-            return Err(Error::Stale);
-        }
+        let validate = || {
+            self.check_generation(a, v)?;
+            if !enabled() || !self.writable(a)? {
+                return Err(Error::Authorization);
+            }
+            if self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM submissions WHERE a=? AND state IN ('queued','scheduled','checking'))",
+                [a],
+                |r| r.get::<_, bool>(0),
+            )? {
+                return Err(Error::Stale);
+            }
+            Ok(())
+        };
+        validate()?;
         if v["disable"] == true {
             return self.clear_sender(a);
         }
@@ -187,6 +192,7 @@ impl Profile {
         if addresses.len() > 1 && !matches!(config, Config::Jmap { .. }) {
             return Err(Error::Authorization);
         }
+        let mut verification = None;
         let mut host = None;
         let mut login = None;
         match config {
@@ -195,9 +201,16 @@ impl Profile {
                     return Err(Error::Authorization);
                 }
             }
-            Config::Jmap { .. } => self.online(a, |s| {
-                addresses.iter().try_for_each(|addr| s.check_sender(addr))
-            })?,
+            Config::Jmap { .. } => {
+                let ticket = self.ticket(a)?;
+                validate()?;
+                verification = Some(ticket.login().and_then(|mut session| {
+                    addresses.iter().try_for_each(|addr| {
+                        validate()?;
+                        session.check_sender(addr)
+                    })
+                }));
+            }
             Config::Imap { .. } => {
                 let h = field(v, "host")?;
                 let user = field(v, "login")?;
@@ -216,6 +229,14 @@ impl Profile {
             }
         }
         let tx = self.db.unchecked_transaction()?;
+        validate()?;
+        if let Some(result) = verification {
+            self.stage_status(&tx, a, &result)?;
+            if result.is_err() {
+                tx.commit()?;
+                return result;
+            }
+        }
         tx.execute(
             "INSERT OR REPLACE INTO senders VALUES(?,?,?,?)",
             params![a, address, host, login],
@@ -806,8 +827,11 @@ mod tests {
             [],
         )
         .unwrap();
-        p.configure_sender("a", &json!({"address":"lab@example.invalid"}))
-            .unwrap();
+        p.configure_sender(
+            "a",
+            &json!({"generation":p.generation("a").unwrap(),"address":"lab@example.invalid"}),
+        )
+        .unwrap();
         let v = json!({"generation":p.generation("a").unwrap(),"action":"queue","id":"draft","sender":"lab@example.invalid","revision":0,
             "content":{"format":"plain","recipient":"Test <to@example.invalid>","cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello"}});
         (p, v)
@@ -1035,8 +1059,11 @@ mod tests {
         p.access("a", true).unwrap();
         assert_eq!(p.manage("a", &grant), Err(Error::Stale));
         assert_eq!(p.subject_policy("a").unwrap(), "review");
-        p.configure_sender("a", &json!({"address":"lab@example.invalid"}))
-            .unwrap();
+        p.configure_sender(
+            "a",
+            &json!({"generation":p.generation("a").unwrap(),"address":"lab@example.invalid"}),
+        )
+        .unwrap();
         v["generation"] = json!(p.generation("a").unwrap());
         v["id"] = json!("other");
         p.draft("a", &v).unwrap();
@@ -1078,7 +1105,7 @@ mod tests {
         assert_eq!(
             p.configure_sender(
                 "a",
-                &json!({"address":"lab@example.invalid,alias@example.invalid"})
+                &json!({"generation":p.generation("a").unwrap(),"address":"lab@example.invalid,alias@example.invalid"})
             ),
             Err(Error::Authorization)
         );

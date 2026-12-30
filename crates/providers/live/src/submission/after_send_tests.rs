@@ -81,8 +81,11 @@ fn fixture(p: &Profile) {
         )
         .unwrap();
         p.access(account, true).unwrap();
-        p.configure_sender(account, &json!({"address":"lab@example.invalid"}))
-            .unwrap();
+        p.configure_sender(
+            account,
+            &json!({"generation":p.generation(account).unwrap(),"address":"lab@example.invalid"}),
+        )
+        .unwrap();
     }
 }
 
