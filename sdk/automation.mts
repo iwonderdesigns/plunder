@@ -9,15 +9,22 @@ type Switch = { id: string; at: number; profile: string }
 type Checkpoint = { active: string; completed: string[] }
 
 export function advance(profiles: Profile[], schedule: Switch[], previous: Checkpoint, now: number) {
+  if (!Number.isSafeInteger(now)) throw Error('Invalid clock')
+  const byId = new Map(profiles.map(profile => [profile.id, profile]))
+  if (byId.size !== profiles.length || profiles.some(p => !p.id?.trim())) throw Error('Invalid profile')
+  const jobs = new Set<string>()
+  for (const job of schedule) {
+    if (!job.id?.trim() || jobs.has(job.id) || !Number.isSafeInteger(job.at)) throw Error('Invalid schedule')
+    jobs.add(job.id)
+  }
   const checkpoint = structuredClone(previous)
   const get = (id: string) => {
-    const profile = profiles.find(p => p.id === id)
+    const profile = byId.get(id)
     if (!profile) throw Error('Unknown profile')
     return structuredClone(profile)
   }
   let current = get(checkpoint.active)
   for (const job of [...schedule].sort((a, b) => a.at - b.at)) {
-    if (!Number.isSafeInteger(job.at)) throw Error('Invalid schedule')
     if (job.at > now || checkpoint.completed.includes(job.id)) continue
     checkpoint.completed.push(job.id)
     if (!current.plugins.automation?.enabled) continue

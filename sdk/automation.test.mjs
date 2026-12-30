@@ -69,3 +69,14 @@ test('smart folder preview is inert, skips missing operators and suppresses repl
   assert.ok(preview(profile, folder, batch).every(r => r.result === 'unavailable'))
   assert.deepEqual(arrivals(profile, folder, batch, []).alerts, [])
 })
+
+test('invalid clocks and ambiguous schedules cannot switch profiles or consume jobs', () => {
+  const start = { active: 'office', completed: [] }
+  const job = { id: 'sat', at: 100, profile: 'weekend' }
+  for (const now of [NaN, Infinity, undefined, 100.5])
+    assert.throws(() => advance(profiles, [job], start, now), /clock/)
+  for (const other of [{ ...job, at: 101 }, { ...job, id: '' }, { ...job, id: 'other', at: NaN }])
+    assert.throws(() => advance(profiles, [job, other], start, 200), /schedule/)
+  assert.throws(() => advance([...profiles, profiles[0]], [job], start, 100), /profile/)
+  assert.deepEqual(start, { active: 'office', completed: [] })
+})
