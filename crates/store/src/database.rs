@@ -311,7 +311,8 @@ impl Database {
 mod tests {
     macro_rules! drop_local_search {
         () => {
-            "DROP TABLE search_history; DROP TABLE smart_folders; DROP TABLE search_options;
+            "ALTER TABLE follow_up_work DROP COLUMN scope;
+        DROP TABLE search_history; DROP TABLE smart_folders; DROP TABLE search_options;
         DROP TRIGGER work.replace_document; DROP TRIGGER personal.replace_document;
         DROP TABLE work.document_text; DROP TABLE personal.document_text;"
         };

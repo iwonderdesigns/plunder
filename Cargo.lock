@@ -2237,6 +2237,7 @@ dependencies = [
  "plunder-core",
  "plunder-domain",
  "plunder-mail",
+ "plunder-plugin-host",
  "plunder-secrets",
  "regex",
  "ring",

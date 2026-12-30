@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 10;
+pub(super) const CURRENT: u32 = 11;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -83,6 +83,13 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
                       END;")).map_err(storage_error)?;
                 }
             }
+            10 => {
+                // Never bless the bundle shipped by a future upgrade. Old
+                // rows represent consent only for this reviewed Work pilot.
+                tx.execute_batch("ALTER TABLE follow_up_work ADD COLUMN scope TEXT NOT NULL DEFAULT '';
+                    UPDATE follow_up_work SET scope='plunder.follow-ups:work:afterSend:afterReceive:remind:edit:mail.headers:storage:2069bf516b680b3e9f17010272167d4e9e0df0f9fe75851a0958174d9e66a8af';")
+                    .map_err(storage_error)?;
+            }
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;
@@ -91,7 +98,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
     }
     // Never recreate a missing state table on an already upgraded profile.
     for query in [
-        "SELECT id, items, delivered FROM follow_up_work LIMIT 0",
+        "SELECT id, items, delivered, scope FROM follow_up_work LIMIT 0",
         "SELECT id, received, header FROM follow_up_events LIMIT 0",
         "SELECT id,query FROM search_history LIMIT 0",
         "SELECT name,expression FROM smart_folders LIMIT 0",

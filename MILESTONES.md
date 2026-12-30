@@ -261,6 +261,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The [host policy](crates/plugin-host/src/lib.rs) denies cross-plugin operations. Reminder edits need storage alone and the send check receives only the subject.
 - The broker checks the selected account, connection generation, bundle fingerprint and callback before granting capabilities. Tests reject stale scopes and Personal access by Follow-ups.
 - Subject checks use the shared broker before projection and retain the transactional approval check at dispatch. All 47 regular submission tests passed.
+- Schema 11 pins legacy Work approval to the reviewed Follow-ups bundle. Changed scopes keep reminders dormant until reapproval. Backup restore omits active approval. All 61 regular store tests passed.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**

@@ -233,7 +233,7 @@ pub(super) fn restore_with_salt(
             .connection
             .execute_batch(
                 "BEGIN;
-             CREATE TABLE pending_follow_up_work AS SELECT * FROM follow_up_work;
+             CREATE TABLE pending_follow_up_work AS SELECT id,items,delivered FROM follow_up_work;
              DELETE FROM follow_up_work;
              UPDATE follow_up_preferences SET version=version+1;
              COMMIT;",

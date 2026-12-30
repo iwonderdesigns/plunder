@@ -151,7 +151,7 @@ impl ArchivePlan {
             let pending:bool=source.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='pending_follow_up_work')",[],|r|r.get(0)).map_err(storage_error)?;
             if pending {
                 tx.execute_batch(
-                    "CREATE TABLE pending_follow_up_work AS SELECT * FROM follow_up_work WHERE 0",
+                    "CREATE TABLE pending_follow_up_work AS SELECT id,items,delivered FROM follow_up_work WHERE 0",
                 )
                 .map_err(storage_error)?;
                 copy(source, &tx, "pending_follow_up_work", "")?;

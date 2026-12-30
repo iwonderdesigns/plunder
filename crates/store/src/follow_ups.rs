@@ -1,8 +1,9 @@
-//! Durable, Work-only pilot. A grant is the existence of the single state row.
+//! Durable, Work-only pilot. A Work grant pins the reviewed bundle.
 //! The event and its frozen header commit together with incoming mail.
 use crate::{Store, database::unavailable};
 use plunder_domain::{AccountId, MessageKey};
 use plunder_mail::Message;
+use plunder_plugin_host::Plugin;
 use rusqlite::{Connection, OptionalExtension};
 use serde_json::{Value, json};
 use std::io;
@@ -37,6 +38,23 @@ pub(super) fn preferences(db: &Connection) -> io::Result<Value> {
 // One ordered consumer for the bundled plugin and Work grant. The sequence
 // survives revocation, so old completions cannot address a new grant.
 pub(super) fn reconcile(tx: &rusqlite::Transaction<'_>) -> io::Result<()> {
+    // Keep stored reminders and the journal dormant across a scope change.
+    // The same explicit approval as a restored profile reactivates them.
+    let stale: bool = tx
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM follow_up_work WHERE scope<>?)",
+            [Plugin::FollowUps.scope()],
+            |r| r.get(0),
+        )
+        .map_err(unavailable)?;
+    if stale {
+        tx.execute_batch(
+            "CREATE TABLE pending_follow_up_work AS SELECT id,items,delivered FROM follow_up_work;
+            DELETE FROM follow_up_work;
+            UPDATE follow_up_preferences SET version=version+1;",
+        )
+        .map_err(unavailable)?;
+    }
     let (ack, failing, sequence): (i64, Option<i64>, i64) = tx
         .query_row(
             "SELECT acknowledged, failing,
@@ -125,7 +143,7 @@ impl Store {
             .map_err(unavailable)?;
         if pending {
             if enable {
-                tx.execute_batch("INSERT INTO follow_up_work SELECT * FROM pending_follow_up_work")
+                tx.execute("INSERT INTO follow_up_work SELECT id,items,delivered,? FROM pending_follow_up_work",[Plugin::FollowUps.scope()])
                     .map_err(unavailable)?;
             }
             tx.execute_batch("DROP TABLE pending_follow_up_work")
@@ -133,8 +151,8 @@ impl Store {
         }
         if enable {
             tx.execute(
-                "INSERT OR IGNORE INTO follow_up_work VALUES(1,?1,0)",
-                [b"[]".as_slice()],
+                "INSERT OR IGNORE INTO follow_up_work VALUES(1,?1,0,?2)",
+                (b"[]".as_slice(), Plugin::FollowUps.scope()),
             )
             .map_err(unavailable)?;
         } else {
