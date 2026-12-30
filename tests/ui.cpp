@@ -2461,12 +2461,15 @@ esac
 
   void pendingReauthorization_data() {
     QTest::addColumn<bool>("inFlight");
-    QTest::newRow("before-open") << false;
-    QTest::newRow("during-lookup") << true;
+    QTest::addColumn<bool>("confirmed");
+    QTest::newRow("before-open") << false << false;
+    QTest::newRow("during-lookup") << true << false;
+    QTest::newRow("confirmed-while-checking") << true << true;
   }
 
   void pendingReauthorization() {
     QFETCH(bool, inFlight);
+    QFETCH(bool, confirmed);
     Desktop old;
     Desktop fresh(ProviderSetup::ReaderMode::OneShot, old.dir.path());
     QFile marker(old.dir.filePath("readonly.sqlite"));
@@ -2535,6 +2538,15 @@ else if (command === 'draft') {
     QVERIFY(approved.open(QIODevice::WriteOnly));
     approved.close();
     pending(fresh);
+    if (confirmed) {
+      fresh.item("liveList")->forceActiveFocus();
+      QTest::keyClick(fresh.win, Qt::Key_Return);
+      QTRY_VERIFY(fresh.item("checkConnectedSend")->hasActiveFocus());
+      fresh.click("checkConnectedSend");
+      QTRY_COMPARE(fresh.item("liveList")->property("count").toInt(), 0);
+      QVERIFY(QFileInfo::exists(old.dir.filePath("accepted")));
+      QVERIFY(!fresh.item("draftBody")->isVisible());
+    }
     old.win->requestActivate();
     QTRY_VERIFY(old.win->isActive());
     QSignalSpy refresh(&old.providers, &ProviderSetup::mailReady);
@@ -2561,6 +2573,12 @@ else if (command === 'draft') {
              reply.at(4).toString().isEmpty();
     }));
     QTRY_COMPARE(old.providers.accounts().first().toMap().value("generation").toString(), QString("new"));
+    if (confirmed) {
+      QTRY_COMPARE(list->property("count").toInt(), 0);
+      QVERIFY(!old.item("draftBody")->isVisible());
+      QVERIFY(!QFileInfo::exists(old.dir.filePath("unexpected")));
+      return;
+    }
     QTRY_VERIFY(!old.providers.busy() && list->hasActiveFocus());
     QVERIFY(!old.item("draftBody")->isVisible());
     QTest::keyClick(old.win, Qt::Key_Return);
