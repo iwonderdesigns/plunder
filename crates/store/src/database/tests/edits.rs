@@ -205,3 +205,52 @@ fn favorites_and_manual_groups_survive_move_replay_and_wake() {
     store.apply(Command::Star { target: TARGET }).unwrap();
     assert_eq!(query(&mut store, favorites), 0);
 }
+
+#[test]
+fn favorites_window_and_local_query_agree_across_accounts_and_restart() {
+    use plunder_domain::{HeaderWindow, LocalSearch};
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = seeded(dir.path(), fixture(2, 2));
+    let work = MessageKey {
+        account_id: AccountId::Work,
+        ..TARGET
+    };
+    let check = |store: &mut Store, expected: usize| {
+        let page = store
+            .window(HeaderWindow {
+                view: "stars".into(),
+                query: String::new(),
+                unread: false,
+                selected: Some(TARGET),
+                position: 0,
+                center: None,
+                preview: None,
+            })
+            .unwrap();
+        let result = store
+            .local_search(LocalSearch::Query {
+                expression: "is:starred NOT in:trash".into(),
+                private: true,
+            })
+            .unwrap();
+        assert_eq!(page["total"], expected);
+        assert_eq!(result["total"], page["total"]);
+        if expected > 0 {
+            assert_eq!(page["selected"]["accountId"], "personal");
+            assert_eq!(page["selected"]["id"], TARGET.id);
+        }
+    };
+    check(&mut store, 0);
+    store.apply(Command::Star { target: TARGET }).unwrap();
+    check(&mut store, 1);
+    store.apply(Command::Star { target: work }).unwrap();
+    check(&mut store, 2);
+    store.apply(Command::Archive { target: TARGET }).unwrap();
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    check(&mut store, 2);
+    store.apply(Command::Star { target: work }).unwrap();
+    check(&mut store, 1);
+    store.apply(Command::Star { target: TARGET }).unwrap();
+    check(&mut store, 0);
+}
