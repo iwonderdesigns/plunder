@@ -19,6 +19,7 @@ class ProviderSetup final : public QObject {
   Q_PROPERTY(bool foregroundBusy READ foregroundBusy NOTIFY changed)
   Q_PROPERTY(int checkedHeaders READ checkedHeaders NOTIFY syncProgress)
   Q_PROPERTY(bool busy READ busy NOTIFY changed)
+  Q_PROPERTY(QStringList staleAccounts READ staleAccounts NOTIFY changed)
   Q_PROPERTY(QVariantList accounts READ accounts NOTIFY changed)
   Q_PROPERTY(QString error READ error NOTIFY changed)
 
@@ -44,6 +45,7 @@ public:
   int checkedHeaders() const { return processed; }
   bool foregroundBusy() const { return pending; }
   bool busy() const { return pending || syncPending || marking; }
+  QStringList staleAccounts() const { return stale; }
   QVariantList accounts() const { return rows; }
   QString error() const { return failure; }
   Q_INVOKABLE void refresh();
@@ -103,7 +105,7 @@ private:
   bool syncCanceled = false;
   bool refreshAfterSync = false;
   QString directory, program, failure, adding;
-  QStringList request;
+  QStringList request, stale;
   QByteArray diagnostics;
   int processed = 0;
   QVariantList rows;

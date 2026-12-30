@@ -153,6 +153,7 @@ void ProviderSetup::refresh() {
     closeReader();
     unresolved = false;
     rows.clear();
+    stale.clear();
     failure.clear();
     emit changed();
     return;
@@ -456,7 +457,13 @@ void ProviderSetup::finishSync(bool success) {
 void ProviderSetup::manage(const QString &account, const QVariantMap &settings) {
   if (busy())
     return;
-  request = {"manage", account, settings.value("action").toString()};
+  const auto action = settings.value("action").toString();
+  if (action == "sender" && stale.contains(account)) {
+    emit mailReady("manage", account, action, {}, "stale");
+    refresh();
+    return;
+  }
+  request = {"manage", account, action};
   start({"provider", "manage", account},
         QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson(QJsonDocument::Compact));
 }
@@ -529,6 +536,11 @@ void ProviderSetup::finish(bool success, QByteArray out, QByteArray err) {
       failure = "invalid";
     }
     const auto problem = std::exchange(failure, {});
+    // A failed status read keeps the cached mailbox usable, but cannot
+    // authorize another change from the obsolete sender sheet.
+    if (completed[0] == "manage" && completed.value(2) == "sender" &&
+        problem == "stale" && !stale.contains(completed[1]))
+      stale.append(completed[1]);
     emit changed();
     // Only opaque, short-lived URLs cross the QML boundary.
     const auto document = result.take("document").toString();
@@ -569,6 +581,7 @@ void ProviderSetup::finish(bool success, QByteArray out, QByteArray err) {
       return;
     }
     unresolved = false;
+    stale.clear();
     rows = updated;
   }
   emit changed();

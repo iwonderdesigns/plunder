@@ -122,6 +122,7 @@ ScrollView {
             model: pane.app.providers?.accounts ?? []
             RowLayout {
                 id: liveRow
+                readonly property bool needsRefresh: pane.app.providers.staleAccounts.includes(modelData.account)
                 required property var modelData
                 Layout.fillWidth: true
                 Layout.preferredHeight: 50
@@ -138,7 +139,7 @@ ScrollView {
                 Tool {
                     objectName: "access-" + liveRow.modelData.account
                     visible: liveRow.modelData.status === "connected"
-                    enabled: !pane.app.providers.busy
+                    enabled: !pane.app.providers.busy && !liveRow.needsRefresh
                     text: liveRow.modelData.writable ? qsTr("Make read-only…") : qsTr("Allow edits…")
                     framed: true
                     onClicked: {
@@ -158,7 +159,7 @@ ScrollView {
                     text: qsTr("Manage %1").arg(liveRow.modelData.account)
                     iconOnly: true
                     glyph: "ellipsis"
-                    enabled: !pane.app.providers.busy
+                    enabled: !pane.app.providers.busy && !liveRow.needsRefresh
                     onClicked: manage.begin(liveRow.modelData)
                 }
             }

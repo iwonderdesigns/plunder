@@ -2177,12 +2177,15 @@ esac
 
   void staleSenderSetup_data() {
     QTest::addColumn<bool>("smtp");
-    QTest::newRow("disable") << false;
-    QTest::newRow("enable-smtp") << true;
+    QTest::addColumn<QString>("refreshFailure");
+    QTest::newRow("disable") << false << QString();
+    QTest::newRow("offline") << true << QString("offline");
+    QTest::newRow("enable-smtp") << true << QString();
   }
 
   void staleSenderSetup() {
     QFETCH(bool, smtp);
+    QFETCH(QString, refreshFailure);
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
@@ -2191,6 +2194,11 @@ esac
       QFile empty(app.dir.filePath("empty"));
       QVERIFY(empty.open(QIODevice::WriteOnly));
     }
+    if (!refreshFailure.isEmpty()) {
+      QFile failure(app.dir.filePath("fail-status"));
+      QVERIFY(failure.open(QIODevice::WriteOnly));
+      failure.write(refreshFailure.toUtf8());
+    }
     QFile runner(app.dir.filePath("provider-test"));
     QVERIFY(runner.open(QIODevice::WriteOnly));
     runner.write(R"SH(#!/bin/sh
@@ -2198,6 +2206,10 @@ set -eu
 cd "$PLUNDER_RUNTIME_DIR"
 case "$2" in
 status)
+  if test -e changed && test -e fail-status; then
+    echo Offline >&2
+    exit 1
+  fi
   sender=old@example.invalid
   if test -e empty; then sender=; fi
   if test -e changed; then sender=new@example.invalid; fi
@@ -2245,7 +2257,12 @@ esac
     }
     confirm->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
-    QTRY_COMPARE(app.providers.accounts().first().toMap()["sender"].toString(), "new@example.invalid");
+    if (refreshFailure.isEmpty()) {
+      QTRY_COMPARE(app.providers.accounts().first().toMap()["sender"].toString(), "new@example.invalid");
+    } else {
+      QTRY_VERIFY(!app.providers.error().isEmpty());
+      QCOMPARE(app.providers.staleAccounts(), QStringList{"lab"});
+    }
     QTRY_VERIFY(!app.providers.busy());
     QVERIFY(!confirm->isEnabled());
     if (smtp) {
@@ -2262,6 +2279,14 @@ esac
     app.click("confirmManage");
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(!confirm->isVisible());
+    if (!refreshFailure.isEmpty()) {
+      QVERIFY(!visualChild(app.win->contentItem(), "manage-lab")->isEnabled());
+      QVERIFY(!visualChild(app.win->contentItem(), "access-lab")->isEnabled());
+      QVERIFY(QFile::rename(app.dir.filePath("fail-status"), app.dir.filePath("restored")));
+      app.providers.refresh();
+      QTRY_COMPARE(app.providers.accounts().first().toMap()["sender"].toString(), "new@example.invalid");
+      QVERIFY(app.providers.staleAccounts().isEmpty());
+    }
     setup();
     QTRY_VERIFY(confirm->isEnabled());
     QCOMPARE(confirm->property("text").toString(), "Disable sending");
