@@ -148,3 +148,13 @@ test('macro previews recheck permissions, choose one route and remove commands o
   registry.disable()
   assert.throws(() => registry.preview('sort', 'work', all), /Missing/)
 })
+
+test('queued mail rejects malformed lists, duplicate recipients and invalid provenance', () => {
+  const host = new Scenario(approval)
+  const [address] = mail.to
+  for (const patch of [{ cc: [address] }, { bcc: [address] }, { to: [address, address] },
+    { cc: '' }, { bcc: [], to: [] }])
+    assert.throws(() => host.queue(work, { ...mail, ...patch }), /Recipient/)
+  for (const generatedBy of ['', [null], [''], ['other', 'other'], ['a','b','c','d']])
+    assert.throws(() => host.queue(work, { ...mail, generatedBy }), /loop/)
+})

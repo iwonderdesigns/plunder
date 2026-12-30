@@ -42,9 +42,15 @@ export class Scenario {
     const review = () => {
       const { recipients } = this.check(request.scope)
       const { to, cc, bcc, generatedBy } = request.mail
+      if (![to, cc, bcc].every(Array.isArray)) throw Error('Recipient denied')
       const all = [...to, ...cc, ...bcc]
-      if (!all.length || all.some(r => !recipients?.includes(r))) throw Error('Recipient denied')
-      if (generatedBy.includes(request.scope.plugin) || generatedBy.length >= 4) throw Error('Mail loop')
+      if (!all.length || all.length > 100 ||
+          all.some(r => typeof r !== 'string' || !r.trim() || !recipients?.includes(r)) ||
+          new Set(all.map(r => r.toLowerCase())).size !== all.length) throw Error('Recipient denied')
+      if (!Array.isArray(generatedBy) || generatedBy.length >= 4 ||
+          new Set(generatedBy).size !== generatedBy.length ||
+          [...generatedBy].some(id => typeof id !== 'string' || !id.trim() || id === request.scope.plugin))
+        throw Error('Mail loop')
     }
     review()
     return (caller: Scope = request.scope) => {
