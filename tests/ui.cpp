@@ -4008,6 +4008,7 @@ esac
     QVERIFY(!QFileInfo::exists(app.dir.filePath("requests")));
     QVERIFY(lock.lock());
     QTRY_VERIFY(!app.win->isVisible() && body->property("text").toString().isEmpty());
+    QTRY_VERIFY(!original);
     denied(approved);
     denied(approved.resolved(QUrl("0")));
     lock.unlock();
@@ -4015,12 +4016,41 @@ esac
     openFirst();
     QTRY_VERIFY(hasFixtureImage(app.win));
     QVERIFY(web()->property("url").toUrl() != approved);
+    QPointer<QQuickItem> sharedView = web();
+    QVERIFY(sharedView);
+    const auto beforeSwitch = sharedView->property("url").toUrl();
+    // Alternate cached responses with identical provider IDs in two accounts.
+    // Time the return to the first painted frame containing the approved raster.
+    if (qEnvironmentVariableIsSet("PLUNDER_HTML_PROBE")) {
+      for (int i = 0; i < 20; ++i) {
+        list->forceActiveFocus();
+        QTest::keyClick(app.win, Qt::Key_J);
+        blocked("two-v1");
+        QElapsedTimer timer;
+        list->forceActiveFocus();
+        timer.start();
+        QTest::keyClick(app.win, Qt::Key_K);
+        while (!hasFixtureImage(app.win) && timer.elapsed() < 5000)
+          QTest::qWait(5);
+        const auto elapsed = timer.elapsed();
+        QVERIFY(hasFixtureImage(app.win));
+        qInfo() << "Cached HTML visible (ms)" << elapsed;
+        QVERIFY(sharedView && web() == sharedView);
+      }
+    }
     list->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_J);
     blocked("two-v1");
+    QVERIFY(sharedView && web() == sharedView);
+    QVERIFY(!web()->property("canGoBack").toBool());
+    QVERIFY(web()->property("url").toUrl().host() != beforeSwitch.host());
+    denied(beforeSwitch);
+    denied(beforeSwitch.resolved(QUrl("0")));
     list->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_K);
     QTRY_VERIFY(hasFixtureImage(app.win));
+    QVERIFY(sharedView && web() == sharedView);
+    QVERIFY(!web()->property("canGoBack").toBool());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("requests")));
     // A final refresh that only contains the other account must revoke
     // both URLs even though its provider ID and generation match.
@@ -4031,6 +4061,7 @@ esac
     app.providers.refresh();
     QTRY_COMPARE(list->property("count").toInt(), 1);
     QTRY_VERIFY(body->property("text").toString().isEmpty() && !web());
+    QTRY_VERIFY(!sharedView);
     denied(removedUrl);
     denied(removedUrl.resolved(QUrl("0")));
     QVERIFY(removed.remove());
@@ -4433,8 +4464,8 @@ esac
         !qEnvironmentVariableIsSet("QTWEBENGINE_REMOTE_DEBUGGING")) {
       QVERIFY(app.providers.htmlProfile());
       QVERIFY(app.providers.htmlProfile()->property("offTheRecord").toBool());
+      QTRY_VERIFY(visualChild(news, "mailWebView"));
       auto *web = visualChild(news, "mailWebView");
-      QVERIFY(web);
       QTRY_VERIFY_WITH_TIMEOUT(web->property("ready").toBool(), 15000);
       QVERIFY(web->property("url").toUrl().scheme() == "plunder-mail");
       QTRY_VERIFY(web->width() > 100 && web->height() > 80);
@@ -4485,6 +4516,7 @@ esac
     if (app.providers.htmlProfile()) {
       const auto requestPath = app.dir.filePath("image-request");
       QVERIFY(!QFileInfo::exists(requestPath));
+      QPointer<QQuickItem> beforeImages = visualChild(news, "mailWebView");
       auto *once = visualChild(news, "showImagesOnce");
       QVERIFY(once && once->isVisible());
       once->forceActiveFocus(Qt::TabFocusReason);
@@ -4500,6 +4532,7 @@ esac
       QVERIFY(approval.remove());
       QVERIFY(app.providers.blockImages() && app.providers.blockPixels());
       QTRY_VERIFY_WITH_TIMEOUT(hasFixtureImage(app.win), 5000);
+      QVERIFY(beforeImages && visualChild(news, "mailWebView") == beforeImages);
       capture("Html-Once");
 #if defined(Q_OS_LINUX) && defined(PLUNDER_WEBENGINE)
       // Some touchpads send a phased swipe with no native momentum events.
@@ -4567,8 +4600,8 @@ esac
     if (app.providers.htmlProfile()) {
       QTest::keyClick(app.win, Qt::Key_Space);
       QTRY_VERIFY(!body->isVisible());
+      QTRY_VERIFY(visualChild(news, "mailWebView"));
       auto *web = visualChild(news, "mailWebView");
-      QVERIFY(web);
       QTRY_VERIFY(web->property("ready").toBool());
       // Deliberately bypass the view's expected URL check. Even a top-level
       // navigation must fail at the profile interceptor, before any socket.

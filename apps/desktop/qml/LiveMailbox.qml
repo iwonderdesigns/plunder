@@ -1530,8 +1530,11 @@ Pane {
                             id: news
                             objectName: "connectedNewsletter"
                             Layout.fillWidth: true
-                            active: !!live.newsletterData || !!live.htmlUrl
-                            visible: active
+                            // Keep the view through the gap between two HTML responses.
+                            // Drop it on close, lock or a plain-text-only response.
+                            readonly property bool formatted: !!live.newsletterData || !!live.htmlUrl
+                            active: !!live.openedId && !live.app.locked && (formatted || !live.body)
+                            visible: active && formatted
                             sourceComponent: Newsletter {
                                 sheet: live.newsletterData
                                 documentUrl: live.htmlUrl
@@ -1546,7 +1549,7 @@ Pane {
                             }
                         }
                         Ink {
-                            visible: live.extracted && !news.active
+                            visible: live.extracted && !news.formatted
                             Layout.fillWidth: true
                             muted: true
                             wrapMode: Text.Wrap
@@ -1554,7 +1557,7 @@ Pane {
                         }
                         Ink {
                             objectName: "liveBody"
-                            visible: !news.active || !!news.item?.showText
+                            visible: !news.formatted || !!news.item?.showText
                             Layout.fillWidth: true
                             Layout.maximumWidth: 640
                             text: live.body

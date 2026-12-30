@@ -21,17 +21,24 @@ ColumnLayout {
     function loadDocument() {
         motion.stop()
         failed = false
-        browser.source = ""
-        if (documentUrl && !plain)
+        if (!documentUrl) {
+            plain = false
+            browser.item?.stop()
+            return
+        }
+        if (browser.item) {
+            browser.item.documentUrl = documentUrl
+        } else {
             browser.setSource("qrc:/web/MailWebView.qml",
                 {profile: service.htmlProfile(), documentUrl: documentUrl})
+        }
     }
     property bool initialized: false
     Component.onCompleted: {
         initialized = true
         loadDocument()
     }
-    onPlainChanged: loadDocument()
+    onPlainChanged: motion.stop()
     onDocumentUrlChanged: if (initialized) loadDocument()
     spacing: 16
     Rectangle {
@@ -94,12 +101,19 @@ ColumnLayout {
         color: theme.assets.palettes.light["surface-window"]
         Loader {
             id: browser
+            readonly property bool showing: !!pane.documentUrl && !!item?.ready
+            enabled: showing
+            opacity: showing ? 1 : 0
             anchors.centerIn: parent
             width: Math.max(1, parent.width - 48)
-            height: Math.min(4096, Math.max(80, Math.ceil(item?.contentsSize?.height ?? 0)))
+            // Chromium reports at least the viewport height. Shrink before measuring a shorter page.
+            height: showing ? Math.min(4096, Math.max(80, Math.ceil(item?.contentsSize?.height ?? 0))) : 80
             onStatusChanged: if (status === Loader.Error) pane.failed = true
             onLoaded: {
-                item.failed.connect(() => pane.failed = true)
+                item.failed.connect(() => {
+                    if (pane.documentUrl) pane.failed = true
+                    browser.source = ""
+                })
                 item.zoomFactor = Qt.binding(() => pane.messageSize / 16)
             }
         }
@@ -109,7 +123,7 @@ ColumnLayout {
         MouseArea {
             id: motion
             anchors.fill: browser
-            enabled: !!pane.viewport && !!browser.item
+            enabled: !!pane.viewport && browser.enabled
             acceptedButtons: Qt.NoButton
             // Linux touchpads can end a swipe without sending momentum.
             // Estimate release speed only while the outer reader owns the

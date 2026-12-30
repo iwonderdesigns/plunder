@@ -443,3 +443,53 @@ cargo test --locked -p plunder-live latency::imap_miss_then_cached_read -- --ign
 ```
 
 The second test reopens the same message and fails if it connects again.
+
+## Switching cached HTML on Linux
+
+The connected reader reuses its WebEngineView when changing HTML messages
+and when **Show once** supplies a replacement document. Each document still
+gets a new private origin. Changing messages revokes earlier URLs, stops any
+outstanding load and hides the old page. Only the current URL can signal
+success or failure. A successful load clears navigation history. Closing
+the reader, locking and plain-text-only responses release the view.
+
+The [Qt test](../tests/ui.cpp) switches between two synthetic accounts
+with matching message IDs. One message has an approved image and the other
+blocks images. The test checks view identity, image visibility, revocation
+of old page and image URLs, and removal of the view on lock and deletion.
+Keep the distinct origins. A trial using subdomains of one site showed
+the earlier image after the next document reported a successful load.
+
+After `bin/build`, run the optional timing loop with sandboxed WebEngine.
+
+```sh
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PLUNDER_THEME=light \
+  PLUNDER_REQUIRE_WEBENGINE=1 PLUNDER_HTML_PROBE=1 \
+  build/plunder_tests liveMailboxImageIsolation
+```
+
+On Omarchy 4.6.3 x86-64 with Qt 6.12.1, each process timed 20 returns
+from the blocked message with J and K. Timing starts at K and ends when
+a window capture contains the approved raster. The loop waits 5 ms between
+captures. It includes the shell fixture, QML and software rendering.
+It excludes network, keyring, encrypted storage and physical presentation.
+For comparison, the same test harness loaded the QML resources from
+`6000355` and from this change in separate processes. The old version ran
+without assertions requiring view reuse. Each row pools two runs per version.
+
+| 40 switches per version, 30 December 2026 | Recreate view, median / p95 | Reuse view, median / p95 |
+| --- | ---: | ---: |
+| No concurrent build | 117 / 158 ms | 105 / 132 ms |
+| Concurrent desktop compilation | 162.5 / 192 ms | 127.5 / 147 ms |
+
+The build ran with the old, new, new, old sequence. The idle run reversed
+that order. These are small samples under variable machine load. Chromium
+can still start another renderer process for a new origin. Reusing the
+Qt view leaves navigation, document layout and painting on the display path.
+
+The WebEngine-required release build passed all 89 desktop tests. Three
+focused runs of `liveMailboxImageIsolation`, `liveMailbox` and `offlineReader`
+also passed. The Linux offscreen comparison with Html-Dark at 1100 × 800
+in the Mac dark palette kept the white sheet and 24 px inset. The connected
+fixture retains the list pane and shows a solid test raster after approval.
+Native Wayland, Cocoa and real account timings remain open.
