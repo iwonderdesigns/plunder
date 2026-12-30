@@ -1,10 +1,12 @@
 # Plunder session handoff · 29 December 2026
 
-The [milestone tracker](../MILESTONES.md) separates implemented work from release gates. [CI for `f0a5834`](https://github.com/iwonderdesigns/plunder/actions/runs/52621464565) passed on Apple Silicon and both Arch architectures. That run predates the local WebEngine, reader, sync and draft changes. Check the latest run for the commit under review.
+The [milestone tracker](../MILESTONES.md) separates implemented work from release gates. [CI for `f0a5834`](https://github.com/iwonderdesigns/plunder/actions/runs/52621464565) passed on Apple Silicon and both Arch architectures. That run predates the local WebEngine, reader, sync, draft and sending changes. Check the latest run for the commit under review.
 
 ## Resume here
 
 **Standing priority for all work** · [P10](../DECISIONS.md#confirmed-by-the-owner--29-december-2026) makes responsiveness a requirement. Follow the [performance guidance](../PLAN.md#responsiveness-during-background-work) when implementing and reviewing changes. Compare interactions with and without background load.
+
+**Sending (M4.3)** is the current priority. [Local SMTP verification](read-only-alpha.md#loopback-smtp-verification) in `6b73cab` and `52d7aca` covers implicit TLS and simulated IMAP receipt matching. In `88f3887`, Pending lets users edit after a known SMTP failure. Keep a lost acknowledgement uncertain and never retry it automatically. Next, exercise Gmail and JMAP submission and reconciliation with synthetic responses, including rejection and interrupted requests. Server-side IMAP Sent synchronization, production send guards and authorized delivery tests remain open. The default release build still disables sending.
 
 **Automatic sync (A04)** defaults to five minutes for new accounts and existing accounts without saved schedules. Rust stores the next check and respects manual mode and retry deadlines. The unlocked desktop checks for due mail on startup and in the tray. The mail-only `provider poll` command leaves scheduled sending to `provider tick`. On Omarchy x86-64 with Qt 6.12.1, `automaticTraySync` and `progressiveSync` passed for hidden and visible startup. A disposable TLS IMAP fixture confirmed first import, persisted deadlines, manual mode and the new deadline after an explicit refresh. The Tokyo Night comparisons with Omarchy-Inbox (1440 × 1024) and Omarchy-List (800 × 1000) retained the connected toolbar and separate search row. Both desktop tests also passed on Apple Silicon with Cocoa. Real accounts remain unverified.
 

@@ -304,8 +304,16 @@ Gmail uses the connected identity and JMAP accepts up to ten comma-separated sub
 **Send contacts the provider after the countdown.** Undo returns to editing.
 **Send now** skips the remaining delay. Closing the editor during the countdown
 leaves the message in **Pending** for manual review. Opening it does not restart
-the countdown. If delivery is uncertain, check Sent before taking further
-action. **Check Sent** requires an exact Message-ID match in Sent. For IMAP
+the countdown.
+
+For SMTP, **Not sent** means Plunder could not start sending, for example
+because it could not connect or sign in. **Rejected** means the server
+explicitly refused the transaction. In either case, open the message in
+**Pending** and choose **Edit draft** to keep the text and attachments.
+Check the sending account or correct the message before choosing Send
+again. A failed schedule also waits for review.
+
+If delivery is uncertain, check Sent before taking further action. **Check Sent** requires an exact Message-ID match in Sent. For IMAP
 it examines one unambiguous Sent folder read-only. Some SMTP servers do
 not store a copy, so a missing result leaves delivery uncertain.
 Plunder never automatically repeats the submission. SMTP acceptance
@@ -327,6 +335,27 @@ Keep it awake and online. Missed times run on the next eligible check.
 Changed account permissions require canceling and scheduling again.
 An interrupted submission requires review in **Pending** and is never retried
 automatically after the transport starts.
+
+### Loopback SMTP verification
+
+Run the following test with Python 3 and the OpenSSL command available.
+It uses a temporary encrypted profile, a short-lived test certificate and
+a loopback port. It does not require a mailbox, system keyring entry or
+the test sending flag.
+
+```sh
+cargo test --locked -p plunder-live --lib submission::smtp_tests::implicit_tls_delivery_and_restart -- --ignored --exact
+```
+
+The [SMTP fixture](../crates/providers/live/src/submission/loopback_smtp.py)
+checks the envelope, Bcc privacy, Unicode text, dot-prefixed lines, stable
+Message-ID and binary attachment bytes. The [restart tests](../crates/providers/live/src/submission/smtp_tests.rs)
+cover acceptance, authentication failure, rejection of one recipient,
+temporary rejection of scheduled mail after DATA, and a lost final reply.
+The last case uses simulated IMAP responses to distinguish a different
+Message-ID from the expected one. Repeating a confirmed receipt cannot
+create another local Sent message. This exercise does not test real
+provider delivery or server-side Sent synchronization.
 
 ## Reading offline
 

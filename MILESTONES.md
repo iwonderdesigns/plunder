@@ -2,7 +2,7 @@
 
 ## Current checkpoint · 29 December 2026
 
-**Resume at M3.2 and M0 / M4.5.** See the [session handoff](docs/session-handoff.md) for the next checks. Synthetic Linux runs covered progressive sync, image isolation and [reader latency](docs/reader-review.md#synthetic-reader-latency-on-linux). The [Mac frame probe](docs/reader-review.md#encrypted-reader-frames-on-macos) covers cached reads through Qt. Live download latency and clean-install WebEngine checks remain open. Continue with synthetic mail only.
+**Resume at M4.3 sending.** Keep the M3.2 and M0 / M4.5 checks open. See the [session handoff](docs/session-handoff.md) for the next checks. Synthetic Linux runs covered progressive sync, image isolation and [reader latency](docs/reader-review.md#synthetic-reader-latency-on-linux). The [Mac frame probe](docs/reader-review.md#encrypted-reader-frames-on-macos) covers cached reads through Qt. Live download latency and clean-install WebEngine checks remain open. Continue with synthetic mail only.
 
 | Milestone | Current evidence | Still needed |
 | --- | --- | --- |
@@ -59,6 +59,8 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 ### Latest M4 checks · synthetic mail on macOS arm64 unless noted
 
 - [x] **M4.1** · `76d9654` verifies grouped Undo against confirmed provider state. [Bulk workflow tests](tests/ui.cpp) include partial completion and cancellation.
+- [x] **M4.3 · SMTP transport and recovery.** In `6b73cab`, [loopback TLS tests](docs/read-only-alpha.md#loopback-smtp-verification) cover the envelope, Bcc privacy, Unicode, dot handling, attachment bytes and restart. Authentication failure, one rejected recipient and a temporary refusal of scheduled mail after DATA all allow explicit editing. A lost final reply stays uncertain. In `52d7aca`, simulated IMAP readback requires the exact Message-ID and cannot duplicate the local Sent copy. The test passed on Apple Silicon in debug and release test builds. CI includes it on Mac and both Arch targets.
+- [x] **M4.3 · Pending recovery.** In `88f3887`, [connectedDrafts](tests/ui.cpp) checks **Not sent** and **Rejected** through close, reopen, keyboard activation of **Edit draft**, preserved text and an explicit new send. Compared [Pending](design/wireframes/Pending.html) at 1440 × 1024 in Light with Qt 6.12.1 offscreen on macOS arm64. Connected mail uses a list with status previews and recovery in the editor. The reference has a full-width table with inline actions. At 640 × 480 both editor messages fit with the 36 px button and visible focus. Native Cocoa and Wayland remain unverified.
 - [x] **M4.5** · `8d9391c` through `65d17d8` add an encrypted HTML alternative, isolated rendering, plain-text fallback and independent HTML refresh. The [reader review](docs/reader-review.md#connected-mail) covers legacy MIME headers and cached mail.
 - [x] **M4.5** · `0eaa9df`, `3a7f3b2` and `05284a7` cover scrolling over long HTML, one-time approval, the privacy shortcut and two independent persistent image settings. [Image worker tests](crates/providers/live/src/images.rs) cover destination filtering, decoding limits and likely tracking pixels.
 - [x] **M4.9** · `7faec4f` and `11bf873` cover explicit [provider draft copies](crates/providers/live/src/draft_copy.rs) and interrupted uploads in the controlled workflow.

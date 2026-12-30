@@ -335,10 +335,13 @@ PLUNDER_TEST_WAYLAND=1 bin/test -R '^installed$' -V
 
 This briefly opens the staged desktop in your compositor. A private session bus and temporary data paths let the launcher find the desktop entry without installing it in your profile. The check looks for an inbox capture and successful Qt portal registration as `plunder` without a duplicate registration error. It uses the Qt 6.12 portal diagnostic messages. The regular CI run stays offscreen.
 
+The [loopback SMTP test](docs/read-only-alpha.md#loopback-smtp-verification) uses Python 3 and OpenSSL to exercise encrypted submission, rejection and restart without real accounts. CI runs it separately from `bin/check`.
+
 ### Designed but not built yet
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
+- The full-width connected Pending table with inline actions. Connected SMTP failures currently reopen in the draft editor.
 - Release delivery, automatic two-way provider draft synchronization, server-side IMAP Sent sync, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
