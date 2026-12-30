@@ -144,6 +144,15 @@ public:
         out += text;
       }
     }
+    if (to == "markdown" && from != "markdown") {
+      auto lines = out.split('\n');
+      // A Markdown soft break renders as a space. Keep line breaks in
+      // addresses and signatures without adding spaces on blank lines.
+      for (qsizetype i = 1; i < lines.size(); ++i)
+        if (!lines.at(i - 1).trimmed().isEmpty() && !lines.at(i).trimmed().isEmpty())
+          lines[i - 1] += "  ";
+      return lines.join('\n');
+    }
     return preview ? out.replace("\n", "<br>") : out;
   }
 };
