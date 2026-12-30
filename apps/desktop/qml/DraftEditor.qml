@@ -17,7 +17,7 @@ Sheet {
     }
     function checkNext(start) {
         spelling = {offset: -3}
-        app.formats.checkSpelling(body.text, start, ++spellRequest)
+        app.formats.checkSpelling(body.spellingText, start, ++spellRequest)
     }
     Timer {
         interval: 15000
@@ -649,7 +649,9 @@ Sheet {
                     persistentSelection: true
                     readOnly: editor.frozen || editor.externalEditing
                     objectName: "draftBody"
-                    onTextChanged: editor.clearSpelling()
+                    // Qt can emit textChanged when select() only changes the selection.
+                    readonly property string spellingText: text
+                    onSpellingTextChanged: editor.clearSpelling()
                     padding: 16
                     leftPadding: 16
                     wrapMode: TextEdit.Wrap

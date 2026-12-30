@@ -192,9 +192,9 @@ static bool hasFixtureImage(QQuickWindow *win) {
   return false;
 }
 
-static bool labHeadersReady(const QSignalSpy &events) {
-  return std::any_of(events.cbegin(), events.cend(), [](const auto &event) {
-    return event.at(0).toString() == "headers" && event.at(1).toString() == "lab"
+static bool headersReady(const QSignalSpy &events, const QString &account) {
+  return std::any_of(events.cbegin(), events.cend(), [&account](const auto &event) {
+    return event.at(0).toString() == "headers" && event.at(1).toString() == account
         && event.at(4).toString().isEmpty();
   });
 }
@@ -2898,9 +2898,11 @@ esac
     QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
     QTRY_VERIFY(search->property("text").toString().isEmpty());
     QVERIFY(previous.exists());
+    // Undo can finish a status request before the queued header reload starts.
+    QSignalSpy refreshed(&app.providers, &ProviderSetup::mailReady);
     list->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
-    QTRY_VERIFY(!previous.exists() && !app.providers.busy());
+    QTRY_VERIFY(!previous.exists() && headersReady(refreshed, "*") && !app.providers.busy());
     QTRY_COMPARE(top(), beforeUndo);
     list->forceActiveFocus();
     QTest::keyClick(app.win,Qt::Key_Down,Qt::ShiftModifier);
@@ -2949,9 +2951,10 @@ esac
     QTRY_VERIFY(undo->isVisible() && undo->isEnabled());
     QCOMPARE(undo->property("text").toString(),QString("Undo 2"));
     capture("Bulk-Progress");
+    refreshed.clear();
     undo->forceActiveFocus();
     QTest::keyClick(app.win,Qt::Key_Space);
-    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("reversed")) && !app.providers.busy());
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("reversed")) && headersReady(refreshed, "*") && !app.providers.busy());
     QTRY_VERIFY(!undo->isVisible() && list->property("count").toInt()==3);
     frame();
     QFile changes(app.dir.filePath("changes"));
@@ -3263,7 +3266,7 @@ esac
     QFile finish(app.dir.filePath("finish"));
     QVERIFY(finish.open(QIODevice::WriteOnly));
     finish.close();
-    QTRY_VERIFY(labHeadersReady(refreshed));
+    QTRY_VERIFY(headersReady(refreshed, "lab"));
     QFile views(app.dir.filePath("viewed"));
     QTRY_VERIFY(views.exists() && !app.providers.busy() && list->hasActiveFocus());
     QVERIFY(views.open(QIODevice::ReadOnly));
@@ -3299,7 +3302,7 @@ esac
     QVERIFY(allowBody.open(QIODevice::WriteOnly));
     allowBody.close();
     QTRY_COMPARE(live->property("body").toString(), "Second issue");
-    QTRY_VERIFY(labHeadersReady(refreshed));
+    QTRY_VERIFY(headersReady(refreshed, "lab"));
     QTRY_VERIFY(!app.providers.busy() && !app.item("liveStopSync")->isVisible());
     QCOMPARE(list->property("count").toInt(), 3);
     QCOMPARE(live->property("openedId").toString(), "mail-2");
@@ -3772,7 +3775,7 @@ esac
     // posting the headers request. Busy can be false between the two.
     QSignalSpy refreshAfterSave(&app.providers, &ProviderSetup::mailReady);
     QTest::keyClick(app.win,Qt::Key_Return);
-    QTRY_VERIFY(labHeadersReady(refreshAfterSave));
+    QTRY_VERIFY(headersReady(refreshAfterSave, "lab"));
     QTRY_VERIFY(!smartName->isVisible() && !app.providers.busy());
     snoozed.close();
     QVERIFY(snoozed.open(QIODevice::ReadOnly));
@@ -3812,7 +3815,7 @@ esac
     QTRY_VERIFY(app.item("discardDraft")->isVisible());
     QSignalSpy refreshAfterDiscard(&app.providers, &ProviderSetup::mailReady);
     app.click("discardDraft");
-    QTRY_VERIFY(labHeadersReady(refreshAfterDiscard));
+    QTRY_VERIFY(headersReady(refreshAfterDiscard, "lab"));
     auto *syncButton = app.item("liveSync");
     QTRY_VERIFY(!app.item("draftBody")->isVisible() && !app.providers.busy() &&
                 syncButton->isVisible() && syncButton->isEnabled());
