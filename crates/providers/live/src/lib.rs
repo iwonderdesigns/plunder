@@ -137,6 +137,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS draft_copies(a TEXT,id TEXT,revision INTEGER NOT NULL,mid TEXT UNIQUE NOT NULL,remote TEXT,
  PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS draft_copy_conflicts(mid TEXT PRIMARY KEY REFERENCES draft_copies(mid) ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS draft_conflict_versions(mid TEXT PRIMARY KEY REFERENCES draft_copy_conflicts(mid) ON DELETE CASCADE,version TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS submissions(a TEXT,id TEXT,revision INTEGER,generation TEXT,mid TEXT UNIQUE,raw BLOB,recipients TEXT,due INTEGER,state TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE RESTRICT);
  CREATE TABLE IF NOT EXISTS receipts(a TEXT REFERENCES accounts ON DELETE CASCADE,mid TEXT,provider_id TEXT,accepted INTEGER,draft_id TEXT,UNIQUE(a,draft_id),PRIMARY KEY(a,mid));
  CREATE TABLE IF NOT EXISTS after_send(

@@ -80,6 +80,18 @@ impl Profile {
             .optional()?;
         let status = |state: &str, source: i64| json!({"id":id,"revision":revision,"copyRevision":source,"copyState":state});
         if let Some((source, mid, expected)) = &previous {
+            // A second window can observe a new mismatch without changing
+            // the local revision or copy ID. Only clear the conflict we saw.
+            let conflict_version = || {
+                self.db
+                    .query_row(
+                        "SELECT version FROM draft_conflict_versions WHERE mid=?",
+                        [mid],
+                        |r| r.get::<_, String>(0),
+                    )
+                    .optional()
+            };
+            let observed = conflict_version()?;
             let found = provider.lookup(mid)?;
             if let Some(remote) = &found {
                 pages::safe_id(remote)?;
@@ -93,8 +105,15 @@ impl Profile {
                     "INSERT OR IGNORE INTO draft_copy_conflicts VALUES(?)",
                     [mid],
                 )?;
+                tx.execute(
+                    "INSERT OR REPLACE INTO draft_conflict_versions VALUES(?,?)",
+                    params![mid, auth::random()?],
+                )?;
                 tx.commit()?;
                 return Ok(status("conflict", *source));
+            }
+            if observed != conflict_version()? {
+                return Err(Error::Stale);
             }
             let Some(found) = found else {
                 return Ok(status("unknown", *source));
@@ -366,6 +385,50 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn stale_match_cannot_clear_a_concurrent_conflict() {
+        struct Delayed<'a>(&'a Profile, Value);
+        impl DraftProvider for Delayed<'_> {
+            fn prepare(&mut self, _: &str) -> Result<String> {
+                panic!("unexpected preparation")
+            }
+            fn create(&mut self, _: &str, _: &[u8]) -> Result<String> {
+                panic!("unexpected upload")
+            }
+            fn lookup(&mut self, _: &str) -> Result<Option<String>> {
+                let changed = self
+                    .0
+                    .copy_revision("a", "draft", &self.1, &mut Fake::default())?;
+                assert_eq!(changed["copyState"], "conflict");
+                Ok(Some("mail1".into()))
+            }
+        }
+        let p = sync::fixtures::profile();
+        let mut v = save(&p);
+        p.copy_revision("a", "draft", &v, &mut Fake::default())
+            .unwrap();
+        v["action"] = json!("check-copy");
+        // A second mismatch must invalidate an older check even while already in conflict.
+        for _ in 0..2 {
+            assert_eq!(
+                p.copy_revision("a", "draft", &v, &mut Delayed(&p, v.clone())),
+                Err(Error::Stale)
+            );
+            let mut open = v.clone();
+            open["action"] = json!("open");
+            assert_eq!(p.draft("a", &open).unwrap()["copy"]["confirmed"], false);
+        }
+        let mut exact = Fake {
+            found: Some("mail1".into()),
+            ..Default::default()
+        };
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut exact).unwrap()["copyState"],
+            "confirmed"
+        );
+        assert_eq!(exact.created, 0);
     }
 
     #[test]
