@@ -37,7 +37,7 @@ runs 1 "documentation is not checked"
 
 touch broken; commit broken; rejects main
 grep -q "error: broken" "$work/out"
-[[ $(git rev-parse origin/main) != $(git rev-parse HEAD) ]]
+[[ $(git rev-parse origin/main) != $(git rev-parse HEAD) ]] || { echo "broken code was pushed" >&2; exit 1; }
 runs 2 "broken code is checked"
 rejects main
 runs 3 "a failure is not remembered"

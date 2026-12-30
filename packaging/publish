@@ -4,6 +4,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 version=$1
 dist=$2
+macos=${3%.0}
+test -n "$macos"
 files=(
   "$dist/Plunder-$version-arm64.dmg"
   "$dist/plunder-$version-1-x86_64.pkg.tar.zst"
@@ -21,7 +23,7 @@ notes=$(mktemp)
   cat <<NOTES
 ## Install
 
-- **macOS 15 or later, Apple Silicon:** open the DMG and drag Plunder to Applications. The command line client is \`/Applications/Plunder.app/Contents/MacOS/plunder\`.
+- **macOS $macos or later, Apple Silicon:** open the DMG and drag Plunder to Applications. The command line client is \`/Applications/Plunder.app/Contents/MacOS/plunder\`.
 - **Arch Linux and Omarchy:** run \`sudo pacman -U plunder-$version-1-ARCH.pkg.tar.zst\` with \`x86_64\` or \`aarch64\` for \`ARCH\`.
 
 After an upgrade, quit and reopen Plunder so the background service restarts. Check downloads with \`sha256sum --check --ignore-missing SHA256SUMS\` (\`shasum -a 256\` on Mac).

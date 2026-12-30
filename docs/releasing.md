@@ -9,10 +9,12 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 | File | Target |
 | --- | --- |
-| `Plunder-X.Y.Z-arm64.dmg` | macOS 15 or later on Apple Silicon, signed and notarized |
+| `Plunder-X.Y.Z-arm64.dmg` | The macOS version of the build runner or later, currently 26, on Apple Silicon, signed and notarized |
 | `plunder-X.Y.Z-1-x86_64.pkg.tar.zst` | Arch Linux and Omarchy |
 | `plunder-X.Y.Z-1-aarch64.pkg.tar.zst` | Arch Linux ARM and Omarchy |
 | `SHA256SUMS` | Checksums for the files above |
+
+The Mac app needs at least the macOS it was built on, because it bundles Homebrew's Qt. The workflow uses `macos-latest`, so the minimum rises when GitHub moves that label to a newer version. The app and the release notes pick it up automatically.
 
 ## One version
 
