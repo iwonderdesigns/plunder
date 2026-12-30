@@ -85,13 +85,19 @@ impl Profile {
             let conflict_version = || {
                 self.db
                     .query_row(
-                        "SELECT version FROM draft_conflict_versions WHERE mid=?",
+                        "SELECT coalesce(version,'') FROM draft_copy_conflicts
+                         LEFT JOIN draft_conflict_versions USING(mid) WHERE mid=?",
                         [mid],
                         |r| r.get::<_, String>(0),
                     )
                     .optional()
             };
             let observed = conflict_version()?;
+            // Older profiles may have conflicts without version tokens.
+            // Require an explicit lookup before another publish in either case.
+            if !lookup && observed.is_some() {
+                return Ok(status("conflict", *source));
+            }
             let found = provider.lookup(mid)?;
             if let Some(remote) = &found {
                 pages::safe_id(remote)?;
@@ -589,6 +595,26 @@ mod tests {
         );
         assert_eq!(f.created, 1);
         f.found = Some("mail1".into());
+        // A publish command from a stale window cannot both dismiss a
+        // conflict and upload a newer revision. Review is a separate action.
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
+            "conflict"
+        );
+        assert_eq!(f.created, 1);
+        p.db.execute("DELETE FROM draft_conflict_versions", [])
+            .unwrap();
+        assert_eq!(
+            p.copy_revision("a", "draft", &v, &mut f).unwrap()["copyState"],
+            "conflict"
+        );
+        assert_eq!(f.created, 1);
+        v["action"] = json!("check-copy");
+        let previous = p.copy_revision("a", "draft", &v, &mut f).unwrap();
+        assert_eq!(previous["copyState"], "confirmed");
+        assert_eq!(previous["copyRevision"], 1);
+        assert_eq!(f.created, 1);
+        v["action"] = json!("publish-copy");
         p.copy_revision("a", "draft", &v, &mut f).unwrap();
         p.access("a", false).unwrap();
         assert_eq!(p.copy_revision("a", "draft", &v, &mut f), Err(Error::Stale));
