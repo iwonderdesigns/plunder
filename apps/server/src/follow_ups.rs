@@ -244,6 +244,21 @@ mod tests {
     }
 
     #[test]
+    fn worker_rejects_receipts_from_another_callback_or_account() {
+        let input: Value = serde_json::from_str(&request(event(true)).unwrap()).unwrap();
+        for (key, bad) in [
+            ("account", json!("personal")),
+            ("kind", json!("afterSend")),
+            ("apiVersion", json!(2)),
+            ("id", json!("unrelated")),
+        ] {
+            let mut invalid = input.clone();
+            invalid["event"][key] = bad;
+            assert!(crate::plugin_worker::evaluate(SOURCE, invalid.to_string()).is_none());
+        }
+    }
+
+    #[test]
     fn reviewed_action_and_hook_run_in_fresh_contexts() {
         let scheduled = execute(event(false)).unwrap();
         assert_eq!(scheduled[0]["done"], false);
