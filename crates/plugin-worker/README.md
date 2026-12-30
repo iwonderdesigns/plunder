@@ -1,9 +1,62 @@
-# Plugin worker · planned
+# Plugin worker isolation
 
-This directory reserves the isolated script runtime. Workers will request capabilities through the [host](../plugin-host/) instead of receiving mailbox handles. The [development CLI](../../apps/dev-cli/) runs trusted Node tests with ordinary user permissions.
+The [service](../../apps/server/src/plugin_worker.rs) runs only the reviewed
+Follow-ups and Subject check scripts compiled into plunderd. Each event gets
+a fresh synchronous child. The parent clears the environment, uses `/` as
+the working directory and exchanges one request and reply over private pipes.
+Safe mode disables execution. The [development CLI](../../apps/dev-cli/)
+runs trusted Node tests separately with ordinary user permissions.
 
-The reviewed Follow-ups and Subject check pilots run in a fresh plunderd child per event
-with an empty environment, private stdin/stdout, 128 KiB input, 64 KiB output,
-64 MiB QuickJS heap, 512 KiB JS stack, a 250 ms interrupt and a two-second
-parent timeout. No modules or native callbacks are provided. This has no OS
-sandbox for arbitrary code. Third-party modules remain disabled.
+| Limit | Budget |
+| --- | --- |
+| Request | 128 KiB |
+| Follow-ups reply | 64 KiB |
+| Subject reply | Only `allow` or `cancel` |
+| QuickJS heap and stack | 64 MiB and 512 KiB |
+| JS interrupt, CPU ceiling, parent timeout | 250 ms, 1 second, 2 seconds |
+| Linux worker virtual address space | 256 MiB or the tighter inherited soft limit |
+
+No modules or native callbacks are exposed. The parent requires a successful
+exit and validates the reply. A failed required Subject check holds delivery.
+Follow-ups uses its normal bounded retry and pause behavior.
+
+## Linux
+
+The synchronous worker starts before the service initializes Tokio.
+After setting resource limits, disabling dumps and setting no_new_privs,
+it installs the [seccomp policy](../../apps/server/src/plugin_worker/linux.rs)
+across all its threads. Input is read only after installation succeeds.
+The service keeps its own privileges and limits. If the kernel or an outer
+sandbox denies installation, the callback fails. Keep the filter enabled
+when investigating a failed guard.
+
+The policy returns EPERM for unlisted syscalls. It allows reads on fd 0
+and writes on fd 1. The parent must supply pipes on those descriptors.
+Ordinary memory allocation, synchronization, clock, randomness, signal
+return, alternate signal stack and exit operations remain available.
+New mappings must be private and anonymous. Mapping and protection changes
+cannot request PROT_EXEC. File opens, path operations, socket creation,
+process launches and signaling other tasks are outside the allowlist.
+
+## Reproduce the checks
+
+From the repository root on Linux run
+
+```sh
+cargo test --locked -p plunderd plugin_worker
+bin/test -R '^(apps|installed)$'
+build/plunderd --check-send-guard
+```
+
+The native test installs the filter in a subprocess without lowering its
+descriptor or task limits. It probes blocked operations and verifies that
+the output pipe still works. The process suite compares the parent and
+child filter counts before sending synthetic input to each built and staged
+worker. This count check skips on kernels without `Seccomp_filters` in
+procfs. A pre-existing container filter alone cannot satisfy the check.
+
+These tests cover the reviewed callbacks on Linux x86_64. They do not
+certify arbitrary code, prevent all side channels or validate the contents
+of allowed replies. Independent review, Linux ARM64 execution, macOS
+containment and the general [grant broker](../plugin-host/) remain open.
+Third-party loading stays disabled.

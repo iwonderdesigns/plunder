@@ -299,7 +299,7 @@ With a tray, expect one live subscription while the window is closed. Without a 
 
 ### Follow-ups while locked
 
-Start the stopped service with `PLUNDER_SAFE_MODE=1 build/plunderd` to pause plugin execution while preserving pending work. Restart without the variable to resume. Each reviewed Follow-ups callback runs in a [bounded child process](crates/plugin-worker/README.md). Third-party packages cannot run in the service.
+Start the stopped service with `PLUNDER_SAFE_MODE=1 build/plunderd` to pause plugin execution while preserving pending work. Restart without the variable to resume. Follow-ups and Subject check callbacks run in [bounded child processes](crates/plugin-worker/README.md). Linux workers require seccomp filter installation before receiving mail data. Third-party packages cannot run in the service.
 
 The bundled Follow-ups worker is off by default. Open **Preferences → Follow-ups**, turn on **Enabled** and review the Work grant. The gear in the agenda opens the same pane. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The CLI and desktop currently support one fixture conversation.
 
