@@ -31,12 +31,22 @@ pub struct Link<'a> {
 
 // Preserve byte spelling and order of retained parameters, including duplicates.
 pub fn review_link(raw: &str) -> Option<Link<'_>> {
+    // Reject ambiguous spelling before the URL parser repairs missing slashes
+    // or drops an empty userinfo segment from the displayed destination.
+    let (scheme, rest) = raw.split_once("://")?;
+    if scheme.contains(':') {
+        return None;
+    }
+    let authority = rest.split(['/', '?', '#']).next()?;
+    if authority.is_empty() || authority.contains('@') {
+        return None;
+    }
     let url = Url::parse(raw).ok()?;
     if !matches!(url.scheme(), "http" | "https")
         || !url.username().is_empty()
         || url.password().is_some()
-        || raw.chars().any(char::is_control)
-        || raw.trim() != raw
+        || raw.chars().any(|c| c.is_control() || c.is_whitespace() ||
+            matches!(c, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'))
         || raw.contains('\\')
     {
         return None;
@@ -98,7 +108,14 @@ mod tests {
         let link = review_link(raw).unwrap();
         assert_eq!(link.original, raw);
         assert_eq!(link.cleaned, "https://example.invalid/?a=%20&a=+#here");
+        let valid = "HTTPS://[::1]:8443/@me?next=a%20b#@here";
+        assert_eq!(review_link(valid).unwrap().cleaned, valid);
         for raw in [
+            "https:example.invalid",
+            "https:///example.invalid",
+            "https://@example.invalid",
+            "https://example.invalid/a b",
+            "https://example.invalid/\u{202e}txt",
             "javascript:alert(1)",
             "file:///tmp/a",
             "https://user:pass@example.invalid/",
