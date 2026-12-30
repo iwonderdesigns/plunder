@@ -389,14 +389,43 @@ impl Profile {
     }
 
     pub(super) fn submission(&self, a: &str, id: &str, v: &Value) -> Result<Value> {
-        self.submit_with_smtp(a, id, v, |host, user| {
+        let result = self.submit_with_smtp(a, id, v, |host, user| {
             let secret = Zeroizing::new(
                 self.entry(&format!("{a}/smtp"))?
                     .get_password()
                     .map_err(storage)?,
             );
             smtp(host, user, &secret)
-        })
+        });
+        if v["action"] == "check-send" && result == Err(Error::Stale) {
+            return self.checked_receipt(a, id, v, result);
+        }
+        result
+    }
+
+    // Another window can remove the draft while this editor is still open.
+    // Only the journal pins a receipt to the exact accepted revision.
+    fn checked_receipt(
+        &self,
+        a: &str,
+        id: &str,
+        v: &Value,
+        result: Result<Value>,
+    ) -> Result<Value> {
+        if !enabled() || !self.writable(a)? {
+            return result;
+        }
+        let revision = v["revision"].as_i64().ok_or(Error::Invalid)?;
+        let accepted: bool = self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM receipts r JOIN after_send e USING(a,mid)
+             JOIN connections c USING(a) WHERE r.a=? AND r.draft_id=? AND e.revision=? AND c.generation=?)",
+            params![a,id,revision,field(v,"generation")?], |row| row.get(0))?;
+        if accepted {
+            return Ok(
+                json!({"id":id,"revision":revision,"submission":"accepted","alreadyConfirmed":true}),
+            );
+        }
+        result
     }
 
     fn submit_with_smtp(

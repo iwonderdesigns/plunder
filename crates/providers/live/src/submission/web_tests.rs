@@ -433,7 +433,7 @@ fn verify_recovery(p: &mut Profile, gmail: bool, input: &Value, mid: &str) {
         assert_eq!(p.pending_count("a").unwrap(), i64::from(!exact));
         assert_events(p, "a", mid, i64::from(exact));
     }
-    assert_eq!(p.draft("a", input), Err(Error::Stale));
+    assert_eq!(p.draft("a", input).unwrap()["alreadyConfirmed"], true);
     assert_events(p, "a", mid, 1);
     assert_eq!(
         p.db.query_row(
@@ -741,6 +741,51 @@ fn a_late_allow_cannot_override_undo_or_reapproval_from_another_window() {
         assert_eq!(
             p.dispatch_once("a", "draft", 2, || panic!("late send")),
             Err(Error::Stale)
+        );
+    }
+}
+
+#[test]
+fn second_window_can_read_the_exact_reconciled_receipt_only() {
+    for gmail in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let open =
+            || Profile::open_keyed(&dir.path().join("mail.db"), String::new(), &[8; 32]).unwrap();
+        let first = open();
+        let mut v = seed(&first, gmail, dir.path());
+        first
+            .dispatch_once("a", "draft", 2, || Err(Error::Offline))
+            .unwrap();
+        let second = open();
+        v["action"] = json!("open");
+        assert_eq!(second.draft("a", &v).unwrap()["submission"], "uncertain");
+        first
+            .reconcile_submission("a", "draft", 2, Some("receipt".into()))
+            .unwrap();
+        v["action"] = json!("check-send");
+        assert_eq!(
+            second.draft("a", &v).unwrap(),
+            json!({"id":"draft","revision":2,"submission":"accepted","alreadyConfirmed":true})
+        );
+        for (field, value) in [
+            ("revision", json!(1)),
+            ("generation", json!("old")),
+            ("id", json!("other")),
+            ("action", json!("dispatch")),
+            ("action", json!("undo-send")),
+        ] {
+            let mut stale = v.clone();
+            stale[field] = value;
+            assert_eq!(second.draft("a", &stale), Err(Error::Stale));
+        }
+        assert_eq!(second.pending_count("a").unwrap(), 0);
+        assert_eq!(
+            second
+                .db
+                .query_row("SELECT count(*) FROM after_send", [], |r| r
+                    .get::<_, i64>(0))
+                .unwrap(),
+            1
         );
     }
 }
