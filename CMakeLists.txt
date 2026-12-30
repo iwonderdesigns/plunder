@@ -42,6 +42,7 @@ install(FILES LICENSE design/LUCIDE-LICENSE apps/desktop/OMARCHY-LICENSE
 add_test(NAME core COMMAND cargo test --locked WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME sdk COMMAND "${NODE}" sdk/plugin.test.mjs WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME design COMMAND "${NODE}" design/build.mjs --check WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME hooks COMMAND bash tests/pre-push.sh WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME apps
     COMMAND "${NODE}" "${CMAKE_SOURCE_DIR}/tests/apps.test.mjs"
         $<TARGET_FILE:plunder>

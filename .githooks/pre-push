@@ -1,0 +1,58 @@
+#!/bin/bash
+# Run bin/check before new commits leave this machine. Turn it on once per
+# clone with bin/setup-hooks. Skip a single push with git push --no-verify.
+set -euo pipefail
+remote=$1
+
+# Git's own variables would redirect the repositories that builds and tests use.
+root=$(git rev-parse --show-toplevel)
+while read -r name; do unset "$name"; done < <(git rev-parse --local-env-vars)
+# Installing a build signed for development breaks its seal and its test.
+unset PLUNDER_CODESIGN_IDENTITY
+cd "$root"
+
+head=$(git rev-parse HEAD)
+check=
+while read -r _ sha ref _; do
+    [[ $sha =~ ^0+$ ]] && continue # A deleted branch.
+    files=$(git log --format= --name-only "$sha" --not "--remotes=$remote" | sort -u)
+    [[ -n $files ]] || continue
+    # Nothing reads these files, unlike the ones under design and sdk.
+    if ! grep -qvE '^([^/]+\.md|docs/.*|\.github/(ISSUE_TEMPLATE/.*|.*\.md))$' <<<"$files"; then
+        echo "pre-push: only documentation changed, skipping checks" >&2
+        continue
+    fi
+    if [[ $(git rev-parse "$sha^{commit}") != "$head" ]]; then
+        echo "pre-push: check out the commit for ${ref#refs/heads/} first, so the checks test what you push" >&2
+        exit 1
+    fi
+    check=1
+done
+[[ -n $check ]] || exit 0
+
+tree=$(git rev-parse 'HEAD^{tree}')
+passed=$(git rev-parse --git-path plunder-checked-tree)
+if [[ -f $passed && $(<"$passed") == "$tree" ]]; then
+    echo "pre-push: this code has already passed, skipping checks" >&2
+    exit 0
+fi
+dirty=$(git status --porcelain)
+if [[ -n $dirty ]]; then
+    echo "pre-push: the checks include your uncommitted changes" >&2
+fi
+if ! command -v node >/dev/null; then
+    echo "pre-push: node is not on PATH. Add Node.js 24 or later and push again." >&2
+    exit 1
+fi
+
+log=$(git rev-parse --git-path plunder-check.log)
+echo "pre-push: running bin/check. Follow it in $log" >&2
+if ! bin/check </dev/null >"$log" 2>&1; then
+    grep -aE '^(FAIL!|error)|\*\*\*Failed|^not ok|^✖|^Diff in|   Loc:' "$log" | head -20 >&2 || tail -20 "$log" >&2
+    echo "pre-push: checks failed, nothing was pushed. Full output: $log" >&2
+    exit 1
+fi
+# The connection to the remote is open while this runs and can time out.
+# Pushing the same code again then skips straight to the upload.
+if [[ -z $dirty ]]; then echo "$tree" >"$passed"; fi
+echo "pre-push: checks passed. If the connection timed out, push again." >&2

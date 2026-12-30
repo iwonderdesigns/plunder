@@ -1,0 +1,11 @@
+#!/bin/bash
+# Turn on this repository's Git hooks for the current clone and its worktrees.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+current=$(git config --local --get core.hooksPath || true)
+if [[ -n $current && $current != .githooks ]]; then
+    echo "core.hooksPath is already set to $current" >&2
+    exit 1
+fi
+git config --local core.hooksPath .githooks
+echo "Pushes now run bin/check first. Skip one with git push --no-verify."

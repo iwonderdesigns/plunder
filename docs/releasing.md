@@ -2,7 +2,7 @@
 
 Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `bin/release minor` followed by `bin/release push` in a terminal.
 
-1. `bin/release` changes the version in `Cargo.toml` and `Cargo.lock` and commits `release: vX.Y.Z` on `main`. It refuses to run on uncommitted work, an outdated `main` or a commit that has not passed CI.
+1. `bin/release` changes the version in `Cargo.toml` and `Cargo.lock` and commits `release: vX.Y.Z` on `main`. It refuses to run on uncommitted work, an outdated `main` or a commit that fails CI. If the commit has no passing [CI run](../.github/workflows/preview.yml), it starts one on Arch Linux and macOS and waits for it.
 2. `bin/release push` pushes that commit. The [release workflow](../.github/workflows/release.yml) runs only for pushes to `main` whose newest commit has this exact name and matches `Cargo.toml`.
 3. The workflow tests and packages each platform, then installs every package in a clean environment and checks its version.
 4. When all of them pass, it creates the `vX.Y.Z` tag and GitHub release. Versions below 1.0 are marked as prereleases. If any job fails, nothing is published.

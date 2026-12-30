@@ -1,5 +1,10 @@
 name: Desktop preview
-on: [push, pull_request, workflow_dispatch]
+# The pre-push hook covers everyday changes on the machine that pushes.
+# bin/release starts this run for a commit that has not passed it yet.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 6 * * 1" # Mondays, on main
 permissions:
   contents: read
 

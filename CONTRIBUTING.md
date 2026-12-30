@@ -18,8 +18,13 @@ Use the [platform prerequisites](README.md#run-the-desktop-preview), including n
 git clone https://github.com/iwonderdesigns/plunder.git
 cd plunder
 npm ci --ignore-scripts
+bin/setup-hooks
 bin/check
 ```
+
+`bin/setup-hooks` makes `git push` run `bin/check` first for this clone and its worktrees. It skips pushes that only change documentation and code that has already passed. If the connection times out during a long check, push again. `git push --no-verify` skips it once.
+
+CI does not run on every push. It checks `main` on Arch Linux and macOS every Monday and before each release. To check a branch on the platforms you do not have, run `gh workflow run preview.yml --ref BRANCH`.
 
 Run commands from the repository root. The first build downloads CXX-Qt build support and Rust dependencies. If CMake cannot find Homebrew Qt on macOS, export `CMAKE_PREFIX_PATH="$(brew --prefix qt)"` before building. For Rust-only work, `cargo test --locked` runs the default workspace without Qt.
 

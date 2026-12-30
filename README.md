@@ -341,7 +341,7 @@ Run `bin/test -R '^installed$'` to build and stage all four programs in a tempor
 
 On an Apple Silicon development Mac with Homebrew Qt, `qtsvg` and `qtwebengine`, run [`bin/test-mac-reader`](bin/test-mac-reader) in an active desktop session. It stages an ad-hoc signed test bundle under `build/mac-reader.*` and opens synthetic mail in Cocoa windows using the bundled WebEngine helper. The bundle contains test executables and stays available for inspection. Keep it out of release artifacts.
 
-Run `bin/test -R '^(installed|desktop)$'` to include the native keyboard test that confirms Quit stops the service. Both suites also run in CI. On a Mac desktop, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests macMenuBar` after building to exercise the actual AppKit menu bar with an isolated sample service. The offscreen suite covers the F10 menu. This checks the installed layout using the host's Qt libraries and Node for the test harness. Clean-machine package checks are tracked in [M0](MILESTONES.md).
+Run `bin/test -R '^(installed|desktop)$'` to include the native keyboard test that confirms Quit stops the service. Both suites also run in [CI](CONTRIBUTING.md#build-a-fresh-checkout) weekly and before releases. On a Mac desktop, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests macMenuBar` after building to exercise the actual AppKit menu bar with an isolated sample service. The offscreen suite covers the F10 menu. This checks the installed layout using the host's Qt libraries and Node for the test harness. Clean-machine package checks are tracked in [M0](MILESTONES.md).
 
 On Omarchy, run the optional launcher check from a live Wayland session with `gtk-launch`, `dbus-run-session` and the desktop portal available.
 
@@ -380,7 +380,7 @@ Update this list when you build one of them.
 
 ## Check the whole repository
 
-With the desktop prerequisites and npm installed, run the same checks as Linux CI. If you manage Rust with rustup, install the check tools with `rustup component add rustfmt clippy`.
+With the desktop prerequisites and npm installed, run the same checks as Linux CI. Run `bin/setup-hooks` once to run them before each push. If you manage Rust with rustup, install the check tools with `rustup component add rustfmt clippy`.
 
 ```sh
 npm ci --ignore-scripts
