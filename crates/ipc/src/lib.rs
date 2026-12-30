@@ -1,6 +1,6 @@
 //! Versioned local preview protocol. A connection carries one request and a
 //! reply, or a stream of revisioned updates for a subscription.
-pub use plunder_domain::{AccountId, Command, MailEdit, MessageKey, Offline, Outbox};
+pub use plunder_domain::{AccountId, Command, MailEdit, MessageKey, Offline, Outbox, Simulation};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use std::{
@@ -61,6 +61,7 @@ pub enum AttachmentAction {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DraftAction {
+    Queue(String),
     Preview,
     Apply(String),
 }

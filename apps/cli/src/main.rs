@@ -29,7 +29,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   attachment status|fetch|evict work:1  Manage the sample attachment cache
   compose auto|work|personal [FILE ...]    Save a sample draft from JSON on stdin
   favorites | snooze ID MINUTES | wake ID | thread ID NAME | category ID NAME
-  draft-review ACCOUNT:ID [--file NAME] [--apply TOKEN]    Preview or apply Draft Tools substitutions on a saved sample draft
+  draft-review ACCOUNT:ID [--file NAME] [--apply TOKEN|--queue TOKEN]    Preview or apply Draft Tools substitutions on a saved sample draft
   draft-export ACCOUNT:ID | draft-import    Exchange a draft as JSON via stdout and stdin
   show ID                Read one sample message
   archive ID | trash ID | restore ID
@@ -387,6 +387,7 @@ async fn run() -> io::Result<()> {
                 file,
                 action: match rest {
                     [] => ipc::DraftAction::Preview,
+                    ["--queue", token] => ipc::DraftAction::Queue(token.to_string()),
                     ["--apply", token] => ipc::DraftAction::Apply(token.to_string()),
                     _ => return Err(io::Error::other(USAGE)),
                 },
@@ -506,17 +507,31 @@ async fn run() -> io::Result<()> {
         ] => println!("{reply}"),
         _ if json => println!("{reply}"),
         ["draft-review", ..] => {
+            println!(
+                "To: {}  Cc: {}\nSubject: {}\nAttachments: {}\n",
+                reply["to"].as_str().unwrap_or_default(),
+                reply["cc"],
+                reply["subject"].as_str().unwrap_or_default(),
+                reply["files"]
+            );
             println!("{}", reply["body"].as_str().unwrap_or_default());
             if let Some(issues) = reply["issues"].as_array() {
                 for issue in issues {
                     println!("• {}", issue.as_str().unwrap_or_default());
                 }
             }
-            if reply["applied"] == true {
-                println!("Draft saved");
+            if let Some(id) = reply["outbox"]["operation"].as_str() {
+                println!("Queued sample simulation {id}. Cancel with plunder outbox cancel {id}");
+            } else if reply["applied"] == true {
+                println!("Draft saved. Review again to queue a simulation.");
             } else if reply["changed"] == true {
                 println!(
                     "Apply with --apply {}",
+                    reply["token"].as_str().unwrap_or_default()
+                );
+            } else if reply["issues"].as_array().is_some_and(Vec::is_empty) {
+                println!(
+                    "Queue a sample simulation with --queue {}",
                     reply["token"].as_str().unwrap_or_default()
                 );
             }

@@ -3,7 +3,7 @@ use super::{
     Service, ipc,
     plugin_worker::{self, Worker},
 };
-use plunder_plugin_host::policy::{Broker, Permission, Principal};
+use plunder_plugin_host::policy::{Broker, Envelope, Permission, Principal};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -78,9 +78,58 @@ impl Service {
         let bytes = serde_json::to_vec(&(&owner.artifact, &draft, &file, &proposal))
             .map_err(|_| "Cannot review draft")?;
         let token = format!("{:x}", Sha256::digest(bytes));
-        let mut report = json!({"body":body,"issues":proposal["issues"],"changed":changed,
+        let recipients = envelope(&draft)?;
+        let files: Vec<_> = draft["envelope"]["files"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|f| &f["name"])
+            .collect();
+        let mut report = json!({"to":draft["address"],"subject":draft["subject"],"cc":recipients.cc,"files":files,"body":body,"issues":proposal["issues"],"changed":changed,
             "revision":draft["contentRevision"],"target":target,"token":token,"applied":false});
-        if let ipc::DraftAction::Apply(expected) = action {
+        if let ipc::DraftAction::Queue(expected) = action {
+            // A one-shot user approval covers the exact previewed envelope.
+            if expected != token || changed || proposal["issues"] != json!([]) {
+                return Err(
+                    "Resolve the review and preview the saved draft before queueing".into(),
+                );
+            }
+            let send: Vec<_> = recipients
+                .to
+                .iter()
+                .chain(&recipients.cc)
+                .map(|recipient| Permission::MailSend {
+                    recipient: recipient.clone(),
+                })
+                .collect();
+            if !broker.approve(owner.clone(), &send, &send) {
+                return Err("Review the recipient list".into());
+            }
+            let pending = broker
+                .reserve(&owner, &recipients)
+                .ok_or("Recipients not approved")?;
+            let mut store = self.mailbox().map_err(|e| e.to_string())?;
+            let current = store.detail(target)?;
+            if current != draft
+                || broker
+                    .confirm(&owner, pending, &envelope(&current)?)
+                    .is_none()
+            {
+                return Err("Draft changed. Review again before queueing".into());
+            }
+            report["outbox"] = store.outbox(
+                ipc::Outbox::Queue {
+                    target,
+                    revision: serde_json::from_value(current["contentRevision"].clone())
+                        .map_err(|_| "Missing revision")?,
+                    scheduled: None,
+                    allow_missing: false,
+                    simulation: ipc::Simulation::Accept,
+                },
+                super::millis(),
+            )?;
+            self.changes.send_replace(());
+        } else if let ipc::DraftAction::Apply(expected) = action {
             if expected != token || !broker.propose_edit(&owner, "expand-template") {
                 return Err("Draft changed. Review again before applying".into());
             }
@@ -94,4 +143,16 @@ impl Service {
         }
         Ok(report)
     }
+}
+
+fn envelope(draft: &Value) -> Result<Envelope, String> {
+    let cc = match draft["envelope"].get("cc") {
+        Some(value) => serde_json::from_value(value.clone()).map_err(|_| "Invalid Cc list")?,
+        None => Vec::new(),
+    };
+    Ok(Envelope {
+        to: vec![draft["address"].as_str().ok_or("Missing recipient")?.into()],
+        cc,
+        ..Default::default()
+    })
 }
