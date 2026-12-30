@@ -517,3 +517,107 @@ fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
         assert_eq!(p.pending_count("a").unwrap(), 0);
     }
 }
+
+#[test]
+fn acceptance_survives_process_exit_as_one_unit() {
+    const CHILD: &str = "PLUNDER_TEST_ACCEPTANCE_DIR";
+    const COMMIT: &str = "PLUNDER_TEST_ACCEPTANCE_COMMIT";
+    let open = |dir: &Path| {
+        Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[7; 32]).unwrap()
+    };
+    if let Some(dir) = std::env::var_os(CHILD) {
+        let p = open(Path::new(&dir));
+        let tx = p.db.unchecked_transaction().unwrap();
+        p.stage_accept(&tx, "a", "draft", 2, "receipt").unwrap();
+        if std::env::var_os(COMMIT).is_some() {
+            tx.commit().unwrap();
+        } else {
+            tx.cache_flush().unwrap();
+        }
+        // Skip the transaction and connection destructors.
+        std::process::exit(42);
+    }
+
+    let dir = tempfile::tempdir().unwrap();
+    let p = open(dir.path());
+    let mut input = seed(&p, true, dir.path());
+    let mid: String =
+        p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
+            .unwrap();
+    p.dispatch_once("a", "draft", 2, || Err(Error::Offline))
+        .unwrap();
+    drop(p);
+
+    for committed in [false, true] {
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args([
+                "--exact",
+                "submission::web_tests::acceptance_survives_process_exit_as_one_unit",
+            ])
+            .env(CHILD, dir.path())
+            .env_remove(COMMIT);
+        if committed {
+            child.env(COMMIT, "1");
+        }
+        assert_eq!(child.status().unwrap().code(), Some(42));
+        let p = open(dir.path());
+        let receipts: i64 =
+            p.db.query_row("SELECT count(*) FROM receipts", [], |r| r.get(0))
+                .unwrap();
+        assert_eq!(receipts, i64::from(committed));
+        assert_events(&p, "a", &mid, receipts);
+        assert_eq!(p.pending_count("a").unwrap(), i64::from(!committed));
+        assert_eq!(p.draft_count("a").unwrap(), i64::from(!committed));
+        assert_eq!(
+            p.dispatch_once("a", "draft", 2, || panic!("duplicate send")),
+            Err(Error::Stale)
+        );
+        if !committed {
+            input["action"] = json!("open");
+            let saved = p.draft("a", &input).unwrap();
+            assert_eq!(saved["submission"], "uncertain");
+            assert_eq!(saved["content"]["files"][0]["name"], "fixture.bin");
+            p.access("a", true).unwrap();
+            assert_ne!(input["generation"], p.generation("a").unwrap());
+        }
+    }
+    let p = open(dir.path());
+    assert_eq!(
+        p.reconcile_submission("a", "draft", 2, Some("receipt".into())),
+        Err(Error::Stale)
+    );
+    assert_events(&p, "a", &mid, 1);
+    let (revision, generation): (i64, String) =
+        p.db.query_row(
+            "SELECT revision,generation FROM after_send WHERE a='a' AND mid=?",
+            [&mid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(revision, 2);
+    assert_eq!(input["generation"], generation);
+    p.db.execute("DELETE FROM accounts WHERE alias='a'", [])
+        .unwrap();
+    assert_events(&p, "a", &mid, 0);
+}
+
+#[test]
+fn upgrading_does_not_publish_historical_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || {
+        Profile::open_keyed(&dir.path().join("readonly.sqlite"), String::new(), &[7; 32]).unwrap()
+    };
+    let p = open();
+    seed(&p, false, dir.path());
+    p.dispatch_once("a", "draft", 2, || Ok("receipt".into()))
+        .unwrap();
+    // Model a profile from before the acceptance journal existed.
+    p.db.execute("DROP TABLE after_send", []).unwrap();
+    drop(p);
+    let p = open();
+    let mid: String =
+        p.db.query_row("SELECT mid FROM receipts WHERE a='a'", [], |r| r.get(0))
+            .unwrap();
+    assert_events(&p, "a", &mid, 0);
+}
