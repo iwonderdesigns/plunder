@@ -148,6 +148,11 @@ impl Profile {
  CREATE TRIGGER IF NOT EXISTS hold_removed_sender AFTER DELETE ON senders BEGIN
     UPDATE submissions SET state='held' WHERE a=old.a AND state IN ('queued','scheduled','checking');
  END;
+ CREATE TRIGGER IF NOT EXISTS hold_changed_alias AFTER UPDATE ON sender_aliases
+ WHEN old.a IS NOT new.a OR old.address IS NOT new.address BEGIN
+    UPDATE submissions SET state='held' WHERE a=old.a AND state IN ('queued','scheduled','checking')
+        AND json_extract(recipients,'$[0]')=old.address;
+ END;
  CREATE TRIGGER IF NOT EXISTS hold_removed_alias AFTER DELETE ON sender_aliases BEGIN
     UPDATE submissions SET state='held' WHERE a=old.a AND state IN ('queued','scheduled','checking')
         AND json_extract(recipients,'$[0]')=old.address;

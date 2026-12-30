@@ -746,6 +746,61 @@ fn sender_replacement_during_check_requires_review_after_restart() {
 }
 
 #[test]
+fn changing_an_alias_during_a_scheduled_check_only_holds_its_own_mail() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || {
+        Profile::open_keyed(&dir.path().join("readonly.sqlite"), String::new(), &[7; 32]).unwrap()
+    };
+    let p = open();
+    let mut v = seed(&p, false, dir.path());
+    let alias = "alias@example.invalid";
+    p.db.execute("INSERT INTO sender_aliases VALUES('a',?)", [alias])
+        .unwrap();
+    p.manage(
+        "a",
+        &json!({"action":"subject-check","generation":v["generation"],
+        "required":true,"permissions":["mail.headers","send.cancel"]}),
+    )
+    .unwrap();
+    v["id"] = json!("later");
+    v["revision"] = json!(0);
+    v["content"]["files"] = json!([]);
+    v["sender"] = json!(alias);
+    v["action"] = json!("queue");
+    v["scheduleAt"] = json!(chrono::Utc::now().timestamp() + 3600);
+    p.draft("a", &v).unwrap();
+    p.db.execute("UPDATE submissions SET due=0 WHERE id='later'", [])
+        .unwrap();
+    let mid: String =
+        p.db.query_row("SELECT mid FROM submissions WHERE id='later'", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    let result = p.claim("a", "later", 1, &mid, |_| {
+        open()
+            .db
+            .execute_batch(
+                "UPDATE sender_aliases SET address='changed@example.invalid';
+            UPDATE sender_aliases SET address='alias@example.invalid'",
+            )
+            .unwrap();
+        Some(true)
+    });
+    assert_eq!(result, Err(Error::Stale));
+    drop(p);
+    let p = open();
+    assert!(p.due_schedules().unwrap().is_empty());
+    assert_eq!(
+        p.submission_state("a", "later").unwrap().as_deref(),
+        Some("held")
+    );
+    assert_eq!(
+        p.submission_state("a", "draft").unwrap().as_deref(),
+        Some("queued")
+    );
+}
+
+#[test]
 fn a_late_allow_cannot_override_undo_or_reapproval_from_another_window() {
     for revoke in [false, true] {
         let dir = tempfile::tempdir().unwrap();
