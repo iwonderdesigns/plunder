@@ -14,10 +14,23 @@
     !Number.isSafeInteger(mail.timestamp) || !Array.isArray(mail.to) ||
     mail.to.some(address => typeof address !== 'string')
   )) throw Error('Invalid header projection')
+  const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
+    Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
+  if ([sent, received].some(flag => flag !== undefined && typeof flag !== 'boolean') ||
+      (edit != null && (!exact(edit, ['time']) ||
+        (edit.time !== null && !Number.isSafeInteger(edit.time)))) ||
+      (reminder != null && (sent || received || edit || !exact(reminder, ['time', 'checked']) ||
+        !Number.isSafeInteger(reminder.time) || typeof reminder.checked !== 'boolean')))
+    throw Error('Invalid operation')
+  if (settings != null && (typeof settings !== 'object' || Array.isArray(settings) ||
+      Object.entries(settings).some(([key, value]) => key === 'time'
+        ? typeof value !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(value)
+        : !['action', 'sidebar', 'automatic', 'cancel'].includes(key) || typeof value !== 'boolean')))
+    throw Error('Invalid settings')
   let committed
   if (sent || received) {
     const kind = sent ? 'afterSend' : 'afterReceive'
-    if (edit || (sent && received) || mail?.account !== 'work' ||
+    if (!exact(event, ['apiVersion', 'kind', 'account', 'id']) || edit || (sent && received) || mail?.account !== 'work' ||
         typeof mail.id !== 'string' || !mail.id || event?.apiVersion !== 1 ||
         event.kind !== kind || event.account !== mail.account ||
         event.id !== JSON.stringify([kind, mail.account, mail.id])) throw Error('Invalid receipt')

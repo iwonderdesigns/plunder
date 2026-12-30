@@ -518,6 +518,22 @@ test('Follow-ups workers enforce Work headers and storage before manual actions'
   assert.throws(() => run({}, [{ account: 'personal', done: false }]))
 })
 
+test('Follow-ups rejects mixed actions and undeclared worker inputs', t => {
+  const options = profile(t)
+  const { headers, accepted } = JSON.parse(readFileSync(new URL('../sdk/conformance.json', import.meta.url), 'utf8'))
+  const run = patch => execFileSync(server, ['--follow-ups-worker'], {
+    ...options, input: JSON.stringify({ mail: headers, items: [], ...patch })
+  })
+  const reminder = { time: 1798554600000, checked: false }
+  assert.equal(JSON.parse(run({ reminder }))[0].cancel, false)
+  for (const patch of [
+    { reminder: { ...reminder, checked: 'false' } }, { settings: { body: 'private' } },
+    { settings: { time: '25:00' } }, { settings: { automatic: 'false' } },
+    { reminder, sent: true, event: accepted }, { sent: 1, event: accepted },
+    { sent: true, event: { ...accepted, extra: 'private' } }, { edit: false }
+  ]) assert.throws(() => run(patch))
+})
+
 test('fresh Follow-ups workers replay one committed receipt without duplicating reminders', t => {
   const options = profile(t)
   const fixtures = JSON.parse(readFileSync(new URL('../sdk/conformance.json', import.meta.url), 'utf8'))
