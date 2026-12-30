@@ -99,6 +99,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 ### Guard and transport evidence
 
 - The reviewed worker receives a frozen subject-only object. Undeclared changes and malformed cancellations fail closed.
+- Each approval binds the account connection, reviewed bundle, event and permissions. Missing or changed consent holds the send before subject disclosure.
 <!-- m43-evidence -->
 
 ### Recovery backlog

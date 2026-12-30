@@ -69,6 +69,29 @@ fn connect_smtp(
     Ok(conn)
 }
 
+// Only this reviewed bundle runs in connected beforeSend. Changing the
+// bundle or its projection invalidates consent without removing the policy.
+fn subject_scope() -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(include_bytes!(
+        "../../../../plugins/blank-subject/bundle.js"
+    ));
+    format!("plunder.blank-subject:beforeSend:mail.headers.subject:send.cancel:{digest:x}")
+}
+
+struct SubjectGrant {
+    generation: String,
+    scope: Option<String>,
+    approval: Option<String>,
+}
+impl SubjectGrant {
+    fn current(&self, generation: &str) -> bool {
+        self.generation == generation
+            && self.scope.as_deref() == Some(subject_scope().as_str())
+            && self.approval.is_some()
+    }
+}
+
 impl Profile {
     pub(super) fn sender(&self, a: &str) -> Result<Option<String>> {
         if !enabled() || !self.writable(a)? {
@@ -106,22 +129,20 @@ impl Profile {
         self.db.execute("DELETE FROM senders WHERE a=?", [a])?;
         Ok(())
     }
-    fn subject_grant(&self, a: &str) -> Result<Option<String>> {
-        Ok(self
-            .db
-            .query_row(
-                "SELECT generation FROM subject_checks WHERE a=?",
-                [a],
-                |r| r.get(0),
-            )
-            .optional()?)
+    fn subject_grant(&self, a: &str) -> Result<Option<SubjectGrant>> {
+        // Legacy profiles have a requirement but no versioned consent.
+        Ok(self.db.query_row(
+            "SELECT generation,scope,approval FROM subject_checks LEFT JOIN subject_approvals USING(a) WHERE a=?",
+            [a],
+            |r|Ok(SubjectGrant {generation:r.get(0)?,scope:r.get(1)?,approval:r.get(2)?})
+        ).optional()?)
     }
 
     pub(super) fn subject_policy(&self, a: &str) -> Result<&'static str> {
         let grant = self.subject_grant(a)?;
         Ok(match grant {
             None => "off",
-            Some(g) if g == self.generation(a)? => "required",
+            Some(g) if g.current(&self.generation(a)?) => "required",
             Some(_) => "review",
         })
     }
@@ -139,6 +160,10 @@ impl Profile {
             tx.execute(
                 "INSERT OR REPLACE INTO subject_checks VALUES(?,?)",
                 params![a, self.generation(a)?],
+            )?;
+            tx.execute(
+                "INSERT INTO subject_approvals(a,scope,approval) VALUES(?,?,?)",
+                params![a, subject_scope(), auth::random()?],
             )?;
         } else if tx.execute("DELETE FROM subject_checks WHERE a=?", [a])? == 1 {
             // Revoking a requirement must never release an existing schedule.
@@ -660,7 +685,9 @@ impl Profile {
         let transition = |next: &str, checked: bool| -> Result<()> {
             if self.db.execute(
                 "UPDATE submissions SET state=? WHERE a=? AND id=? AND revision=? AND mid=?
-            AND (SELECT generation FROM subject_checks WHERE a=submissions.a) IS ?
+            AND (SELECT generation FROM subject_checks WHERE a=submissions.a) IS ?6
+            AND (SELECT approval FROM subject_approvals WHERE a=submissions.a) IS ?8
+            AND (SELECT scope FROM subject_approvals WHERE a=submissions.a) IS ?9
             AND generation=(SELECT generation FROM connections WHERE a=submissions.a)
             AND EXISTS (SELECT 1 FROM local_drafts d
                 WHERE d.a=submissions.a AND d.id=submissions.id AND d.revision=submissions.revision
@@ -673,7 +700,17 @@ impl Profile {
                         AND alt.address=json_extract(submissions.recipients,'$[0]'))))
             AND ((?7 AND state='checking') OR
                  (NOT ?7 AND (state='queued' OR (state='scheduled' AND due<=unixepoch()))))",
-                params![next, a, id, revision, mid, grant, checked],
+                params![
+                    next,
+                    a,
+                    id,
+                    revision,
+                    mid,
+                    grant.as_ref().map(|g| &g.generation),
+                    checked,
+                    grant.as_ref().and_then(|g| g.approval.as_ref()),
+                    grant.as_ref().and_then(|g| g.scope.as_ref())
+                ],
             )? != 1
             {
                 return Err(Error::Stale);
@@ -682,7 +719,7 @@ impl Profile {
         };
         let (held, checked) = match &grant {
             None => (None, false),
-            Some(g) if *g == self.generation(a)? && self.writable(a)? => {
+            Some(g) if g.current(&self.generation(a)?) && self.writable(a)? => {
                 // Reserve before invoking the worker. An interrupted check
                 // must require review, even if a later check would succeed.
                 transition("checking", false)?;
@@ -692,10 +729,11 @@ impl Profile {
                         "SELECT json_extract(d.saved,'$.subject') FROM submissions s
                      JOIN local_drafts d USING(a,id,revision)
                      JOIN subject_checks g USING(a,generation)
+                     JOIN subject_approvals p USING(a)
                      JOIN connections c USING(a,generation)
                      WHERE s.a=? AND s.id=? AND s.revision=? AND s.mid=? AND d.recovery IS NULL
-                     AND s.state='checking'",
-                        params![a, id, revision, mid],
+                     AND s.state='checking' AND p.approval=? AND p.scope=?",
+                        params![a, id, revision, mid, g.approval, g.scope],
                         |r| r.get(0),
                     )
                     .optional()?
@@ -1109,6 +1147,37 @@ mod tests {
                     "Hello"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn missing_or_obsolete_consent_never_downgrades_a_required_check() {
+        for legacy in [true, false] {
+            let (mut p, v) = setup();
+            let policy = json!({"action":"subject-check","generation":v["generation"],
+                "required":true,"permissions":["mail.headers","send.cancel"]});
+            p.manage("a", &policy).unwrap();
+            assert_eq!(p.subject_policy("a").unwrap(), "required");
+            p.draft("a", &v).unwrap();
+            if legacy {
+                p.db.execute("DELETE FROM subject_approvals", []).unwrap();
+            } else {
+                p.db.execute("UPDATE subject_approvals SET scope='old'", [])
+                    .unwrap();
+            }
+            assert_eq!(p.subject_policy("a").unwrap(), "review");
+            p.subject_check = |_| panic!("disclosed without consent");
+            assert_eq!(
+                p.dispatch_once("a", "draft", 1, || panic!("transport"))
+                    .unwrap()["submission"],
+                "held"
+            );
+            p.manage("a", &policy).unwrap();
+            assert_eq!(p.subject_policy("a").unwrap(), "required");
+            assert_eq!(
+                p.submission_state("a", "draft").unwrap().as_deref(),
+                Some("held")
+            );
         }
     }
 

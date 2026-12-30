@@ -455,7 +455,7 @@ scheduled mail, including **Send now**.
 A cancellation shows **Subject required**. If the service exits during the
 check or the worker fails, times out,
 or is disabled by `PLUNDER_SAFE_MODE`, the message stays **Held for review**.
-Signing in again requires fresh approval under **Review subject check**.
+Signing in again, upgrading from an unversioned approval or changing the bundled guard requires fresh approval under **Review subject check**.
 Disabling the check holds outstanding queued and scheduled mail for that
 account. Neither restoring approval nor restarting will send held mail.
 Open **Pending**, choose the message, select **Edit draft**, then review
