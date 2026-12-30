@@ -34,7 +34,9 @@ class DraftFormats : public QObject {
     readOutput();
     ok = ok && pendingInput == 0 && !canceled && !output.isEmpty() && output.size() <= limit
          && output.isValidUtf8() && !output.contains('\0');
-    const auto text = ok ? QString::fromUtf8(output) : QString();
+    auto text = ok ? QString::fromUtf8(output) : QString();
+    // Match the line separators used by the editor and its checkpoints.
+    text.replace("\r\n", "\n").replace('\r', '\n');
     output.clear();
     // A UTF-8 byte order mark alone decodes to an empty document.
     emit externalFinished(ok && !text.isEmpty(), text);

@@ -2448,6 +2448,14 @@ esac
       QCOMPARE(result[0].toBool(), valid);
       QCOMPARE(result[1].toString(), valid ? QString("valid") : QString());
     }
+    QVERIFY(script.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    script.write("#!/bin/sh\ncat >/dev/null\nprintf 'One\\r\\nTwo\\rThree\\n'\n");
+    script.close();
+    formats.editExternal("Original");
+    QTRY_COMPARE(done.size(), 1);
+    const auto lines = done.takeFirst();
+    QVERIFY(lines[0].toBool());
+    QCOMPARE(lines[1].toString(), "One\nTwo\nThree\n");
     // Invalid UTF-16 would be silently replaced while encoding stdin.
     for (const auto &input : {QString(QChar(0xd800)), QString(QChar(0)), QString(2 * 1024 * 1024 + 1, 'x')}) {
       formats.editExternal(input);
