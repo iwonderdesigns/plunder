@@ -266,6 +266,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The Work consumer uses the trusted grant from encrypted storage. Forged header fields cannot substitute for approval and edits omit mail. The broker and all 36 service tests passed.
 - A restart test proves stale settings cannot release dormant mail, explicit removal clears the queue and a new installation rejects the old acknowledgment. All 63 regular store tests passed.
 - The [macOS pilot](apps/server/src/plugin_worker/macos.rs) fails closed if the named profile cannot be installed. The module compiled to an Apple Silicon object. The API is deprecated and native validation is pending.
+- The native macOS test checks file and loopback socket access before and after confinement and verifies parent access. Its Apple Silicon object compiled. Linux ARM64 policy and probe code passed a target check.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**

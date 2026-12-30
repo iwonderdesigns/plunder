@@ -35,3 +35,45 @@ pub(super) fn confine() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{fs::File, io::Write, net::TcpListener, process::Command};
+
+    #[test]
+    fn named_profile_blocks_new_files_and_sockets() {
+        const CHILD: &str = "PLUNDER_TEST_MACOS_PROFILE";
+        const MARKER: &[u8] = b"macOS worker probes passed";
+        let open = || File::open("/etc/hosts");
+        let bind = || TcpListener::bind(("127.0.0.1", 0));
+        if std::env::var_os(CHILD).is_none() {
+            let output = Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "plugin_worker::macos::tests::named_profile_blocks_new_files_and_sockets",
+                ])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(output.stdout.ends_with(MARKER));
+            // The parent process must retain its original access.
+            open().unwrap();
+            bind().unwrap();
+            return;
+        }
+
+        // Do not lower file descriptor limits. Both operations must work
+        // before confinement and fail with a permission error afterwards.
+        open().unwrap();
+        bind().unwrap();
+        confine().unwrap();
+        for err in [open().unwrap_err(), bind().unwrap_err()] {
+            assert_eq!(err.kind(), io::ErrorKind::PermissionDenied);
+        }
+        io::stdout().write_all(MARKER).unwrap();
+        io::stdout().flush().unwrap();
+        std::process::exit(0);
+    }
+}
