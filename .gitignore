@@ -19,3 +19,4 @@ node_modules/
 
 # Private live provider test identities
 /.live-profiles.json
+*.plunder-plugin

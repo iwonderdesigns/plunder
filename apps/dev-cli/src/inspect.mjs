@@ -49,6 +49,24 @@ function exactFields(value, names) {
     Object.keys(value).length === names.length && names.every(name => Object.hasOwn(value, name))
 }
 
+// Produce a self-contained factory from the scaffold SDK import. Check it as
+// script code so unsupported module dependencies fail before publication.
+function compile(files, manifest) {
+  if (manifest.entry !== 'bundle.js') throw Error('Expected bundle.js entry')
+  const js = stripTypeScriptTypes(files['index.mts'])
+    .replace(/^\s*import\s*\{\s*definePlugin\s*,?\s*\}\s*from\s*['"]\.\.\/\.\.\/sdk\/index\.mts['"];?/m, '')
+  if (!/^\s*export\s+default\s+definePlugin\s*\(/m.test(js))
+    throw Error('Expected export default definePlugin(...)')
+  const bundle = '(() => {\n"use strict"\nconst definePlugin = value => value;\n' +
+    js.replace(/^\s*export\s+default\s+definePlugin\s*\(/m, '\nconst plugin = definePlugin(') +
+    '\nreturn plugin\n})()'
+  const check = spawnSync(process.execPath, ['--check', '--input-type=commonjs'], {
+    input: bundle, stdio: ['pipe', 'ignore', 'ignore'], timeout: 10000
+  })
+  if (check.status !== 0) throw Error('Expected a self-contained SDK entry point')
+  return JSON.stringify({ format: 'plunder-plugin-1', manifest, bundle })
+}
+
 function inspect(target, pin, isArchive) {
   const source = isArchive ? read(target, 8 * 1024 * 1024) : undefined
   const archive = source === undefined ? undefined : parse('source archive', () => JSON.parse(source))
@@ -81,7 +99,13 @@ function inspect(target, pin, isArchive) {
   const result = { id: m.id, version: m.version, permissions: m.permissions, events: m.events,
     sha256,
     fileSha256: Object.fromEntries(Object.keys(files).sort().map(name => [name, hash(files[name])])) }
-  if (command === 'package') {
+  if (command === 'package' && executable) {
+    const payload = compile(files, m)
+    result.sourceSha256 = result.sha256
+    result.sha256 = hash(payload)
+    result.path = m.id + '-' + m.version + '.plunder-plugin'
+    writeFileSync(result.path, payload, { flag: 'wx', mode: 0o600 })
+  } else if (command === 'package') {
     result.path = m.id + '-' + m.version + '.plunder-source'
     writeFileSync(result.path, JSON.stringify({ format: 'plunder-source-1', files, sha256: result.sha256 }),
       { flag: 'wx', mode: 0o600 })
@@ -89,6 +113,8 @@ function inspect(target, pin, isArchive) {
   return { result, files, manifest: m }
 }
 
+const executable = command === 'package' && options[0] === '--executable'
+if (executable) options.shift()
 try {
   function take(flag) {
     if (options[0] !== flag) return
