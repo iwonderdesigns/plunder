@@ -6,7 +6,7 @@ import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 
-const [validator, host, command, target] = process.argv.slice(1)
+const [validator, host, command, target, option, expected] = process.argv.slice(1)
 const source = stripTypeScriptTypes(validator)
 const { parseManifest } = await import('data:text/javascript;base64,' + Buffer.from(source).toString('base64'))
 function read(path, limit) {
@@ -34,6 +34,8 @@ try {
   if (command === 'inspect' && (archive?.format !== 'plunder-source-1' ||
       Object.keys(archive).sort().join() !== 'files,format,sha256' ||
       hash(JSON.stringify(archive.files)) !== archive.sha256)) throw Error('Invalid source archive')
+  if (option === '--sha256' && (!/^[0-9a-f]{64}$/.test(expected) || archive.sha256 !== expected))
+    throw Error('Archive does not match the reviewed SHA-256')
   const files = archive ? archive.files : {
     'manifest.json': read(join(target, 'manifest.json'), 65536),
     'index.mts': read(join(target, 'index.mts'), 524288),

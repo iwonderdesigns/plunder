@@ -145,7 +145,11 @@ to list declared contributions or `package` to write a deterministic source
 archive in the current directory. Run `build/plunder-dev plugin inspect FILE`
 to verify its content checksum and list requested permissions. These commands
 never import the submitted module. The checksum detects changes and cannot
-authenticate an author.
+authenticate an author. To check a separately reviewed content digest, run
+`build/plunder-dev plugin inspect FILE --sha256 DIGEST` with the 64 lowercase
+hex characters from a trusted review. The digest covers the serialized source
+files. Changing the envelope checksum alongside edited files cannot bypass
+this check.
 
 This single-file prototype accepts manifest.json, index.mts and test.mjs.
 It omits other files and rejects declared resources. Review those three files
