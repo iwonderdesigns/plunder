@@ -6,6 +6,7 @@
 #include <QProcess>
 #include <QFileInfo>
 #include <QTextDocument>
+#include <QUrl>
 
 // Only emit escaped text, emphasis and explicit line breaks to the preview.
 // The scratch document must never load files or network resources.
@@ -129,6 +130,17 @@ public:
         out += format.style() == QTextListFormat::ListDecimal
             ? list->itemText(block).toHtmlEscaped() + " " : "- ";
       }
+      QString href, label;
+      auto finishLink = [&] {
+        if (href.isEmpty())
+          return;
+        const QUrl url(href, QUrl::StrictMode);
+        if (href != label && url.isValid() && !url.host().isEmpty() && url.userInfo().isEmpty()
+            && (url.scheme() == "https" || url.scheme() == "http"))
+          out += " (" + href + ")";
+        href.clear();
+        label.clear();
+      };
       for (auto it = block.begin(); !it.atEnd(); ++it) {
         const auto fragment = it.fragment();
         auto text = fragment.text().replace(QChar::LineSeparator, '\n');
@@ -140,6 +152,13 @@ public:
             text = tr("[Image]");
         }
         if (to == "plain") {
+          // A single Markdown link may span multiple styled fragments.
+          if (style.anchorHref() != href) {
+            finishLink();
+            href = style.anchorHref();
+          }
+          if (!href.isEmpty())
+            label += text;
           out += text;
           continue;
         }
@@ -178,6 +197,7 @@ public:
         }
         out += text;
       }
+      finishLink();
     }
     if (to == "markdown" && from != "markdown") {
       auto lines = out.split('\n');

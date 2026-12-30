@@ -4915,6 +4915,11 @@ esac
     QCOMPARE(convert(image, "markdown", "preview"), "See A &amp; B");
     for (const auto &to : {"rich", "plain"})
       QCOMPARE(convert(image, "markdown", to), "See A & B");
+    QCOMPARE(convert("[**See** notes](https://example.invalid/x) here", "markdown", "plain"),
+             "See notes (https://example.invalid/x) here");
+    QCOMPARE(convert("<https://example.invalid>", "markdown", "plain"), "https://example.invalid");
+    QCOMPARE(convert("[local](file:///tmp/hidden) [user](https://user:pass@example.invalid)",
+                     "markdown", "plain"), "local user");
     QCOMPARE(convert("**proof**", "markdown", "rich"), "<b>proof</b>");
     QCOMPARE(convert("<b>proof</b>", "rich", "markdown"), "**proof**");
     for (const auto rich : {"<b>Hello </b>world", "A<i>mid</i>word", "One <i> two </i>three",
