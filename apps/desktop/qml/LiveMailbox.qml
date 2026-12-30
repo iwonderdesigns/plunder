@@ -825,6 +825,11 @@ Pane {
                 return
             }
             if (error) {
+                if (action === "draft" && arg === "open" && live.folder === "pending" && error === "stale") {
+                    feedback.post(qsTr("This message changed. Refreshing Pending."), false)
+                    live.request("headers", String(live.offset))
+                    return
+                }
                 live.problem = action === "read" && live.refreshHtml && live.body && error === "missing"
                     ? qsTr("HTML unavailable. Showing saved text. Sync and try again.")
                     : live.describe(error)

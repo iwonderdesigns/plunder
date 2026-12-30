@@ -2470,8 +2470,18 @@ else if (command === 'draft') {
   const saved = fs.existsSync('draft') && JSON.parse(fs.readFileSync('draft','utf8'))
   if (account === '*' ? v.action !== 'list' : v.generation !== 'v1') process.exit(1)
   if (v.action === 'list') {
+    if (v.pending && fs.existsSync('stale-pending')) {
+      fs.unlinkSync('stale-pending')
+      emit({headers:[{account:'lab',generation:'v1',id:'retired',revision:2,submission:'uncertain',
+        subject:'Already reconciled',sender:'Lab',received:1}],total:1,offset:0})
+      process.exit(0)
+    }
     emit({headers:saved ? [{account:'lab',generation:'v1',id:saved.id,revision:saved.revision,submission:saved.submission,subject:'Draft',sender:'Lab',received:1}] : [], total:saved ? 1 : 0,offset:0})
   } else {
+    if (v.action === 'open' && v.id === 'retired') {
+      console.error('Stale')
+      process.exit(1)
+    }
     if (v.action === 'save' && fs.existsSync('conflict')) {
       fs.writeFileSync('stale-id',v.id)
       fs.unlinkSync('conflict')
@@ -2832,9 +2842,19 @@ else if (command === 'draft') {
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("looked-up")) && !app.providers.busy());
     QCOMPARE(editor->property("submission").toString(), QString("uncertain"));
     QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
+    QFile retired(app.dir.filePath("stale-pending"));
+    QVERIFY(retired.open(QIODevice::WriteOnly));
+    retired.close();
     app.click("checkConnectedSend");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QVERIFY(QFileInfo::exists(app.dir.filePath("accepted")));
+    auto *pendingList = app.item("liveList");
+    QTRY_VERIFY(!retired.exists() && !app.providers.busy() && pendingList->property("count").toInt() == 1);
+    pendingList->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(pendingList->property("count").toInt(), 0);
+    QVERIFY(!body->isVisible());
+    QVERIFY(!app.providers.busy());
     openedAccount.clear();
     app.call("navigate", "provider:lab");
     QTRY_VERIFY(std::any_of(openedAccount.cbegin(),openedAccount.cend(),[](const auto &event) {
