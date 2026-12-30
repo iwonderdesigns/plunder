@@ -98,6 +98,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 
 ### Guard and transport evidence
 
+- The reviewed worker receives a frozen subject-only object. Undeclared changes and malformed cancellations fail closed.
 <!-- m43-evidence -->
 
 ### Recovery backlog

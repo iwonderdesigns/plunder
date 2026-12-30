@@ -259,6 +259,29 @@ mod tests {
     }
 
     #[test]
+    fn before_send_receives_only_an_immutable_subject_and_cannot_patch_mail() {
+        let probe = |body: &str| {
+            let source = crate::subject_check::SOURCE.replacen(
+                "beforeSend(mail) {",
+                &format!("beforeSend(mail) {{ {body}"),
+                1,
+            );
+            assert_ne!(source, crate::subject_check::SOURCE);
+            evaluate(Worker::Subject, &source, r#""Reviewed""#.into())
+        };
+        assert_eq!(probe("if (!Object.isFrozen(mail) || Object.keys(mail).join() !== 'subject' || mail.subject !== 'Reviewed') throw Error()").as_deref(),Some("allow"));
+        for body in [
+            "return { cancel: 'blocked', to: [] };",
+            "return { cancel: ' ' };",
+            "return Object.create({ cancel: 'blocked' });",
+            "return { subject: 'changed' };",
+            "throw Error('failed')",
+        ] {
+            assert!(probe(body).is_none());
+        }
+    }
+
+    #[test]
     fn subject_requires_reviewed_manifest() {
         let source = crate::subject_check::SOURCE;
         for (old, new) in [
