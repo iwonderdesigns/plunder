@@ -56,6 +56,7 @@ def server(binary, root):
     config = root / "config.toml"
     config.write_text(f"""
 server.hostname = "localhost"
+spam-filter.pyzor.enable = false
 server.listener.https.protocol = "http"
 server.listener.https.bind = ["127.0.0.1:{http}"]
 server.listener.https.tls.implicit = true
@@ -81,7 +82,9 @@ directory.internal.store = "rocksdb"
 authentication.fallback-admin.user = "admin"
 authentication.fallback-admin.secret = "{admin}"
 """)
-    with subprocess.Popen([binary, "-c", config], cwd=root) as process:
+    # Keep inherited provider credentials out of the disposable server.
+    with subprocess.Popen([binary, "-c", config], cwd=root,
+                          env={"HOME": str(root), "PATH": os.defpath}) as process:
         try:
             for _ in range(100):
                 if process.poll() is not None:
@@ -102,14 +105,17 @@ authentication.fallback-admin.secret = "{admin}"
                 process.kill()
 
 
-SENDER = "sender@example.org"
-RECIPIENT = "recipient@example.org"
+# Stalwart requires a recognized public suffix to create JMAP identities.
+# Host the entire reserved domain locally before attempting any dispatch.
+DOMAIN = "example.org"
+SENDER = f"sender@{DOMAIN}"
+RECIPIENT = f"recipient@{DOMAIN}"
 
 
 def provision(port, admin, tls, password):
     token = base64.b64encode(f"admin:{admin}".encode()).decode()
     for principal in [
-        {"type": "domain", "name": "example.org"},
+        {"type": "domain", "name": DOMAIN},
         *({"type": "individual", "name": email, "emails": [email],
            "roles": ["user"], "secrets": [password]} for email in (SENDER, RECIPIENT)),
     ]:
@@ -145,6 +151,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stalwart", type=Path)
     args = parser.parse_args()
+    guard = Path("build/plunderd").resolve()
+    if not os.access(guard, os.X_OK):
+        parser.error("Build build/plunderd from the repository root first")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         with server(args.stalwart.resolve(), root) as (http, imap, smtp, admin):
@@ -154,8 +163,9 @@ def main():
             if inbox(imap, tls, password):
                 raise RuntimeError("Expected a fresh test mailbox")
             ca = str(root / "ca.pem")
-            env = dict(os.environ, PLUNDER_LAB_RESULTS=str(root), SSL_CERT_FILE=ca, PLUNDER_JMAP_CA_FILE=ca,
-                       PLUNDER_TEST_GUARD_BIN=str(Path("build/plunderd").resolve()),
+            env = dict(os.environ, PLUNDER_LAB_RESULTS=str(root),
+                       SSL_CERT_FILE=ca, PLUNDER_JMAP_CA_FILE=ca,
+                       PLUNDER_TEST_GUARD_BIN=str(guard),
                        PLUNDER_LAB_HTTP=str(http), PLUNDER_LAB_IMAP=str(imap),
                        PLUNDER_LAB_SMTP=str(smtp), PLUNDER_LAB_PASSWORD=password)
             subprocess.run(["cargo", "test", "--locked", "-p", "plunder-live",
@@ -168,8 +178,9 @@ def main():
                 if len(observed) >= len(expected):
                     break
                 time.sleep(0.25)
-            if observed != sorted(expected):
+            if len({mid for mid, _ in expected}) != 4 or observed != sorted(expected):
                 raise RuntimeError("Missing, unexpected or duplicate delivery")
+    print("Verified four distinct deliveries and both restart recovery paths.")
 
 
 if __name__ == "__main__":

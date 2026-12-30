@@ -68,6 +68,8 @@ esac
         key = directory / "stalwart-key.pem"
         self.assertEqual(key.stat().st_mode & 0o077, 0)
         original = cert.read_bytes()
+        self.script(setup, "mail.example.test")
+        self.script(setup, "different.example.test", success=False)
         self.script(setup)
         self.assertEqual(cert.read_bytes(), original)
         key.unlink()

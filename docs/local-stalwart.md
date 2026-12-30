@@ -1,5 +1,7 @@
 # Local Stalwart on macOS and Linux
 
+For isolated SMTP and JMAP sends see the [disposable delivery test](#disposable-delivery-test-on-linux).
+
 Use this guide for a native Stalwart 1.x test server on the same computer as
 Plunder. The scripts target macOS launchd and Linux systemd. Run them from
 the checkout as your normal user. Only the service operations that need
@@ -199,6 +201,41 @@ Run `python3 tests/stalwart_scripts.py`, `python3 tests/stalwart_seed.py` and
 These tests simulate service control and provider commands. With mkcert
 installed, they also generate a temporary CA and certificate pair without
 adding the CA to system trust.
+
+## Disposable delivery test on Linux
+
+For M4.3 you can run a separate server without sudo, system trust changes,
+an existing profile or a keyring. This harness uses the TOML configuration
+of [Stalwart 0.15.5](https://github.com/stalwartlabs/stalwart/releases/tag/v0.15.5).
+Use the verified binary for your architecture only for this isolated test.
+Keep the native 1.x service and its configuration separate.
+
+From the repository root with Rust, Python 3.9+, OpenSSL and the
+[built service](../README.md) at `build/plunderd`, run
+
+```sh
+python3 scripts/test-delivery.py /absolute/path/to/stalwart
+```
+
+The script starts three TLS listeners on ephemeral IPv4 loopback ports,
+creates a temporary CA and two local accounts, and removes the server data
+on exit. Stalwart may attempt to download its web admin bundle at startup.
+The test does not need that bundle. All mail goes to the disposable recipient.
+For SMTP and JMAP it verifies Undo, invalid recipients, one normal delivery
+and one interrupted receipt commit per adapter. It compares all four
+Message-IDs and subjects in the recipient inbox. SMTP recovery first checks
+an empty Sent folder, then a separate client files the exact message there.
+JMAP files its own copy. Only the read-only search is retried.
+
+Stalwart 0.15.5 rejects `.invalid` and `.test` for JMAP Identities even
+when mailbox login succeeds. The harness hosts the reserved `example.org`
+domain internally. Use only provisioned local addresses. For native
+read-only profiles the example `.test` addresses above remain suitable.
+For sending, check the actual Identity list before configuring a sender.
+The advertised JMAP hostname and port must match discovery. Pass the
+advertised hostname to `scripts/setup-stalwart-tls.sh` for a native server.
+The script verifies that a reused certificate covers both localhost and
+the requested name and leaves a mismatched pair intact.
 
 ### Message-ID indexing for Check Sent
 

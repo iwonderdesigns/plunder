@@ -118,6 +118,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - A second real send per adapter aborts the local receipt transaction. Restart leaves one Pending row, zero acceptance events and no replay. The recipient sees exactly four distinct messages across the four attempts.
 - IMAP Check Sent stays uncertain without a copy and reconciles one exact client-filed Sent copy once indexed. [Setup notes](docs/local-stalwart.md#message-id-indexing-for-check-sent) explain the required header index.
 - Stalwart returned unrelated JMAP candidates. Check Sent now checks up to 16 complete metadata rows for a single exact match. Ambiguous or incomplete results stay pending. Controlled restart and 139 provider tests passed.
+- [Reproduction guide](docs/local-stalwart.md#disposable-delivery-test-on-linux) separates the disposable test from native 1.x setup. Native certificate reuse checks the requested hostname. Ten setup and profile tests passed. Gmail remains open.
 <!-- m43-evidence -->
 
 ### Recovery backlog

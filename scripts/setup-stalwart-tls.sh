@@ -37,7 +37,13 @@ else
     ln "$tmp/key" "$key"
     ln "$tmp/cert" "$cert"
 fi
-openssl verify -CAfile "$ca" "$cert"
+for name in localhost "$@"; do
+    if ! openssl verify -CAfile "$ca" -verify_hostname "$name" "$cert"; then
+        echo "Check the saved certificate covers $name and the advertised JMAP apiUrl." >&2
+        echo "Preserve the existing pair before generating a replacement." >&2
+        exit 1
+    fi
+done
 python3 - "$cert" "$key" <<'PYTHON'
 import ssl
 import sys
