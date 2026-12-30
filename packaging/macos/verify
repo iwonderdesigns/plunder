@@ -3,6 +3,8 @@
 set -euo pipefail
 dmg=$1
 version=$2
+# macOS ships Bash 3.2, where a failed [[ ]] does not stop the script.
+fail() { echo "verify: $*" >&2; exit 1; }
 work=$(mktemp -d /tmp/plunder-dmg.XXXXXX)
 cleanup() {
   hdiutil detach -quiet "$work/mount" 2>/dev/null || true
@@ -16,14 +18,22 @@ codesign --verify --deep --strict "$work/Plunder.app"
 bin="$work/Plunder.app/Contents/MacOS"
 clean=(env -i "HOME=$work/home" PATH=/usr/bin:/bin "TMPDIR=/tmp")
 for name in plunder plunderd plunder-desktop; do
-  [[ $("${clean[@]}" "$bin/$name" --version) == "$name $version" ]]
+  [[ $("${clean[@]}" "$bin/$name" --version) == "$name $version" ]] ||
+    fail "$name is not version $version"
 done
-[[ $(plutil -extract CFBundleShortVersionString raw "$work/Plunder.app/Contents/Info.plist") == "$version" ]]
+[[ $(plutil -extract CFBundleShortVersionString raw "$work/Plunder.app/Contents/Info.plist") == "$version" ]] ||
+  fail "the app is not version $version"
+# An older Mac should refuse the app with a clear message instead of a crash.
+if [[ -n ${MINIMUM_MACOS:-} ]]; then
+  [[ $(plutil -extract LSMinimumSystemVersion raw "$work/Plunder.app/Contents/Info.plist") == "$MINIMUM_MACOS" ]] ||
+    fail "the app does not require macOS $MINIMUM_MACOS"
+fi
 # The capture hook starts its own disposable service with sample mail. A window
 # shows for a few seconds, since the bundle holds only the Cocoa platform.
 "${clean[@]}" QT_QPA_PLATFORM=cocoa QT_QUICK_BACKEND=software \
   OMARCHY_LOOK_SCREENSHOT="$work/shot.png" OMARCHY_LOOK_SIZE=1100x800 \
   perl -e 'alarm 60; exec @ARGV' "$bin/plunder-desktop"
-[[ $(file -b "$work/shot.png") == PNG* ]]
+[[ $(file -b "$work/shot.png") == PNG* ]] ||
+  fail "the app did not draw a window"
 if [[ -n ${3:-} ]]; then cp "$work/shot.png" "$3"; fi
 echo "Verified $(basename "$dmg")"

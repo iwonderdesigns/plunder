@@ -90,13 +90,19 @@ jobs:
   macos:
     name: macOS app (Apple Silicon)
     needs: plan
-    # Homebrew's Qt needs at least the macOS it was built for, so the oldest
-    # supported runner sets the minimum version of the app.
-    runs-on: macos-15
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "15.0"
+    runs-on: macos-latest
+    outputs:
+      minimum: ${{ steps.minimum.outputs.version }}
     steps:
       - run: test "$(uname -m)" = arm64
+      - id: minimum
+        name: Set the oldest macOS the app supports
+        # Homebrew's Qt needs at least the macOS it was built for, which is the
+        # runner's. This moves up when GitHub updates macos-latest.
+        run: |
+          version="$(sw_vers -productVersion | cut -d. -f1).0"
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+          echo "MACOSX_DEPLOYMENT_TARGET=$version" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -119,7 +125,7 @@ jobs:
   dmg:
     name: macOS disk image
     needs: [plan, macos]
-    runs-on: macos-15
+    runs-on: macos-latest
     # The only job that can read signing secrets. It runs no build tools or
     # third-party packages.
     environment: ${{ needs.plan.outputs.publish == 'true' && 'release' || '' }}
@@ -147,6 +153,8 @@ jobs:
           packaging/macos/sign dist/Plunder.app -
           packaging/macos/dmg dist/Plunder.app "dist/Plunder-$VERSION-arm64.dmg"
       - run: packaging/macos/verify "dist/Plunder-$VERSION-arm64.dmg" "$VERSION"
+        env:
+          MINIMUM_MACOS: ${{ needs.macos.outputs.minimum }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ needs.plan.outputs.publish == 'true' && 'macos-dmg' || 'macos-dmg-unsigned-dry-run' }}
@@ -155,7 +163,7 @@ jobs:
 
   publish:
     # Runs only after every package has been built, installed and checked.
-    needs: [plan, linux-verify, dmg]
+    needs: [plan, linux-verify, macos, dmg]
     if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -169,7 +177,8 @@ jobs:
           pattern: "{arch-*,macos-dmg}"
           merge-multiple: true
           path: dist
-      - run: packaging/publish "$VERSION" dist
+      - run: packaging/publish "$VERSION" dist "$MINIMUM_MACOS"
         env:
+          MINIMUM_MACOS: ${{ needs.macos.outputs.minimum }}
           VERSION: ${{ needs.plan.outputs.version }}
           GH_TOKEN: ${{ github.token }}
