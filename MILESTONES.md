@@ -105,6 +105,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - An encrypted history records up to 100 guard transitions per account. Approval, cancellation, missing consent and worker failure remain distinct.
 - The release service self-test runs the same supervised callback used for dispatch. Synthetic allow, cancel and safe mode checks passed.
 - Gmail and JMAP loopback tests with the built worker passed acceptance, rejection, lost response and blank subject cancellation before provider contact.
+- Loopback SMTP passed cancellation before credential lookup, acceptance, auth and recipient failure, scheduled refusal and lost acknowledgment with simulated IMAP matching.
 <!-- m43-evidence -->
 
 ### Recovery backlog

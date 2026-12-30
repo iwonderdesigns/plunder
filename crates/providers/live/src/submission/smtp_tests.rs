@@ -46,6 +46,34 @@ fn offline_before_mail_holds_the_draft_for_review() {
 #[test]
 #[ignore = "requires Python 3, OpenSSL and loopback sockets"]
 fn implicit_tls_delivery_and_restart() {
+    tls_cases(None);
+}
+
+#[test]
+#[ignore = "requires built plunderd, Python 3, OpenSSL and loopback sockets"]
+fn guarded_smtp_delivery() {
+    let mut p = sync::fixtures::profile();
+    let mut v = seed(&p);
+    v["content"]["subject"] = json!("   ");
+    p.manage(
+        "lab",
+        &json!({"action":"subject-check","generation":v["generation"],
+        "required":true,"permissions":["mail.headers","send.cancel"]}),
+    )
+    .unwrap();
+    p.draft("lab", &v).unwrap();
+    v["action"] = json!("dispatch");
+    v["revision"] = json!(1);
+    v["now"] = json!(true);
+    p.subject_check = built_guard;
+    let result = p.submit_with_smtp("lab", "draft", &v, |_, _| {
+        panic!("cancellation reached SMTP credentials")
+    });
+    assert_eq!(result.unwrap()["submission"], "subject-required");
+    tls_cases(Some(built_guard));
+}
+
+fn tls_cases(guard: Option<fn(&str) -> Option<bool>>) {
     use lettre::transport::smtp::client::Certificate;
     use std::io::{BufRead, BufReader};
     use std::process::{Command, Stdio};
@@ -63,6 +91,14 @@ fn implicit_tls_delivery_and_restart() {
             || Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[9; 32]).unwrap();
         let p = open();
         let mut v = seed(&p);
+        if guard.is_some() {
+            p.manage(
+                "lab",
+                &json!({"action":"subject-check","generation":v["generation"],
+                "required":true,"permissions":["mail.headers","send.cancel"]}),
+            )
+            .unwrap();
+        }
         let file = dir.join("sample.bin");
         std::fs::write(&file, (0..=255).collect::<Vec<u8>>()).unwrap();
         v["action"] = json!("attach");
@@ -85,7 +121,10 @@ fn implicit_tls_delivery_and_restart() {
             p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
                 .unwrap();
         drop(p);
-        let p = open();
+        let mut p = open();
+        if let Some(check) = guard {
+            p.subject_check = check;
+        }
         let mut server = Command::new("python3")
             .current_dir(dir)
             .args(["-I", "-c", include_str!("loopback_smtp.py"), mode, &mid])
@@ -110,6 +149,10 @@ fn implicit_tls_delivery_and_restart() {
         });
         v["now"] = json!(!scheduled);
         let result = p.submit_with_smtp("lab", "draft", &v, |host, user| {
+            if guard.is_some() {
+                let last:String=p.db.query_row("SELECT outcome FROM subject_decisions WHERE a='lab' ORDER BY seq DESC LIMIT 1",[],|r|r.get(0)).unwrap();
+                assert_eq!(last,"allow");
+            }
             assert_eq!(host, "smtp.example.invalid");
             connect_smtp(("127.0.0.1", port), &tls, user, "synthetic")
         });
