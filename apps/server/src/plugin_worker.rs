@@ -26,12 +26,19 @@ impl Worker {
             .find(|worker| arg.as_os_str() == worker.flag())
     }
 
+    fn reply_limit(self) -> usize {
+        match self {
+            Self::Subject => "cancel".len(), // Only "allow" or "cancel".
+            Self::FollowUps => OUTPUT_LIMIT,
+        }
+    }
+
     pub fn run(self, input: String) -> Option<String> {
         let source = match self {
             Self::FollowUps => crate::follow_ups::SOURCE,
             Self::Subject => crate::subject_check::SOURCE,
         };
-        evaluate(self, source, input)
+        evaluate(self, source, input).filter(|reply| reply.len() <= self.reply_limit())
     }
 }
 
@@ -39,15 +46,15 @@ const LIMIT: usize = 131072;
 const OUTPUT_LIMIT: usize = 65536;
 
 // Enforce the reply budget in the parent even if the child misbehaves.
-async fn read_reply(reader: impl tokio::io::AsyncRead + Unpin) -> Option<String> {
+async fn read_reply(kind: Worker, reader: impl tokio::io::AsyncRead + Unpin) -> Option<String> {
     use tokio::io::AsyncReadExt;
     let mut bytes = Vec::new();
     reader
-        .take(OUTPUT_LIMIT as u64 + 1)
+        .take(kind.reply_limit() as u64 + 1)
         .read_to_end(&mut bytes)
         .await
         .ok()?;
-    if bytes.len() > OUTPUT_LIMIT {
+    if bytes.len() > kind.reply_limit() {
         return None;
     }
     String::from_utf8(bytes).ok()
@@ -68,17 +75,18 @@ pub async fn invoke(worker_kind: Worker, input: String) -> Option<String> {
         .stderr(Stdio::null())
         .spawn()
         .ok()?;
-    supervise(&mut worker, input, Duration::from_secs(2)).await
+    supervise(worker_kind, &mut worker, input, Duration::from_secs(2)).await
 }
 
 // Bound the entire exchange, including backpressure on stdin and a child
 // that closes stdout but never exits. Dropping the caller still kills it.
 async fn supervise(
+    kind: Worker,
     worker: &mut tokio::process::Child,
     input: String,
     budget: Duration,
 ) -> Option<String> {
-    match tokio::time::timeout(budget, exchange(worker, input)).await {
+    match tokio::time::timeout(budget, exchange(kind, worker, input)).await {
         Ok(None) => {
             // A write failure or rejected reply can precede child exit.
             // Finish cleanup here even when the caller retains the handle.
@@ -96,12 +104,16 @@ async fn supervise(
     }
 }
 
-async fn exchange(worker: &mut tokio::process::Child, input: String) -> Option<String> {
+async fn exchange(
+    kind: Worker,
+    worker: &mut tokio::process::Child,
+    input: String,
+) -> Option<String> {
     use tokio::io::AsyncWriteExt;
     let mut pipe = worker.stdin.take()?;
     pipe.write_all(input.as_bytes()).await.ok()?;
     drop(pipe);
-    let output = read_reply(worker.stdout.take()?).await?;
+    let output = read_reply(kind, worker.stdout.take()?).await?;
     if !worker.wait().await.ok()?.success() {
         return None;
     }
@@ -293,7 +305,13 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let result = supervise(&mut child, String::new(), Duration::from_secs(2)).await;
+        let result = supervise(
+            Worker::FollowUps,
+            &mut child,
+            String::new(),
+            Duration::from_secs(2),
+        )
+        .await;
         assert!(result.is_none());
         assert!(child.try_wait().unwrap().is_some());
     }
@@ -308,7 +326,13 @@ mod tests {
             .stdout(Stdio::piped())
             .spawn()
             .unwrap();
-        let reply = supervise(&mut child, "x".repeat(LIMIT), Duration::from_millis(50)).await;
+        let reply = supervise(
+            Worker::FollowUps,
+            &mut child,
+            "x".repeat(LIMIT),
+            Duration::from_millis(50),
+        )
+        .await;
         assert!(reply.is_none());
         assert!(!child.try_wait().unwrap().unwrap().success());
     }
@@ -323,23 +347,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn subject_decisions_have_a_smaller_pipe_budget() {
+        use tokio::io::AsyncWriteExt;
+        assert_eq!(
+            Worker::Subject.run(r#""""#.into()).as_deref(),
+            Some("cancel")
+        );
+        let (mut writer, reader) = tokio::io::duplex(7);
+        writer.write_all(b"cancel!").await.unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), read_reply(Worker::Subject, reader))
+                .await
+                .unwrap(),
+            None
+        );
+    }
+
+    #[tokio::test]
     async fn reply_limit_is_in_bytes_and_does_not_wait_for_eof_on_overflow() {
         use tokio::io::AsyncWriteExt;
         let valid = "é".repeat(OUTPUT_LIMIT / 2);
         assert_eq!(
-            read_reply(valid.as_bytes()).await.as_deref(),
+            read_reply(Worker::FollowUps, valid.as_bytes())
+                .await
+                .as_deref(),
             Some(valid.as_str())
         );
-        assert_eq!(read_reply(&[0xff][..]).await, None);
+        assert_eq!(read_reply(Worker::FollowUps, &[0xff][..]).await, None);
         let (mut writer, reader) = tokio::io::duplex(OUTPUT_LIMIT + 1);
         writer
             .write_all(&vec![b'x'; OUTPUT_LIMIT + 1])
             .await
             .unwrap();
         assert_eq!(
-            tokio::time::timeout(Duration::from_secs(1), read_reply(reader))
-                .await
-                .unwrap(),
+            tokio::time::timeout(
+                Duration::from_secs(1),
+                read_reply(Worker::FollowUps, reader)
+            )
+            .await
+            .unwrap(),
             None
         );
     }
