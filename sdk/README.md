@@ -151,6 +151,13 @@ hex characters from a trusted review. The digest covers the serialized source
 files. Changing the envelope checksum alongside edited files cannot bypass
 this check.
 
+Before reviewing an update, run
+`build/plunder-dev plugin inspect NEW --compare-to OLD`. Both paths must
+contain valid source archives for the same plugin ID. The JSON shows the
+baseline version and digest alongside added and removed permissions and
+events. Review source changes even if these lists are empty. This command
+grants no access.
+
 This single-file prototype accepts manifest.json, index.mts and test.mjs.
 It omits other files and rejects declared resources. Review those three files
 before sharing them. A source archive cannot be installed in the service.

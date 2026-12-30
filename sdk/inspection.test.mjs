@@ -13,8 +13,8 @@ const validator = read('manifest.mts')
 test('source archives check test syntax without executing either module', t => {
   const cwd = mkdtempSync(join(tmpdir(), 'plunder-review-'))
   t.after(() => rmSync(cwd, { recursive: true, force: true }))
-  const run = (command, path) => spawnSync(process.execPath,
-    ['--input-type=module', '-e', inspect, '--', validator, '0.1.0', command, path],
+  const run = (command, path, ...args) => spawnSync(process.execPath,
+    ['--input-type=module', '-e', inspect, '--', validator, '0.1.0', command, path, ...args],
     { cwd, encoding: 'utf8' })
   writeFileSync(join(cwd, 'manifest.json'), read('../plugins/follow-ups/manifest.json'))
   writeFileSync(join(cwd, 'index.mts'), 'throw Error("entry executed")')
@@ -25,6 +25,27 @@ test('source archives check test syntax without executing either module', t => {
   const checked = run('inspect', path)
   assert.equal(checked.status, 0, checked.stderr)
   assert.equal(JSON.parse(checked.stdout).sha256, sha256)
+  const manifest = JSON.parse(read('../plugins/follow-ups/manifest.json'))
+  manifest.version = '1.1.0'
+  manifest.permissions = ['mail.headers', 'send.cancel']
+  manifest.events = ['beforeSend']
+  const pack = () => {
+    writeFileSync(join(cwd, 'manifest.json'), JSON.stringify(manifest))
+    const result = run('package', '.')
+    assert.equal(result.status, 0, result.stderr)
+    return JSON.parse(result.stdout).path
+  }
+  const update = pack()
+  assert.match(run('inspect', update, '--sha256', sha256).stderr, /reviewed SHA-256/)
+  const diff = run('inspect', update, '--compare-to', path)
+  assert.equal(diff.status, 0, diff.stderr)
+  assert.deepEqual(JSON.parse(diff.stdout).changes, {
+    fromVersion: '1.0.0', fromSha256: sha256,
+    permissions: { added: ['send.cancel'], removed: ['storage'] },
+    events: { added: ['beforeSend'], removed: ['afterReceive', 'afterSend'] }
+  })
+  manifest.id = 'example.other'
+  assert.match(run('inspect', pack(), '--compare-to', path).stderr, /different plugin IDs/)
   // Invalid bytes inside comments would otherwise silently become replacement characters.
   writeFileSync(join(cwd, 'test.mjs'), Buffer.from([47, 47, 255]))
   assert.match(run('check', '.').stderr, /Invalid UTF-8/)

@@ -29,12 +29,12 @@ function read(path, limit) {
   } finally { closeSync(fd) }
 }
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
-try {
+function inspect(target, pin) {
   const archive = command === 'inspect' ? JSON.parse(read(target, 8 * 1024 * 1024)) : undefined
   if (command === 'inspect' && (archive?.format !== 'plunder-source-1' ||
       Object.keys(archive).sort().join() !== 'files,format,sha256' ||
       hash(JSON.stringify(archive.files)) !== archive.sha256)) throw Error('Invalid source archive')
-  if (option === '--sha256' && (!/^[0-9a-f]{64}$/.test(expected) || archive.sha256 !== expected))
+  if (pin !== undefined && (!/^[0-9a-f]{64}$/.test(pin) || archive.sha256 !== pin))
     throw Error('Archive does not match the reviewed SHA-256')
   const files = archive ? archive.files : {
     'manifest.json': read(join(target, 'manifest.json'), 65536),
@@ -62,6 +62,23 @@ try {
       { flag: 'wx', mode: 0o600 })
   }
   if (command === 'preview') Object.assign(result, { actions: m.messageActions, views: m.views, preferences: m.preferences })
+  return result
+}
+
+try {
+  const result = inspect(target, option === '--sha256' ? expected : undefined)
+  if (option === '--compare-to') {
+    const baseline = inspect(expected)
+    if (result.id !== baseline.id) throw Error('Cannot compare different plugin IDs')
+    const delta = key => ({
+      added: result[key].filter(name => !baseline[key].includes(name)).sort(),
+      removed: baseline[key].filter(name => !result[key].includes(name)).sort()
+    })
+    result.changes = {
+      fromVersion: baseline.version, fromSha256: baseline.sha256,
+      permissions: delta('permissions'), events: delta('events')
+    }
+  }
   console.log(JSON.stringify(result))
 } catch (error) {
   console.error('Plugin inspection failed:', JSON.stringify(error.message.slice(0, 180)))
