@@ -333,14 +333,15 @@ impl Store {
 
     // The acknowledgement and storage update are one transaction. AUTOINCREMENT
     // keeps late results from a revoked grant out of a later installation.
-    pub fn finish_follow_up(&mut self, id: i64, items: &Value) -> io::Result<()> {
+    pub fn finish_follow_up(&mut self, id: i64, items: &Value) -> io::Result<bool> {
         let tx = self
             .database
             .connection
             .transaction()
             .map_err(unavailable)?;
-        stage_finish(&tx, id, items)?;
-        tx.commit().map_err(unavailable)
+        let applied = stage_finish(&tx, id, items)?;
+        tx.commit().map_err(unavailable)?;
+        Ok(applied)
     }
 
     pub fn follow_up_status(&self) -> io::Result<Value> {
@@ -364,7 +365,7 @@ pub(super) fn stage_finish(
     tx: &rusqlite::Transaction<'_>,
     id: i64,
     items: &Value,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     let received = tx
         .query_row(
             "DELETE FROM follow_up_events WHERE id=?1 AND id=(SELECT min(id) FROM follow_up_events)
@@ -392,5 +393,5 @@ pub(super) fn stage_finish(
             return Err(io::Error::other("incomplete Follow-ups acknowledgement"));
         }
     }
-    Ok(())
+    Ok(received.is_some())
 }

@@ -592,10 +592,12 @@ mod tests {
         assert_eq!(store.follow_up_job().unwrap().unwrap().id, first.id);
         assert!(!store.receive(row.clone()).unwrap());
         let items = serde_json::json!([{"account":"work","done":true}]);
-        store.finish_follow_up(first.id, &items).unwrap();
-        store
-            .finish_follow_up(first.id, &serde_json::json!([]))
-            .unwrap();
+        assert!(store.finish_follow_up(first.id, &items).unwrap());
+        assert!(
+            !store
+                .finish_follow_up(first.id, &serde_json::json!([]))
+                .unwrap()
+        );
         drop(store);
         let mut store = open(dir.path(), 7).unwrap();
         assert!(store.follow_up_job().unwrap().is_none());
@@ -609,7 +611,7 @@ mod tests {
         store.enable_follow_ups(true).unwrap();
         row.provider_id = Some("last".into());
         assert!(store.receive(row).unwrap());
-        store.finish_follow_up(obsolete.id, &items).unwrap();
+        assert!(!store.finish_follow_up(obsolete.id, &items).unwrap());
         let status = store.follow_up_status().unwrap();
         assert_eq!(status["completed"], 0);
         assert_eq!(status["pending"], 1);

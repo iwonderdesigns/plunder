@@ -131,9 +131,12 @@ impl Service {
         let result = dispatch(job).await;
         let mut store = self.mailbox()?;
         if let Some(items) = result
-            && store.finish_follow_up(id, &items).is_ok()
+            && let Ok(applied) = store.finish_follow_up(id, &items)
         {
-            self.changes.send_replace(());
+            // A revoked or already acknowledged job changed no user state.
+            if applied {
+                self.changes.send_replace(());
+            }
             return Ok(true);
         }
         if store.fail_follow_up(id)? {
