@@ -228,3 +228,30 @@ fn only_granted_work_acceptance_queues_one_frozen_header() {
     assert!(store.follow_up_job().unwrap().is_none());
     assert_eq!(store.follow_up_status().unwrap()["delivered"], 0);
 }
+
+#[test]
+fn obsolete_scope_holds_jobs_and_preserves_the_queue_for_explicit_review() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path(), 7).unwrap();
+    store.enable_follow_ups(true).unwrap();
+    arrival(&mut store, "approved");
+    let id = store.follow_up_job().unwrap().unwrap().id;
+    store
+        .database
+        .connection
+        .execute("UPDATE follow_up_work SET scope='obsolete'", [])
+        .unwrap();
+    assert!(store.follow_up_job().unwrap().is_none());
+    assert!(!store.finish_follow_up(id, &json!([])).unwrap());
+    assert!(!store.fail_follow_up(id).unwrap());
+    assert_eq!(store.follow_up_preferences().unwrap()["enabled"], false);
+    arrival(&mut store, "unapproved");
+    drop(store);
+    let mut store = open(dir.path(), 7).unwrap();
+    assert!(store.follow_up_job().unwrap().is_none());
+    assert_eq!(store.follow_up_status().unwrap()["enabled"], false);
+    store.enable_follow_ups(true).unwrap();
+    assert_eq!(store.follow_up_status().unwrap()["pending"], 1);
+    assert_eq!(store.follow_up_job().unwrap().unwrap().id, id);
+    assert!(store.finish_follow_up(id, &json!([])).unwrap());
+}

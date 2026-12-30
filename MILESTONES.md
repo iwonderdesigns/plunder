@@ -262,6 +262,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The broker checks the selected account, connection generation, bundle fingerprint and callback before granting capabilities. Tests reject stale scopes and Personal access by Follow-ups.
 - Subject checks use the shared broker before projection and retain the transactional approval check at dispatch. All 47 regular submission tests passed.
 - Schema 11 pins legacy Work approval to the reviewed Follow-ups bundle. Changed scopes keep reminders dormant until reapproval. Backup restore omits active approval. All 61 regular store tests passed.
+- A stale scope blocks new events, retries and late effects. A restart test confirms that only the original queued event remains after reapproval. All 62 regular store tests passed.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**

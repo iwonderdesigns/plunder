@@ -28,8 +28,8 @@ pub fn valid_default_time(time: &str) -> bool {
 
 pub(super) fn preferences(db: &Connection) -> io::Result<Value> {
     let (version,bytes,enabled) = db.query_row(
-        "SELECT version,options,EXISTS(SELECT 1 FROM follow_up_work) FROM follow_up_preferences WHERE id=1",
-        [], |r| Ok((r.get::<_,u64>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,bool>(2)?))
+        "SELECT version,options,EXISTS(SELECT 1 FROM follow_up_work WHERE scope=?1) FROM follow_up_preferences WHERE id=1",
+        [Plugin::FollowUps.scope()], |r| Ok((r.get::<_,u64>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,bool>(2)?))
     ).map_err(unavailable)?;
     let options: Value = serde_json::from_slice(&bytes)?;
     Ok(json!({"version":version,"options":options,"enabled":enabled}))
@@ -119,8 +119,12 @@ pub(super) fn enqueue(
     }
     db.execute(
         "INSERT INTO follow_up_events(received,header)
-         SELECT ?1,?2 FROM follow_up_work WHERE id=1",
-        (received, header.to_string().into_bytes()),
+         SELECT ?1,?2 FROM follow_up_work WHERE id=1 AND scope=?3",
+        (
+            received,
+            header.to_string().into_bytes(),
+            Plugin::FollowUps.scope(),
+        ),
     )
     .map(|n| n == 1)
     .map_err(unavailable)
@@ -230,8 +234,8 @@ impl Store {
             .connection
             .query_row(
                 "SELECT items, (SELECT seq FROM sqlite_sequence WHERE name='follow_up_events'),
-             EXISTS(SELECT 1 FROM follow_up_events) FROM follow_up_work",
-                [],
+             EXISTS(SELECT 1 FROM follow_up_events) FROM follow_up_work WHERE scope=?",
+                [Plugin::FollowUps.scope()],
                 |r| {
                     Ok((
                         r.get::<_, Vec<u8>>(0)?,
@@ -309,9 +313,9 @@ impl Store {
             .connection
             .query_row(
                 "UPDATE follow_up_progress SET failing=?1, failures=failures+1
-             WHERE failures<3 AND EXISTS(SELECT 1 FROM follow_up_work)
+             WHERE failures<3 AND EXISTS(SELECT 1 FROM follow_up_work WHERE scope=?2)
              AND ?1=(SELECT min(id) FROM follow_up_events) RETURNING failures=3",
-                [id],
+                (id, Plugin::FollowUps.scope()),
                 |r| r.get(0),
             )
             .optional()
@@ -326,8 +330,8 @@ impl Store {
             .query_row(
                 "SELECT e.id,e.received,e.header,w.items FROM follow_up_events e
              CROSS JOIN follow_up_work w CROSS JOIN follow_up_progress p
-             WHERE p.failures<3 AND e.id>p.acknowledged ORDER BY e.id LIMIT 1",
-                [],
+             WHERE w.scope=? AND p.failures<3 AND e.id>p.acknowledged ORDER BY e.id LIMIT 1",
+                [Plugin::FollowUps.scope()],
                 |row| {
                     Ok((
                         row.get(0)?,
@@ -364,8 +368,8 @@ impl Store {
 
     pub fn follow_up_status(&self) -> io::Result<Value> {
         let row = self.database.connection.query_row(
-            "SELECT items, delivered, (SELECT count(*) FROM follow_up_events) FROM follow_up_work",
-            [], |r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,u64>(1)?,r.get::<_,u64>(2)?)),
+            "SELECT items, delivered, (SELECT count(*) FROM follow_up_events) FROM follow_up_work WHERE scope=?",
+            [Plugin::FollowUps.scope()], |r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,u64>(1)?,r.get::<_,u64>(2)?)),
         ).optional().map_err(unavailable)?;
         let Some((bytes, delivered, pending)) = row else {
             return Ok(json!({"enabled":false}));
@@ -387,8 +391,8 @@ pub(super) fn stage_finish(
     let received = tx
         .query_row(
             "DELETE FROM follow_up_events WHERE id=?1 AND id=(SELECT min(id) FROM follow_up_events)
-         AND EXISTS(SELECT 1 FROM follow_up_work) RETURNING received",
-            [id],
+         AND EXISTS(SELECT 1 FROM follow_up_work WHERE scope=?2) RETURNING received",
+            (id, Plugin::FollowUps.scope()),
             |row| row.get::<_, bool>(0),
         )
         .optional()
