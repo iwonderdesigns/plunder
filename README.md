@@ -350,6 +350,8 @@ PLUNDER_TEST_WAYLAND=1 bin/test -R '^installed$' -V
 
 This briefly opens the staged desktop in your compositor. A private session bus and temporary data paths let the launcher find the desktop entry without installing it in your profile. The check looks for an inbox capture and successful Qt portal registration as `plunder` without a duplicate registration error. It uses the Qt 6.12 portal diagnostic messages. The regular CI run stays offscreen.
 
+The [optional IMAP Sent setting](docs/read-only-alpha.md#optional-imap-sent-copies) files newly accepted SMTP messages for test accounts whose providers do not save them. It defaults to off.
+
 The [loopback SMTP test](docs/read-only-alpha.md#loopback-smtp-verification) uses Python 3 and OpenSSL to exercise encrypted submission, rejection and restart without real accounts. CI runs it separately from `bin/check`.
 
 ### Designed but not built yet
@@ -357,7 +359,7 @@ The [loopback SMTP test](docs/read-only-alpha.md#loopback-smtp-verification) use
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
 - The full-width connected Pending table with inline actions. Connected failures and plugin holds reopen in the draft editor. Inline plugin review and retry remain open.
-- Release delivery, automatic two-way provider draft synchronization, server-side IMAP Sent sync, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
+- Release delivery, automatic two-way provider draft synchronization, importing Sent mail from other IMAP clients, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)

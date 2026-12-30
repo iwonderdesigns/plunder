@@ -331,7 +331,8 @@ Plunder never automatically repeats the submission. SMTP acceptance
 keeps an encrypted local copy including the private recipient envelope until
 account removal. Newly accepted SMTP messages appear in Sent even offline. The local copy
 supports search, replies and attachment export. It cannot be moved or edited
-on the server. Messages sent from other IMAP clients are not imported.
+on the server. [Optional IMAP Sent copies](#optional-imap-sent-copies) apply
+only to new SMTP acceptances. Messages sent from other IMAP clients are not imported.
 
 **Schedule send** beside Send saves an encrypted local submission. Choose
 tomorrow, next Monday or a local date and time within the next year. Closing
@@ -346,6 +347,35 @@ Keep it awake and online. Missed times run on the next eligible check.
 Changed account permissions require canceling and scheduling again.
 An interrupted submission requires review in **Pending** and is never retried
 automatically after the transport starts.
+
+### Optional IMAP Sent copies
+
+Leave this off when the provider saves outgoing mail. In a sending-enabled
+test build with SMTP configured, open **Preferences → Accounts → More →
+Save IMAP Sent copies**. Review the sending address and account, then
+choose **Save copies**. The setting allows Plunder to upload the sent
+message and attachments to that account's IMAP server. It excludes the
+private SMTP envelope and Bcc header. It never backfills older mail.
+
+After SMTP acceptance, Plunder saves the local copy first. At the end of
+each successful Inbox sync, it checks at most one due copy. Manual sync
+accounts need explicit syncs. Two empty searches at least a minute apart
+in the same uniquely identified Sent folder allow one upload. A provider
+that files after both searches can still create a duplicate. A matching
+Message-ID already in Sent completes the work without uploading.
+
+**Manage IMAP Sent copies** shows the total pending and how many of those
+are unconfirmed. If the folder changes, the result is ambiguous, or the
+server refuses the upload or drops its reply, Plunder only checks for a match on later syncs.
+It never retries that upload or resends the message. Check the server's
+Sent folder before taking further action. **Stop saving copies** clears
+pending work without deleting any messages. Disabling sending or
+reauthorizing the account also clears the opt-in and its pending work.
+
+Run `cargo test --locked -p plunder-live --lib smtp_tests` for the scripted
+search cases and local TCP IMAP exchange. These tests use fictional mail.
+The server reads the exact MIME literal before acknowledging or dropping
+the connection. Reopening the encrypted profile verifies recovery.
 
 ### Loopback SMTP verification
 
