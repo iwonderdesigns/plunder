@@ -468,7 +468,19 @@ impl Profile {
         }
         if action == "check-send" && state == "uncertain" {
             let receipt = self.online(a, |s| s.find_sent(&mid))?;
-            return self.reconcile_submission(a, id, revision, receipt);
+            // This is a read-only lookup, not a direct transport acceptance.
+            // A new grant must perform its own check, even for the same sender.
+            let tx = self.db.unchecked_transaction()?;
+            self.check_generation(a, v)?;
+            if !self.identities(a)?.contains(&from) {
+                return Err(Error::Stale);
+            }
+            let Some(receipt) = receipt else {
+                return Ok(json!({"id":id,"revision":revision,"submission":"uncertain"}));
+            };
+            self.stage_accept(&tx, a, id, revision, &receipt)?;
+            tx.commit()?;
+            return Ok(json!({"id":id,"revision":revision,"submission":"accepted"}));
         }
         let permitted = match (action, state.as_str()) {
             ("dispatch", "queued") => due || v["now"] == true,
@@ -679,6 +691,7 @@ impl Profile {
         )?;
         Ok(())
     }
+    #[cfg(test)]
     fn reconcile_submission(
         &self,
         a: &str,

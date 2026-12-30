@@ -827,3 +827,58 @@ fn local_acceptance_wins_over_a_late_empty_sent_lookup() {
         1
     );
 }
+
+#[test]
+fn sent_lookup_cannot_accept_after_authorization_changes() {
+    for reapprove in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let open =
+            || Profile::open_keyed(&dir.path().join("mail.db"), String::new(), &[8; 32]).unwrap();
+        let mut p = open();
+        let mut v = seed(&p, true, dir.path());
+        p.dispatch_once("a", "draft", 2, || Err(Error::Offline))
+            .unwrap();
+        v["action"] = json!("check-send");
+        let mid: String =
+            p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
+                .unwrap();
+        let result = serve(
+            |line, _| {
+                if line.starts_with("GET /messages?") {
+                    return Some((200, json!({"messages":[{"id":"m"}]})));
+                }
+                assert!(line.starts_with("GET /messages/m?"));
+                let other = open();
+                other.access("a", reapprove).unwrap();
+                if reapprove {
+                    other
+                        .db
+                        .execute(
+                            "INSERT INTO senders VALUES('a','sender@example.invalid',NULL,NULL)",
+                            [],
+                        )
+                        .unwrap();
+                }
+                Some((
+                    200,
+                    json!({"id":"m","labelIds":["SENT"],"payload":{"headers":[{"name":"Message-ID","value":mid}]}}),
+                ))
+            },
+            |addr| {
+                p.test_web = Some(addr);
+                p.draft("a", &v)
+            },
+        );
+        assert_eq!(result, Err(Error::Stale));
+        drop(p);
+        let p = open();
+        assert_events(&p, "a", &mid, 0);
+        assert_eq!(p.pending_count("a").unwrap(), 1);
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        v["generation"] = json!(p.generation("a").unwrap());
+        v["action"] = json!("open");
+        let draft = p.draft("a", &v).unwrap();
+        assert_eq!(draft["submission"], "uncertain");
+        assert_eq!(draft["content"]["files"], v["content"]["files"]);
+    }
+}
