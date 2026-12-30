@@ -27,6 +27,9 @@ test('source archives check test syntax without executing either module', t => {
   assert.equal(JSON.parse(checked.stdout).sha256, sha256)
   const manifest = JSON.parse(read('../plugins/follow-ups/manifest.json'))
   manifest.version = '1.1.0'
+  manifest.author = 'Another synthetic author'
+  manifest.minimumHost = '0.0.9'
+  manifest.name = 'Updated label'
   manifest.permissions = ['mail.headers', 'send.cancel']
   manifest.events = ['beforeSend']
   manifest.messageActions = ['review']
@@ -46,6 +49,7 @@ test('source archives check test syntax without executing either module', t => {
   assert.equal(diff.status, 0, diff.stderr)
   assert.deepEqual(JSON.parse(diff.stdout).changes, {
     fromVersion: '1.0.0', fromSha256: sha256, version: 'upgrade', files: ['manifest.json'],
+    metadata: ['author', 'minimumHost', 'name'],
     permissions: { added: ['send.cancel'], removed: ['storage'] },
     events: { added: ['beforeSend'], removed: ['afterReceive', 'afterSend'] },
     actions: { added: ['review'], removed: ['remind'] },
@@ -72,6 +76,8 @@ test('source archives check test syntax without executing either module', t => {
   assert.equal(substituted.stdout, '')
   const sameVersion = run('inspect', 'repack', '--compare-to', path)
   assert.equal(sameVersion.status, 0, sameVersion.stderr)
+  assert.deepEqual(JSON.parse(sameVersion.stdout).changes.metadata, [])
+  assert.doesNotMatch(diff.stdout, /Another synthetic author|Updated label/)
   assert.equal(JSON.parse(sameVersion.stdout).changes.version, 'same')
   const downgrade = run('inspect', path, '--compare-to', update)
   assert.equal(JSON.parse(downgrade.stdout).changes.version, 'downgrade')

@@ -98,6 +98,8 @@ try {
     result.changes = {
       fromVersion: baseline.version, fromSha256: baseline.sha256,
       version: versionChange(result.version, baseline.version),
+      metadata: ['author', 'entry', 'minimumHost', 'name', 'strings']
+        .filter(key => !isDeepStrictEqual(manifest[key], prior[key])),
       files: Object.keys(files).filter(key => files[key] !== previous[key]).sort(),
       permissions: delta(manifest.permissions, prior.permissions),
       events: delta(manifest.events, prior.events),

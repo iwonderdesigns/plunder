@@ -163,7 +163,10 @@ baseline version and digest alongside added and removed permissions,
 events, message actions, views and preferences. Check `changes.preferences.changed`
 for existing settings whose type, label or default changed. The `changes.files` list names every changed source file, including
 same-version replacements. Check `changes.version` for `upgrade`, `downgrade`
-or `same` based on the numeric version components. Review the contents separately. This command
+or `same` based on the numeric version components. The `changes.metadata`
+list names changed author, entry, minimumHost, name and strings fields
+without printing their values. An author label is self-reported. Review
+the contents separately. This command
 grants no access.
 
 This single-file prototype accepts manifest.json, index.mts and test.mjs.
