@@ -3,6 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
 import { once } from 'node:events'
+import { createInterface } from 'node:readline'
 import { connect, createServer } from 'node:net'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -314,13 +315,17 @@ test('developer CLI exports and checks a portable permission scenario', t => {
   assert.throws(() => run(file), error => JSON.parse(error.stdout).approved === false)
 })
 
-test('developer CLI scaffolds, refuses overwrites and runs the plugin smoke test', t => {
-  const options = profile(t)
+function setupPluginWorkspace(options) {
   mkdirSync(join(options.cwd, 'sdk'))
   mkdirSync(join(options.cwd, 'plugins'))
   for (const file of ['index.mts', 'simulator.mts']) {
     copyFileSync(new URL('../sdk/' + file, import.meta.url), join(options.cwd, 'sdk', file))
   }
+}
+
+test('developer CLI scaffolds, refuses overwrites and runs the plugin smoke test', t => {
+  const options = profile(t)
+  setupPluginWorkspace(options)
   const run = (...args) => execFileSync(dev, ['plugin', ...args], options)
   run('create', 'example.subject-check')
   assert.throws(() => run('create', 'example.subject-check'), /EEXIST/)
@@ -749,4 +754,35 @@ test('Draft Tools previews, edits and queues one reviewed sample draft', async t
   call('outbox', 'cancel', queued.outbox.operation)
   call('shutdown')
   await done
+})
+
+test('Draft Tools native preview reloads edited fixture text without a service', async t => {
+  const options = profile(t)
+  const preview = ['plugin', 'preview', 'draft-tools']
+  const sample = JSON.parse(execFileSync(dev, [...preview, '--example'], options))
+  assert.equal(sample.body, 'Planning for team@example.invalid\nDiscuss the next release.')
+  const save = body => writeFileSync(join(options.cwd, 'draft.json'),
+    JSON.stringify({ subject: 'Agenda', recipient: 'a@example.invalid', body }))
+  save('{{file}}')
+  const child = spawn(dev, [...preview, '--fixture', 'draft.json', '--watch'], options)
+  t.after(() => child.kill())
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  assert.deepEqual(JSON.parse((await lines.next()).value).issues, ['Select a text attachment'])
+  save('Re: {{subject}}')
+  assert.equal(JSON.parse((await lines.next()).value).body, 'Re: Agenda')
+})
+
+test('directory preview reloads the scaffold without running its code', async t => {
+  const options = profile(t)
+  setupPluginWorkspace(options)
+  execFileSync(dev, ['plugin', 'create', 'example.reviewer'], options)
+  const dir = 'plugins/reviewer'
+  const child = spawn(dev, ['plugin', 'preview', dir, '--watch'], options)
+  t.after(() => child.kill())
+  const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]()
+  const first = JSON.parse((await lines.next()).value)
+  writeFileSync(join(options.cwd, dir, 'index.mts'), 'throw Error("static preview only")')
+  const next = JSON.parse((await lines.next()).value)
+  assert.notEqual(first.sha256, next.sha256)
+  assert.deepEqual(first.views, next.views)
 })

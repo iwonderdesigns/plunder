@@ -290,6 +290,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 
 - Native Draft Tools preview runs the built-in example or a JSON fixture without opening a mailbox.
 - Preview --watch reruns on edits to scaffold files or a Draft Tools fixture, including after a failed preview.
+- Process tests verify native fixture results and a changing source digest without executing the scaffold.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**
