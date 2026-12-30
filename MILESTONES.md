@@ -276,6 +276,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The broker checks the frozen envelope against the final one, consumes each reservation once and invalidates it on revoke or replacement. Seven policy and pilot tests passed.
 - The supervisor waits for child readiness under the same timeout before writing input. Missing or invalid startup responses keep the request pipe untouched. The release protocol for standalone checks is unchanged.
 - The developer CLI runs JSON permission scenarios locally and reports expected and actual outcomes. No mail profile, network access, external command or plugin activation is needed.
+- The CLI exports an [11-check scenario](sdk/permission-checks.json) with --example. A process test covers positive and negative decisions, failed expectations and missing consent.
 <!-- m52-broker -->
 
 **M5.2 Linux worker isolation**

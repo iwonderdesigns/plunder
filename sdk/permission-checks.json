@@ -1,0 +1,36 @@
+{
+  "owner": {"plugin":"example.rules","artifact":"v1","account":"work","generation":"one"},
+  "declared": [
+    {"kind":"draft.read"},
+    {"kind":"draft.write","action":"add-label"},
+    {"kind":"attachments.read"},
+    {"kind":"network","domain":"files.example.invalid"},
+    {"kind":"command.run","executable":"/opt/example/editor","args":["--stdin"]},
+    {"kind":"mail.send","recipient":"reader@example.invalid"}
+  ],
+  "approved": [
+    {"kind":"draft.read"},
+    {"kind":"draft.write","action":"add-label"},
+    {"kind":"attachments.read"},
+    {"kind":"network","domain":"files.example.invalid"},
+    {"kind":"command.run","executable":"/opt/example/editor","args":["--stdin"]},
+    {"kind":"mail.send","recipient":"reader@example.invalid"}
+  ],
+  "checks": [
+    {"name":"Read Work draft","request":{"kind":"draft.read"},"expect":true},
+    {"name":"Read Personal draft","caller":{"plugin":"example.rules","artifact":"v1","account":"personal","generation":"one"},
+     "request":{"kind":"draft.read"},"expect":false},
+    {"name":"Propose approved edit","request":{"kind":"draft.write","action":"add-label"},"expect":true},
+    {"name":"Change recipients","request":{"kind":"draft.write","action":"replace-to"},"expect":false},
+    {"name":"Read attachment","request":{"kind":"attachments.read","decrypted":false},"expect":true},
+    {"name":"Read decrypted content","request":{"kind":"attachments.read","decrypted":true},"expect":false},
+    {"name":"Follow relative redirect","request":{"kind":"network","hops":["https://files.example.invalid/start","/finish"]},"expect":true},
+    {"name":"Leave approved domain","request":{"kind":"network","hops":["https://files.example.invalid","//other.invalid"]},"expect":false},
+    {"name":"Use approved arguments","request":{"kind":"command.run","executable":"/opt/example/editor","args":["--stdin"]},"expect":true},
+    {"name":"Send to approved recipient","request":{"kind":"mail.send",
+      "envelope":{"to":["reader@example.invalid"],"cc":[],"bcc":[],"generatedBy":[]}},"expect":true},
+    {"name":"Add hidden recipient after queueing","request":{"kind":"mail.send",
+      "envelope":{"to":["reader@example.invalid"],"cc":[],"bcc":[],"generatedBy":[]},
+      "final_envelope":{"to":["reader@example.invalid"],"cc":[],"bcc":["other@example.invalid"],"generatedBy":[]}},"expect":false}
+  ]
+}

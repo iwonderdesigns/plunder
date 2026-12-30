@@ -69,6 +69,10 @@ impl Request {
 }
 
 pub fn run(path: &str) -> io::Result<ExitCode> {
+    if path == "--example" {
+        print!("{}", include_str!("../../../sdk/permission-checks.json"));
+        return Ok(ExitCode::SUCCESS);
+    }
     let scenario: Scenario =
         serde_json::from_reader(std::fs::File::open(path)?).map_err(|err| {
             io::Error::other(format!(

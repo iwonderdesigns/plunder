@@ -294,6 +294,26 @@ test('desktop starts its own service alongside a legacy mailbox and leaves both 
   assert.equal(connections, 0)
 })
 
+test('developer CLI exports and checks a portable permission scenario', t => {
+  const options = profile(t)
+  const run = arg => execFileSync(dev, ['plugin', 'permissions', arg], options)
+  const sample = JSON.parse(run('--example'))
+  const file = join(options.cwd, 'scenario.json')
+  const save = () => writeFileSync(file, JSON.stringify(sample))
+  save()
+  const result = JSON.parse(run(file))
+  assert.equal(result.passed, true)
+  assert.equal(result.checks.length, sample.checks.length)
+  assert.ok(result.checks.some(check => check.allowed))
+  assert.ok(result.checks.some(check => !check.allowed))
+  sample.checks[0].expect = !sample.checks[0].expect
+  save()
+  assert.throws(() => run(file), error => JSON.parse(error.stdout).passed === false)
+  sample.approved = []
+  save()
+  assert.throws(() => run(file), error => JSON.parse(error.stdout).approved === false)
+})
+
 test('developer CLI scaffolds, refuses overwrites and runs the plugin smoke test', t => {
   const options = profile(t)
   mkdirSync(join(options.cwd, 'sdk'))

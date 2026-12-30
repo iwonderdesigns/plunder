@@ -8,7 +8,7 @@ use std::{
 
 const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin test plugins/my-tool
-       plunder-dev plugin permissions SCENARIO.json
+       plunder-dev plugin permissions SCENARIO.json|--example
        plunder-dev plugin check|preview plugins/my-tool [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
        plunder-dev plugin package plugins/my-tool [--sha256 DIGEST]
        plunder-dev plugin inspect FILE.plunder-source [--preview] [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
