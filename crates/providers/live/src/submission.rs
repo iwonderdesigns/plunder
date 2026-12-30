@@ -643,7 +643,38 @@ impl Profile {
 
     fn accept(&self, a: &str, id: &str, revision: i64, receipt: &str) -> Result<Value> {
         let tx = self.db.unchecked_transaction()?;
-        if tx.execute("INSERT INTO receipts SELECT a,mid,?,unixepoch(),id FROM submissions WHERE a=? AND id=? AND revision=? AND state='uncertain'",params![receipt,a,id,revision])?!=1{return Err(Error::Stale);}
+        self.stage_accept(&tx, a, id, revision, receipt)?;
+        tx.commit()?;
+        Ok(json!({"id":id,"revision":revision,"submission":"accepted"}))
+    }
+
+    fn stage_accept(
+        &self,
+        tx: &rusqlite::Transaction<'_>,
+        a: &str,
+        id: &str,
+        revision: i64,
+        receipt: &str,
+    ) -> Result<()> {
+        if tx.execute(
+            "INSERT INTO receipts SELECT a,mid,?,unixepoch(),id FROM submissions
+             WHERE a=? AND id=? AND revision=? AND state='uncertain'",
+            params![receipt, a, id, revision],
+        )? != 1
+        {
+            return Err(Error::Stale);
+        }
+        // Direct acceptance and Check Sent share this commit. The profile-local
+        // sequence identifies the event. The receipt owns its timestamp and
+        // remote ID. Preserve the original generation even after reauthorization.
+        if tx.execute(
+            "INSERT INTO after_send(a,mid,revision,generation)
+             SELECT a,mid,revision,generation FROM submissions WHERE a=? AND id=?",
+            params![a, id],
+        )? != 1
+        {
+            return Err(Error::Storage);
+        }
         // SMTP acceptance does not guarantee a provider Sent copy. Archive the
         // exact payload and private envelope before deleting the local draft.
         if matches!(self.account(a)?, Some((Config::Imap { .. }, _, _))) {
@@ -670,8 +701,7 @@ impl Profile {
         {
             return Err(Error::Stale);
         }
-        tx.commit()?;
-        Ok(json!({"id":id,"revision":revision,"submission":"accepted"}))
+        Ok(())
     }
 }
 
@@ -1042,6 +1072,18 @@ mod tests {
         assert_eq!(copy, (raw, envelope));
         assert_eq!(p.draft_count("a").unwrap(), 0);
     }
+}
+
+#[cfg(test)]
+fn assert_events(p: &Profile, a: &str, mid: &str, count: i64) {
+    let events: (i64, i64) =
+        p.db.query_row(
+            "SELECT count(*),count(CASE WHEN mid=? THEN 1 END) FROM after_send WHERE a=?",
+            params![mid, a],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(events, (count, count));
 }
 
 #[cfg(test)]

@@ -122,6 +122,7 @@ fn implicit_tls_delivery_and_restart() {
         let p = open();
         assert!(p.due_schedules().unwrap().is_empty());
         let accepted = expected == "accepted";
+        assert_events(&p, "lab", &mid, i64::from(accepted));
         assert_eq!(p.pending_count("lab").unwrap(), i64::from(!accepted));
         assert_eq!(
             p.browse("lab", 0, "sent", "", false).unwrap()["total"],
@@ -148,8 +149,10 @@ fn implicit_tls_delivery_and_restart() {
                     "uncertain"
                 );
                 assert_eq!(p.pending_count("lab").unwrap(), 1);
+                assert_events(&p, "lab", &mid, 0);
                 assert_eq!(check(&mid).unwrap()["submission"], "accepted");
                 assert_eq!(check(&mid), Err(Error::Stale));
+                assert_events(&p, "lab", &mid, 1);
                 assert_eq!(p.pending_count("lab").unwrap(), 0);
                 assert_eq!(p.browse("lab", 0, "sent", "", false).unwrap()["total"], 1);
             } else {
@@ -310,6 +313,7 @@ fn append_once_after_two_empty_searches_and_reconcile_lost_reply_on_restart() {
             p.file_sent("lab", &mut client).unwrap();
             assert!(!String::from_utf8_lossy(&wire.borrow()).contains("APPEND"));
         }
+        assert_events(&p, "lab", &mid, 1);
         assert_eq!(p.filing_status("lab").unwrap()["pending"], 0);
         assert_eq!(p.browse("lab", 0, "sent", "", false).unwrap()["total"], 1);
     }

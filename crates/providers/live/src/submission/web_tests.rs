@@ -300,6 +300,7 @@ fn exercise(gmail: bool, reply: Reply, expected: &str) {
     // A second dispatch after restart must fail before opening a connection.
     p.test_web = Some("127.0.0.1:0".parse().unwrap());
     assert_eq!(p.draft("a", &input), Err(Error::Stale));
+    assert_events(&p, "a", &mid, i64::from(expected == "accepted"));
     if expected == "accepted" {
         assert_eq!(p.pending_count("a").unwrap(), 0);
         assert_eq!(p.draft_count("a").unwrap(), 0);
@@ -430,8 +431,10 @@ fn verify_recovery(p: &mut Profile, gmail: bool, input: &Value, mid: &str) {
             if exact { "accepted" } else { "uncertain" }
         );
         assert_eq!(p.pending_count("a").unwrap(), i64::from(!exact));
+        assert_events(p, "a", mid, i64::from(exact));
     }
     assert_eq!(p.draft("a", input), Err(Error::Stale));
+    assert_events(p, "a", mid, 1);
     assert_eq!(
         p.db.query_row(
             "SELECT count(*) FROM receipts WHERE a='a' AND mid=? AND provider_id='m'",
