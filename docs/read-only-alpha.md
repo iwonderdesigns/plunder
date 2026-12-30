@@ -66,7 +66,9 @@ request opens a fresh connection. This adds no separate on-disk body cache.
 The desktop passes the selected message ID and connection generation over standard input. The service rejects a stale selection even if a new account reuses both the alias and message ID. The CLI form of `read` still takes a message ID on the command line.
 
 The alpha has an independent SQLCipher database and OS keyring entries.
-Provider mail stays out of sample IPC, plugins and backups. Password profiles
+Provider mail stays out of sample IPC and backups. The optional [Subject
+check](#required-subject-check) receives only the subject at dispatch.
+Password profiles
 and disposable mode do not support provider sign-in.
 
 Pipe one JSON object from a secret manager into `connect ALIAS`. Use a short
@@ -392,6 +394,29 @@ explicit rejection, HTTP 503 and malformed success replies.
 The fixtures replace login and provider endpoints only in Rust tests.
 They do not exercise OAuth, discovery, real account permissions, external
 delivery, provider-side handling of Bcc or live Sent synchronization.
+
+### Required subject check
+
+In a sending-enabled test build, open **Preferences → Accounts → More →
+Require a subject check** on a writable account. The bundled plugin requests
+`mail.headers` to read only the saved subject and `send.cancel` to block a
+blank one. It receives no addresses, body or attachments. The editor already
+requires a subject. The service checks again when dispatching queued or
+scheduled mail, including **Send now**.
+
+A cancellation shows **Subject required**. If the worker fails, times out,
+or is disabled by `PLUNDER_SAFE_MODE`, the message stays **Held for review**.
+Signing in again requires fresh approval under **Review subject check**.
+Disabling the check holds outstanding queued and scheduled mail for that
+account. Neither restoring approval nor restarting will send held mail.
+Open **Pending**, choose the message, select **Edit draft**, then review
+and explicitly send or schedule a new revision.
+
+The service reports `subjectCheck` as `off`, `required` or `review` in
+`provider status`. For synthetic tests, `provider manage ALIAS` takes
+`{"action":"subject-check","generation":"CURRENT","required":true,"permissions":["mail.headers","send.cancel"]}`
+on stdin. Supply the account's current generation. To revoke, set
+`required` to false and omit `permissions`.
 
 ## Reading offline
 

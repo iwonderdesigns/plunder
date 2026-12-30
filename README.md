@@ -28,6 +28,7 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [crates](crates/) | Domain types, mail, core, encrypted preview store, fake and controlled alpha providers and local IPC | `cargo test --locked` |
 | [tests](tests/) | Cross-process and native Qt tests | `bin/test` |
 | [sdk](sdk/) | TypeScript plugin contract and simulator | `npm test --workspace @plunder/sdk` |
+| [plugins/blank-subject](plugins/blank-subject/) | Bundled Subject check and its tests | `npm test --workspace @plunder/subject-check` |
 | [plugins/follow-ups](plugins/follow-ups/) | Bundled example and its behavior tests | `npm test --workspace @plunder/follow-ups` |
 | [design](design/) | Tokens, components, wireframes and generator | `npm test --workspace @plunder/design` |
 | [fixtures](fixtures/) | Fictional data compiled into the preview | `cargo test --locked` |
@@ -355,7 +356,7 @@ The [loopback SMTP test](docs/read-only-alpha.md#loopback-smtp-verification) use
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
-- The full-width connected Pending table with inline actions. Connected SMTP failures currently reopen in the draft editor.
+- The full-width connected Pending table with inline actions. Connected failures and plugin holds reopen in the draft editor. Inline plugin review and retry remain open.
 - Release delivery, automatic two-way provider draft synchronization, server-side IMAP Sent sync, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
 - Server-side search, automatic discovery, push sync and detailed native live-account notifications
@@ -385,7 +386,7 @@ This checks Rust formatting, lints the default Rust workspace members, type-chec
 
 ## Run the plugin tests
 
-The [M5 checklist](MILESTONES.md#m5--plugin-beta-verification) distinguishes the bounded service pilot from the synthetic SDK scenarios. The [blank-subject guard](plugins/blank-subject/index.mts) exercises cancellation in the simulator. The [source review commands](sdk/README.md#local-source-review) inspect declarations without running plugin code.
+The [M5 checklist](MILESTONES.md#m5--plugin-beta-verification) distinguishes the bounded service pilot from the synthetic SDK scenarios. The [blank-subject guard](plugins/blank-subject/index.mts) runs in the simulator and as an [optional check for controlled sending](docs/read-only-alpha.md#required-subject-check). The [source review commands](sdk/README.md#local-source-review) inspect declarations without running plugin code.
 
 Use Node.js 24 or later. The simulator runs trusted local code with synthetic mail.
 

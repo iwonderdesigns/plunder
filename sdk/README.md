@@ -11,7 +11,7 @@ build/plunder-dev plugin create example.subject-check
 build/plunder-dev plugin test plugins/subject-check
 ```
 
-The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service runs only the reviewed Follow-ups bundle when enabled for Work. Local scaffolds stay in the simulator.
+The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports two reviewed bundles, Follow-ups for sample Work and Subject check for controlled sending. Local scaffolds stay in the simulator.
 
 ## Create a plugin with an AI assistant
 
@@ -70,11 +70,13 @@ Observer errors appear in app.errors. Calls are sequential in the demo. Await ea
 
 Follow the [design guide](../DESIGN.md#10-plugins) for plugin interface rules. These are data models and design references. The simulator has no window renderer, background timer, persistent store or live mailbox.
 
-## Bundled worker
+## Bundled workers
 
 The [service demo](../README.md#follow-ups-while-locked) invokes the real `remind` action and `afterReceive` hook with the default settings. It supports synchronous results and the `items` storage key. The service supplies a scoped header and storage snapshot. Each invocation uses a fresh QuickJS context. The simulator remains the place to exercise the full experimental API.
 
-After changing the reviewed SDK or example, run `node plugins/follow-ups/bundle.mjs` with the locked TypeScript compiler installed. Review the generated `bundle.js` diff, then run `npm run typecheck`, `npm test` and `bin/test -R '^(apps|installed|desktop)$'`. The workspace tests verify the checked-in bundle is current. Cargo embeds it at build time. The installed service does not require Node or a plugin directory.
+The [Subject check](../docs/read-only-alpha.md#required-subject-check) pilot invokes the bundled synchronous `beforeSend` hook in a separate child. Its header snapshot contains only `subject`. The service checks the account grant and treats a missing or invalid decision as unavailable. An explicit cancellation never crosses the transport boundary.
+
+After changing the reviewed SDK or examples, run `node plugins/follow-ups/bundle.mjs` and `node plugins/follow-ups/bundle.mjs --subject` with the locked TypeScript compiler installed. Review the generated `bundle.js` diff, then run `npm run typecheck`, `npm test` and `bin/test -R '^(apps|installed|desktop)$'`. The workspace tests verify both checked-in bundles are current. Cargo embeds them at build time. The installed service does not require Node or a plugin directory.
 
 ## Desktop integration roadmap
 

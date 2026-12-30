@@ -1,6 +1,6 @@
 # Plunder implementation milestones
 
-## Current checkpoint · 29 December 2026
+## Current checkpoint · 30 December 2026
 
 **Resume at M4.3 sending.** Keep the M3.2 and M0 / M4.5 checks open. See the [session handoff](docs/session-handoff.md) for the next checks. Synthetic Linux runs covered progressive sync, image isolation and [reader latency](docs/reader-review.md#synthetic-reader-latency-on-linux). The [Mac frame probe](docs/reader-review.md#encrypted-reader-frames-on-macos) covers cached reads through Qt. Live download latency and clean-install WebEngine checks remain open. Continue with synthetic mail only.
 
@@ -59,6 +59,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 ### Latest M4 checks · synthetic mail on macOS arm64 unless noted
 
 - [x] **M4.1** · `76d9654` verifies grouped Undo against confirmed provider state. [Bulk workflow tests](tests/ui.cpp) include partial completion and cancellation.
+- [x] **M4.3 / M5.5 · Bundled Subject check.** In `ccd4f68` and `77e321f`, [account approval](docs/read-only-alpha.md#required-subject-check) enables a bounded QuickJS check before queued and scheduled dispatch. The encrypted restart fixture verifies an unavailable check holds mail until explicit editing and resubmission. Mac tests cover cancellation, revocation and preserved drafts. The connected editor already rejects empty subjects. The worker and service also check delayed submissions independently.
 - [x] **M4.3 · Final dispatch checks.** In `9e7b8ea`, queued and scheduled mail stays cancelable when access, sender or draft state changes before the dispatch transaction. In `3256ffc`, [SDK tests](sdk/broker.test.mjs) cover replaced grants, new requirements, revision changes, cancellation and replay. Native plugin enforcement remains open under M5.5.
 - [x] **M4.3 · Gmail and JMAP transport and recovery.** In `78e0ff2`, [synthetic HTTP tests](docs/read-only-alpha.md#gmail-and-jmap-submission-verification) verify recipients, Bcc handling, Unicode and binary attachment integrity across restart. Definite refusals permit editing. Ambiguous responses remain in Pending until one exact Sent match. Debug and release test builds passed on Apple Silicon. Authorization and real delivery remain open.
 - [x] **M4.3 · SMTP transport and recovery.** In `6b73cab`, [loopback TLS tests](docs/read-only-alpha.md#loopback-smtp-verification) cover the envelope, Bcc privacy, Unicode, dot handling, attachment bytes and restart. Authentication failure, one rejected recipient and a temporary refusal of scheduled mail after DATA all allow explicit editing. A lost final reply stays uncertain. In `52d7aca`, simulated IMAP readback requires the exact Message-ID and cannot duplicate the local Sent copy. The test passed on Apple Silicon in debug and release test builds. CI includes it on Mac and both Arch targets.
@@ -190,7 +191,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 
 ## M5 · Plugin beta verification
 
-Only the reviewed Follow-ups bundle runs in the sample service. The [developer CLI](sdk/README.md#local-source-review)
+The reviewed Follow-ups bundle runs in the sample service. Controlled sending supports the bundled Subject check with separate account approval. The [developer CLI](sdk/README.md#local-source-review)
 can inspect source archives. The [trusted simulator](sdk/simulator.mts) runs separately.
 Scenario modules under sdk exercise proposed policies with synthetic inputs and caller-owned
 checkpoints. They do not persist user data or grant capabilities to installed plugins.
@@ -201,7 +202,7 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 | M5.2 | [Work-only service](apps/server/src/follow_ups.rs), fresh bounded QuickJS child, safe mode, encrypted retries and revocation | General grant broker, OS containment and independent verification on macOS and both Linux architectures |
 | M5.3 | Scaffold, static check, contribution list, deterministic source archive and checksum inspection | Executable packaging, install and removal, native preview, hot reload and independent author exercise |
 | M5.4 | [Concurrent sessions](sdk/broker.test.mjs), conflicting shortcuts, scope reduction and incompatible upgrades | Multiple production workers and desktop command registration |
-| M5.5 | [Follow-ups](plugins/follow-ups/index.mts) uses SDK views and hooks. [Blank subject](plugins/blank-subject/index.mts) runs in the simulator | Replace pilot-specific service wiring and integrate required guards with the outbox |
+| M5.5 | [Follow-ups](plugins/follow-ups/index.mts) uses SDK views and hooks. [Blank subject](plugins/blank-subject/index.mts) runs in the simulator and debug outbox | Replace pilot-specific service wiring and support multiple independently approved guards |
 | M5.6 | Header filtering, ordered send checks, revocation, failure, loop, redirect, argument and recipient tests | Independently verify every external capability at dispatch before enabling it |
 | M5.7 | [Alias and privacy fixtures](sdk/privacy.mts) cover scope, optional reporting and disabled reports | Identity service and bundled dashboard |
 | M5.8 | [Schedule fixtures](sdk/automation.test.mjs) cover replay, profile preferences and notification rules | Persistent scheduler, real profile switching and automation plugin |
