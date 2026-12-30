@@ -2189,6 +2189,7 @@ dependencies = [
  "mailparse",
  "native-tls",
  "plunder-mail",
+ "plunder-plugin-host",
  "plunder-secrets",
  "rusqlite",
  "serde",

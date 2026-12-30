@@ -6,6 +6,7 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+plunder-plugin-host.workspace = true
 plunder-mail.workspace = true
 plunder-secrets.workspace = true
 serde.workspace = true

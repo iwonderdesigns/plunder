@@ -12,6 +12,7 @@ use lettre::{
         extension::ClientId,
     },
 };
+use plunder_plugin_host::{Capability, Grant, Operation, Plugin};
 
 pub(super) fn enabled() -> bool {
     cfg!(test)
@@ -69,26 +70,28 @@ fn connect_smtp(
     Ok(conn)
 }
 
-// Only this reviewed bundle runs in connected beforeSend. Changing the
-// bundle or its projection invalidates consent without removing the policy.
-fn subject_scope() -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(include_bytes!(
-        "../../../../plugins/blank-subject/bundle.js"
-    ));
-    format!("plunder.blank-subject:beforeSend:mail.headers.subject:send.cancel:{digest:x}")
-}
-
 struct SubjectGrant {
+    account: String,
     generation: String,
     scope: Option<String>,
     approval: Option<String>,
 }
 impl SubjectGrant {
-    fn current(&self, generation: &str) -> bool {
-        self.generation == generation
-            && self.scope.as_deref() == Some(subject_scope().as_str())
-            && self.approval.is_some()
+    fn current(&self, account: &str, generation: &str) -> bool {
+        let Some(scope) = self.scope.as_deref() else {
+            return false;
+        };
+        let grant = Grant {
+            account: &self.account,
+            generation: &self.generation,
+            scope,
+        };
+        self.approval.as_ref().is_some_and(|id| !id.is_empty())
+            && grant
+                .authorize(Plugin::Subject, account, generation, Operation::BeforeSend)
+                .is_some_and(|permit| {
+                    permit.allows(Capability::Subject) && permit.allows(Capability::CancelSend)
+                })
     }
 }
 
@@ -132,16 +135,16 @@ impl Profile {
     fn subject_grant(&self, a: &str) -> Result<Option<SubjectGrant>> {
         // Legacy profiles have a requirement but no versioned consent.
         Ok(self.db.query_row(
-            "SELECT generation,scope,approval FROM subject_checks LEFT JOIN subject_approvals USING(a) WHERE a=?",
+            "SELECT generation,scope,approval,a FROM subject_checks LEFT JOIN subject_approvals USING(a) WHERE a=?",
             [a],
-            |r|Ok(SubjectGrant {generation:r.get(0)?,scope:r.get(1)?,approval:r.get(2)?})
+            |r|Ok(SubjectGrant {account:r.get(3)?,generation:r.get(0)?,scope:r.get(1)?,approval:r.get(2)?})
         ).optional()?)
     }
 
     pub(super) fn subject_status(&self, a: &str) -> Result<(&'static str, Option<String>)> {
         Ok(match self.subject_grant(a)? {
             None => ("off", None),
-            Some(g) if g.current(&self.generation(a)?) => ("required", g.approval),
+            Some(g) if g.current(a, &self.generation(a)?) => ("required", g.approval),
             Some(g) => ("review", g.approval),
         })
     }
@@ -165,7 +168,7 @@ impl Profile {
             return Err(Error::Stale);
         }
         if v["required"].as_bool().ok_or(Error::Invalid)? {
-            if !self.writable(a)? || v["permissions"] != json!(["mail.headers", "send.cancel"]) {
+            if !self.writable(a)? || v["permissions"] != json!(Plugin::Subject.permissions()) {
                 return Err(Error::Authorization);
             }
             tx.execute(
@@ -174,7 +177,7 @@ impl Profile {
             )?;
             tx.execute(
                 "INSERT INTO subject_approvals(a,scope,approval) VALUES(?,?,?)",
-                params![a, subject_scope(), auth::random()?],
+                params![a, Plugin::Subject.scope(), auth::random()?],
             )?;
         } else {
             if status != "required" || v["expectedApproval"].as_str() != approval.as_deref() {
@@ -778,7 +781,7 @@ impl Profile {
         };
         let (held, checked) = match &grant {
             None => (None, false),
-            Some(g) if g.current(&self.generation(a)?) && self.writable(a)? => {
+            Some(g) if g.current(a, &self.generation(a)?) && self.writable(a)? => {
                 // Reserve before invoking the worker. An interrupted check
                 // must require review, even if a later check would succeed.
                 transition("checking", false)?;
