@@ -2720,6 +2720,14 @@ else if (command === 'draft') {
     app.click("sendConnected");
     app.click("sendConnected");
     QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
+    QTRY_VERIFY(app.item("undoConnectedSend")->hasActiveFocus());
+    QTest::keyClick(app.win,Qt::Key_Space);
+    QTRY_VERIFY(app.item("sendConnected")->isVisible() && app.item("sendConnected")->isEnabled());
+    app.click("sendConnected");
+    QVERIFY(app.item("draftStatus")->property("text").toString().contains("No file attached"));
+    QVERIFY(!app.item("sendNowConnected")->isVisible());
+    app.click("sendConnected");
+    QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
       QTest::qWait(120);
       const auto center = app.win->contentItem()->boundingRect().center().toPoint();
@@ -2799,6 +2807,8 @@ else if (command === 'draft') {
       app.win->resize(1440,1024);
       QTRY_VERIFY(app.item("sendConnected")->isEnabled());
       app.click("sendConnected");
+      QVERIFY(app.item("draftStatus")->property("text").toString().contains("No file attached"));
+      QVERIFY(!app.item("sendNowConnected")->isVisible());
       app.click("sendConnected");
       QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
     }

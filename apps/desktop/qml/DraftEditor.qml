@@ -225,6 +225,7 @@ Sheet {
                 } else if (editor.notSent) {
                     undoSend.forceActiveFocus(Qt.TabFocusReason)
                 } else if (action === "undo-send") {
+                    confirmedContent = ""
                     body.forceActiveFocus(Qt.TabFocusReason)
                 } else if (action === "queue" && editor.submission === "queued") {
                     editor.seconds = result.undo ?? 10
