@@ -4,7 +4,10 @@ The [service](../../apps/server/src/plugin_worker.rs) runs only the reviewed
 Follow-ups and Subject check scripts compiled into plunderd. Each event gets
 a fresh synchronous child. The parent clears the environment, uses `/` as
 the working directory and exchanges one request and reply over private pipes.
-Safe mode disables execution. The [development CLI](../../apps/dev-cli/)
+The supervised child sends one readiness byte after confinement succeeds.
+Only then does the parent write callback data. The same deadline covers
+startup, request, response and exit. Standalone checks keep their original
+reply format. Safe mode disables execution. The [development CLI](../../apps/dev-cli/)
 runs trusted Node tests separately with ordinary user permissions.
 
 | Limit | Budget |

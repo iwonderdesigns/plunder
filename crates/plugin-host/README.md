@@ -35,5 +35,8 @@ cargo test --locked -p plunder-store
 cargo test --locked -p plunder-live submission::
 ```
 
+The [permission scenario CLI](../../sdk/README.md#check-plugin-permissions)
+uses the [extended policy](src/policy.rs) to test proposed rules and final
+envelope checks. Its in-memory approvals are scoped to a single run.
 The [simulator](../../sdk/) remains separate. Dynamic installation, external
 network and executable grants, and third-party callbacks remain unavailable.

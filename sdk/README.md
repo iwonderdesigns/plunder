@@ -13,6 +13,40 @@ build/plunder-dev plugin test plugins/subject-check
 
 The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports two reviewed bundles, Follow-ups for sample Work and Subject check for controlled sending. Local scaffolds stay in the simulator.
 
+## Check plugin permissions
+
+Use the native broker to test what a proposed grant would allow. The CLI
+reads fictional requests from JSON. It does not load the plugin, contact
+servers, run the proposed commands, open your mailbox or send messages.
+
+```sh
+build/plunder-dev plugin permissions --example > scenario.json
+build/plunder-dev plugin permissions scenario.json
+```
+
+The [example](permission-checks.json) tests 11 decisions. To see a failed
+expectation, change the first check's `expect` to `false` and run it again.
+The JSON report includes the check name, `allowed` and `expected`. The command
+exits successfully only when the grant is approved and all checks match.
+This makes the same command suitable for a CI step.
+
+- Set `owner` to the synthetic plugin, artifact, account and connection generation.
+  An individual check can override the entire `caller` to test another scope.
+- Put the requested rules in `declared` and the reviewed rules in `approved`.
+  Order is immaterial. Missing, extra or duplicate rules invalidate approval.
+- For `draft.write`, specify the approved action. Reading drafts needs
+  `draft.read`. Reading decrypted attachments needs both `attachments.read`
+  and a separate `{"kind":"decrypted"}` rule.
+- For `network`, specify each lowercase DNS domain separately and supply
+  an initial HTTPS URL followed by any redirect hops.
+- For `command.run`, match an absolute path and a literal argument array.
+- For `mail.send`, list one rule per recipient. Use `to`, `cc`, `bcc` and
+  `generatedBy` arrays in `envelope`. Supply `final_envelope` to test changes
+  between review and dispatch.
+
+Scenario rules are separate from the installable manifest format. They do
+not grant new capabilities to the two built-in plugins or persist consent.
+
 ## Create a plugin with an AI assistant
 
 Give your coding assistant this prompt, replacing the example behavior.
