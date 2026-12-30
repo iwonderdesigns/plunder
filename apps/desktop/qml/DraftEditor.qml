@@ -529,20 +529,33 @@ Sheet {
                 Accessible.name: qsTr("From")
             }
             Select {
+                id: chooseAccount
                 objectName: "connectedFrom"
-                visible: editor.choosingAccount
-                enabled: visible && !editor.dirty && !editor.hasRecovery && !editor.saving &&
+                visible: editor.choosingAccount && enabled
+                enabled: editor.choosingAccount && !editor.dirty && !editor.hasRecovery && !editor.saving &&
                          !editor.saveFailed && editor.connectedDraft?.revision === 0
                 model: editor.app.providers?.accounts ?? []
                 textRole: "account"
                 currentIndex: model.findIndex(a => a.account === editor.fromId)
                 Accessible.name: qsTr("From")
+                hue: editor.app.accountHue(currentText)
                 Accessible.description: qsTr("Choose the account before typing. Drafts stay in that account.")
                 onActivated: index => {
                     const row = model[index]
                     if (!enabled || !row?.generation || row.account === editor.fromId) return
                     editor.local(row.account, row.generation, null)
                 }
+            }
+            AccountMark {
+                objectName: "connectedMark"
+                visible: !!editor.connectedDraft && !chooseAccount.visible
+                Layout.fillWidth: false
+                // Take over the menu's place once the account is settled.
+                Layout.leftMargin: editor.choosingAccount ? 12 : 0
+                Layout.preferredWidth: editor.choosingAccount ? 188 : -1
+                Layout.maximumWidth: editor.width * 0.3
+                name: editor.fromId
+                hue: editor.app.accountHue(name)
             }
             Select {
                 id: addressChoice
@@ -555,9 +568,9 @@ Sheet {
                 onActivated: index => editor.selectedIdentity = editor.identities[index]
             }
             Ink {
-                visible: !!editor.connectedDraft && !editor.choosingAccount && !addressChoice.visible
-                Layout.maximumWidth: editor.width * 0.52
-                text: editor.sender || editor.fromId
+                visible: !!editor.connectedDraft && !editor.choosingAccount && !addressChoice.visible && !!editor.sender
+                Layout.maximumWidth: editor.width * 0.4
+                text: editor.sender
             }
             Item { Layout.fillWidth: true }
             Tool {

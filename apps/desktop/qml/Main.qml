@@ -289,7 +289,7 @@ ApplicationWindow {
         {key: "live:archive", name: qsTr("Archive"), icon: "archive"},
         {key: "live:trash", name: qsTr("Trash"), icon: "trash-2"},
         ...providers.accounts.map((row, i) => ({
-            key: "provider:" + row.account, name: row.account, icon: "mail", hue: i % 2 ? "purple" : "blue",
+            key: "provider:" + row.account, name: row.account, icon: "mail", hue: accountHue(row.account),
             section: i === 0 ? qsTr("Accounts") : ""
         })),
         ...labels.map((row, i) => ({key: "live:label:" + row.name, name: row.name,
@@ -309,6 +309,12 @@ ApplicationWindow {
     function section(items, title) {
         return items.map((item, i) => Object.assign({key: item.accountId ? "account:" + item.accountId : item.name,
             icon: item.accountId === "work" ? "briefcase" : "user", section: i ? "" : title}, item))
+    }
+    // Distinct until there are more accounts than named colors. Choosing a
+    // color per connected account needs a stored setting.
+    function accountHue(name) {
+        const hues = ["blue", "purple", "teal", "orange", "pink", "gray"]
+        return hues[Math.max(0, (providers?.accounts ?? []).findIndex(a => a.account === name)) % hues.length]
     }
     function hueOf(name) {
         return labels.find(item => item.name === name)?.hue ?? "gray"

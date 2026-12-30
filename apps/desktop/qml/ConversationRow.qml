@@ -20,6 +20,7 @@ Rectangle {
     required property bool listFocused
     required property string accountHue
     property bool selecting: false
+    readonly property int gutter: selecting ? 36 : 24
     signal activated(int modifiers)
     // Checkboxes need contrast, so multi-selection keeps the quiet fill and
     // shows the keyboard position as an outline, even on an unchecked row.
@@ -41,16 +42,12 @@ Rectangle {
     Accessible.onPressAction: row.activated(0)
     HoverHandler { id: hover }
     TapHandler { id: tap; onTapped: row.activated(tap.point.modifiers) }
-    Rectangle {
+    CheckMark {
         visible: row.selecting
+        on: row.selected
         anchors.left: parent.left
-        anchors.leftMargin: 3
-        anchors.verticalCenter: parent.verticalCenter
-        width: 18; height: 18; radius: theme.assets.sizes["radius-sm"]
-        color: theme.colors[row.selected ? "accent-fill" : "surface-window"]
-        border.width: 1.5
-        border.color: theme.colors[row.selected ? "accent-fill" : "control-border"]
-        Glyph { anchors.centerIn: parent; visible: row.selected; name: "check"; size: 14; ink: theme.colors["accent-on-fill"] }
+        anchors.leftMargin: 9
+        y: row.singleLine ? (row.height - height) / 2 : row.compact ? 9 : 11
     }
     Rectangle {
         visible: !row.selecting && !!row.message.unread
@@ -65,14 +62,14 @@ Rectangle {
         visible: row.app.senderPhotos
         name: row.message.sender ?? ""
         anchors.left: parent.left
-        anchors.leftMargin: 24
+        anchors.leftMargin: row.gutter
         y: row.singleLine ? 4 : 8
         width: row.singleLine ? row.height - 8 : 40
         height: width
     }
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: 24 + (avatar.visible ? avatar.width + 8 : 0)
+        anchors.leftMargin: row.gutter + (avatar.visible ? avatar.width + 8 : 0)
         anchors.rightMargin: 12
         anchors.topMargin: row.singleLine ? 0 : row.compact ? 8 : 10
         anchors.bottomMargin: anchors.topMargin
@@ -152,7 +149,7 @@ Rectangle {
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right
-        anchors.leftMargin: 24
+        anchors.leftMargin: row.gutter
         anchors.rightMargin: 12
     }
 }

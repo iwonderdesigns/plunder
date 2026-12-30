@@ -172,7 +172,7 @@ changes can already be committed. Sync the individual account to reconcile
 a lost reply before reviewing the remaining rows. Sync reads back uncertain
 changes without reissuing them.
 
-Use the clock on an Inbox message to snooze for an hour, a day or a week.
+Choose **More → Snooze locally…** on an Inbox message to snooze it for an hour, a day or a week.
 **Snoozed** lets you bring it back early. Snoozing hides the message locally
 from Inbox and the unfiltered account list. Search can still find it.
 Plunder checks wake times every 30 seconds while the mailbox is visible and idle.
@@ -221,7 +221,7 @@ stay with the account that received the message.
 
 Choose **Drafts** in the sidebar to see saved and recovered local drafts across
 connections. Each opens in its original account. In an individual account,
-choose **New local draft** or **Local drafts**. Explicit deletion retires
+choose **More → New message** or **More → Local drafts**. Explicit deletion retires
 the draft ID in that account so a delayed save cannot recreate it. Clearing
 an unsaved recovery checkpoint leaves the open editor usable.
 Reply and forward from an open message. Reply all uses the recipient headers
@@ -545,7 +545,7 @@ Choose **Preferences → Profiles** to create a named profile and choose **Switc
 
 ## Smart folders
 
-Open an individual connected mailbox and choose **Smart folders** beside search.
+Open an individual connected mailbox and choose **More → Smart folders…**.
 Give the search a name and enter literal text, enable **Unread only**, or use both.
 Plunder matches the sender, subject or downloaded body. The account can hold
 up to 32 named searches in encrypted storage. Opening a folder runs the search

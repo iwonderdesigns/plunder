@@ -371,6 +371,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
+- Choosing a color for a connected account. Colors are currently assigned in account order (section 3)
 - A separate Preferences window, additional account settings, a theme editor, saved appearance preferences and saved shortcut overrides (section 2)
 
 Update this list when you build one of them.

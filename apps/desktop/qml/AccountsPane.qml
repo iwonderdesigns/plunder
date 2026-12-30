@@ -128,14 +128,12 @@ ScrollView {
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
                 spacing: 12
-                Avatar { Layout.preferredWidth: 32; Layout.preferredHeight: 32; name: parent.modelData.account; color: theme.colors["chip-blue"] }
+                Avatar { Layout.preferredWidth: 32; Layout.preferredHeight: 32; name: parent.modelData.account; color: theme.colors["chip-" + pane.app.accountHue(name)] }
                 Ink { Layout.fillWidth: true; text: parent.modelData.account; styleName: "ui-strong" }
-                Ink {
-                    muted: true
-                    styleName: "small"
-                    text: parent.modelData.status === "connected" ? (parent.modelData.writable ? qsTr("Edits allowed") : qsTr("Connected · Read-only")) :
-                          parent.modelData.status === "revoked" ? qsTr("Sign in needed") :
-                          parent.modelData.status === "disconnected" ? qsTr("Disconnected") : qsTr("Check connection")
+                AccountStatus {
+                    objectName: "status-" + liveRow.modelData.account
+                    status: liveRow.modelData.status
+                    detail: status !== "connected" ? "" : liveRow.modelData.writable ? qsTr("Edits allowed") : qsTr("Read-only")
                 }
                 Tool {
                     objectName: "access-" + liveRow.modelData.account

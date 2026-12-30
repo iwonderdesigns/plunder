@@ -127,6 +127,14 @@ struct Desktop {
         win, Qt::LeftButton, {},
         target->mapToScene(target->boundingRect().center()).toPoint());
   }
+  // Pick an entry from the connected mailbox's More menu.
+  void choose(const char *name) {
+    click("liveMore");
+    QTRY_VERIFY(popupVisible("liveMoreMenu"));
+    QTRY_VERIFY(item(name)->isVisible() && item(name)->isEnabled());
+    click(name);
+    QTRY_VERIFY(!popupVisible("liveMoreMenu"));
+  }
   bool popupVisible(const char *name) {
     auto *popup = win->findChild<QObject *>(name);
     return popup && popup->property("visible").toBool();
@@ -1864,6 +1872,67 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void connectedIdentity() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+case "$2" in
+ status)
+  echo '{"account":"a","generation":"v1","status":"connected"}'
+  echo '{"account":"b","generation":"v1","status":"offline"}'
+  echo '{"account":"c","generation":"v1","status":"revoked"}' ;;
+ desktop-browse) cat >/dev/null; echo '{"generation":"v1","total":0,"offset":0,"headers":[]}' ;;
+ *) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open());
+    QTRY_COMPARE(app.providers.accounts().size(), 3);
+    QSet<QString> hues;
+    for (const auto *name : {"a", "b", "c"}) {
+      QVariant hue;
+      QVERIFY(QMetaObject::invokeMethod(app.win, "accountHue", Q_RETURN_ARG(QVariant, hue),
+                                        Q_ARG(QVariant, QString(name))));
+      hues.insert(hue.toString());
+    }
+    QCOMPARE(hues.size(), 3);
+
+    // Clock today, then a day name, then a date.
+    auto *live = app.win->property("connectedMail").value<QObject *>();
+    const auto day = [live](const QDateTime &when) {
+      QVariant text;
+      QMetaObject::invokeMethod(live, "day", Q_RETURN_ARG(QVariant, text),
+                                Q_ARG(QVariant, when.toSecsSinceEpoch()));
+      return text.toString();
+    };
+    const auto noon = QDate::currentDate().startOfDay().addSecs(12 * 3600);
+    QCOMPARE(day(noon), QString());
+    QCOMPARE(day(noon.addDays(-1)), QString("Yesterday"));
+    const QDate past(QDate::currentDate().year() - 1, 3, 4);
+    QCOMPARE(day(past.startOfDay()), QString("Mar 4, %1").arg(past.year()));
+
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    const auto status = [&](const char *name) {
+      auto *item = visualChild(app.win->contentItem(), name);
+      return item ? item->property("text").toString() : QString();
+    };
+    QTRY_COMPARE(status("status-a"), QString("Connected · Read-only"));
+    QCOMPARE(status("status-b"), QString("Offline"));
+    QCOMPARE(status("status-c"), QString("Sign in needed"));
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(200);
+      QVERIFY(app.win->grabWindow().save(dir + "/Account-Status.png"));
+    }
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void hoverDiffersFromSelection() {
     Desktop app;
     QVERIFY(app.open());
@@ -2345,7 +2414,7 @@ else if (command === 'draft') {
     QVERIFY(app.open(QGuiApplication::platformName() == "cocoa"));
     const auto sample = app.ids();
     QTRY_COMPARE(app.providers.accounts().size(), 2);
-    QTRY_VERIFY(app.item("liveCompose")->isVisible() && !app.providers.busy());
+    QTRY_VERIFY(app.win->property("connectedMail").value<QObject *>()->property("canCompose").toBool() && !app.providers.busy());
     QCOMPARE(app.win->property("activeView").toString(), QString("provider:*"));
     auto *compose = visualChild(app.win->contentItem(), "composeButton");
     QVERIFY(compose && compose->isEnabled());
@@ -2460,11 +2529,10 @@ else if (command === 'draft') {
     QTRY_VERIFY(std::any_of(openedAccount.cbegin(),openedAccount.cend(),[](const auto &event) {
       return event.at(0).toString() == "headers" && event.at(1).toString() == "lab";
     }));
-    QTRY_VERIFY(app.item("liveDrafts")->isVisible() && !app.providers.busy());
-    app.item("liveDrafts")->forceActiveFocus(Qt::TabFocusReason);
-    QTest::keyClick(app.win,Qt::Key_Space);
-    QTRY_VERIFY(app.item("liveDrafts")->property("current").toBool() && !app.providers.busy());
-    app.click("liveCompose");
+    QTRY_VERIFY(app.item("liveDrafts")->isEnabled() && !app.providers.busy());
+    app.choose("liveDrafts");
+    QTRY_VERIFY(app.win->property("connectedMail").value<QObject *>()->property("drafts").toBool() && !app.providers.busy());
+    app.call("compose", false);
     QTRY_VERIFY(body->isVisible());
     app.item("draftTo")->setProperty("text","to@example.invalid");
     app.item("draftSubject")->setProperty("text","Synthetic");
@@ -2580,14 +2648,13 @@ else if (command === 'draft') {
     QTRY_VERIFY(std::any_of(openedAccount.cbegin(),openedAccount.cend(),[](const auto &event) {
       return event.at(0).toString() == "headers" && event.at(1).toString() == "lab";
     }));
-    QTRY_VERIFY(app.item("liveDrafts")->isVisible() && !app.providers.busy());
-    app.item("liveDrafts")->forceActiveFocus(Qt::TabFocusReason);
-    QTest::keyClick(app.win,Qt::Key_Space);
-    QTRY_VERIFY(app.item("liveDrafts")->property("current").toBool() && !app.providers.busy());
+    QTRY_VERIFY(app.item("liveDrafts")->isEnabled() && !app.providers.busy());
+    app.choose("liveDrafts");
+    QTRY_VERIFY(app.win->property("connectedMail").value<QObject *>()->property("drafts").toBool() && !app.providers.busy());
     QFile conflict(app.dir.filePath("conflict"));
     QVERIFY(conflict.open(QIODevice::WriteOnly));
     conflict.close();
-    app.click("liveCompose");
+    app.call("compose", false);
     QTRY_VERIFY(body->isVisible());
     body->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_X);
@@ -2642,7 +2709,7 @@ else if (command === 'draft') {
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("signed")) && !app.providers.busy());
     QTest::keyClick(app.win,Qt::Key_Escape);
     QTRY_VERIFY(!app.popupVisible("preferencesSheet") && !app.providers.busy());
-    app.click("liveCompose");
+    app.call("compose", false);
     QTRY_VERIFY(body->isVisible());
     QCOMPARE(body->property("text").toString(),QString("\n\nLab signature"));
     app.item("draftTo")->setProperty("text","Synthetic");
@@ -2761,7 +2828,7 @@ esac
     };
     frame();
     app.click("liveSelectPage");
-    QTRY_VERIFY(app.item("liveSelectPage")->property("current").toBool());
+    QTRY_VERIFY(app.item("liveSelectPage")->property("all").toBool());
     auto capture=[&](QString name) {
       if (const auto dir=qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
         QTest::qWait(120);
@@ -3491,7 +3558,7 @@ esac
     QTRY_VERIFY(!app.providers.busy() && app.item("liveStar")->isVisible());
     QVERIFY(body->property("text").toString().contains("Review"));
     QTest::keyClick(app.win, Qt::Key_S);
-    QTRY_VERIFY(app.item("liveStar")->property("current").toBool());
+    QTRY_VERIFY(app.item("liveStar")->property("filled").toBool());
     QVERIFY(QFileInfo::exists(app.dir.filePath("starred")));
     QCOMPARE(app.ids(), sample);
     app.click("liveLabel");
@@ -3504,6 +3571,35 @@ esac
     QVERIFY(app.item("liveAddressDetails")->property("text").toString().contains("studio@example.invalid"));
     app.click("liveAddresses");
     capture("Main");
+    // Message actions start at the pane boundary, search ends the row.
+    const auto x = [&](const char *name) { return app.item(name)->mapToScene({}).x(); };
+    QVERIFY(x("liveSync") < x("liveArchive") && x("liveUnread") < x("liveArchive"));
+    QCOMPARE(x("liveArchive"), body->mapToScene({}).x() - 8);
+    QVERIFY(x("liveToolbarReply") < x("liveMore") && x("liveMore") < x("liveSearch"));
+    QCOMPARE(app.item("liveSearch")->width(), 240.);
+    QVERIFY(app.item("liveDate")->isVisible());
+    const auto wide = app.win->size();
+    for (const int width : {900, 1120}) {
+      app.win->resize(width, 800);
+      QTRY_VERIFY(list->width() < 400 && app.item("liveSearch")->isVisible());
+      auto *search = app.item("liveSearch");
+      QTest::qWait(100); // Let the layout settle, so a late overflow fails.
+      QVERIFY(x("liveMore") + 36 <= x("liveSearch"));
+      QVERIFY(x("liveSearch") + search->width() <= app.win->width() - 16);
+      QVERIFY(search->width() >= 96);
+      capture(QString("Main-%1").arg(width));
+    }
+    app.win->resize(wide);
+    app.win->setProperty("readerPosition", "bottom");
+    QTRY_VERIFY(list->width() > 800);
+    capture("Main-Bottom");
+    app.win->setProperty("readerPosition", "right");
+    QTRY_VERIFY(list->width() < 400);
+    app.click("liveMore");
+    QTRY_VERIFY(app.popupVisible("liveMoreMenu"));
+    capture("Main-More");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("liveMoreMenu"));
 #ifdef PLUNDER_WEBENGINE
     auto *check = app.item("liveCheckHtml");
     QVERIFY(check && check->isVisible());
@@ -3545,7 +3641,8 @@ esac
     QTRY_VERIFY(!notice->isVisible());
     QVERIFY(body->property("text").toString().contains("Review"));
 #endif
-    app.click("liveSnooze");
+    app.choose("liveSnooze");
+    QTRY_VERIFY(app.popupVisible("liveSnoozeMenu"));
     QTest::keyClick(app.win,Qt::Key_Return);
     QFile snoozed(app.dir.filePath("snoozed"));
     QTRY_VERIFY(snoozed.exists() && !app.providers.busy());
@@ -3566,7 +3663,7 @@ esac
     QVERIFY(filter.open(QIODevice::ReadOnly));
     QCOMPARE(filter.readAll().trimmed(), QByteArray(R"({"folder":"all","offset":0,"query":"se","unread":true})"));
     filter.close();
-    app.click("smartFolders");
+    app.choose("smartFolders");
     auto *smartName = app.item("smartName");
     QTRY_VERIFY(smartName->hasActiveFocus());
     smartName->setProperty("text", "Proofs");
@@ -3589,7 +3686,7 @@ esac
     QCOMPARE(savedSearch["name"].toString(),QString("Proofs"));
     QVERIFY(savedSearch["unread"].toBool());
     QTRY_VERIFY(app.item("smartFolders")->isEnabled());
-    app.click("smartFolders");
+    app.choose("smartFolders");
     QTRY_VERIFY(smartName->hasActiveFocus());
     auto *savedFolder=visualChild(app.win->contentItem(),"openSmart-0");
     QVERIFY(savedFolder && savedFolder->isEnabled());
@@ -3636,6 +3733,10 @@ esac
     app.theme.setChoice("tokyo-night");
     app.win->resize(800, 1000);
     QTRY_VERIFY(!list->isVisible());
+    QVERIFY(app.item("liveReaderMenu")->isVisible() && !app.item("liveSearch")->isVisible());
+    QCOMPARE(app.item("liveBack")->property("text").toString(), QString("lab"));
+    // Return put focus on the message, not on a control inside it.
+    QVERIFY(app.item("liveArticle")->hasActiveFocus());
     capture("Omarchy-Reader");
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(list->hasActiveFocus());
@@ -3836,6 +3937,22 @@ esac
       QCOMPARE(body->property("text").toString(), QString("Second account"));
     }
     QVERIFY(!app.item("liveStar")->isVisible());
+    app.win->resize(1100, 500);
+    auto *article = app.item("liveArticle");
+    article->forceActiveFocus(Qt::TabFocusReason);
+    const auto at = [article] { return article->property("contentY").toDouble(); };
+    QTest::keyClick(app.win, Qt::Key_End);
+    const auto end = at();
+    QCOMPARE(end, qMax(0., article->property("contentHeight").toDouble() - article->height()));
+    QTest::keyClick(app.win, Qt::Key_Home);
+    QCOMPARE(at(), 0.);
+    if (end > 0) {
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QVERIFY(at() > 0);
+      QTest::keyClick(app.win, Qt::Key_PageUp);
+      QCOMPARE(at(), 0.);
+    }
+    app.win->resize(1100, 800);
     app.call("preferences");
     QTRY_VERIFY(app.item("demoMode")->isVisible() && !app.providers.busy());
     app.click("demoMode");

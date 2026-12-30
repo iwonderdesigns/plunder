@@ -331,6 +331,25 @@ Pane {
         return row?.unread && viewed(row) ? Object.assign({}, row, {unread: false}) : row ?? null
     }
     readonly property bool narrow: app.narrow
+    readonly property bool listShown: !narrow || !openedId
+    readonly property bool messageOpen: !!openedId && !selecting && !drafts
+    readonly property bool readingNow: operation === "read" || !listShown
+    readonly property bool showsActivity: busy || syncing
+    readonly property string viewName: app.views.find(v => v.key === route)?.name ?? account
+    // Times read like the sample mailbox: a clock today, then a day, then a date.
+    property double today: midnight()
+    function midnight(offset = 0) {
+        const now = new Date()
+        return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset).getTime()
+    }
+    function day(seconds) {
+        const date = new Date(seconds * 1000)
+        const start = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+        if (start === today) return ""
+        if (start === midnight(-1)) return qsTr("Yesterday")
+        return Qt.formatDateTime(date, date.getFullYear() === new Date(today).getFullYear() ? "MMM d" : "MMM d, yyyy")
+    }
+    function clock(seconds) { return Qt.formatDateTime(new Date(seconds * 1000), "h:mm AP") }
     readonly property bool syncing: !!service?.syncing
     readonly property bool busy: !!operation
     readonly property int checkedHeaders: service?.checkedHeaders ?? 0
@@ -368,12 +387,13 @@ Pane {
         localEditor = true
         composer.local(sender.account, sender.generation, null)
     }
-    readonly property bool popupOpen: smart.visible || labels.visible || later.visible || picking
+    readonly property bool popupOpen: smart.visible || labels.visible || more.visible || later.visible || picking
     Timer {
         interval: 30000
         running: live.visible && live.app.visible && !live.app.locked
         repeat: true
         onTriggered: {
+            live.today = live.midnight()
             if (live.busy || live.service.busy || live.localEditor || live.selecting || live.popupOpen) return
             if (live.service.accounts.some(a => a.nextWake && a.nextWake <= Date.now()/1000))
                 live.service.refresh()
@@ -406,7 +426,7 @@ Pane {
     }
     function reveal() {
         if (!visible || !app.navigating) return
-        if (narrow && openedId) article.forceActiveFocus(Qt.TabFocusReason)
+        if (narrow && openedId) article.read()
         else list.forceActiveFocus(Qt.TabFocusReason)
     }
     function search() {
@@ -526,7 +546,7 @@ Pane {
         if (!policyChanged && htmlUrl && (shownImages || loadingImages) &&
                 current.account === openedAccount && current.id === openedId &&
                 (current.generation ?? "") === openedGeneration) {
-            if (narrow) article.forceActiveFocus(Qt.TabFocusReason)
+            if (narrow) article.read()
             return
         }
         feedback.reset()
@@ -537,7 +557,7 @@ Pane {
         openedGeneration = current.generation ?? ""
         openedId = current.id
         body = ""
-        article.contentItem.contentY = 0
+        article.contentY = 0
         if (operation === "read") {
             restartRead = true
             service.cancel()
@@ -547,7 +567,7 @@ Pane {
             operation = "read"
             restartRead = true
         } else request("read", openedId)
-        if (narrow) article.forceActiveFocus(Qt.TabFocusReason)
+        if (narrow) article.read()
     }
     function stopReading() {
         restartRead = false
@@ -587,12 +607,14 @@ Pane {
     }
     onNarrowChanged: {
         if (!visible || !openedId) return
-        if (narrow) article.forceActiveFocus(Qt.TabFocusReason)
+        if (narrow) article.read()
         else list.forceActiveFocus(Qt.TabFocusReason)
     }
     onVisibleChanged: {
-        if (visible) Qt.callLater(ensure)
-        else clear()
+        if (visible) {
+            today = midnight()
+            Qt.callLater(ensure)
+        } else clear()
     }
     function clear(keepSyncView = false) {
         if (!keepSyncView) syncViewKey = ""
@@ -823,42 +845,345 @@ Pane {
     }
     contentItem: ColumnLayout {
         spacing: 0
+        // One header, split at the pane boundary: the list title and its
+        // controls lead, the message toolbar follows. A narrow window shows
+        // whichever half belongs to the visible pane.
         RowLayout {
             Layout.fillWidth: true
             Layout.preferredHeight: 55
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
-            spacing: 8
-            Tool {
-                objectName: "liveMenu"
-                visible: !live.app.wide && (!live.narrow || !live.openedId)
-                glyph: "menu"
-                iconOnly: true
-                text: qsTr("Show sidebar")
-                onClicked: live.app.openDrawer()
+            Layout.maximumHeight: 55
+            spacing: 0
+            RowLayout {
+                visible: live.listShown
+                Layout.preferredWidth: 327
+                Layout.minimumWidth: live.narrow ? 0 : 327
+                Layout.maximumWidth: live.narrow ? Infinity : 327
+                Layout.fillWidth: live.narrow
+                Layout.leftMargin: 16
+                Layout.rightMargin: live.narrow ? 4 : 16
+                spacing: 4
+                Tool {
+                    objectName: "liveMenu"
+                    visible: !live.app.wide && !live.selecting
+                    glyph: "menu"
+                    iconOnly: true
+                    text: qsTr("Open sidebar")
+                    onClicked: live.app.openDrawer()
+                }
+                Tool {
+                    id: pageBox
+                    objectName: "liveSelectPage"
+                    visible: live.selecting
+                    enabled: !live.busy && !live.syncing
+                    iconOnly: true
+                    // Line the box up with the ones on the rows.
+                    Layout.leftMargin: -8
+                    readonly property bool all: live.headers.every(m => live.isPicked(m))
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.checked: all
+                    text: all ? qsTr("Clear selection") : qsTr("Select all on this page")
+                    contentItem: Item { CheckMark { anchors.centerIn: parent; on: pageBox.all } }
+                    onClicked: live.selectPage()
+                }
+                Ink {
+                    objectName: "liveTitle"
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: Math.ceil(implicitWidth) + 2
+                    styleName: "heading"
+                    text: live.selecting ? qsTr("%1 selected").arg(live.picked.length) : live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? live.viewName : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+                }
+                Item { Layout.fillWidth: true }
+                Item {
+                    id: listActivity
+                    visible: live.showsActivity && !live.readingNow
+                    implicitWidth: 36
+                    implicitHeight: 36
+                }
+                Tool {
+                    objectName: "liveStopSync"
+                    visible: live.syncing && !live.selecting
+                    iconOnly: true
+                    glyph: "x"
+                    text: qsTr("Stop sync")
+                    onClicked: live.service.stopSync()
+                }
+                Tool {
+                    objectName: "liveSync"
+                    glyph: "refresh-cw"
+                    visible: !live.selecting && !live.syncing && !live.unified && !live.drafts
+                    text: qsTr("Sync")
+                    iconOnly: true
+                    enabled: !live.busy && !["disconnected", "revoked"].includes(live.status)
+                    onClicked: live.request("sync", "")
+                }
+                Tool {
+                    objectName: "liveUnread"
+                    visible: !live.drafts && !live.selecting
+                    glyph: "filter"
+                    text: qsTr("Unread only")
+                    iconOnly: true
+                    current: live.onlyUnread
+                    enabled: !live.busy
+                    Accessible.checkable: true
+                    Accessible.checked: current
+                    onClicked: live.filter(!live.onlyUnread)
+                }
+                Tool {
+                    objectName: "bulkDone"
+                    visible: live.selecting && !live.busy
+                    plain: true
+                    text: qsTr("Done")
+                    onClicked: live.back()
+                }
             }
-            Tool {
-                objectName: "liveBack"
-                visible: live.narrow && !!live.openedId
-                enabled: live.canNavigate
-                text: qsTr("Back to list")
-                iconOnly: true
-                glyph: "chevron-left"
-                onClicked: live.back()
+            Rectangle {
+                visible: !live.narrow && !live.app.bottom
+                Layout.fillHeight: true
+                implicitWidth: 1
+                color: theme.colors.divider
             }
-            Ink {
-                objectName: "liveTitle"
-                Layout.fillWidth: true
-                Layout.maximumWidth: Math.ceil(implicitWidth) + 2
-                styleName: "heading"
-                text: live.selecting ? qsTr("%1 selected").arg(live.picked.length) : live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? live.app.views.find(v => v.key === live.route)?.name ?? "" : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+            RowLayout {
+                id: toolbar
+                objectName: "liveToolbar"
+                Layout.fillWidth: !live.narrow || !live.listShown
+                Layout.leftMargin: live.narrow && live.listShown ? 0 : 16
+                Layout.rightMargin: 16
+                spacing: 4
+                Tool {
+                    objectName: "liveReaderMenu"
+                    visible: !live.listShown && !live.app.wide
+                    glyph: "menu"
+                    iconOnly: true
+                    text: qsTr("Open sidebar")
+                    onClicked: live.app.openDrawer()
+                }
+                Tool {
+                    objectName: "liveBack"
+                    visible: !live.listShown
+                    enabled: live.canNavigate
+                    plain: true
+                    Layout.maximumWidth: 200
+                    glyph: "chevron-left"
+                    glyphSize: 18
+                    Accessible.name: qsTr("Back to %1").arg(text)
+                    text: live.viewName
+                    onClicked: live.back()
+                }
+                RowLayout {
+                    visible: live.selecting && !live.busy
+                    spacing: 4
+                    Tool { objectName: "bulkArchive"; iconOnly: true; glyph: "archive"; text: qsTr("Archive"); enabled: live.batchArchive; onClicked: live.bulk("archive") }
+                    Tool { objectName: "bulkTrash"; iconOnly: true; glyph: "trash-2"; text: qsTr("Move to Trash"); enabled: live.batchTrash; onClicked: live.bulk("trash") }
+                    Tool {
+                        objectName: "bulkRead"
+                        readonly property bool mark: live.picked.some(m => m.unread && !live.viewed(m))
+                        enabled: live.batchWritable
+                        iconOnly: true
+                        glyph: mark ? "mail-open" : "mail"
+                        text: mark ? qsTr("Mark as read") : qsTr("Mark as unread")
+                        onClicked: live.bulk(mark ? "read" : "unread")
+                    }
+                    Tool {
+                        objectName: "bulkStar"
+                        enabled: live.batchWritable
+                        iconOnly: true
+                        glyph: "star"
+                        current: live.picked.every(m => m.starred)
+                        text: current ? qsTr("Remove star") : qsTr("Star")
+                        onClicked: live.bulk(current ? "unstar" : "star")
+                    }
+                }
+                // Keep the actions in place, but inert, while the service is
+                // busy. A read-only account has none of them.
+                RowLayout {
+                    visible: live.messageOpen && !!live.current?.writable
+                    spacing: 4
+                    Tool {
+                        objectName: "liveArchive"
+                        visible: (!!live.current?.gmail || !!live.current?.canArchive) && !live.current?.trash
+                        iconOnly: true
+                        glyph: live.current?.inbox ? "archive" : "inbox"
+                        action: live.app.commands.archive
+                    }
+                    Tool {
+                        objectName: "liveTrash"
+                        visible: !!live.current?.gmail || !!live.current?.canTrash
+                        enabled: live.canEdit
+                        iconOnly: true
+                        glyph: live.current?.trash ? "undo-2" : "trash-2"
+                        text: live.current?.trash ? qsTr("Remove from Trash") : qsTr("Move to Trash")
+                        onClicked: live.edit(live.current.trash ? "untrash" : "trash")
+                    }
+                    Tool {
+                        objectName: "liveReadState"
+                        iconOnly: true
+                        glyph: live.current?.unread ? "mail-open" : "mail"
+                        action: live.app.commands.read
+                    }
+                }
+                Tool {
+                    objectName: "liveLabel"
+                    visible: live.messageOpen || (live.selecting && !live.busy)
+                    enabled: live.canLabel || live.selecting
+                    iconOnly: true
+                    opensMenu: true
+                    text: qsTr("Local label")
+                    glyph: "tag"
+                    onClicked: labels.open()
+                    ActionMenu {
+                        id: labels
+                        Repeater {
+                            model: live.app.labels
+                            ActionItem {
+                                required property var modelData
+                                text: modelData.name
+                                glyph: "tag"
+                                glyphInk: theme.colors["hue-" + modelData.hue]
+                                chosen: live.selecting ? live.picked.every(m => m.label === modelData.name) : live.current?.label === modelData.name
+                                onTriggered: live.label(modelData.name)
+                            }
+                        }
+                        ActionItem {
+                            text: qsTr("Remove local label")
+                            enabled: live.selecting ? live.picked.some(m => !!m.label) : !!live.current?.label
+                            onTriggered: live.label("")
+                        }
+                    }
+                }
+                Tool {
+                    objectName: "liveToolbarReply"
+                    visible: live.messageOpen
+                    iconOnly: true
+                    glyph: "reply"
+                    action: live.app.commands.reply
+                }
+                Tool {
+                    objectName: "liveMore"
+                    visible: !live.selecting
+                    iconOnly: true
+                    glyph: "ellipsis"
+                    text: qsTr("More")
+                    onClicked: more.open()
+                    ActionMenu {
+                        id: more
+                        objectName: "liveMoreMenu"
+                        width: 304
+                        ActionItem { action: live.app.commands.compose; glyph: "square-pen" }
+                        ActionItem { action: live.app.commands.undo; glyph: "undo-2" }
+                        ActionItem {
+                            objectName: "liveSnooze"
+                            text: live.current?.wake ? qsTr("Change snooze…") : qsTr("Snooze locally…")
+                            glyph: "clock"
+                            enabled: live.messageOpen && live.canLabel && !!live.current?.inbox && !live.current?.trash
+                            onTriggered: Qt.callLater(later.open)
+                        }
+                        MenuSeparator { padding: 8; contentItem: Divider {} }
+                        ActionItem {
+                            objectName: "liveSelect"
+                            text: qsTr("Select all on this page")
+                            glyph: "check"
+                            enabled: list.count > 0 && !live.drafts && !live.busy && !live.syncing
+                            onTriggered: Qt.callLater(live.selectPage)
+                        }
+                        ActionItem {
+                            objectName: "liveDrafts"
+                            text: live.drafts ? qsTr("Back to messages") : qsTr("Local drafts")
+                            glyph: live.drafts ? "inbox" : "file"
+                            enabled: !live.unified && !!live.generation && !live.busy && !live.syncing
+                            onTriggered: live.showDrafts(!live.drafts)
+                        }
+                        ActionItem {
+                            objectName: "smartFolders"
+                            text: qsTr("Smart folders…")
+                            glyph: "folder"
+                            enabled: !live.unified && live.folder === "all" && !live.drafts && !!live.generation && !live.busy && !live.service?.busy
+                            onTriggered: Qt.callLater(smart.begin, field.text, live.onlyUnread)
+                        }
+                        MenuSeparator { padding: 8; contentItem: Divider {} }
+                        ActionItem { action: live.app.commands.help; glyph: "keyboard" }
+                        ActionItem { action: live.app.commands.preferences; glyph: "settings" }
+                    }
+                    ActionMenu {
+                        id: later
+                        objectName: "liveSnoozeMenu"
+                        ActionItem { text: qsTr("In one hour"); onTriggered: live.snooze(3600) }
+                        ActionItem { text: qsTr("In 24 hours"); onTriggered: live.snooze(86400) }
+                        ActionItem { text: qsTr("In one week"); onTriggered: live.snooze(604800) }
+                        ActionItem { text: qsTr("Return to Inbox now"); enabled: !!live.current?.wake; onTriggered: live.snooze(0) }
+                    }
+                }
+                Tool {
+                    objectName: "stopBatch"
+                    visible: live.batches.length > 1
+                    enabled: !live.stoppingBatch
+                    text: live.stoppingBatch ? qsTr("Stopping…") : qsTr("Stop after batch")
+                    onClicked: live.stoppingBatch = true
+                }
+                Item {
+                    id: readerActivity
+                    visible: live.showsActivity && live.readingNow
+                    implicitWidth: 36
+                    implicitHeight: 36
+                }
+                Tool {
+                    objectName: "liveCancel"
+                    visible: live.operation === "read"
+                    iconOnly: true
+                    glyph: "x"
+                    text: qsTr("Cancel download")
+                    onClicked: {
+                        if (!live.loadingImages) live.stopReading()
+                        else {
+                            live.operation = ""
+                            live.loadingImages = false
+                            live.service.cancel()
+                        }
+                    }
+                }
+                Item { visible: !live.narrow || !live.listShown; Layout.fillWidth: true }
+                Field {
+                    id: field
+                    objectName: "liveSearch"
+                    visible: live.listShown && !live.drafts && !(live.narrow && live.selecting)
+                    // Gives way first when the toolbar is short of room.
+                    Layout.fillWidth: true
+                    Layout.preferredWidth: 240
+                    Layout.maximumWidth: 240
+                    Layout.minimumWidth: 96
+                    glyph: "search"
+                    placeholderText: qsTr("Search downloaded mail")
+                    Accessible.name: placeholderText
+                    onAccepted: live.filter(live.onlyUnread)
+                }
+                // Searching from a narrow reader returns to the list.
+                Tool {
+                    objectName: "liveFind"
+                    readonly property bool roomy: live.width >= 740
+                    visible: !live.listShown && !live.drafts
+                    Layout.preferredWidth: roomy ? 240 : 36
+                    iconOnly: !roomy
+                    framed: roomy
+                    muted: roomy
+                    action: live.app.commands.search
+                    glyph: "search"
+                    glyphSize: roomy ? 18 : 20
+                }
+                Tool {
+                    objectName: "liveCompose"
+                    visible: live.narrow && live.listShown && !live.selecting
+                    glyph: "square-pen"
+                    iconOnly: true
+                    action: live.app.commands.compose
+                }
             }
+            // One indicator, drawn beside whichever pane is waiting.
             Item {
                 id: activity
                 objectName: "liveProgress"
-                implicitWidth: 36
-                implicitHeight: 36
-                visible: live.busy || live.syncing
+                parent: live.readingNow ? readerActivity : listActivity
+                width: 36
+                height: 36
+                visible: live.showsActivity
                 Accessible.role: Accessible.StaticText
                 Accessible.name: text
                 HoverHandler { id: activityHover }
@@ -887,167 +1212,6 @@ Pane {
                           live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
                       live.syncing ? (live.checkedHeaders === 1 ? qsTr("Checked 1 header") : live.checkedHeaders ? qsTr("Checked %1 headers").arg(live.checkedHeaders) : qsTr("Syncing…")) : qsTr("Loading…")
             }
-            Item { Layout.fillWidth: true }
-            Tool {
-                objectName: "liveCancel"
-                visible: live.operation === "read"
-                iconOnly: true
-                glyph: "x"
-                text: qsTr("Cancel download")
-                onClicked: {
-                    if (!live.loadingImages) live.stopReading()
-                    else {
-                        live.operation = ""
-                        live.loadingImages = false
-                        live.service.cancel()
-                    }
-                }
-            }
-            RowLayout {
-                visible: live.selecting && !live.busy
-                spacing: 4
-                Tool { objectName: "bulkArchive"; iconOnly: true; glyph: "archive"; text: qsTr("Archive"); enabled: live.batchArchive; onClicked: live.bulk("archive") }
-                Tool { objectName: "bulkTrash"; iconOnly: true; glyph: "trash-2"; text: qsTr("Move to Trash"); enabled: live.batchTrash; onClicked: live.bulk("trash") }
-                Tool {
-                    objectName: "bulkRead"
-                    readonly property bool mark: live.picked.some(m => m.unread && !live.viewed(m))
-                    enabled: live.batchWritable
-                    iconOnly: true
-                    glyph: mark ? "mail-open" : "mail"
-                    text: mark ? qsTr("Mark as read") : qsTr("Mark as unread")
-                    onClicked: live.bulk(mark ? "read" : "unread")
-                }
-                Tool {
-                    objectName: "bulkStar"
-                    enabled: live.batchWritable
-                    iconOnly: true
-                    glyph: "star"
-                    current: live.picked.every(m => m.starred)
-                    text: current ? qsTr("Remove star") : qsTr("Star")
-                    onClicked: live.bulk(current ? "unstar" : "star")
-                }
-                Tool { iconOnly: true; glyph: "x"; text: qsTr("Clear selection"); onClicked: live.back() }
-            }
-            RowLayout {
-                visible: live.canEdit
-                enabled: !live.busy
-                spacing: 4
-                Tool {
-                    objectName: "liveArchive"
-                    visible: (!!live.current?.gmail || !!live.current?.canArchive) && !live.current?.trash
-                    iconOnly: true
-                    glyph: live.current?.inbox ? "archive" : "inbox"
-                    text: live.current?.inbox ? qsTr("Archive") : qsTr("Move to Inbox")
-                    onClicked: live.edit(live.current.inbox ? "archive" : "inbox")
-                }
-                Tool {
-                    objectName: "liveTrash"
-                    visible: !!live.current?.gmail || !!live.current?.canTrash
-                    iconOnly: true
-                    glyph: live.current?.trash ? "undo-2" : "trash-2"
-                    text: live.current?.trash ? qsTr("Remove from Trash") : qsTr("Move to Trash")
-                    onClicked: live.edit(live.current.trash ? "untrash" : "trash")
-                }
-                Tool {
-                    objectName: "liveReadState"
-                    iconOnly: true
-                    glyph: live.current?.unread ? "mail-open" : "mail"
-                    text: live.current?.unread ? qsTr("Mark as read") : qsTr("Mark as unread")
-                    onClicked: live.edit(live.current.unread ? "read" : "unread")
-                }
-                Tool {
-                    objectName: "liveStar"
-                    iconOnly: true
-                    glyph: "star"
-                    current: !!live.current?.starred
-                    filled: current
-                    text: current ? qsTr("Remove star") : qsTr("Star")
-                    onClicked: live.edit(current ? "unstar" : "star")
-                }
-            }
-            Tool {
-                objectName: "liveSnooze"
-                visible: live.canLabel && !!live.current?.inbox && !live.current?.trash
-                iconOnly: true
-                glyph: "clock"
-                current: !!live.current?.wake
-                text: current ? qsTr("Change snooze") : qsTr("Snooze locally")
-                onClicked: later.open()
-                ActionMenu {
-                    id: later
-                    ActionItem { text: qsTr("In one hour"); onTriggered: live.snooze(3600) }
-                    ActionItem { text: qsTr("In 24 hours"); onTriggered: live.snooze(86400) }
-                    ActionItem { text: qsTr("In one week"); onTriggered: live.snooze(604800) }
-                    ActionItem { text: qsTr("Return to Inbox now"); enabled: !!live.current?.wake; onTriggered: live.snooze(0) }
-                }
-            }
-            Tool {
-                objectName: "liveLabel"
-                visible: live.canLabel || (live.selecting && !live.busy)
-                iconOnly: true
-                text: qsTr("Local label")
-                glyph: "tag"
-                onClicked: labels.open()
-                ActionMenu {
-                    id: labels
-                    Repeater {
-                        model: live.app.labels
-                        ActionItem {
-                            required property var modelData
-                            text: modelData.name
-                            glyph: "tag"
-                            glyphInk: theme.colors["hue-" + modelData.hue]
-                            chosen: live.selecting ? live.picked.every(m => m.label === modelData.name) : live.current?.label === modelData.name
-                            onTriggered: live.label(modelData.name)
-                        }
-                    }
-                    ActionItem {
-                        text: qsTr("Remove local label")
-                        enabled: live.selecting ? live.picked.some(m => !!m.label) : !!live.current?.label
-                        onTriggered: live.label("")
-                    }
-                }
-            }
-            Tool {
-                objectName: "stopBatch"
-                visible: live.batches.length > 1
-                enabled: !live.stoppingBatch
-                text: live.stoppingBatch ? qsTr("Stopping…") : qsTr("Stop after batch")
-                onClicked: live.stoppingBatch = true
-            }
-            Tool {
-                objectName: "liveStopSync"
-                visible: live.syncing
-                framed: true
-                text: qsTr("Stop sync")
-                onClicked: live.service.stopSync()
-            }
-            Tool {
-                objectName: "liveCompose"
-                visible: live.canCompose
-                glyph: "square-pen"
-                iconOnly: true
-                text: qsTr("New local draft")
-                onClicked: live.newDraft()
-            }
-            Tool {
-                objectName: "liveDrafts"
-                visible: !live.selecting && !!live.generation && !live.busy && !live.syncing
-                iconOnly: true
-                current: live.drafts
-                glyph: live.drafts ? "inbox" : "file"
-                text: live.drafts ? qsTr("Back to messages") : qsTr("Local drafts")
-                onClicked: live.showDrafts(!live.drafts)
-            }
-            Tool {
-                objectName: "liveSync"
-                glyph: "refresh-cw"
-                visible: !live.selecting && !live.syncing && !live.unified && !live.drafts
-                text: qsTr("Sync")
-                framed: true
-                enabled: !live.busy && !["disconnected", "revoked"].includes(live.status)
-                onClicked: live.request("sync", "")
-            }
         }
         Divider {}
         Ink {
@@ -1073,50 +1237,8 @@ Pane {
                 Layout.maximumHeight: splitPane.stacked ? Math.round(live.app.height * 0.4) : Infinity
                 Layout.preferredWidth: 359
                 Layout.fillWidth: live.narrow || splitPane.stacked
-                visible: !live.narrow || !live.openedId
+                visible: live.listShown
                 spacing: 0
-                RowLayout {
-                    visible: !live.drafts
-                    Layout.fillWidth: true
-                    Layout.margins: 10
-                    Tool {
-                        objectName: "liveSelectPage"
-                        visible: list.count > 0
-                        enabled: !live.busy && !live.syncing
-                        iconOnly: true
-                        glyph: "check"
-                        current: live.selecting && live.headers.every(m => live.isPicked(m))
-                        text: current ? qsTr("Clear selection") : qsTr("Select all on this page")
-                        onClicked: live.selectPage()
-                    }
-                    Field {
-                        id: field
-                        objectName: "liveSearch"
-                        Layout.fillWidth: true
-                        glyph: "search"
-                        placeholderText: qsTr("Search downloaded mail")
-                        Accessible.name: placeholderText
-                        onAccepted: live.filter(live.onlyUnread)
-                    }
-                    Tool {
-                        objectName: "smartFolders"
-                        visible: !live.unified && live.folder === "all" && !!live.generation
-                        text: qsTr("Smart folders")
-                        glyph: "folder"
-                        iconOnly: true
-                        enabled: !live.busy && !live.service?.busy
-                        onClicked: smart.begin(field.text, live.onlyUnread)
-                    }
-                    Tool {
-                        objectName: "liveUnread"
-                        glyph: "filter"
-                        text: qsTr("Unread only")
-                        iconOnly: true
-                        current: live.onlyUnread
-                        enabled: !live.busy
-                        onClicked: live.filter(!live.onlyUnread)
-                    }
-                }
                 RowLayout {
                     visible: live.selecting && live.total > live.headers.length && !live.busy
                     Layout.leftMargin: 12
@@ -1167,8 +1289,8 @@ Pane {
                             unread: !!modelData.unread && !live.viewed(modelData),
                             attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
                                 modelData.id === live.openedId && live.files.length > 0),
-                            time: Qt.formatDateTime(new Date(modelData.received * 1000), "MMM d"),
-                            preview: modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, hh:mm")) :
+                            time: live.day(modelData.received) || live.clock(modelData.received),
+                            preview: modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, h:mm AP")) :
                                      modelData.submission === "scheduled" ? qsTr("Scheduled · %1").arg(modelData.account) :
                                      modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
                                      modelData.submission === "held" ? qsTr("Held for review · %1").arg(modelData.account) :
@@ -1176,9 +1298,9 @@ Pane {
                                      modelData.submission === "blocked" ? qsTr("Not sent · %1").arg(modelData.account) :
                                      modelData.submission === "rejected" ? qsTr("Rejected · %1").arg(modelData.account) :
                                      modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :
-                                     modelData.recovered ? qsTr("Recovery copy") : live.unified ? modelData.account : ""
+                                     modelData.recovered ? qsTr("Recovery copy") : ""
                         })
-                        accountHue: live.app.providers.accounts.findIndex(a => a.account === modelData.account) % 2 === 1 ? "purple" : "blue"
+                        accountHue: live.app.accountHue(modelData.account)
                         objectName: "providerRow-" + index
                         selecting: live.selecting
                         selected: selecting ? live.isPicked(modelData) : list.currentIndex === index
@@ -1268,25 +1390,26 @@ Pane {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 0
-                ScrollView {
+                MessageScroll {
                     id: article
+                    objectName: "liveArticle"
                     visible: !!live.openedId
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    contentWidth: availableWidth
                     contentHeight: textColumn.implicitHeight + 48
-                    clip: true
                     ColumnLayout {
                         id: textColumn
+                        readonly property bool roomy: width >= 512
                         x: 24
                         y: 24
-                        width: article.availableWidth - 48
+                        width: article.width - 48
                         spacing: 16
                         RowLayout {
                             Layout.fillWidth: true
                             spacing: 12
                             Ink {
-                                Layout.maximumWidth: textColumn.width - (chip.visible ? chip.implicitWidth + 12 : 0)
+                                Layout.fillWidth: true
+                                Layout.maximumWidth: Math.ceil(implicitWidth)
                                 styleName: "title"
                                 text: live.current?.subject || qsTr("No subject")
                                 wrapMode: Text.Wrap
@@ -1300,19 +1423,52 @@ Pane {
                                 hue: live.app.hueOf(name)
                             }
                             Item { Layout.fillWidth: true }
+                            Ink {
+                                objectName: "liveDate"
+                                visible: textColumn.roomy && !!live.current
+                                muted: true
+                                text: live.current ? Qt.formatDateTime(new Date(live.current.received * 1000), "ddd, MMM d, yyyy") : ""
+                            }
                         }
                         RowLayout {
                             Layout.fillWidth: true
-                            spacing: 8
+                            spacing: 4
                             Avatar { name: live.current?.sender ?? ""; Layout.rightMargin: 8 }
                             ColumnLayout {
                                 Layout.fillWidth: true
                                 spacing: 0
                                 Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: live.current?.sender ?? "" }
-                                Ink { Layout.fillWidth: true; styleName: "small"; muted: true; text: live.openedAccount }
+                                RowLayout {
+                                    spacing: 6
+                                    Ink { visible: !!live.current?.inbox; styleName: "small"; muted: true; text: qsTr("To me ·") }
+                                    AccountMark {
+                                        objectName: "liveAccount"
+                                        name: live.openedAccount
+                                        hue: live.app.accountHue(name)
+                                    }
+                                }
                             }
-                            Ink { muted: true; styleName: "small"; text: live.current ? Qt.formatDateTime(new Date(live.current.received * 1000), "MMM d, hh:mm") : "" }
+                            Ink {
+                                objectName: "liveTime"
+                                Layout.rightMargin: star.visible || addresses.visible ? 4 : 0
+                                styleName: "key"
+                                font.weight: Font.Normal
+                                muted: true
+                                // The date moves here when it has no room beside the subject.
+                                text: !live.current ? "" : [textColumn.roomy ? "" : live.day(live.current.received), live.clock(live.current.received)].filter(Boolean).join(", ")
+                            }
                             Tool {
+                                id: star
+                                objectName: "liveStar"
+                                visible: live.messageOpen && !!live.current?.writable
+                                iconOnly: true
+                                action: live.app.commands.star
+                                glyph: "star"
+                                filled: !!live.current?.starred
+                                iconInk: theme.colors[filled ? "status-warning" : "text-primary"]
+                            }
+                            Tool {
+                                id: addresses
                                 objectName: "liveAddresses"
                                 visible: !!live.replyAddress || !!live.copies
                                 iconOnly: true
@@ -1364,7 +1520,7 @@ Pane {
                                 sheet: live.newsletterData
                                 documentUrl: live.htmlUrl
                                 service: live.service
-                                viewport: article.contentItem
+                                viewport: article
                                 imageCount: live.imageCount
                                 shown: live.shownImages
                                 busy: live.busy
