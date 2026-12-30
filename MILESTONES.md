@@ -263,6 +263,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Only reads from stdin and writes to stdout are allowed. Both built callbacks passed with the descriptor filters.
 - The Linux filter limits mmap to private anonymous memory and rejects PROT_EXEC in mmap and mprotect. Both callbacks still run.
 - Linux applies a 256 MiB total virtual address ceiling alongside the 64 MiB JS heap cap. The subprocess limit test and both callbacks passed.
+- An isolated native child confirms EPERM for filesystem metadata and opens, chdir, Unix and TCP sockets and a signal permission check with resource limits unchanged.
 <!-- m52-linux -->
 
 

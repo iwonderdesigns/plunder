@@ -64,3 +64,53 @@ pub(super) fn confine() -> io::Result<()> {
     let program = policy().map_err(io::Error::other)?;
     seccompiler::apply_filter_all_threads(&program).map_err(io::Error::other)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn kernel_enforces_policy() {
+        // Apply TSYNC only in an isolated copy of this test binary. Leave
+        // descriptor and task limits untouched so they cannot mask a missing
+        // filter. An explicit marker distinguishes success from a test skip.
+        const FLAG: &str = "PLUNDER_SECCOMP_TEST_CHILD";
+        const MARKER: &[u8] = b"kernel probes passed";
+        if std::env::var_os(FLAG).is_none() {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "plugin_worker::linux::tests::kernel_enforces_policy",
+                ])
+                .env(FLAG, "1")
+                .output()
+                .unwrap();
+            assert!(output.status.success(), "{output:?}");
+            assert!(output.stdout.ends_with(MARKER));
+            return;
+        }
+
+        let pid = rustix::process::getpid();
+        rustix::process::test_kill_process(pid).unwrap();
+        std::fs::metadata("/").unwrap();
+        std::os::unix::net::UnixStream::pair().unwrap();
+        confine().unwrap();
+        for err in [
+            std::fs::metadata("/").unwrap_err(),
+            std::fs::File::open("/dev/null").unwrap_err(),
+            std::os::unix::net::UnixStream::pair().unwrap_err(),
+            std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap_err(),
+            std::env::set_current_dir("/").unwrap_err(),
+        ] {
+            assert_eq!(err.raw_os_error(), Some(libc::EPERM));
+        }
+        assert_eq!(
+            rustix::process::test_kill_process(pid),
+            Err(rustix::io::Errno::PERM)
+        );
+        io::stdout().write_all(MARKER).unwrap();
+        io::stdout().flush().unwrap();
+        std::process::exit(0);
+    }
+}
