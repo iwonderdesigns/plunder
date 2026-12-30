@@ -56,6 +56,8 @@ bin/test          # build and run all CTest suites
 cargo test --locked  # Rust tests without Qt
 ```
 
+<a id="mac-keychain-prompts-during-development"></a>
+
 **Mac Keychain prompts during development.** The default linker signature identifies `plunderd` by its code hash. A changed service can therefore look like a new requester to [Keychain](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/AboutCS/AboutCS.html). The sample profile key, connected profile key, account credentials and optional SMTP password are separate items. A one-time approval can prompt again on the next access.
 
 For a stable local service identity, use **Quit Plunder**, then choose an existing development signing certificate you control. Use the same 40-character hash in each shell where you run `bin/build` or `bin/run`.
