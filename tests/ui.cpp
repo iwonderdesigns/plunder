@@ -4919,6 +4919,10 @@ esac
     QCOMPARE(convert(list, "markdown", "plain"), "1. First\n2. Second\n- Last");
     QCOMPARE(convert(list, "markdown", "rich"), "1. <b>First</b>\n2. Second\n- Last");
     QCOMPARE(convert(list, "markdown", "preview"), "1. <b>First</b><br>2. Second<br>- Last");
+    const auto tasks = QStringLiteral("- [x] **Sent**\n- [ ] Review\n- Other");
+    QCOMPARE(convert(tasks, "markdown", "plain"), "- [x] Sent\n- [ ] Review\n- Other");
+    QCOMPARE(convert(tasks, "markdown", "rich"), "- [x] <b>Sent</b>\n- [ ] Review\n- Other");
+    QCOMPARE(convert(tasks, "markdown", "preview"), "- [x] <b>Sent</b><br>- [ ] Review<br>- Other");
     const auto image = QStringLiteral("See ![A & B](file:///tmp/hidden.png)");
     QCOMPARE(convert(image, "markdown", "preview"), "See A &amp; B");
     for (const auto &to : {"rich", "plain"})

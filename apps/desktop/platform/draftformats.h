@@ -131,6 +131,11 @@ public:
           out += QString(qMax(0, format.indent() - 1) * 2, ' ');
         out += format.style() == QTextListFormat::ListDecimal
             ? list->itemText(block).toHtmlEscaped() + " " : "- ";
+        const auto marker = block.blockFormat().marker();
+        if (marker == QTextBlockFormat::MarkerType::Checked)
+          out += "[x] ";
+        else if (marker == QTextBlockFormat::MarkerType::Unchecked)
+          out += "[ ] ";
       }
       QString href, label;
       auto finishLink = [&] {
