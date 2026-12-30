@@ -303,6 +303,7 @@ Sheet {
         if (draft?.seed) heading = draft.seed
         open()
         if (notSent) undoSend.forceActiveFocus(Qt.TabFocusReason)
+        else if (submission === "uncertain" && sender) checkSent.forceActiveFocus(Qt.TabFocusReason)
         else if (draft) { body.cursorPosition = 0; body.forceActiveFocus() }
         else recipient.forceActiveFocus()
     }
@@ -907,6 +908,8 @@ Sheet {
                 onClicked: editor.sendAction("dispatch", true)
             }
             Tool {
+                id: checkSent
+                objectName: "checkConnectedSend"
                 visible: editor.submission === "uncertain" && !!editor.sender
                 text: qsTr("Check Sent")
                 framed: true

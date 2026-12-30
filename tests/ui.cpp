@@ -2502,6 +2502,18 @@ else if (command === 'draft') {
         result.submission=v.scheduleAt ? 'scheduled' : 'queued'
         result.scheduleAt=v.scheduleAt
       }
+      if (v.action === 'check-send') {
+        if (saved.submission !== 'uncertain') process.exit(1)
+        if (fs.existsSync('looked-up')) {
+          fs.writeFileSync('accepted','')
+          fs.unlinkSync('draft')
+          emit({id:v.id, revision:v.revision, submission:'accepted'})
+          process.exit(0)
+        }
+        fs.writeFileSync('looked-up','')
+        emit(saved)
+        process.exit(0)
+      }
       if (v.action === 'dispatch') {
         if (saved.submission !== 'queued' || !v.now) process.exit(1)
         if (fs.existsSync('send-hold')) {
@@ -2509,7 +2521,7 @@ else if (command === 'draft') {
           saved.submission = outcome === 'interrupted' ? 'held' : outcome
           fs.unlinkSync('send-hold')
           fs.writeFileSync('draft',JSON.stringify(saved))
-          if (outcome === 'interrupted') process.exit(42)
+          if (['interrupted','uncertain'].includes(outcome)) process.exit(42)
           emit(saved)
           process.exit(0)
         }
@@ -2790,7 +2802,27 @@ else if (command === 'draft') {
       app.click("sendConnected");
       QTRY_VERIFY(app.item("sendNowConnected")->isVisible());
     }
+    // An interrupted transport may have delivered. Only a receipt lookup is safe.
+    QFile uncertain(app.dir.filePath("send-hold"));
+    QVERIFY(uncertain.open(QIODevice::WriteOnly));
+    QCOMPARE(uncertain.write("uncertain"), 9);
+    uncertain.close();
     app.click("sendNowConnected");
+    QTRY_COMPARE(editor->property("submission").toString(), QString("review"));
+    closeAndRefresh();
+    app.item("liveList")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(editor->property("submission").toString(), QString("uncertain"));
+    auto *check = app.item("checkConnectedSend");
+    QTRY_VERIFY(check->hasActiveFocus());
+    QVERIFY(!app.item("undoConnectedSend")->isVisible());
+    QVERIFY(!app.item("sendNowConnected")->isVisible());
+    QVERIFY(body->property("readOnly").toBool());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("looked-up")) && !app.providers.busy());
+    QCOMPARE(editor->property("submission").toString(), QString("uncertain"));
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
+    app.click("checkConnectedSend");
     QTRY_VERIFY(!body->isVisible() && !app.providers.busy());
     QVERIFY(QFileInfo::exists(app.dir.filePath("accepted")));
     openedAccount.clear();
