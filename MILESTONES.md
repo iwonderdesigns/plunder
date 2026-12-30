@@ -289,6 +289,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 **M5.3 plugin authoring**
 
 - Native Draft Tools preview runs the built-in example or a JSON fixture without opening a mailbox.
+- Preview --watch reruns on edits to scaffold files or a Draft Tools fixture, including after a failed preview.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**

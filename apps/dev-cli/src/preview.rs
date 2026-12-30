@@ -31,3 +31,33 @@ pub fn draft(file: &str) -> io::Result<ExitCode> {
     println!("{}", String::from_utf8_lossy(&output.stdout));
     Ok(ExitCode::SUCCESS)
 }
+
+// Reuse one-shot preview, including its diagnostics. Keep watching through
+// invalid intermediate saves and editor replacements of the original file.
+pub fn watch(args: &[&str]) -> io::Result<ExitCode> {
+    let paths = match args {
+        ["plugin", "preview", "draft-tools", "--fixture", file] => {
+            vec![std::path::PathBuf::from(file)]
+        }
+        ["plugin", "preview", dir] => ["manifest.json", "index.mts", "test.mjs"]
+            .map(|name| std::path::Path::new(dir).join(name))
+            .to_vec(),
+        _ => return Err(io::Error::other(super::USAGE)),
+    };
+    let mut previous = None;
+    let program = env::current_exe()?;
+    loop {
+        let state: Vec<_> = paths
+            .iter()
+            .map(|path| {
+                let metadata = fs::symlink_metadata(path).ok()?;
+                Some((metadata.len(), metadata.modified().ok()?))
+            })
+            .collect();
+        if previous.as_ref() != Some(&state) {
+            previous = Some(state);
+            Command::new(&program).args(args).status()?;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(350));
+    }
+}
