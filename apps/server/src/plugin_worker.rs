@@ -26,7 +26,7 @@ impl Worker {
             .find(|worker| arg.as_os_str() == worker.flag())
     }
 
-    fn reply_limit(self) -> usize {
+    pub(super) fn reply_limit(self) -> usize {
         match self {
             Self::Subject => "cancel".len(), // Only "allow" or "cancel".
             Self::FollowUps => OUTPUT_LIMIT,

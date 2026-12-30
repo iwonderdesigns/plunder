@@ -194,6 +194,13 @@ fn request(job: FollowUpJob) -> Option<String> {
     if job.header["account"] != "work" || !valid_items(&job.items) {
         return None;
     }
+    // The worker must be able to return unchanged state on a no-op.
+    // Check persisted data against the smaller reply budget before dispatch.
+    if serde_json::to_vec(&job.items).ok()?.len()
+        > crate::plugin_worker::Worker::FollowUps.reply_limit()
+    {
+        return None;
+    }
     // Validate the captured options before any persisted data crosses the pipe.
     let settings = &job.header["settings"];
     if !settings.is_null()
@@ -253,7 +260,7 @@ fn request(job: FollowUpJob) -> Option<String> {
 }
 
 fn validate(output: &str) -> Option<Value> {
-    if output.len() > 65536 {
+    if output.len() > crate::plugin_worker::Worker::FollowUps.reply_limit() {
         return None;
     }
     let items: Value = serde_json::from_str(output).ok()?;
@@ -707,6 +714,21 @@ mod tests {
             job.items = items.clone();
             assert!(request(job).is_none());
             assert!(validate(&items.to_string()).is_none());
+        }
+    }
+
+    #[test]
+    fn stored_state_must_fit_the_worker_reply_even_on_a_no_op() {
+        let mut items = execute(event(false)).unwrap();
+        let limit = crate::plugin_worker::Worker::FollowUps.reply_limit();
+        items[0]["title"] = json!("");
+        let available = limit - items.to_string().len();
+        for extra in [0, 1] {
+            items[0]["title"] = json!("x".repeat(available + extra));
+            let mut job = event(true);
+            job.items = items.clone();
+            assert_eq!(request(job).is_some(), extra == 0);
+            assert_eq!(validate(&items.to_string()).is_some(), extra == 0);
         }
     }
 
