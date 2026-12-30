@@ -135,7 +135,7 @@ Use the [v1 JSON Schema](manifest.schema.json) for editor completion. The valida
 ## Local source review
 
 From the repository root run `build/plunder-dev plugin check plugins/follow-ups`
-for static manifest validation and a TypeScript syntax check. Run
+for static manifest validation and syntax checks of the entry and test modules. Run
 `npm run typecheck` separately for type checking. Replace `check` with `preview`
 to list declared contributions or `package` to write a deterministic source
 archive in the current directory. Run `build/plunder-dev plugin inspect FILE`

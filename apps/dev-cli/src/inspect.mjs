@@ -1,6 +1,7 @@
 // The validator is embedded by Rust. Never import code from the inspected folder.
 import { stripTypeScriptTypes } from 'node:module'
 import { openSync, closeSync, readFileSync, writeFileSync, fstatSync, constants } from 'node:fs'
+import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 
@@ -32,7 +33,13 @@ try {
     throw Error('Invalid source files')
   const m = parseManifest(files['manifest.json'], host)
   if (m.resources.length) throw Error('Source preview does not package resources')
-  stripTypeScriptTypes(files['index.mts'])
+  for (const name of ['index.mts', 'test.mjs']) {
+    const input = name === 'index.mts' ? stripTypeScriptTypes(files[name]) : files[name]
+    const check = spawnSync(process.execPath, ['--check', '--input-type=module'], {
+      input, stdio: ['pipe', 'ignore', 'ignore'], timeout: 10000
+    })
+    if (check.status !== 0) throw Error('Cannot parse ' + name)
+  }
   const result = { id: m.id, version: m.version, permissions: m.permissions, events: m.events,
     sha256: hash(JSON.stringify(files)) }
   if (command === 'package') {
