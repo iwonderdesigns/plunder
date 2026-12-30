@@ -152,6 +152,8 @@ def main():
             subprocess.run(["cargo", "test", "--locked", "-p", "plunder-live",
                             "submission::delivery::controlled", "--", "--ignored"],
                            env=env, check=True, timeout=300)
+            if inbox_count(imap, tls, password):
+                raise RuntimeError("Unexpected delivery after cancellation")
 
 
 if __name__ == "__main__":

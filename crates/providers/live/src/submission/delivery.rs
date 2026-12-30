@@ -47,5 +47,28 @@ fn controlled() {
         )
         .unwrap();
         p.ticket("lab").unwrap().login().unwrap();
+
+        let generation = p.generation("lab").unwrap();
+        p.manage(
+            "lab",
+            &json!({"action":"subject-check","generation":generation,
+"required":true,"permissions":["mail.headers","send.cancel"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            p.send_setup_report("lab").unwrap()["readyForControlledTest"],
+            true
+        );
+        let mut v = json!({"action":"queue","id":"draft","generation":generation,"revision":0,"sender":SENDER,
+"content":{"format":"plain","recipient":"malformed","subject":"Cancel me","body":"Discard"}});
+        assert_eq!(p.draft("lab", &v), Err(Error::Invalid));
+        v["content"]["recipient"] = json!("recipient@example.invalid");
+        p.draft("lab", &v).unwrap();
+        v["revision"] = json!(1);
+        v["action"] = json!("undo-send");
+        p.draft("lab", &v).unwrap();
+        v["action"] = json!("open");
+        assert_eq!(p.draft("lab", &v).unwrap()["content"]["body"], "Discard");
+        assert_eq!(p.pending_count("lab").unwrap(), 0);
     }
 }

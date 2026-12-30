@@ -112,6 +112,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - [Disposable Stalwart](scripts/test-delivery.py) starts private HTTPS, IMAPS and SMTP listeners on loopback with a fresh test CA.
 - The harness creates two example.invalid accounts with temporary credentials and checks the recipient starts empty via verified IMAPS.
 - The [controlled test](crates/providers/live/src/submission/delivery.rs) verifies both TLS logins and connection identities with test-only credentials.
+- Both adapters pass the built Subject worker probes, reject malformed recipients and restore the canceled draft without delivery.
 <!-- m43-evidence -->
 
 ### Recovery backlog
