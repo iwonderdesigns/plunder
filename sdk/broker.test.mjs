@@ -231,3 +231,30 @@ test('bundled plugins coexist with an independently granted guard and share one 
   await assert.rejects(send({}), /unavailable/)
   assert.equal(deliveries, 1)
 })
+
+test('an observer failure retries the original receipt without another transport or peer callback', async () => {
+  const broker = new Broker()
+  const receipts = []
+  let transports = 0
+  let peerCalls = 0
+  await observer(broker, () => ({ hooks: {
+    afterSend(mail, event) {
+      receipts.push([mail.subject, event.id])
+      if (receipts.length === 1) throw Error('worker stopped')
+    }
+  } }))
+  const peer = { ...subject, id: 'test.peer', events: ['afterSend'], permissions: ['mail.headers'],
+    activate: () => ({ hooks: { afterSend() { peerCalls++ } } }) }
+  await broker.enable(JSON.stringify({ ...subjectManifest, ...peer }), peer, 'work', peer.permissions)
+  const input = structuredClone(fixtures.headers)
+  const result = await broker.send(input, [], async () => { transports++ })
+  assert.equal(result.sent, true)
+  assert.deepEqual(result.pending.map(p => p.id), ['test.lifecycle'])
+  input.subject = 'changed'
+  const [delivery] = result.pending
+  assert.deepEqual(await Promise.all([delivery.retry(), delivery.retry()]), [true, true])
+  assert.equal(transports, 1)
+  assert.equal(peerCalls, 1)
+  assert.equal(receipts.length, 2)
+  assert.deepEqual(receipts[0], receipts[1])
+})

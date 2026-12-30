@@ -150,3 +150,12 @@ authenticate an author.
 This single-file prototype accepts manifest.json, index.mts and test.mjs.
 It omits other files and rejects declared resources. Review those three files
 before sharing them. A source archive cannot be installed in the service.
+
+### Retrying an observer in the synthetic broker
+
+When transport succeeds and an observer fails, `Broker.send` returns
+`sent: true` and a `pending` list. Each entry identifies one plugin and
+account. Call its `retry()` method to deliver the frozen header snapshot
+with the original receipt again. Successful peers and transport are never
+called by this method. These handles belong to the trusted test host, last
+only for the session and cannot be serialized.

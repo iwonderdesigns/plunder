@@ -122,13 +122,29 @@ export class Broker {
       throw Error('Send grants changed')
     const receipt = crypto.randomUUID()
     await transport()
-    await Promise.all(sessions.map(s => {
-      s.tail = s.tail.then(async () => {
-        if (current(s)) await s.app.accepted(mail, receipt)
+    const observers = sessions.filter(s => current(s) && s.app.ui.hooks.afterSend)
+    const attempts = observers.map(s => this.#delivery(s, mail, receipt))
+    const results = await Promise.all(attempts.map(attempt => attempt.retry()))
+    const pending = attempts.filter((_, i) => !results[i] && current(observers[i]))
+    return pending.length ? { sent: true, pending } : { sent: true }
+  }
+
+  // Only the synthetic host owns this handle. It never captures transport.
+  #delivery(session: Session, mail: Headers, receipt: string) {
+    const { id, account } = session
+    let acknowledged = false
+    const current = () => this.#sessions.get(key(id, account)) === session
+    const retry = () => {
+      const attempt = session.tail.then(async () => {
+        if (!current()) return false
+        if (acknowledged) return true
+        acknowledged = await session.app.accepted(mail, receipt) && current()
+        return acknowledged
       })
-      return s.tail
-    }))
-    return { sent: true }
+      session.tail = attempt.then(() => {}, () => {})
+      return attempt
+    }
+    return Object.freeze({ id, account, retry })
   }
 
   async receive(headers: Headers) {
