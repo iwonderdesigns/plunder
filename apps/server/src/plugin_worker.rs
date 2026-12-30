@@ -33,12 +33,19 @@ impl Worker {
         }
     }
 
+    fn accepts_reply(self, reply: &str) -> bool {
+        match self {
+            Self::Subject => matches!(reply, "allow" | "cancel"),
+            Self::FollowUps => reply.len() <= self.reply_limit(),
+        }
+    }
+
     pub fn run(self, input: String) -> Option<String> {
         let source = match self {
             Self::FollowUps => crate::follow_ups::SOURCE,
             Self::Subject => crate::subject_check::SOURCE,
         };
-        evaluate(self, source, input).filter(|reply| reply.len() <= self.reply_limit())
+        evaluate(self, source, input).filter(|reply| self.accepts_reply(reply))
     }
 }
 
@@ -57,7 +64,9 @@ async fn read_reply(kind: Worker, reader: impl tokio::io::AsyncRead + Unpin) -> 
     if bytes.len() > kind.reply_limit() {
         return None;
     }
-    String::from_utf8(bytes).ok()
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|reply| kind.accepts_reply(reply))
 }
 
 pub async fn invoke(worker_kind: Worker, input: String) -> Option<String> {
@@ -389,6 +398,15 @@ mod tests {
             Worker::Subject.run(r#""""#.into()).as_deref(),
             Some("cancel")
         );
+        for decision in ["allow", "cancel", "", "Allow", "allow\n", "allow\0", "deny"] {
+            let expected = matches!(decision, "allow" | "cancel").then_some(decision);
+            assert_eq!(
+                read_reply(Worker::Subject, decision.as_bytes())
+                    .await
+                    .as_deref(),
+                expected
+            );
+        }
         let (mut writer, reader) = tokio::io::duplex(7);
         writer.write_all(b"cancel!").await.unwrap();
         assert_eq!(
