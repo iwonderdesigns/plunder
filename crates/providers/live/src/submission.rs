@@ -911,6 +911,56 @@ mod tests {
         assert!(p.identities("a").unwrap().is_empty());
     }
     #[test]
+    fn undo_requires_fresh_recipient_checks_and_replaces_the_envelope() {
+        let (p, mut v) = setup();
+        p.draft("a", &v).unwrap();
+        v["revision"] = json!(1);
+        v["action"] = json!("undo-send");
+        p.draft("a", &v).unwrap();
+        v["action"] = json!("queue");
+        v["content"]["recipient"] = json!("new@example.invalid");
+        for (field, invalid) in [
+            ("recipient", ""),
+            ("cc", "NEW@example.invalid"),
+            ("bcc", "CC@example.invalid"),
+            ("bcc", "bad address"),
+            ("cc", "\r\n"),
+        ] {
+            let mut bad = v.clone();
+            bad["content"][field] = json!(invalid);
+            assert_eq!(
+                p.draft("a", &bad),
+                Err(Error::Invalid),
+                "{field}: {invalid:?}"
+            );
+        }
+        v["content"]["cc"] = json!("");
+        v["content"]["bcc"] = json!("hidden@example.invalid");
+        p.draft("a", &v).unwrap();
+        assert_eq!(
+            p.dispatch_once("a", "draft", 1, || panic!()),
+            Err(Error::Stale)
+        );
+        let envelope: String =
+            p.db.query_row(
+                "SELECT recipients FROM submissions WHERE revision=2",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let (_, mut targets): (String, Vec<String>) = serde_json::from_str(&envelope).unwrap();
+        targets.sort();
+        assert_eq!(targets, ["hidden@example.invalid", "new@example.invalid"]);
+        p.dispatch_once("a", "draft", 2, || Ok("accepted".into()))
+            .unwrap();
+        let events: (i64, i64) =
+            p.db.query_row("SELECT count(*), max(revision) FROM after_send", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(events, (1, 2));
+    }
+    #[test]
     fn invalid_recipients_undo_and_lost_acceptance_never_replay() {
         let (p, mut v) = setup();
         let mut bad = v.clone();
