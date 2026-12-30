@@ -85,6 +85,15 @@ fn restrict_worker() -> io::Result<()> {
     }
     #[cfg(target_os = "linux")]
     {
+        // Existing pipes stay usable. No new file or socket descriptors
+        // are needed by the compiled-in callbacks.
+        setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(0),
+                maximum: Some(0),
+            },
+        )?;
         rustix::thread::set_no_new_privs(true)?;
         // A zero core size alone does not cover piped Linux core handlers.
         rustix::process::set_dumpable_behavior(rustix::process::DumpableBehavior::NotDumpable)?;
@@ -143,6 +152,17 @@ mod tests {
             #[cfg(target_os = "linux")]
             {
                 assert!(rustix::thread::no_new_privs().unwrap());
+                let fds = getrlimit(Resource::Nofile);
+                assert_eq!((fds.current, fds.maximum), (Some(0), Some(0)));
+                for err in [
+                    std::fs::File::open("/dev/null").unwrap_err(),
+                    std::os::unix::net::UnixStream::pair().unwrap_err(),
+                ] {
+                    assert_eq!(
+                        err.raw_os_error(),
+                        Some(rustix::io::Errno::MFILE.raw_os_error())
+                    );
+                }
                 assert_eq!(
                     rustix::process::dumpable_behavior().unwrap(),
                     rustix::process::DumpableBehavior::NotDumpable
