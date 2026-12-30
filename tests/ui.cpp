@@ -4664,6 +4664,11 @@ esac
       }
     };
     capture(800,"Compose");
+    body->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_I, Qt::ControlModifier);
+    QCOMPARE(body->property("text").toString(), "<b><i>Hello</i></b>");
+    QTest::keyClick(app.win, Qt::Key_I, Qt::ControlModifier);
+    QCOMPARE(body->property("text").toString(), "<b>Hello</b>");
     app.click("draftBold");
     QCOMPARE(body->property("text").toString(), "Hello");
     QCOMPARE(body->property("selectedText").toString(), "Hello");
@@ -4674,7 +4679,8 @@ esac
     QMetaObject::invokeMethod(body, "selectAll");
     app.click("draftBold");
     QCOMPARE(body->property("text").toString(), "Hello");
-    app.click("draftBold");
+    body->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_B, Qt::ControlModifier);
     QCOMPARE(body->property("text").toString(), "**Hello**");
     body->setProperty("text","First\nSecond");
     QMetaObject::invokeMethod(body,"selectAll");

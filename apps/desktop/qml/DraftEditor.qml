@@ -379,6 +379,18 @@ Sheet {
         else body.cursorPosition = start + next.length
         body.forceActiveFocus()
     }
+    readonly property bool canEmphasize: visible && body.activeFocus && !body.readOnly &&
+        !externalEditing && format !== "plain" && !app.locked
+    Shortcut {
+        sequence: "Ctrl+B"
+        enabled: editor.canEmphasize
+        onActivated: editor.emphasize(true)
+    }
+    Shortcut {
+        sequence: "Ctrl+I"
+        enabled: editor.canEmphasize
+        onActivated: editor.emphasize(false)
+    }
     function emphasize(bold) {
         const start = body.selectionStart
         const end = body.selectionEnd
