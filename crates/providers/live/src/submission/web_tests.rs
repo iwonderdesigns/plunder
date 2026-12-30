@@ -698,3 +698,49 @@ fn crash_during_required_check_never_releases_a_schedule() {
     p.draft("a", &v).unwrap();
     assert_eq!(p.pending_count("a").unwrap(), 0);
 }
+
+#[test]
+fn a_late_allow_cannot_override_undo_or_reapproval_from_another_window() {
+    for revoke in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || {
+            Profile::open_keyed(&dir.path().join("readonly.sqlite"), String::new(), &[7; 32])
+                .unwrap()
+        };
+        let p = open();
+        let mut v = seed(&p, true, dir.path());
+        let mut policy = json!({"action":"subject-check","generation":v["generation"],
+            "required":true,"permissions":["mail.headers","send.cancel"]});
+        p.manage("a", &policy).unwrap();
+        let other = open();
+        let mid: String =
+            p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
+                .unwrap();
+        let result = p.claim("a", "draft", 2, &mid, |subject| {
+            assert_eq!(subject, "Résumé");
+            assert_eq!(
+                other.claim("a", "draft", 2, &mid, |_| panic!("duplicate check")),
+                Err(Error::Stale)
+            );
+            if revoke {
+                policy["required"] = json!(false);
+                other.manage("a", &policy).unwrap();
+                policy["required"] = json!(true);
+                other.manage("a", &policy).unwrap();
+            } else {
+                v["action"] = json!("undo-send");
+                other.draft("a", &v).unwrap();
+            }
+            Some(true)
+        });
+        assert_eq!(result, Err(Error::Stale));
+        assert_eq!(
+            p.submission_state("a", "draft").unwrap().as_deref(),
+            revoke.then_some("held")
+        );
+        assert_eq!(
+            p.dispatch_once("a", "draft", 2, || panic!("late send")),
+            Err(Error::Stale)
+        );
+    }
+}

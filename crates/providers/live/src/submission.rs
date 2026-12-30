@@ -456,7 +456,7 @@ impl Profile {
                 .query_row("SELECT host,login FROM senders WHERE a=?", [a], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })?;
-        if let Some(state) = self.claim(a, id, revision, &mid)? {
+        if let Some(state) = self.claim(a, id, revision, &mid, self.subject_check)? {
             return Ok(json!({"id":id,"revision":revision,"submission":state}));
         }
         // Only definite non-delivery permits editing the original draft.
@@ -512,13 +512,20 @@ impl Profile {
             )
             .optional()?
             .ok_or(Error::Stale)?;
-        if let Some(state) = self.claim(a, id, revision, &mid)? {
+        if let Some(state) = self.claim(a, id, revision, &mid, self.subject_check)? {
             return Ok(json!({"id":id,"revision":revision,"submission":state}));
         }
         self.reconcile_submission(a, id, revision, transport().ok())
     }
 
-    fn claim(&self, a: &str, id: &str, revision: i64, mid: &str) -> Result<Option<&'static str>> {
+    fn claim(
+        &self,
+        a: &str,
+        id: &str,
+        revision: i64,
+        mid: &str,
+        check: impl FnOnce(&str) -> Option<bool>,
+    ) -> Result<Option<&'static str>> {
         // No database transaction spans a worker call. Only an approved,
         // current connection may disclose the subject of this exact revision.
         let grant = self.subject_grant(a)?;
@@ -568,7 +575,7 @@ impl Profile {
                     )
                     .optional()?
                     .ok_or(Error::Stale)?;
-                let decision = match (self.subject_check)(&subject) {
+                let decision = match check(&subject) {
                     Some(true) => None,
                     Some(false) => Some("subject-required"),
                     None => Some("held"),
