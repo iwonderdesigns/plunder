@@ -79,7 +79,15 @@ async fn supervise(
     budget: Duration,
 ) -> Option<String> {
     match tokio::time::timeout(budget, exchange(worker, input)).await {
-        Ok(result) => result,
+        Ok(None) => {
+            // A write failure or rejected reply can precede child exit.
+            // Finish cleanup here even when the caller retains the handle.
+            if matches!(worker.try_wait(), Ok(None)) {
+                let _ = worker.kill().await;
+            }
+            None
+        }
+        Ok(reply) => reply,
         Err(_) => {
             let _ = worker.kill().await;
             eprintln!("Plugin worker timed out");
@@ -247,6 +255,21 @@ mod tests {
         assert!(result.status.success(), "{result:?}");
         assert!(String::from_utf8_lossy(&result.stdout).contains("1 passed"));
         assert_eq!(before, resources.map(getrlimit));
+    }
+
+    #[tokio::test]
+    async fn oversized_reply_reaps_worker_before_returning() {
+        use std::process::Stdio;
+        let mut child = tokio::process::Command::new("/bin/sh")
+            .args(["-c", "printf '%065537d' 0; exec /bin/sleep 30"])
+            .kill_on_drop(true)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let result = supervise(&mut child, String::new(), Duration::from_secs(2)).await;
+        assert!(result.is_none());
+        assert!(child.try_wait().unwrap().is_some());
     }
 
     #[tokio::test]
