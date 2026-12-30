@@ -529,6 +529,16 @@ test('plugin safe mode blocks activation and leaves sample mail available', asyn
     assert.throws(() => execFileSync(server, ['--follow-ups-worker'], { ...options, input }))
 })
 
+test('installed send guard verifies both decisions without opening a profile', t => {
+  const options = profile(t)
+  const before = readdirSync(options.cwd)
+  const check = () => execFileSync(server, ['--check-send-guard'], options)
+  assert.deepEqual(JSON.parse(check()), { guard: 'plunder.blank-subject', verified: true })
+  options.env.PLUNDER_SAFE_MODE = '1'
+  assert.throws(check, /Required subject check unavailable/)
+  assert.deepEqual(readdirSync(options.cwd), before)
+})
+
 test('bundled subject worker returns only a decision and rejects invalid input', t => {
   const options = profile(t)
   const run = input => execFileSync(server, ['--subject-worker'], { ...options, input }).toString()

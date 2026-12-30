@@ -445,6 +445,10 @@ delivery, provider-side handling of Bcc or live Sent synchronization.
 
 ### Required subject check
 
+Run `build/plunderd --check-send-guard` to test the supervised worker with two
+fixed synthetic subjects. This opens no profile, sends no mail and fails in
+safe mode. It verifies worker availability independently of account consent.
+
 In a sending-enabled test build, open **Preferences → Accounts → More →
 Require a subject check** on a writable account. The bundled plugin requests
 `mail.headers` to read only the saved subject and `send.cancel` to block a

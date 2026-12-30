@@ -337,8 +337,26 @@ fn background_job(args: &[PathBuf]) -> bool {
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> io::Result<()> {
-    const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd provider COMMAND | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
+    const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd --check-send-guard | plunderd provider COMMAND | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
     let mut args: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    if args.len() == 1 && args[0].as_os_str() == "--check-send-guard" {
+        // Exercise the actual blocking dispatch callback, subprocess and
+        // watchdog with fixed probes, without opening any mailbox.
+        let ready = tokio::task::spawn_blocking(|| {
+            subject_check::check("Synthetic check") == Some(true)
+                && subject_check::check(" \u{a0} ") == Some(false)
+        })
+        .await
+        .unwrap_or(false);
+        if !ready {
+            return Err(io::Error::other("Required subject check unavailable"));
+        }
+        println!(
+            "{}",
+            json!({"guard":"plunder.blank-subject","verified":true})
+        );
+        return Ok(());
+    }
     if background_job(&args) {
         // Scheduling is best effort. A restricted environment must still sync.
         let _ = rustix::process::nice(5);
