@@ -153,6 +153,7 @@ impl Profile {
         }
         let tx = self.db.unchecked_transaction()?;
         self.check_generation(a, v)?;
+        let replacing = self.subject_grant(a)?.is_some();
         if v["required"].as_bool().ok_or(Error::Invalid)? {
             if !self.writable(a)? || v["permissions"] != json!(["mail.headers", "send.cancel"]) {
                 return Err(Error::Authorization);
@@ -165,8 +166,12 @@ impl Profile {
                 "INSERT INTO subject_approvals(a,scope,approval) VALUES(?,?,?)",
                 params![a, subject_scope(), auth::random()?],
             )?;
-        } else if tx.execute("DELETE FROM subject_checks WHERE a=?", [a])? == 1 {
-            // Revoking a requirement must never release an existing schedule.
+        } else {
+            tx.execute("DELETE FROM subject_checks WHERE a=?", [a])?;
+        }
+        if replacing {
+            // A pending revision must retain its original required approval.
+            // A first-time requirement still applies to already queued mail.
             tx.execute(
                 "UPDATE submissions SET state='held' WHERE a=? AND state IN ('queued','scheduled','checking')",
                 [a],
@@ -1176,6 +1181,36 @@ mod tests {
             assert_eq!(p.subject_policy("a").unwrap(), "required");
             assert_eq!(
                 p.submission_state("a", "draft").unwrap().as_deref(),
+                Some("held")
+            );
+        }
+    }
+
+    #[test]
+    fn replacing_approval_holds_existing_schedules_and_inflight_checks() {
+        let (p, mut v) = setup();
+        let policy = json!({"action":"subject-check","generation":v["generation"],
+            "required":true,"permissions":["mail.headers","send.cancel"]});
+        p.manage("a", &policy).unwrap();
+        p.draft("a", &v).unwrap();
+        v["id"] = json!("later");
+        v["scheduleAt"] = json!(chrono::Utc::now().timestamp() + 3600);
+        p.draft("a", &v).unwrap();
+        let mid: String =
+            p.db.query_row("SELECT mid FROM submissions WHERE id='draft'", [], |r| {
+                r.get(0)
+            })
+            .unwrap();
+        assert_eq!(
+            p.claim("a", "draft", 1, &mid, |_| {
+                p.manage("a", &policy).unwrap();
+                Some(true)
+            }),
+            Err(Error::Stale)
+        );
+        for id in ["draft", "later"] {
+            assert_eq!(
+                p.submission_state("a", id).unwrap().as_deref(),
                 Some("held")
             );
         }

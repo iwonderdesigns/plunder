@@ -100,6 +100,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 
 - The reviewed worker receives a frozen subject-only object. Undeclared changes and malformed cancellations fail closed.
 - Each approval binds the account connection, reviewed bundle, event and permissions. Missing or changed consent holds the send before subject disclosure.
+- Replacing a required approval even on the same connection holds outstanding schedules and rejects late allow decisions.
 <!-- m43-evidence -->
 
 ### Recovery backlog
