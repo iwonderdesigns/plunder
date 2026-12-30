@@ -416,7 +416,18 @@ Sheet {
             start += text.indexOf(content)
             end = start + content.length
         }
-        const before = format === "markdown" ? (bold ? "**" : "_") : (bold ? "<b>" : "<i>")
+        // Underscores inside a word are literal Markdown. Retain them for
+        // existing standalone emphasis and use stars for partial words.
+        let italic = "_"
+        if (!bold && format === "markdown") {
+            const left = body.text.slice(0, start)
+            const right = body.text.slice(end)
+            const wrapped = left.endsWith("*") && right.startsWith("*") &&
+                (!left.endsWith("**") || left.endsWith("***"))
+            if (wrapped || /[^\s*_]$/.test(left) || /^[^\s*_]/.test(right))
+                italic = "*"
+        }
+        const before = format === "markdown" ? (bold ? "**" : italic) : (bold ? "<b>" : "<i>")
         const after = format === "markdown" ? before : (bold ? "</b>" : "</i>")
         const selected = body.text.slice(start, end)
         if (selected.length >= before.length + after.length &&
