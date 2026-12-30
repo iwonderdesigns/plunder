@@ -29,11 +29,14 @@ export function snippet(template: string, values: Record<string, string>) {
 export type Occurrence = Scope & { series: string; at: number; revision: number; action: string }
 type Phase = 'approved' | 'uncertain' | 'accepted' | 'done'
 export type Ledger = Record<string, { phase: Phase; token: string }>
-export function advanceSend(ledger: Ledger, occurrence: Occurrence,
-  step: 'approve' | 'submit' | 'confirm' | 'finish', recheck: (scope: Scope) => void) {
+export async function advanceSend(ledger: Ledger, occurrence: Occurrence,
+  step: 'approve' | 'submit' | 'confirm' | 'finish', recheck: ReturnType<Scenario['queue']>) {
   const { account, plugin, series, at, revision, action } = occurrence
+  if (!Number.isSafeInteger(at) || !Number.isSafeInteger(revision) || revision < 0 ||
+      [series, action, account, plugin].some(s => typeof s !== 'string' || !s.trim()))
+    throw Error('Review occurrence')
   const id = JSON.stringify([account, plugin, series, at])
-  const token = JSON.stringify([id, revision, action])
+  const token = JSON.stringify([id, revision, action, await recheck.fingerprint])
   const prior = ledger[id]
   recheck({ account, plugin })
   let phase: Phase

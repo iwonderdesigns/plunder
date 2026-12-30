@@ -53,10 +53,16 @@ export class Scenario {
         throw Error('Mail loop')
     }
     review()
-    return (caller: Scope = request.scope) => {
+    const dispatch = (caller: Scope = request.scope) => {
       this.check(caller)
       review()
       return [...request.mail.generatedBy, request.scope.plugin]
     }
+    // Keep private recipients out of the serialized fixture ledger.
+    const { to, cc, bcc, generatedBy } = request.mail
+    const bytes = new TextEncoder().encode(JSON.stringify([to, cc, bcc, generatedBy]))
+    const fingerprint = crypto.subtle.digest('SHA-256', bytes)
+      .then(hash => Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, '0')).join(''))
+    return Object.freeze(Object.assign(dispatch, { fingerprint }))
   }
 }

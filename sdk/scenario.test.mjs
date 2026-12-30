@@ -77,28 +77,33 @@ test('snippet expansion is literal and uploading requires separate consent and a
   assert.throws(() => uploadPlan(allowed, work, parts, '1', [url, '//other.invalid']), /Destination/)
 })
 
-test('recurring approval binds a revision and retries only the confirmed follow-on action', () => {
+test('recurring approval binds a revision and retries only the confirmed follow-on action', async () => {
   const host = new Scenario(approval)
   const review = host.queue(work, mail)
   const due = { ...work, series: 'weekly', at: 1, revision: 1, action: 'archive' }
   let ledger = {}
-  const step = (name, patch = {}) => {
-    ledger = JSON.parse(JSON.stringify(advanceSend(ledger, { ...due, ...patch }, name, review)))
+  const step = async (name, patch = {}, dispatch = review) => {
+    ledger = JSON.parse(JSON.stringify(await advanceSend(ledger, { ...due, ...patch }, name, dispatch)))
   }
-  step('approve')
+  for (const patch of [{ at: NaN }, { at: Infinity }, { revision: -1 }, { series: '' }])
+    await assert.rejects(step('approve', patch), /Review/)
+  await step('approve')
+  const redirected = host.queue(work, { ...mail, to: [], bcc: mail.to })
+  await assert.rejects(step('submit', {}, redirected), /Review/)
+  assert.ok(!JSON.stringify(ledger).includes(mail.to[0]))
   for (const patch of [{ at: 2 }, { revision: 2 }, { action: 'move' }])
-    assert.throws(() => step('submit', patch), /Review/)
-  step('submit')
-  assert.throws(() => step('finish'), /Review/)
-  assert.throws(() => step('submit'), /Review/)
-  step('confirm')
-  assert.throws(() => step('submit'), /Review/)
-  step('finish')
-  assert.throws(() => step('finish'), /Review/)
-  assert.throws(() => step('approve', { revision: 2 }), /Review/)
-  step('approve', { at: 2 })
+    await assert.rejects(step('submit', patch), /Review/)
+  await step('submit')
+  await assert.rejects(step('finish'), /Review/)
+  await assert.rejects(step('submit'), /Review/)
+  await step('confirm')
+  await assert.rejects(step('submit'), /Review/)
+  await step('finish')
+  await assert.rejects(step('finish'), /Review/)
+  await assert.rejects(step('approve', { revision: 2 }), /Review/)
+  await step('approve', { at: 2 })
   host.revoke()
-  assert.throws(() => step('submit', { at: 2 }), /Scope/)
+  await assert.rejects(step('submit', { at: 2 }), /Scope/)
 })
 
 import { ocrPlan } from './search.mts'
