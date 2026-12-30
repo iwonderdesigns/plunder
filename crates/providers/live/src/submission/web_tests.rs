@@ -180,6 +180,13 @@ enum Reply {
 }
 
 fn exercise(gmail: bool, reply: Reply, expected: &str) {
+    exercise_with_guard(gmail, reply, expected, |subject| {
+        assert_eq!(subject, "Résumé");
+        Some(true)
+    });
+}
+
+fn exercise_with_guard(gmail: bool, reply: Reply, expected: &str, guard: fn(&str) -> Option<bool>) {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     let tmp = tempfile::tempdir().unwrap();
     let open = || {
@@ -283,10 +290,7 @@ fn exercise(gmail: bool, reply: Reply, expected: &str) {
         |addr| {
             let mut p = open();
             p.test_web = Some(addr);
-            p.subject_check = |subject| {
-                assert_eq!(subject, "Résumé");
-                Some(true)
-            };
+            p.subject_check = guard;
             p.draft("a", &input)
         },
     );
@@ -323,6 +327,47 @@ fn exercise(gmail: bool, reply: Reply, expected: &str) {
             assert_eq!(draft["content"]["body"], "Hello, 世界");
             assert_eq!(draft["content"]["files"], input["content"]["files"]);
         }
+    }
+}
+
+#[test]
+#[ignore = "requires the built plunderd worker"]
+fn guarded_web_delivery() {
+    for gmail in [true, false] {
+        for (reply, outcome) in [
+            (Reply::Accept, "accepted"),
+            (Reply::Reject, "rejected"),
+            (Reply::Lost, "uncertain"),
+        ] {
+            exercise_with_guard(gmail, reply, outcome, built_guard);
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut p =
+            Profile::open_keyed(&dir.path().join("mail.db"), String::new(), &[7; 32]).unwrap();
+        let mut v = seed(&p, gmail, dir.path());
+        v["action"] = json!("undo-send");
+        p.draft("a", &v).unwrap();
+        p.manage(
+            "a",
+            &json!({"action":"subject-check","generation":v["generation"],"required":true,
+            "permissions":["mail.headers","send.cancel"]}),
+        )
+        .unwrap();
+        v["content"]["subject"] = json!("   ");
+        v["action"] = json!("queue");
+        p.draft("a", &v).unwrap();
+        v["revision"] = json!(3);
+        v["action"] = json!("dispatch");
+        p.subject_check = built_guard;
+        let result = serve(
+            |_, _| panic!("canceled send reached provider"),
+            |addr| {
+                p.test_web = Some(addr);
+                p.draft("a", &v)
+            },
+        );
+        assert_eq!(result.unwrap()["submission"], "subject-required");
+        assert_eq!(p.pending_count("a").unwrap(), 1);
     }
 }
 

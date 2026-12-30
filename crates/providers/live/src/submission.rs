@@ -1609,6 +1609,33 @@ mod tests {
     }
 }
 
+// Explicit integration tests only. Exercise the built worker with synthetic
+// subjects on stdin, never a real account, inherited credentials or arguments.
+#[cfg(test)]
+fn built_guard(subject: &str) -> Option<bool> {
+    use std::process::{Command, Stdio};
+    let program = std::path::PathBuf::from(
+        std::env::var_os("PLUNDER_TEST_GUARD_BIN")
+            .expect("point PLUNDER_TEST_GUARD_BIN at the built plunderd"),
+    );
+    assert!(program.is_absolute());
+    let mut child = Command::new(program)
+        .env_clear()
+        .arg("--subject-worker")
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    serde_json::to_writer(child.stdin.take().unwrap(), subject).unwrap();
+    let output = child.wait_with_output().unwrap();
+    assert!(output.status.success());
+    match output.stdout.as_slice() {
+        b"allow" => Some(true),
+        b"cancel" => Some(false),
+        _ => panic!("invalid worker decision"),
+    }
+}
+
 #[cfg(test)]
 fn assert_events(p: &Profile, a: &str, mid: &str, count: i64) {
     let events: (i64, i64) =

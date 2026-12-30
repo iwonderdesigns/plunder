@@ -104,6 +104,7 @@ Scope follows [PLAN.md](PLAN.md#m4--complete-daily-mail-workflow). Keep sending 
 - The service checks the approval shown by Preferences before disabling the guard. A stale dialog cannot remove a newer approval.
 - An encrypted history records up to 100 guard transitions per account. Approval, cancellation, missing consent and worker failure remain distinct.
 - The release service self-test runs the same supervised callback used for dispatch. Synthetic allow, cancel and safe mode checks passed.
+- Gmail and JMAP loopback tests with the built worker passed acceptance, rejection, lost response and blank subject cancellation before provider contact.
 <!-- m43-evidence -->
 
 ### Recovery backlog
