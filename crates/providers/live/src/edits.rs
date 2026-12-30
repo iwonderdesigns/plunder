@@ -268,6 +268,7 @@ impl Profile {
         f: &Flags,
         undo: Option<(&str, &str, &str, &Action)>,
         activity: Option<(i64, bool)>,
+        stale_batch: Option<&str>,
     ) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         tx.execute("DELETE FROM local_seen WHERE a=? AND id=?", params![a, id])?;
@@ -279,6 +280,12 @@ impl Profile {
             return Err(Error::Missing);
         }
         Self::set_star(&tx, a, id, f.starred)?;
+        if let Some(batch) = stale_batch {
+            tx.execute(
+                "DELETE FROM edit_undo WHERE a=? AND id=? AND batch=?",
+                params![a, id, batch],
+            )?;
+        }
         if let Some((batch, inverse, generation, action)) = undo
             && self.generation(a)? == generation
             && self.writable(a)?
@@ -312,7 +319,7 @@ impl Profile {
             .collect::<rusqlite::Result<Vec<String>>>()?;
         for id in ids {
             match s.flags(&id) {
-                Ok(f) => self.save_flags(a, &id, &f, None, None)?,
+                Ok(f) => self.save_flags(a, &id, &f, None, None, None)?,
                 Err(Error::Missing) => {
                     self.db
                         .execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
@@ -456,20 +463,19 @@ impl Profile {
                 "SELECT expected FROM edit_undo WHERE a=? AND id=? AND generation=? AND batch=? AND inverse=?",
                 params![a,id,generation,token,field(request,"action")?],|r|r.get(0)).optional()?.ok_or(Error::Stale)?;
             if before.snapshot(action, true) != expected {
-                self.db.execute(
-                    "DELETE FROM edit_undo WHERE a=? AND id=? AND batch=?",
-                    params![a, id, token],
-                )?;
+                // Retire the stale undo and show what the provider returned
+                // together, without submitting an inverse mutation.
+                self.save_flags(a, id, &before, None, None, Some(token))?;
                 return Err(Error::Stale);
             }
         }
         if action.matches(&before) {
-            return self.save_flags(a, id, &before, None, None);
+            return self.save_flags(a, id, &before, None, None, None);
         }
         if let Action::Move { from, .. } = action
             && !before.labels.contains(from)
         {
-            self.save_flags(a, id, &before, None, None)?;
+            self.save_flags(a, id, &before, None, None, None)?;
             return Err(Error::Stale);
         }
         // Consume the reversal before transport so a lost acknowledgement
@@ -519,7 +525,14 @@ impl Profile {
                     .inverse(&before)
                     .map(|inverse| (b, inverse, generation, action))
             });
-        self.save_flags(a, id, &after, receipt, Some((seq, action.matches(&after))))?;
+        self.save_flags(
+            a,
+            id,
+            &after,
+            receipt,
+            Some((seq, action.matches(&after))),
+            None,
+        )?;
         if !action.matches(&after) {
             return Err(Error::Stale);
         }
@@ -755,13 +768,23 @@ mod tests {
         a.starred = false;
         p.apply_edit("a", &mut a, "same", &Action::Star(true), &edit)
             .unwrap();
+        a.starred = false;
+        assert_eq!(
+            p.apply_edit("a", &mut a, "same", &Action::Star(false), &undo),
+            Err(Error::Stale)
+        );
+        assert_eq!(a.calls, 2);
+        assert!(p.undo_targets("a").unwrap().is_none());
+        assert_eq!(p.headers("a", 0).unwrap()["headers"][0]["starred"], false);
+        p.apply_edit("a", &mut a, "same", &Action::Star(true), &edit)
+            .unwrap();
         p.access("a", false).unwrap();
         assert!(p.undo_targets("a").unwrap().is_none());
         assert_eq!(
             p.apply_edit("a", &mut a, "same", &Action::Star(false), &undo),
             Err(Error::Stale)
         );
-        assert_eq!(a.calls, 2);
+        assert_eq!(a.calls, 3);
     }
 
     #[test]
