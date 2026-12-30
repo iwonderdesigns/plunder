@@ -6,6 +6,22 @@ use std::{
 };
 
 const LIMIT: usize = 131072;
+const OUTPUT_LIMIT: usize = 65536;
+
+// Enforce the reply budget in the parent even if the child misbehaves.
+async fn read_reply(reader: impl tokio::io::AsyncRead + Unpin) -> Option<String> {
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    reader
+        .take(OUTPUT_LIMIT as u64 + 1)
+        .read_to_end(&mut bytes)
+        .await
+        .ok()?;
+    if bytes.len() > OUTPUT_LIMIT {
+        return None;
+    }
+    String::from_utf8(bytes).ok()
+}
 
 pub async fn invoke(mode: &'static str, input: String) -> Option<String> {
     if input.len() > LIMIT || std::env::var_os("PLUNDER_SAFE_MODE").is_some() {
@@ -33,11 +49,11 @@ async fn dispatch(mode: &str, input: String) -> Option<String> {
     let mut pipe = worker.stdin.take()?;
     pipe.write_all(input.as_bytes()).await.ok()?;
     drop(pipe);
-    let output = worker.wait_with_output().await.ok()?;
-    if !output.status.success() {
+    let output = read_reply(worker.stdout.take()?).await?;
+    if !worker.wait().await.ok()?.success() {
         return None;
     }
-    String::from_utf8(output.stdout).ok()
+    Some(output)
 }
 
 pub fn child(source: &str) -> io::Result<()> {
@@ -70,5 +86,32 @@ pub fn evaluate(source: &str, input: String) -> Option<String> {
             run.call::<_, String>((input,))
         })
         .ok()?;
-    (output.len() <= 65536).then_some(output)
+    (output.len() <= OUTPUT_LIMIT).then_some(output)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reply_limit_is_in_bytes_and_does_not_wait_for_eof_on_overflow() {
+        use tokio::io::AsyncWriteExt;
+        let valid = "é".repeat(OUTPUT_LIMIT / 2);
+        assert_eq!(
+            read_reply(valid.as_bytes()).await.as_deref(),
+            Some(valid.as_str())
+        );
+        assert_eq!(read_reply(&[0xff][..]).await, None);
+        let (mut writer, reader) = tokio::io::duplex(OUTPUT_LIMIT + 1);
+        writer
+            .write_all(&vec![b'x'; OUTPUT_LIMIT + 1])
+            .await
+            .unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(1), read_reply(reader))
+                .await
+                .unwrap(),
+            None
+        );
+    }
 }
