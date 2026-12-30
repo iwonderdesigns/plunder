@@ -13,6 +13,35 @@ build/plunder-dev plugin test plugins/subject-check
 
 The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports three reviewed bundles, Follow-ups for sample Work, Draft Tools for saved sample drafts and Subject check for controlled sending. Local scaffolds stay in the simulator.
 
+## Preview changes while editing
+
+Run the first command in a separate terminal and save a change to your
+scaffold. Each successful save prints a fresh JSON summary with a source
+digest and declared contributions. The preview checks the manifest, entry
+point and test file without executing them. Use the test command above for
+behavior. Stop the watcher with Ctrl+C.
+
+```sh
+build/plunder-dev plugin preview plugins/subject-check --watch
+```
+
+For a working example of a native callback, try the bundled Draft Tools
+worker. Keep `plunderd` next to `plunder-dev`. No running service is needed.
+
+```sh
+build/plunder-dev plugin preview draft-tools --example
+cp plugins/draft-tools/fixture.json /tmp/plunder-draft.json
+build/plunder-dev plugin preview draft-tools --fixture /tmp/plunder-draft.json --watch
+```
+
+Remove the optional `file` field and save. The preview leaves `{{file}}`
+in the body and reports a missing selection. Restore the field with fictional
+text and change `subject` or `recipient` to see the expanded body. All three
+required fields (`body`, `subject`, `recipient`) are strings. The worker
+uses the compiled bundle, so rebuild after editing its JavaScript. To try
+brokered edits and simulated queueing, follow the
+[sample draft walkthrough](../README.md#review-a-sample-draft-with-draft-tools).
+
 ## Check plugin permissions
 
 Use the native broker to test what a proposed grant would allow. The CLI
