@@ -136,6 +136,13 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS draft_copy_conflicts(mid TEXT PRIMARY KEY REFERENCES draft_copies(mid) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS draft_conflict_versions(mid TEXT PRIMARY KEY REFERENCES draft_copy_conflicts(mid) ON DELETE CASCADE,version TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS submissions(a TEXT,id TEXT,revision INTEGER,generation TEXT,mid TEXT UNIQUE,raw BLOB,recipients TEXT,due INTEGER,state TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE RESTRICT);
+ CREATE TRIGGER IF NOT EXISTS hold_removed_sender AFTER DELETE ON senders BEGIN
+    UPDATE submissions SET state='held' WHERE a=old.a AND state IN ('queued','scheduled','checking');
+ END;
+ CREATE TRIGGER IF NOT EXISTS hold_removed_alias AFTER DELETE ON sender_aliases BEGIN
+    UPDATE submissions SET state='held' WHERE a=old.a AND state IN ('queued','scheduled','checking')
+        AND json_extract(recipients,'$[0]')=old.address;
+ END;
  CREATE TABLE IF NOT EXISTS receipts(a TEXT REFERENCES accounts ON DELETE CASCADE,mid TEXT,provider_id TEXT,accepted INTEGER,draft_id TEXT,UNIQUE(a,draft_id),PRIMARY KEY(a,mid));
  CREATE TABLE IF NOT EXISTS after_send(
     seq INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT NOT NULL, mid TEXT NOT NULL,

@@ -826,7 +826,7 @@ mod tests {
         v["action"] = json!("open");
         let opened = p.draft("a", &v).unwrap();
         assert_eq!(opened["content"]["identity"], alias);
-        assert_eq!(opened["submission"], "queued");
+        assert_eq!(opened["submission"], "held");
         assert_eq!(p.sender("a").unwrap().unwrap(), "lab@example.invalid");
         v["action"] = json!("dispatch");
         v["now"] = json!(true);
@@ -870,6 +870,41 @@ mod tests {
         assert_eq!(
             p.dispatch_once("a", "draft", 2, || panic!()),
             Err(Error::Stale)
+        );
+    }
+
+    #[test]
+    fn removing_one_alias_holds_only_its_unsent_work() {
+        let (p, mut v) = setup();
+        let alias = "alias@example.invalid";
+        p.db.execute("INSERT INTO sender_aliases VALUES('a',?)", [alias])
+            .unwrap();
+        v["scheduleAt"] = json!(chrono::Utc::now().timestamp() + 3600);
+        p.draft("a", &v).unwrap();
+        v["sender"] = json!(alias);
+        for id in ["later", "in-flight"] {
+            v["id"] = json!(id);
+            p.draft("a", &v).unwrap();
+        }
+        p.db.execute_batch(
+            "UPDATE submissions SET state='uncertain' WHERE id='in-flight';
+            DELETE FROM sender_aliases WHERE a='a'",
+        )
+        .unwrap();
+        p.db.execute("INSERT INTO sender_aliases VALUES('a',?)", [alias])
+            .unwrap();
+        p.db.execute("UPDATE submissions SET due=0", []).unwrap();
+        assert_eq!(
+            p.due_schedules().unwrap(),
+            vec![("a".into(), "draft".into(), 1)]
+        );
+        assert_eq!(
+            p.submission_state("a", "later").unwrap().as_deref(),
+            Some("held")
+        );
+        assert_eq!(
+            p.submission_state("a", "in-flight").unwrap().as_deref(),
+            Some("uncertain")
         );
     }
 
@@ -946,7 +981,13 @@ mod tests {
                     p.dispatch_once("a", "draft", 1, || panic!("transport after {change}")),
                     Err(Error::Stale)
                 );
-                let expected = if scheduled { "scheduled" } else { "queued" };
+                let expected = if change == "DELETE FROM edit_grants" {
+                    "held"
+                } else if scheduled {
+                    "scheduled"
+                } else {
+                    "queued"
+                };
                 assert_eq!(
                     p.submission_state("a", "draft").unwrap().as_deref(),
                     Some(expected)
