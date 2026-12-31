@@ -235,6 +235,24 @@ Pane {
         refreshDue = true
         service.refresh()
     }
+    // A cached account may predate IMAP role discovery. Let the first
+    // page render, then check each eligible connection only once per window.
+    property var checkedArchives: []
+    readonly property var archiveCandidate: service?.accounts.find(a =>
+        a.provider === "imap" && a.status === "connected" && a.writable && a.generation &&
+        a.archiveHelp && a.policy?.mode !== "manual" &&
+        !checkedArchives.includes(JSON.stringify([a.account, a.generation])))
+    Timer {
+        interval: 350
+        running: live.visible && live.app.visible && !live.app.locked && !live.app.settingsOpen &&
+                 !live.localEditor && !live.popupOpen && !live.busy && !live.selecting &&
+                 !live.service?.busy && !!live.archiveCandidate
+        onTriggered: {
+            const a = live.archiveCandidate
+            if (a && live.service.discoverArchive(a.account, a.generation))
+                live.checkedArchives = live.checkedArchives.concat(JSON.stringify([a.account, a.generation]))
+        }
+    }
     property string editError: ""
     property string operation: ""
     property int processed: 0
