@@ -19,6 +19,8 @@ Check icons against `design/components/Icon.html`. The asset compiler already co
 
 ## Review the interaction
 
+- Apply [While work is pending](../../../DESIGN.md#while-work-is-pending) before choosing a loading state. Walk through two consecutive actions with a slow provider. Identify the immediate visible change, next focus target, available commands and recovery path. Review every disabled control against the data or permission it actually needs.
+- Check the same sequence by keyboard and pointer. For example, focus an unopened row and press E three times with the first write still pending. Each press should act on the newly focused row. Check the empty list, a rejected middle move and a late refresh after the user navigates away.
 - At 1120 logical pixels and above, start with a 232-pixel sidebar and a 360-pixel list. Between 900 and 1119, switch the sidebar to a drawer. Below 900, give the list or reader the available width. Test both sides of an affected breakpoint.
 - Keep focus distinct from selection and unread status. Verify the command with a pointer and keyboard. Escape dismisses the topmost surface first. Returning to the list restores the selection and scroll position. Single-letter shortcuts must stay inactive during text entry.
 - Route window close and editor cancel through the same unsaved-draft check. Focus **Keep editing** in the confirmation. Verify that it preserves the text and that **Discard** closes the window only if the user requested window close.

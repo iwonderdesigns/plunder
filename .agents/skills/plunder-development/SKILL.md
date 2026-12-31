@@ -21,13 +21,21 @@ Read the relevant product decision and milestone using the precedence in `AGENTS
 | Node workspaces and strict TypeScript checking | Root `package.json`, `package-lock.json` and `tsconfig.json` |
 | Experimental TypeScript API | `sdk/index.mts`, `sdk/simulator.mts`, `plugins/follow-ups/` |
 
+## Keep input responsive
+
+Follow [P10 and the performance guidance](../../../PLAN.md#responsiveness-during-background-work). Trace the path from input to the first visible result and the next usable action. Identify the minimum data each command needs. Keep unrelated reads, refreshes and automatic writes out of its availability check.
+
+- Prefer local results and optimistic updates for safe, reversible edits. Keep provider work off the UI thread. Cancel superseded reads and ignore stale replies. Preserve accepted writes across view changes.
+- If a worker handles one write at a time, queue eligible actions in order. Capture account, connection generation and message ID at input time. Correlate each reply to its operation. Recheck permissions and target identity before execution. Never redirect a queued action to the current cursor.
+- Reapply outstanding edits over fresh data. On rejection, undo only that action's effect and keep later work intact. Reconcile uncertain outcomes before retrying. Explain conflicts, queue limits and any unavoidable wait.
+
 ## Follow a mailbox action
 
-For example, trace archive from the reader button and keyboard shortcut to `Main.qml`, through `dispatch` and `Command`, to the new snapshot. Share one action between input paths. Put the mutation and its invariants in the core. Keep view state such as the selected folder in the UI.
+Trace Archive from the reader button and shortcut through `CommandRegistry.qml` and `Main.qml`. Follow connected mail through `LiveMailbox.qml` and `ProviderSetup`, and sample edits through `MailboxEdits.qml` and the bridge. Share one action between input paths. Keep mailbox invariants in Rust and view state such as the selected folder in the UI.
 
 In the preview, Archive and Trash change a message's location while preserving its original folder and role. Restore returns it to that origin, including Sent or Drafts. Use Inbox as the fallback for older archived or trashed records without an origin. Undo reverses the most recent move. A repeated move to the same destination must leave the undo target and move revision intact. Check the sequence Archive → Trash → Restore → Undo → Restore.
 
-Use message identity across reordering and filtering. Exercise removal of the selected row, the last row and an empty result. For future account-backed data, scope provider IDs by account. Avoid tying a new provider to a single service's folder or label semantics.
+Use message identity across reordering and filtering. Exercise removal of the selected row, the last row and an empty result. Avoid tying a new provider to a single service's folder or label semantics.
 
 ## Preserve the running mailbox
 

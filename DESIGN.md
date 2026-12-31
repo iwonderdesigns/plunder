@@ -24,11 +24,12 @@ Contents: [Principles](#1-principles) · [Layout](#2-layout) · [Color](#3-color
 
 The plan asks for "a quiet, fast desktop mail client" that works entirely from the keyboard.
 
-1. **Mail comes first.** The message is the brightest, largest thing on screen. Color is reserved for selection, unread mail, accounts, labels and status.
-2. **The keyboard is a complete path.** Every action has a named command. Focus is always visible, and going back returns you to where you were.
-3. **Say what is true.** Show offline, stale, partial and uncertain states plainly. Never imply that a message was delivered, a search was complete or a plugin was contained unless the app knows it.
-4. **Belong to the desktop.** Mac uses native window controls and menus. Omarchy uses its live theme, borderless and tiled. Structure and behavior stay the same on both.
-5. **Customization cannot break legibility.** Themes and layouts can change almost everything (U05, U08), but contrast, focus and minimum sizes are enforced.
+1. **Keep pace with the user.** Show the effect of an action immediately and keep the next safe action available, even during first sync (P09–P10). Design the [pending state](#while-work-is-pending) alongside the finished screen.
+2. **Mail comes first.** The message is the brightest, largest thing on screen. Color is reserved for selection, unread mail, accounts, labels and status.
+3. **The keyboard is a complete path.** Every action has a named command. Focus is always visible, and going back returns you to where you were.
+4. **Say what is true.** Show offline, stale, partial and uncertain states plainly. Never imply that a message was delivered, a search was complete or a plugin was contained unless the app knows it.
+5. **Belong to the desktop.** Mac uses native window controls and menus. Omarchy uses its live theme, borderless and tiled. Structure and behavior stay the same on both.
+6. **Customization cannot break legibility.** Themes and layouts can change almost everything (U05, U08), but contrast, focus and minimum sizes are enforced.
 
 ## 2. Layout
 
@@ -207,6 +208,15 @@ Focus, selection, unread and hover are separate and can all apply to one row (Pl
 | Disabled | Muted and inert. Explain why if it isn't obvious. |
 | Multi-selected | Checkbox plus `selection-quiet`. A bar shows the count and scope. |
 
+### While work is pending
+
+Design each interaction through the next input. Specify what the user sees immediately, where focus goes, which actions remain available and what happens if the request fails.
+
+- **Start with what is known.** Show cached content and enable each command as soon as its target, permissions and required data are known. Use the same rules for buttons, menus and shortcuts. A body download or automatic read update should leave header actions available.
+- **Keep the user moving.** Reflect reversible edits in the list, reader and affected counts immediately. Accept successive actions on other items while earlier writes finish. Keep navigation, typing and scrolling available. Avoid moving controls as progress appears.
+- **Keep feedback honest.** Use local progress for work that must wait. Explain genuine conflicts and preserve required confirmations. A queued request can show as pending. Reserve success messages for confirmed outcomes, especially sending and permanent deletion.
+- **Recover in place.** Restore only the change that failed. Preserve later actions, the current focus, scroll position and unsaved text. If the outcome is uncertain, identify the affected item and explain how to check it before retrying.
+
 ### Loading, empty and failed
 
 - **Loading.** Show cached mail immediately. Use a progress line in the affected region, never a full-window spinner.
@@ -312,7 +322,7 @@ Uncertain mail never shows a plain Retry. "Send again anyway" warns that the rec
 - Escape closes the topmost temporary surface before it navigates back.
 - Tab moves between regions and controls. Arrow keys move within lists, menus and toolbars. *(Proposed)*
 - Selection follows the message, not its position. When undo, sync or a filter moves rows, the same message stays selected and in view.
-- After archiving, select the nearest neighbor. Mark it read only once it has actually been displayed (Plan).
+- With the list focused, E acts on the focused message even if the reader is empty. When a row leaves the view, move focus to the next row, or the previous row at the end. Each deliberate press can act on the new target immediately. Ignore held-key auto-repeat for Archive. Moving focus alone must never fetch the body or mark it read.
 - Omarchy shows keycaps on Compose, Search and Reply. Mac shows shortcuts in menus and tooltips.
 - Drag and drop always has a keyboard alternative.
 
@@ -399,6 +409,8 @@ Settled by the owner on 28 December 2026 and recorded in [DECISIONS.md](DECISION
 - [ ] Works at 640 × 480, 800 × 1000, 1024 × 768, 1100 × 800 and 1440 × 1024 as applicable.
 - [ ] On Mac, check docked, hidden and drawer states, inactive selection, tab placement, native button clearance and focus after resizing. Verify the View command and toolbar button agree.
 - [ ] Every action works from the keyboard, focus is visible, and Escape returns to the right place.
+- [ ] With a slow dependency, the first input gives visible feedback and the next safe keyboard or pointer action works before the reply. Check idle and during sync.
+- [ ] A failed or late reply preserves later actions, focus, scroll position and edits. Pending and confirmed outcomes are distinguishable.
 - [ ] Matches its wireframe side by side at the listed size, and each component matches the sizes in its note.
 - [ ] Anything specified but not built is listed in the README.
 - [ ] Unread, selected, focused and hover states are distinct, including in combination.

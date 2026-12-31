@@ -21,6 +21,16 @@ Run from the repository root. Reproduce a reported failure with a fixed fixture 
 
 For native tests use real input events and stable object names. Wait for the window and async snapshot with Qt's retrying assertions. Use temporary directories for filesystem watches. Check Qt warnings, typing with shortcuts enabled elsewhere, undo after selection changes and closing the engine with queued work when relevant. Repeat timing-sensitive tests with `ctest --test-dir build -R desktop --repeat until-fail:3 --output-on-failure` after building.
 
+## Test responsiveness
+
+For interactions that depend on background work, verify what the user can do before completion. Use a synthetic provider or service with an explicit signal to release a delayed response. Avoid fixed sleeps as evidence of speed.
+
+1. Hold the first response. Use real input and assert the immediate visible state, focus and availability of the next safe action while the request is still pending.
+2. Repeat the action on different targets or change views. Verify the intended IDs and order, including identical IDs in different accounts. Release the responses, reject a middle change and check that later actions survive. Check a stale refresh and a full queue where applicable.
+3. Compare idle and active sync. Report what was exercised and any remaining waits. For latency claims, follow the [measurement plan](../../../PLAN.md#initial-engineering-budgets) and separate feedback, next usable action and completion. A passing functional test establishes ordering only.
+
+In `tests/ui.cpp`, use `liveImapArchive` for an unopened row, a slow body load and an automatic read update. Use `queuedArchives` for three distinct E presses and a rejected middle write. Use `progressiveSync` for navigation during backfill.
+
 ## Exercise the failing sequence
 
 Choose the relevant examples below. For native tests, reuse the `Desktop` helper in `tests/ui.cpp` to open the real window, inspect message IDs and check `app.errors` for QML warnings.

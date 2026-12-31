@@ -5,6 +5,8 @@
 ## Verification
 
 <!-- List commands, platforms, results and anything unverified. For fixes, describe the regression test and the original failure. -->
+<!-- For interactive changes, what feedback appeared immediately? Which next action worked while the first was pending?
+Describe idle and sync checks, failure recovery, any remaining waits and any measured timings. -->
 
 ## Review notes
 

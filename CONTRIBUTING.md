@@ -75,6 +75,8 @@ For a bug fix, add a regression test that fails on the original behavior. Keep s
 
 For visible changes, read [DESIGN.md](DESIGN.md) sections 12–14 and the relevant [component notes and wireframes](design/README.md). Run `bash .agents/skills/plunder-test/scripts/capture.sh` and inspect the generated comparison at actual size. Check the affected states at 1440 × 1024 and 800 × 1000 where applicable, plus either side of any changed breakpoint. Report the actual OS, theme, focus behavior and any remaining differences. A Mac palette on Linux only verifies that palette on Linux.
 
+For interactive changes, review [what stays usable while work is pending](DESIGN.md#while-work-is-pending). Slow down a synthetic dependency, perform the next action before the first finishes and check recovery after a failure. Compare idle use with active sync. Report remaining waits and use the [performance guidance](PLAN.md#responsiveness-during-background-work) for timing claims.
+
 ## Send and review a pull request
 
 Use a focused branch. Run `bin/check` before submitting an integrated change and record the checks that actually ran. Include relevant lockfile updates. Exclude local profiles, generated builds, credentials and private logs. Use the [pull request template](.github/pull_request_template.md) to explain the outcome, evidence and remaining risks.

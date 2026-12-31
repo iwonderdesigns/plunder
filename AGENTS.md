@@ -12,6 +12,14 @@ Plunder is a native mail client for macOS and Linux. Omarchy on Wayland is the r
 - Preserve the product defaults when extending the preview. Persistent mail belongs in encrypted SQLite. Cache new inbox bodies per P03. Fetch other bodies and attachments on demand. Block remote images by default and keep tracking controls independent. See P01–P08 for the full decisions.
 - Treat responsiveness as a requirement for every feature (P09–P10). Show cached results promptly, keep blocking work off the UI thread and give user actions priority over background updates. Bound cache growth and protect offline pins and unsaved work. For affected interactions, check performance both idle and during sync using the [performance guidance](PLAN.md#responsiveness-during-background-work).
 
+## Keep the next action available
+
+Design for the user's whole sequence (P10). Before implementing an interaction, identify what changes on the first input, what the user can do next while work is pending, and how failure affects their place and their work. Follow [the interaction rules](DESIGN.md#while-work-is-pending).
+
+Use available local state to enable commands. Apply safe, reversible changes immediately and queue independent actions when a worker is busy. Restrict only actions with a real conflict, missing permission or missing prerequisite. Preserve confirmations, privacy and recovery guarantees.
+
+For affected workflows, hold a dependency open in a test and exercise the next input before releasing it. Report what stayed usable, how failure was handled and any waits that remain. Distinguish observed behavior from measured latency.
+
 ## Design requirements for every user-visible change
 
 1. **Before editing**, read the current [design workflow](.agents/skills/plunder-design/SKILL.md), [design system instructions](design/README.md) and relevant sections of [DESIGN.md](DESIGN.md), including the corrections and checklist in sections 12–14. Check the working tree for updated specs and controls, including uncommitted changes. Identify the exact wireframe, its dimensions, component notes, states and semantic tokens that apply.

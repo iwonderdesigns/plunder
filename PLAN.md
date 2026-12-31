@@ -550,8 +550,11 @@ Use deterministic screenshots with fixed clock, locale, font, scale and seed. Dr
 Apply P10 across the app. When someone switches folders, opens a message or changes a search, respond to the input immediately. Show available local data first and refresh it in place. Preserve focus, selection and scroll position as updates arrive. If data is missing, show progress promptly and let the user move on without waiting for the request.
 
 - Give explicit user requests first use of CPU, disk and network capacity. Run routine sync, indexing and cache cleanup at low priority. Use short batches, yield between them and avoid holding database locks across network requests. Discard stale results when the user changes views.
+- Let users continue while a worker serializes writes. Capture each accepted action against its original target. Keep queues bounded, preserve ordering for dependent operations and explain when capacity prevents acceptance. Reconcile each result against the latest local state without overwriting later edits.
 - Reuse recent views and previously requested content within bounded memory and encrypted disk caches. Respect per-account retention and offline pins. Under disk pressure, reclaim eligible, refetchable entries least recently used first. Pause optional cache writes before they crowd out drafts or queued changes. Keep on-demand downloads and remote image privacy rules intact.
 - Compare the same navigation, scrolling and reading actions with the app idle and during first sync or indexing. Record time to first visible feedback separately from time to usable content. Check cold and warm paths. For cache changes, measure disk growth across repeated use and exercise eviction with a small budget. Verify pinned mail and unsaved work survive.
+
+For repeated actions, also measure the time until the next valid input takes effect. Record provider completion separately. A progress indicator alone cannot demonstrate that the workflow stays usable. Hold the first response open, issue three commands on different targets and reject the middle command. Verify all three inputs take effect before confirmation and only the rejected change rolls back. See the [interaction checks](DESIGN.md#while-work-is-pending) and [test procedure](.agents/skills/plunder-test/SKILL.md#test-responsiveness).
 
 ### Initial engineering budgets
 
