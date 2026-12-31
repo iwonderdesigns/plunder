@@ -64,8 +64,9 @@ fn controlled_archive() {
             .unwrap()
             .contains("Synthetic archive body")
     );
+    change(&p, &archived, "star");
+    assert_eq!(row(&p, "archive")["starred"], true);
     change(&p, &archived, "inbox");
-    row(&p, "inbox");
     p.sync("lab", None).unwrap();
     row(&p, "inbox");
     assert_eq!(p.browse("*", 0, "archive", "", false).unwrap()["total"], 0);

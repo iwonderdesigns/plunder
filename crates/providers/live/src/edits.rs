@@ -119,6 +119,7 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
     }
     fn flags(&mut self, id: &str) -> Result<Flags> {
         let id = safe_id(id)?;
+        self.select_message(id, true)?;
         match self {
             Session::Gmail(w) => {
                 let v = w.get(&format!("{GMAIL}/messages/{id}?format=minimal"))?;
@@ -182,7 +183,7 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                         (unread, has("FLAGGED")?)
                     };
                 Ok(Flags {
-                    labels: vec!["INBOX".into()],
+                    labels: vec![folder.clone()],
                     unread,
                     starred,
                     ..Flags::default()
@@ -387,7 +388,7 @@ impl Profile {
                         from: inbox,
                         to: other,
                     }
-                } else if matches!(config, Config::Jmap { .. }) {
+                } else if matches!(config, Config::Jmap { .. }) || v["action"] == "inbox" {
                     Action::Move {
                         from: other,
                         to: inbox,

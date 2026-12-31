@@ -206,6 +206,10 @@ impl Profile {
             }
             self.reconcile_edits(a, s)?;
             self.flush_views(a, s)?;
+            // A queued read or edit may have selected Archive.
+            if s.archive_scan() {
+                s.select_folder("INBOX", false)?;
+            }
             self.prefetch_bodies(a, s)?;
             // Sent discovery changes the selected folder. Do it only after
             // every INBOX operation and never use this session afterwards.
