@@ -108,14 +108,6 @@ impl Action {
     }
 }
 
-fn uid(id: &str, epoch: u32) -> Result<u32> {
-    let (prefix, suffix) = id.split_once('-').ok_or(Error::Invalid)?;
-    let n = suffix.parse::<u32>().map_err(invalid)?;
-    if prefix != epoch.to_string() || n == 0 || n.to_string() != suffix {
-        return Err(Error::Stale);
-    }
-    Ok(n)
-}
 pub(super) trait MailEdits {
     fn check_write_access(&mut self) -> Result<()>;
     fn flags(&mut self, id: &str) -> Result<Flags>;
@@ -168,7 +160,7 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                 })
             }
             Session::Imap(c, epoch) => {
-                let n = uid(id, *epoch)?;
+                let n = pages::imap_uid(id, "INBOX", *epoch)?;
                 let rows = c.uid_fetch(n.to_string(), "(UID FLAGS)").map_err(offline)?;
                 // An unsolicited update can precede the requested flags.
                 let (unread, starred) =
@@ -214,14 +206,14 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
             }
             Session::Imap(c, epoch) => {
                 if let Action::Move { to, .. } = action {
-                    c.uid_mv(uid(id, *epoch)?.to_string(), to)
+                    c.uid_mv(pages::imap_uid(id, "INBOX", *epoch)?.to_string(), to)
                         .map_err(offline)?;
                     return Ok(());
                 }
                 let (_, flag, add) = action.flag()?;
                 let op = if add { "+" } else { "-" };
                 c.uid_store(
-                    uid(id, *epoch)?.to_string(),
+                    pages::imap_uid(id, "INBOX", *epoch)?.to_string(),
                     format!("{op}FLAGS.SILENT ({flag})"),
                 )
                 .map_err(offline)?;
@@ -1084,9 +1076,9 @@ mod tests {
             true
         );
         assert!(Action::Inbox(false).flag().is_err());
-        assert_eq!(uid("3-1", 3), Ok(1));
+        assert_eq!(pages::imap_uid("3-1", "INBOX", 3), Ok(1));
         for id in ["2-1", "3-0", "3-1:2", "3-*", "3-1,2"] {
-            assert!(uid(id, 3).is_err())
+            assert!(pages::imap_uid(id, "INBOX", 3).is_err())
         }
     }
 }

@@ -237,9 +237,29 @@ pub(super) fn imap_flags(flags: &[imap::types::Flag<'_>]) -> (bool, bool) {
     (unread, starred)
 }
 
+// Inbox keeps its original identity. UIDs and UIDVALIDITY are mailbox-local.
+pub(super) fn imap_prefix(folder: &str, epoch: u32) -> String {
+    use sha2::{Digest, Sha256};
+    if folder == "INBOX" {
+        epoch.to_string()
+    } else {
+        format!("arc{:x}_{epoch}", Sha256::digest(folder.as_bytes()))
+    }
+}
+
+pub(super) fn imap_uid(id: &str, folder: &str, epoch: u32) -> Result<u32> {
+    let (prefix, number) = id.split_once('-').ok_or(Error::Invalid)?;
+    let uid = number.parse::<u32>().map_err(invalid)?;
+    if prefix != imap_prefix(folder, epoch) || uid == 0 || uid.to_string() != number {
+        return Err(Error::Stale);
+    }
+    Ok(uid)
+}
+
 fn imap_page<T: io::Read + io::Write>(
     client: &mut imap::Session<T>,
     epoch: u32,
+    folder: &str,
     s: &mut State,
     known: &mut HashMap<String, (bool, bool)>,
 ) -> Result<Page> {
@@ -261,7 +281,9 @@ fn imap_page<T: io::Read + io::Write>(
     let membership = all.as_ref().unwrap_or(&ids);
     let unseen = client.uid_search("UNSEEN").map_err(offline)?;
     let flagged = client.uid_search("FLAGGED").map_err(offline)?;
-    let key = |uid: u32| format!("{epoch}-{uid}");
+    let namespace = imap_prefix(folder, epoch);
+    known.retain(|key, _| key.starts_with("arc") == (folder != "INBOX"));
+    let key = |uid: u32| format!("{namespace}-{uid}");
     let mut pending = ids
         .iter()
         .copied()
@@ -270,7 +292,7 @@ fn imap_page<T: io::Read + io::Write>(
     pending.sort_unstable_by(|a, b| b.cmp(a));
     for k in known.keys() {
         let (prefix, uid) = k.split_once('-').ok_or(Error::Invalid)?;
-        if prefix != epoch.to_string() || !membership.contains(&uid.parse().map_err(invalid)?) {
+        if prefix != namespace || !membership.contains(&uid.parse().map_err(invalid)?) {
             page.deleted.push(k.clone())
         }
     }
@@ -306,7 +328,7 @@ fn imap_page<T: io::Read + io::Write>(
                 sender: h.get_first_value("From").unwrap_or_default(),
                 subject: h.get_first_value("Subject").unwrap_or_default(),
                 unread,
-                labels: vec!["INBOX".into()],
+                labels: vec![folder.into()],
             });
             known.insert(id, (unread, starred));
         }
@@ -351,7 +373,7 @@ impl Source for Session {
         match self {
             Session::Gmail(w) => gmail(|u| w.get(u), state),
             Session::Jmap(w, url, a) => jmap(|m, v| w.call(url, a, m, v), state),
-            Session::Imap(c, epoch) => imap_page(c, *epoch, state, known),
+            Session::Imap(c, epoch) => imap_page(c, *epoch, "INBOX", state, known),
         }
     }
 }
@@ -405,6 +427,17 @@ mod tests {
         assert_eq!(s.cursor, "end");
     }
     #[test]
+    fn imap_uids_are_scoped_to_folder_and_validity() {
+        let id = format!("{}-7", imap_prefix("Archive", 42));
+        assert_eq!(imap_uid(&id, "Archive", 42).unwrap(), 7);
+        for (folder, epoch) in [("INBOX", 42), ("Archive", 43), ("Other", 42)] {
+            assert_eq!(imap_uid(&id, folder, epoch), Err(Error::Stale));
+        }
+        assert_eq!(imap_uid("42-7", "INBOX", 42).unwrap(), 7);
+        assert_eq!(imap_uid("42-7", "Archive", 42), Err(Error::Stale));
+    }
+
+    #[test]
     fn imap_inbox_is_read_only_and_reused_uid_changes_identity() {
         struct Wire(io::Cursor<Vec<u8>>);
         impl io::Read for Wire {
@@ -435,6 +468,7 @@ mod tests {
         let p = imap_page(
             &mut inbox,
             2,
+            "INBOX",
             &mut s,
             &mut HashMap::from([("1-7".into(), (true, false))]),
         )
