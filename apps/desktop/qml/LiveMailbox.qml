@@ -127,27 +127,30 @@ Pane {
     readonly property bool batchWritable: selecting && picked.every(m => m.writable && !m.pending)
     readonly property bool batchArchive: batchWritable && picked.every(m => m.inbox && !m.trash && (m.gmail || m.canArchive))
     // Explain a blocked selection without silently dropping any targets.
-    readonly property var archiveBlock: {
+    readonly property string archiveBlock: {
         const rows = selecting ? picked : messageOpen && current ? [current] : []
         const blocked = rows.find(m => !m.writable || m.pending ||
             (!m.gmail && !m.canArchive) || m.trash || (selecting && !m.inbox))
-        if (!blocked || drafts || editingBatch) return null
+        if (!blocked || drafts || editingBatch) return ""
         const owner = service?.accounts.find(a => a.account === blocked.account)
-        if (blocked.pending) return {text: qsTr("A change is pending. Sync the account before archiving.")}
+        if (blocked.pending) return qsTr("A change is pending. Sync the account before archiving.")
         if (owner?.status === "revoked" || owner?.status === "disconnected")
-            return {text: qsTr("Sign in to %1 to archive messages.").arg(blocked.account), accounts: true}
+            return qsTr("Sign in to %1 to archive messages.").arg(blocked.account)
         if (selecting && (!blocked.inbox || blocked.trash))
-            return {text: qsTr("Select only Inbox messages to archive them together.")}
-        if (!blocked.inbox && folder !== "archive" && !blocked.gmail && !blocked.canArchive) return null
+            return qsTr("Select only Inbox messages to archive them together.")
+        if (blocked.trash || (!blocked.inbox && folder !== "archive" && !blocked.gmail && !blocked.canArchive)) return ""
         if (!blocked.writable)
-            return {text: qsTr("%1 is read-only. Choose Allow edits in Accounts to move messages.").arg(blocked.account), accounts: true}
-        if (blocked.trash) return null
+            return qsTr("%1 is read-only. Choose Allow edits in Accounts to move messages.").arg(blocked.account)
         if (owner?.archiveHelp === "show-all-mail")
-            return {text: qsTr("In Gmail settings, show All Mail in IMAP, then sync %1.").arg(blocked.account)}
+            return qsTr("In Gmail settings, show All Mail in IMAP, then sync %1.").arg(blocked.account)
         if (owner?.archiveHelp === "check-archive")
-            return {text: qsTr("Sync %1. If Archive stays unavailable, check the IMAP Archive folder and MOVE support.").arg(blocked.account)}
-        return {text: qsTr("No archive destination for %1. Sync to refresh folders.").arg(blocked.account)}
+            return qsTr("Check the Archive folder and IMAP MOVE support for %1.").arg(blocked.account)
+        return qsTr("No archive destination for %1. Sync to refresh folders.").arg(blocked.account)
     }
+    readonly property bool canRequestArchive: !busy && !service?.busy &&
+        (canArchive || (messageOpen && !!archiveBlock))
+    readonly property bool canRequestBatchArchive: !busy && !service?.busy && selecting &&
+        (batchArchive || !!archiveBlock)
     readonly property bool batchTrash: batchWritable && picked.every(m => !m.trash && (m.gmail || m.canTrash))
     function matches(a, b) {
         return a.account === b.account && a.id === b.id && a.generation === b.generation
@@ -186,6 +189,10 @@ Pane {
         reveal()
     }
     function bulk(action, tag = "") {
+        if (action === "archive" && canRequestBatchArchive && !batchArchive) {
+            feedback.post(archiveBlock, true)
+            return
+        }
         if (busy || !selecting || service.busy || (action !== "label" && !batchWritable)) return
         if ((action === "archive" && !batchArchive) || (action === "trash" && !batchTrash)) return
         const groups = []
@@ -483,6 +490,10 @@ Pane {
         }
     }
     function perform(action) {
+        if ((action === "archive" || action === "restore") && canRequestArchive && !canArchive) {
+            feedback.post(archiveBlock, true)
+            return
+        }
         if (!canEdit) return
         if (action === "star") edit(current.starred ? "unstar" : "star")
         if (action === "read") edit(current.unread ? "read" : "unread")
@@ -1061,7 +1072,7 @@ Pane {
                 RowLayout {
                     visible: live.selecting && !live.busy
                     spacing: 4
-                    Tool { objectName: "bulkArchive"; iconOnly: true; glyph: "archive"; text: qsTr("Archive"); enabled: live.batchArchive; onClicked: live.bulk("archive") }
+                    Tool { objectName: "bulkArchive"; iconOnly: true; glyph: "archive"; text: qsTr("Archive"); enabled: live.canRequestBatchArchive; onClicked: live.bulk("archive") }
                     Tool { objectName: "bulkTrash"; iconOnly: true; glyph: "trash-2"; text: qsTr("Move to Trash"); enabled: live.batchTrash; onClicked: live.bulk("trash") }
                     Tool {
                         objectName: "bulkRead"
@@ -1441,13 +1452,12 @@ Pane {
                     Layout.fillWidth: true
                     horizontalAlignment: Text.AlignHCenter
                     muted: true
-                    text: !live.batchWritable ? qsTr("Only local labels are available for this selection.") :
-                        live.picked.every(m => m.account === live.picked[0].account) ? qsTr("Account · %1").arg(live.picked[0]?.account ?? "") : qsTr("Multiple accounts")
+                    text: live.picked.every(m => m.account === live.picked[0].account) ? qsTr("Account · %1").arg(live.picked[0]?.account ?? "") : qsTr("Multiple accounts")
                 }
                 RowLayout {
                     Layout.alignment: Qt.AlignHCenter
                     enabled: !live.busy
-                    Tool { primary: true; text: qsTr("Archive"); glyph: "archive"; enabled: live.batchArchive; onClicked: live.bulk("archive") }
+                    Tool { primary: true; text: qsTr("Archive"); glyph: "archive"; enabled: live.canRequestBatchArchive; onClicked: live.bulk("archive") }
                     Tool { framed: true; text: qsTr("Label"); glyph: "tag"; onClicked: labels.open() }
                     Tool { framed: true; text: qsTr("Mark read"); glyph: "mail-open"; enabled: live.batchWritable; onClicked: live.bulk("read") }
                 }

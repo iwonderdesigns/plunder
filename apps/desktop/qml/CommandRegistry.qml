@@ -120,7 +120,7 @@ Item {
             : (registry.mail?.origin ?? "inbox") === "inbox" ? qsTr("Move to inbox") : qsTr("Restore")
         description: qsTr("Archive or restore")
         defaultSequence: "E"
-        enabled: registry.app.connected ? registry.app.connectedMail.canArchive : registry.selected && !registry.draft
+        enabled: registry.app.connected ? registry.app.connectedMail.canRequestArchive : registry.selected && !registry.draft
         onTriggered: registry.app.perform(registry.restorable ? "restore" : "archive")
     }
     readonly property Command trash: Command {
