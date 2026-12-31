@@ -78,6 +78,7 @@
 - More → Private note opens a plain Markdown editor. Saving empty text removes the note. Failed writes leave the text available to copy and show toast feedback.
 - Waiting for filters Follow-ups by tracked message, ordered by deadline. Multiple outstanding recipients share one row. The manual flag follows the reminder through moves and is removed on completion.
 - Follow-ups has Active, Waiting for and Completed tabs. More → Follow up lets the reader include a manual reminder in Waiting for and complete it from the same reader.
+- Synthetic two-account tests cover deferred deadlines, restoration of starred alerts, stale note writes and the absence of notes from search and reply data. Waiting for retains a single entry until the last matching reply.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

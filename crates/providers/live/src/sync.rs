@@ -328,6 +328,13 @@ impl Profile {
             )
             .optional()?)
     }
+    pub(super) fn effective_alert_mode(&self, a: &str) -> Result<String> {
+        if self.focus()?.is_some_and(|owner| owner != a) {
+            Ok("off".to_owned())
+        } else {
+            self.alert_mode(a)
+        }
+    }
     pub(super) fn alert_mode(&self, a: &str) -> Result<String> {
         Ok(self
             .db
@@ -425,11 +432,7 @@ impl Profile {
                 [a],
                 |r| r.get(0),
             )?;
-            let mode = if self.focus()?.is_some_and(|owner| owner != a) {
-                "off".to_owned()
-            } else {
-                self.alert_mode(a)?
-            };
+            let mode = self.effective_alert_mode(a)?;
             let muted = self.muted_sender(a)?;
             let now = Utc::now().timestamp();
             let mut arrivals = 0;

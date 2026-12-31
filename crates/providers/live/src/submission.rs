@@ -1151,6 +1151,11 @@ mod tests {
             p.deliver_follow_ups().unwrap();
             assert_eq!(list(&p)["total"], count, "{id}");
             assert_eq!(
+                p.browse("*", 0, "waiting-for", "", false).unwrap()["total"],
+                count,
+                "{id}"
+            );
+            assert_eq!(
                 p.db.query_row(
                     "SELECT count(*) FROM reminder_history WHERE by_reply AND id='sent'",
                     [],

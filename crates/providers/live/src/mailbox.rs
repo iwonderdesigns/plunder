@@ -1037,7 +1037,7 @@ fn connected_reminders_follow_the_selected_account_and_sort_by_due_time() {
     for (a, time) in [("a", due + 10), ("b", due)] {
         p.pull(a, &mut sync::fixtures::complete("Follow up"))
             .unwrap();
-        let mut v = json!({"action":"follow-up","scope":"old","generation":p.generation(a).unwrap(),"id":"same","due":time,"previous":0});
+        let mut v = json!({"action":"follow-up","scope":"old","waiting":a=="b","generation":p.generation(a).unwrap(),"id":"same","due":time,"previous":0});
         assert_eq!(p.manage(a, &v), Err(Error::Stale));
         v["scope"] = json!(plunder_plugin_host::Plugin::connected_reminder_scope());
         p.manage(a, &v).unwrap();
@@ -1047,7 +1047,11 @@ fn connected_reminders_follow_the_selected_account_and_sort_by_due_time() {
     let page = p.browse("*", 0, "follow-ups", "", false).unwrap();
     assert_eq!(page["headers"][0]["account"], "b");
     assert_eq!(page["headers"][0]["reminder"], due);
+    let waiting = || p.browse("*", 0, "waiting-for", "", false).unwrap();
+    assert_eq!(waiting()["total"], 1);
+    assert_eq!(waiting()["headers"][0]["account"], "b");
     p.manage("b",&json!({"action":"follow-up","generation":p.generation("b").unwrap(),"id":"same","previous":due,"due":0})).unwrap();
+    assert_eq!(waiting()["total"], 0);
     assert_eq!(
         p.browse("*", 0, "follow-ups", "", false).unwrap()["total"],
         1
@@ -1084,4 +1088,70 @@ fn connected_privacy_reports_require_current_consent() {
         .unwrap();
     assert_eq!(p.privacy_report("a").unwrap(), Value::Null);
     assert_eq!(p.manage("a", &change), Err(Error::Stale));
+}
+
+#[test]
+fn focus_defers_other_accounts_without_overwriting_alerts() {
+    let p = sync::fixtures::profile();
+    for a in ["a", "b"] {
+        p.pull(a, &mut sync::fixtures::complete("Shared subject"))
+            .unwrap();
+    }
+    let mut rule = json!({"action":"focus","enabled":true,"generation":p.generation("a").unwrap()});
+    p.manage(
+        "b",
+        &json!({"action":"alerts","generation":p.generation("b").unwrap(),"mode":"starred"}),
+    )
+    .unwrap();
+    p.db.execute("INSERT INTO follow_up_reminders VALUES('b','same',100)", [])
+        .unwrap();
+    p.manage("a", &rule).unwrap();
+    assert_eq!(p.manage("b", &rule), Err(Error::Stale));
+    let search = |a| p.browse(a, 0, "all", "Shared", false).unwrap();
+    assert_eq!(search("*")["total"], 1);
+    assert_eq!(search("*")["headers"][0]["account"], "a");
+    assert_eq!(search("b")["total"], 1);
+    assert_eq!(p.effective_alert_mode("b").unwrap(), "off");
+    assert!(!p.claim_due_reminders(101).unwrap());
+    rule["enabled"] = json!(false);
+    p.manage("a", &rule).unwrap();
+    assert_eq!(search("*")["total"], 2);
+    assert_eq!(p.effective_alert_mode("b").unwrap(), "starred");
+    assert!(p.claim_due_reminders(102).unwrap());
+}
+
+#[test]
+fn private_notes_never_enter_mail_search_or_reply_context() {
+    let p = sync::fixtures::profile();
+    for a in ["a", "b"] {
+        p.pull(a, &mut sync::fixtures::complete("Public")).unwrap();
+    }
+    let read = |a: &str| {
+        p.private_note(
+            a,
+            &json!({"action":"open-note","generation":p.generation(a).unwrap(),"id":"same"}),
+        )
+        .unwrap()
+    };
+    let before = p.reply_context("a", "same").unwrap();
+    let mut save = json!({"action":"save-note","generation":p.generation("a").unwrap(),"id":"same","revision":"","note":"**Private**"});
+    p.private_note("a", &save).unwrap();
+    assert_eq!(p.private_note("a", &save), Err(Error::Stale));
+    assert_eq!(read("b")["note"], "");
+    assert_eq!(read("a")["note"], "**Private**");
+    assert_eq!(before, p.reply_context("a", "same").unwrap());
+    assert_eq!(
+        p.browse("*", 0, "all", "Private", false).unwrap()["total"],
+        0
+    );
+    assert!(
+        !p.browse("*", 0, "all", "", false)
+            .unwrap()
+            .to_string()
+            .contains("Private")
+    );
+    save["revision"] = read("a")["revision"].clone();
+    save["note"] = json!("");
+    p.private_note("a", &save).unwrap();
+    assert_eq!(read("a")["note"], "");
 }
