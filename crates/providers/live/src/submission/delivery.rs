@@ -154,7 +154,7 @@ fn attempt(config: &Config, interrupted: bool) {
 // Stalwart does not file SMTP submissions. Model another client filing the
 // exact message after the first read-only lookup, without dispatching again.
 fn supply_sent_copy(p: &Profile, mid: &str) {
-    let Session::Imap(mut client, _) = p.ticket("lab").unwrap().login().unwrap() else {
+    let Session::Imap(mut client, ..) = p.ticket("lab").unwrap().login().unwrap() else {
         unreachable!()
     };
     let lookup = imap_sent::lookup(&mut client, mid).unwrap();

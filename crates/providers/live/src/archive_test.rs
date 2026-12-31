@@ -10,7 +10,7 @@ fn controlled_archive() {
         user: "sender@example.org".into(),
     };
     let password = Zeroizing::new(std::env::var("PLUNDER_LAB_PASSWORD").unwrap());
-    let (Session::Imap(mut client, _), identity) = Session::login(&config, &password).unwrap()
+    let (Session::Imap(mut client, ..), identity) = Session::login(&config, &password).unwrap()
     else {
         unreachable!()
     };

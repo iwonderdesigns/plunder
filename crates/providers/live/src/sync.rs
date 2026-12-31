@@ -30,6 +30,9 @@ pub struct Page {
     pub done: bool,
 }
 pub trait Source {
+    fn archive_scan(&self) -> bool {
+        false
+    }
     fn needs_known_flags(&self) -> bool;
     fn missing(&mut self, ids: &[String]) -> Result<Vec<String>>;
     fn page(
@@ -185,20 +188,28 @@ impl Profile {
                     params![a, json!(roles).to_string()],
                 )?;
             }
-            if matches!(s, Session::Imap(..)) {
-                self.refresh_imap_roles(a, s)?;
-            }
+            let archive = if matches!(s, Session::Imap(..)) {
+                let roles = self.refresh_imap_roles(a, s)?;
+                roles.archive.filter(|_| !roles.create_archive)
+            } else {
+                None
+            };
             self.pull_pages(a, s, || {
                 if let Some(page) = view.and_then(|v| v.snapshot(self, a)) {
                     println!("{page}");
                 }
             })?;
+            if let Some(name) = archive {
+                s.select_folder(&name, false)?;
+                self.pull_pages(a, s, || {})?;
+                s.select_folder("INBOX", false)?;
+            }
             self.reconcile_edits(a, s)?;
             self.flush_views(a, s)?;
             self.prefetch_bodies(a, s)?;
             // Sent discovery changes the selected folder. Do it only after
             // every INBOX operation and never use this session afterwards.
-            if let Session::Imap(client, _) = s {
+            if let Session::Imap(client, ..) = s {
                 self.file_sent(a, client.as_mut())?;
             }
             Ok(())
@@ -241,6 +252,7 @@ impl Profile {
         } else {
             std::collections::HashMap::new()
         };
+        let archive = s.archive_scan();
         let mut reset = false;
         loop {
             let page = match s.page(&mut state, &mut known) {
@@ -282,8 +294,9 @@ impl Profile {
                     )?;
                     continue;
                 }
-                let notify = state.ready && h.unread && h.received >= state.started;
-                let recent = rules.body_days > 0 && h.received > now - rules.body_days * 86400;
+                let notify = !archive && state.ready && h.unread && h.received >= state.started;
+                let recent =
+                    !archive && rules.body_days > 0 && h.received > now - rules.body_days * 86400;
                 let new = (notify || recent)
                     && !tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM headers WHERE a=? AND id=?)",
@@ -323,10 +336,12 @@ impl Profile {
             if page.done {
                 state.ready = true;
             }
-            tx.execute(
-                "UPDATE progress SET state=? WHERE a=?",
-                params![json!(state).to_string(), a],
-            )?;
+            if !archive {
+                tx.execute(
+                    "UPDATE progress SET state=? WHERE a=?",
+                    params![json!(state).to_string(), a],
+                )?;
+            }
             tx.commit()?;
             committed();
             // A vanished row in a bounded scan is not a deletion. Check the

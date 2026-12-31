@@ -45,7 +45,7 @@ impl Session {
                 let more = v["total"].as_u64().is_none_or(|n| n > ids.len() as u64);
                 (ids, more)
             }
-            Self::Imap(c, epoch) => {
+            Self::Imap(c, epoch, ..) => {
                 if !q.is_ascii() {
                     return Err(Error::Invalid);
                 }

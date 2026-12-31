@@ -67,7 +67,7 @@ impl Session {
                 )?,
                 true,
             ),
-            Session::Imap(c, _) => {
+            Session::Imap(c, ..) => {
                 let caps = c.capabilities().map_err(offline)?;
                 if !caps.has_str("MOVE") {
                     return Ok(Roles::default());

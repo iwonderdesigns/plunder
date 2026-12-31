@@ -406,7 +406,7 @@ impl<T: Read + io::Write> Session<T> {
                 }
                 primary
             }
-            Self::Imap(c, epoch) => {
+            Self::Imap(c, epoch, ..) => {
                 let (prefix, n) = id.split_once('-').ok_or(Error::Invalid)?;
                 if prefix != epoch.to_string() {
                     return Err(Error::Stale);

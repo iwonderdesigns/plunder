@@ -159,8 +159,8 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                         .collect(),
                 })
             }
-            Session::Imap(c, epoch) => {
-                let n = pages::imap_uid(id, "INBOX", *epoch)?;
+            Session::Imap(c, epoch, folder) => {
+                let n = pages::imap_uid(id, folder, *epoch)?;
                 let rows = c.uid_fetch(n.to_string(), "(UID FLAGS)").map_err(offline)?;
                 // An unsolicited update can precede the requested flags.
                 let (unread, starred) =
@@ -204,16 +204,16 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                     return Err(Error::Stale);
                 }
             }
-            Session::Imap(c, epoch) => {
+            Session::Imap(c, epoch, folder) => {
                 if let Action::Move { to, .. } = action {
-                    c.uid_mv(pages::imap_uid(id, "INBOX", *epoch)?.to_string(), to)
+                    c.uid_mv(pages::imap_uid(id, folder, *epoch)?.to_string(), to)
                         .map_err(offline)?;
                     return Ok(());
                 }
                 let (_, flag, add) = action.flag()?;
                 let op = if add { "+" } else { "-" };
                 c.uid_store(
-                    pages::imap_uid(id, "INBOX", *epoch)?.to_string(),
+                    pages::imap_uid(id, folder, *epoch)?.to_string(),
                     format!("{op}FLAGS.SILENT ({flag})"),
                 )
                 .map_err(offline)?;
@@ -855,7 +855,7 @@ mod tests {
         client.read_greeting().unwrap();
         let mut inbox = client.login("fixture", "test").map_err(|_| ()).unwrap();
         let epoch = inbox.examine("INBOX").unwrap().uid_validity.unwrap();
-        let mut session = Session::Imap(Box::new(inbox), epoch);
+        let mut session = Session::Imap(Box::new(inbox), epoch, "INBOX".into());
         session.check_access().unwrap();
         session
     }

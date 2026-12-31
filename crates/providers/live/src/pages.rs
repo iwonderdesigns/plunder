@@ -341,6 +341,9 @@ fn imap_page<T: io::Read + io::Write>(
     Ok(page)
 }
 impl Source for Session {
+    fn archive_scan(&self) -> bool {
+        matches!(self,Session::Imap(_,_,folder) if folder!="INBOX")
+    }
     fn needs_known_flags(&self) -> bool {
         matches!(self, Session::Imap(..))
     }
@@ -373,7 +376,7 @@ impl Source for Session {
         match self {
             Session::Gmail(w) => gmail(|u| w.get(u), state),
             Session::Jmap(w, url, a) => jmap(|m, v| w.call(url, a, m, v), state),
-            Session::Imap(c, epoch) => imap_page(c, *epoch, "INBOX", state, known),
+            Session::Imap(c, epoch, folder) => imap_page(c, *epoch, folder, state, known),
         }
     }
 }

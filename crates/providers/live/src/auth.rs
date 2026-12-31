@@ -468,15 +468,33 @@ impl Web {
 }
 pub enum Session<T: Read + Write = native_tls::TlsStream<TcpStream>> {
     Gmail(Web),
-    Imap(Box<imap::Session<T>>, u32),
+    Imap(Box<imap::Session<T>>, u32, String),
     Jmap(Web, String, String),
 }
 impl<T: Read + Write> Session<T> {
+    pub(super) fn select_folder(&mut self, name: &str, write: bool) -> Result<()> {
+        let Self::Imap(client, epoch, folder) = self else {
+            return Err(Error::Invalid);
+        };
+        let selected = if write {
+            client.select(name)
+        } else {
+            client.examine(name)
+        }
+        .map_err(offline)?;
+        if write && selected.is_read_only {
+            return Err(Error::Authorization);
+        }
+        *epoch = selected.uid_validity.ok_or(Error::Invalid)?;
+        *folder = name.to_owned();
+        Ok(())
+    }
+
     pub fn check_access(&mut self) -> Result<()> {
         match self {
             Self::Gmail(w) | Self::Jmap(w, ..) if w.editable => Ok(()),
-            Self::Imap(client, epoch) => {
-                let selected = client.select("INBOX").map_err(offline)?;
+            Self::Imap(client, epoch, folder) => {
+                let selected = client.select(folder.as_str()).map_err(offline)?;
                 if selected.uid_validity != Some(*epoch) {
                     return Err(Error::Stale);
                 }
@@ -547,7 +565,10 @@ impl Session {
                     .map_err(offline)?
                     .uid_validity
                     .ok_or(Error::Invalid)?;
-                Ok((Self::Imap(Box::new(imap), uid), user.clone()))
+                Ok((
+                    Self::Imap(Box::new(imap), uid, "INBOX".into()),
+                    user.clone(),
+                ))
             }
         }
     }
@@ -856,8 +877,8 @@ impl Session {
                 )?;
                 Ok(jmap_receipt(&message, ids, &sent, mid, draft))
             }
-            Self::Imap(_, _) if draft => Err(Error::Invalid),
-            Self::Imap(client, _) => Ok(imap_sent::lookup(client, &format!("<{mid}>"))?.receipt()),
+            Self::Imap(..) if draft => Err(Error::Invalid),
+            Self::Imap(client, ..) => Ok(imap_sent::lookup(client, &format!("<{mid}>"))?.receipt()),
         }
     }
 }
