@@ -16,6 +16,7 @@
 - The guides cover preview preferences, desktop history, local reminder lifetime and manual approval. Automatic connected hooks remain open.
 - Connected afterSend and afterReceive require a separate bundle approval tied to one account and connection generation.
 - The reviewed bundle schedules one recipient at a time and sees only the matching reminder when a reply arrives.
+- Desktop status exposes opt-in settings for each connected account. Disabling or changing connection generation removes automatic tracking and leaves manual reminders alone.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

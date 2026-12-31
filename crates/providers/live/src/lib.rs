@@ -4,6 +4,7 @@ mod activity;
 #[cfg(test)]
 mod archive_test;
 mod auth;
+mod automation;
 mod body_cache;
 mod content;
 mod destinations;
@@ -348,6 +349,7 @@ impl Profile {
         match field(v, "action")? {
             "configure" => self.schedule(a, v),
             "snooze" => self.snooze(a, v),
+            "automatic-follow-ups" => self.configure_automation(a, v),
             "follow-up" => self.follow_up(a, v),
             "smart-folder" => self.smart_folder(a, v),
             "alerts" => {

@@ -12,6 +12,7 @@ pub(super) enum BrowsePage<'a> {
 
 impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
+        Self::install_automation(db)?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
             PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS smart_folders(
@@ -353,6 +354,7 @@ impl Profile {
                     None
                 };
                 let writing = self.writing(a)?;
+                let automation = self.automation_settings(a)?;
                 let mode = self.alert_mode(a)?;
                 let identities = self.identities(a)?;
                 let folders = self.smart_folders(a)?;
@@ -366,6 +368,7 @@ impl Profile {
                 row["smartFolders"] = json!(folders);
                 row["identities"] = json!(identities);
                 row["alerts"] = json!(mode);
+                row["automation"] = automation;
                 row["writing"] = writing;
             }
             println!("{row}")
