@@ -1,6 +1,11 @@
 #pragma once
 #include <QCoreApplication>
 #include <QDir>
+#include <QDateTime>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLockFile>
+#include <QSaveFile>
 #include <QProcess>
 #include <QRegularExpression>
 #include <sys/stat.h>
@@ -14,6 +19,7 @@ class Profiles final : public QObject {
   Q_OBJECT
   Q_PROPERTY(QString current READ current CONSTANT)
   Q_PROPERTY(QStringList names READ names NOTIFY changed)
+  Q_PROPERTY(QVariantMap schedule READ schedule NOTIFY changed)
   QString root, name;
   std::function<bool(const QString &, const QString &)> launch;
   static bool valid(const QString &key) {
@@ -27,6 +33,13 @@ class Profiles final : public QObject {
   }
   QString path(const QString &key) const {
     return key == "default" ? root : root + "/p/" + key;
+  }
+  QString scheduleFile() const { return path(name) + "/profile-schedule.json"; }
+  bool writeSchedule(const QJsonObject &rule) {
+    QSaveFile file(scheduleFile());
+    const auto data = QJsonDocument(rule).toJson(QJsonDocument::Compact);
+    return file.open(QIODevice::WriteOnly) && file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
+        && file.write(data) == data.size() && file.commit();
   }
   static bool start(const QString &directory, const QString &base) {
     QProcess child;
@@ -56,6 +69,28 @@ public:
       for (const auto &key : QDir(dir).entryList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks, QDir::Name))
         if (valid(key) && safe(path(key))) keys.append(key);
     return keys;
+  }
+  QVariantMap schedule() const {
+    QFile file(scheduleFile());
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QJsonDocument::fromJson(file.read(1024)).object().toVariantMap();
+  }
+  Q_INVOKABLE bool setSchedule(const QString &target, const QString &clock) {
+    const auto time = QTime::fromString(clock, "HH:mm");
+    if (!safe(path(name)) || (!target.isEmpty() && (target == name || !names().contains(target)
+        || !time.isValid() || time.toString("HH:mm") != clock))) return false;
+    QLockFile lock(scheduleFile() + ".lock");
+    if (!lock.tryLock()) return false;
+    QJsonObject rule;
+    if (!target.isEmpty()) {
+      const auto now = QDateTime::currentDateTime();
+      const auto first = now.date().addDays(time <= now.time() ? 1 : 0);
+      rule = {{"target",target}, {"time",clock}, {"next",first.toString(Qt::ISODate)}};
+    }
+    if (!writeSchedule(rule)) return false;
+    lock.unlock();
+    emit changed();
+    return true;
   }
   Q_INVOKABLE void refresh() { emit changed(); }
   Q_INVOKABLE bool create(const QString &key) {

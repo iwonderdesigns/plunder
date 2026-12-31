@@ -56,6 +56,10 @@
 - Preferences lets each account show or hide cached message counts for remote images and likely tracking pixels. Report failures use a toast.
 - Qt tests preview before save, opt-in counts and selecting a default address. Rust tests cover account boundaries, consent expiry and removed aliases. CTest now runs the built Draft Tools worker.
 - Linux Qt previews compared against Tokyo Night Drafts, Privacy and Composing at 1440 × 1024 and 1100 × 800. The additional review sheet fits 640 × 480. The guide includes the synthetic worker check.
+
+**M5.8 · Profile schedules and notification rules**
+
+- Each profile can save or clear one daily local-time launch of another existing profile. Saving after the chosen time schedules tomorrow.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
