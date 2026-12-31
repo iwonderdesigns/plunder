@@ -180,6 +180,13 @@ ApplicationWindow {
         }
         openRow(rows.findIndex(m => messageKey(m) === messageKey(mail)))
     }
+    readonly property bool draftChecksEnabled: visible && !locked && !backend.disconnected && backend.draft_checks_enabled
+    property bool checkingDraft: false
+    function checkSelectedDraft() {
+        if (!registry.checkDraft.enabled) return
+        checkingDraft = backend.check_draft(JSON.stringify(target(current)))
+        if (!checkingDraft) toast.show(qsTr("Couldn’t start draft checks."), false)
+    }
     function openFollowUp() {
         if (!registry.followUp.enabled) return
         if (narrow && !reading) openRow(position)
@@ -436,6 +443,14 @@ ApplicationWindow {
         objectName: "mailbox"
         Component.onCompleted: start()
         onStopped: Qt.quit()
+        onDraft_checked: payload => {
+            win.checkingDraft = false
+            if (!win.navigating || !registry.checkDraft.enabled) return
+            const result = JSON.parse(payload)
+            if (!result) toast.show(qsTr("Draft checks unavailable."), false)
+            else if (win.messageKey(result.target) + "/" + result.revision === win.selectedContent)
+                draftReview.present(result)
+        }
         onEdited: (token, accepted, revision, movement) => edits.receipt(token, accepted, revision, movement)
         onHeaders: payload => win.updateHeaders(JSON.parse(payload))
         onWindowReady: (token, payload) => win.installWindow(token, JSON.parse(payload))
@@ -464,6 +479,7 @@ ApplicationWindow {
         }
         onDisconnectedChanged: {
             if (disconnected) {
+                win.checkingDraft = false
                 win.providers?.closeReader()
                 win.reading = false
                 if (!editor.connectedDraft) {
@@ -790,7 +806,7 @@ ApplicationWindow {
         if (key.startsWith("provider:") && key !== "provider:*") return accountLabel(key.slice(9))
         return views.find(v => v.key === key)?.name ?? ""
     }
-    readonly property bool mailActive: !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !workspace.popupOpen
+    readonly property bool mailActive: !draftReview.visible && !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
@@ -918,6 +934,7 @@ ApplicationWindow {
     }
     SearchSheet { id: find; objectName: "searchSheet"; app: win }
     PreferencesSheet { id: prefs; app: win; objectName: "preferencesSheet" }
+    DraftReview { id: draftReview; app: win }
     ShortcutsSheet { id: help; objectName: "shortcutsSheet"; commands: registry.shortcuts }
     DraftEditor { id: editor; app: win }
     Toast {

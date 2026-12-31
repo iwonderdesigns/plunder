@@ -253,7 +253,16 @@ Item {
         enabled: registered && registry.selected && registry.app.messageKey(registry.mail) === "work:1"
         onTriggered: registry.app.openFollowUp()
     }
-    readonly property var pluginCommands: [followUp].filter(command => command.registered)
+    readonly property Command checkDraft: Command {
+        commandId: "plugin.draft-tools.check"
+        text: qsTr("Check draft")
+        description: qsTr("Draft Tools · Check draft and subject")
+        defaultSequence: "Ctrl+Shift+D"
+        registered: !registry.app.connected && registry.app.draftChecksEnabled
+        enabled: registered && registry.selected && registry.draft && !registry.app.checkingDraft
+        onTriggered: registry.app.checkSelectedDraft()
+    }
+    readonly property var pluginCommands: [followUp, checkDraft].filter(command => command.registered)
     readonly property var entries: [next, previous, open, star, archive, trash, read, label,
         removeLabel, undo, search, compose, reply, save, preferences, back, help, menu, lock, closeWindow, quit].concat(pluginCommands)
     readonly property var editable: [search, next, previous, compose, reply, archive, star].concat(pluginCommands)

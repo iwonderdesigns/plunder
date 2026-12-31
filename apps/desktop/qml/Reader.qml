@@ -127,6 +127,16 @@ FocusScope {
                         muted: true
                     }
                     Tool {
+                        objectName: "checkDraft"
+                        visible: reader.draft && reader.app.draftChecksEnabled
+                        action: reader.app.commands.checkDraft
+                        glyph: "check"
+                        glyphSize: 18
+                        framed: true
+                        iconOnly: reader.width < 560
+                        showKeys: false
+                    }
+                    Tool {
                         id: followUp
                         objectName: "followUp"
                         visible: reader.app.followUpsEnabled && reader.displayedKey === "work:1"
