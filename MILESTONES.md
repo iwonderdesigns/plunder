@@ -90,6 +90,7 @@
 - The connected Notes sidebar opens All notes, Tasks and Completed tabs. Open the linked message to edit the task or schedule a follow-up.
 - Pausing Focus restores all accounts, alerts and reminder eligibility. The encrypted profile keeps the saved account, address and label for resume.
 - Pause Focus and Resume Focus keep the saved account selected. Choose All accounts to clear the rule.
+- The SDK models paused Focus, exact contacts and local labels. Its replay test preserves sender mutes and suppresses old arrivals after resume.
 
 **M5.10 · Connected snippets**
 

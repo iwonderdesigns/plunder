@@ -34,11 +34,18 @@ export function advance(profiles: Profile[], schedule: Switch[], previous: Check
   return { checkpoint, current }
 }
 
-export function notify(profile: Profile, account: string, sender?: string) {
-  if (!profile.alerts || !profile.accounts.includes(account)) return false
+export function inFocus(profile: Profile, account: string, sender?: string, label?: string) {
   const focus = profile.plugins.focus
-  if (focus?.enabled && ((focus.settings.account && focus.settings.account !== account) ||
-      (focus.settings.contact && focus.settings.contact !== sender))) return false
+  if (!focus?.enabled || focus.settings.paused === true) return true
+  const rule = focus.settings
+  if (rule.account && rule.account !== account) return false
+  if (rule.label && rule.label !== label) return false
+  return !rule.contact || (typeof rule.contact === 'string' && rule.contact.toLowerCase() === sender?.toLowerCase())
+}
+
+export function notify(profile: Profile, account: string, sender?: string, label?: string) {
+  if (!profile.alerts || !profile.accounts.includes(account)) return false
+  if (!inFocus(profile, account, sender, label)) return false
   const rule = profile.plugins.automation
   const muted = rule?.enabled && rule.settings.mutedSender
   return !muted || (!!sender && muted !== sender)

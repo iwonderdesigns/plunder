@@ -27,7 +27,7 @@ export function arrivals(profile: Profile, folder: Folder, messages: Arrival[], 
     if (seen.has(key) || evaluate(profile, folder.condition, fields) !== 'match') continue
     seen.add(key)
     // A muted match must stay quiet after Focus ends, even on replay.
-    if (notify(profile, account, sender)) alerts.push(id)
+    if (notify(profile, account, sender, fields.label)) alerts.push(id)
   }
   return { alerts, completed: [...seen] }
 }

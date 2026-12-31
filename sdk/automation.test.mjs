@@ -99,3 +99,20 @@ test('smart folder alerts respect Focus, sender mutes and global suppression acr
   profile.alerts = true
   assert.deepEqual(arrivals(profile, folder, batch, muted.completed).alerts, [])
 })
+
+test('Focus combines contact and label and keeps paused notifications subject to mutes', () => {
+  const p = structuredClone(profiles[0])
+  const settings = { account: 'work', contact: 'Maya@example.invalid', label: 'Studio', paused: false }
+  p.plugins.focus = { enabled: true, settings }
+  const folder = { id: 'studio', account: 'work', condition: { plugin: 'reminders', field: 'due', value: 'today' } }
+  const mail = { account: 'work', sender: 'maya@example.invalid', source: 'new', fields: { due: 'today', label: 'Studio' } }
+  const messages = [{ ...mail, id: 'match' }, { ...mail, id: 'other', fields: { due: 'today' } }]
+  const first = arrivals(p, folder, messages, [])
+  assert.deepEqual(first.alerts, ['match'])
+  settings.paused = true
+  assert.deepEqual(arrivals(p, folder, messages, first.completed).alerts, [])
+  assert.equal(notify(p, 'work', 'other@example.invalid'), true)
+  assert.equal(notify(p, 'work', 'robot@example.invalid'), false)
+  settings.paused = false
+  assert.equal(notify(p, 'work', 'maya@example.invalid'), false)
+})
