@@ -452,6 +452,11 @@ Pane {
     }
 
     property string folder: "all"
+    PrivateNoteSheet {
+        id: privateNote
+        mailbox: live
+        onFinished: (message, failed) => feedback.post(message, failed)
+    }
     DraftReviewSheet {
         id: draftReview
         mailbox: live
@@ -559,7 +564,7 @@ Pane {
             }
         }
     }
-    readonly property bool popupOpen: draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
+    readonly property bool popupOpen: privateNote.visible || draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
     Timer {
         interval: 30000
         running: live.visible && live.app.visible && !live.app.locked
@@ -821,6 +826,7 @@ Pane {
     }
     function clear(keepSyncView = false) {
         draftReview.close()
+        privateNote.close()
         followUp.close()
         if (!keepSyncView) syncViewKey = ""
         pendingNotice = ""
@@ -1323,6 +1329,13 @@ Pane {
                             enabled: visible && !!live.current && !live.current.submission && !live.current.recovered
                                 && !live.busy && !live.service.busy
                             onTriggered: Qt.callLater(draftReview.begin)
+                        }
+                        ActionItem {
+                            objectName: "livePrivateNote"
+                            text: qsTr("Private note…")
+                            glyph: "file"
+                            enabled: live.messageOpen && live.canLabel && !live.service.busy
+                            onTriggered: Qt.callLater(privateNote.begin)
                         }
                         ActionItem {
                             objectName: "liveFollowUp"
