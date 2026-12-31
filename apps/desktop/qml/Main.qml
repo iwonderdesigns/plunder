@@ -180,6 +180,11 @@ ApplicationWindow {
         }
         openRow(rows.findIndex(m => messageKey(m) === messageKey(mail)))
     }
+    function openFollowUp() {
+        if (!registry.followUp.enabled) return
+        if (narrow && !reading) openRow(position)
+        reader.openFollowUp()
+    }
     function scheduleReminder(time, cancel) {
         if (!followUpsEnabled || !backend.remind(JSON.stringify([target(current), time, cancel]))) {
             toast.show(qsTr("Couldn’t queue reminder. Try again."), false)

@@ -53,17 +53,21 @@ Item {
         required property string commandId
         objectName: commandId
         property string scope: "mailbox"
+        property bool registered: true
+        readonly property bool plugin: commandId.startsWith("plugin.")
         property string defaultSequence: ""
         readonly property string standard: registry.presets[registry.preset][commandId] ?? defaultSequence
         readonly property string assigned: registry.overrides[commandId] ?? standard
         readonly property bool singleKey: assigned.split(", ")[0].length === 1
-        readonly property string sequence: registry.singleKeys || !singleKey ? assigned : ""
+        // An existing user binding wins if a plugin returns after being disabled.
+        readonly property string sequence: registered && (registry.singleKeys || !singleKey)
+            && (!plugin || !registry.conflicts(command, assigned).length) ? assigned : ""
         property bool repeat: false
         property string description: text
         readonly property string keys: registry.keyLabels(sequence)
         // A native menu registers its own key equivalent. Keep unmodified
         // and multi-stroke sequences here for focus and repeat handling.
-        readonly property bool nativeKey: registry.app.nativeMenus && sequence.startsWith("Ctrl+")
+        readonly property bool nativeKey: !plugin && registry.app.nativeMenus && sequence.startsWith("Ctrl+")
         readonly property bool available: !registry.app.masked && !registry.app.locked && !registry.recording && enabled && (scope === "editor" || scope === "application"
             || (registry.app.navigating && !registry.app.activeFocusItem?.inputMethodComposing))
         readonly property Shortcut binding: Shortcut {
@@ -240,8 +244,18 @@ Item {
         onTriggered: registry.app.quitService()
     }
 
+    readonly property Command followUp: Command {
+        commandId: "plugin.follow-ups.remind"
+        text: qsTr("Follow up")
+        description: qsTr("Follow-ups · Set reminder")
+        defaultSequence: "Ctrl+Shift+F"
+        registered: !registry.app.connected && registry.app.followUpsEnabled
+        enabled: registered && registry.selected && registry.app.messageKey(registry.mail) === "work:1"
+        onTriggered: registry.app.openFollowUp()
+    }
+    readonly property var pluginCommands: [followUp].filter(command => command.registered)
     readonly property var entries: [next, previous, open, star, archive, trash, read, label,
-        removeLabel, undo, search, compose, reply, save, preferences, back, help, menu, lock, closeWindow, quit]
-    readonly property var editable: [search, next, previous, compose, reply, archive, star]
+        removeLabel, undo, search, compose, reply, save, preferences, back, help, menu, lock, closeWindow, quit].concat(pluginCommands)
+    readonly property var editable: [search, next, previous, compose, reply, archive, star].concat(pluginCommands)
     readonly property var shortcuts: entries.filter(command => command.sequence)
 }

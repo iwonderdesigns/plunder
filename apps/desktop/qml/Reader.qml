@@ -17,6 +17,7 @@ FocusScope {
     readonly property string cover: "data:image/svg+xml," + encodeURIComponent(theme.assets.cover)
     property bool showAddress: false
     readonly property string displayedKey: app.messageKey(app.current)
+    function openFollowUp() { if (followUp.visible) reminder.open() }
     function read() { scroll.read() }
     onDisplayedKeyChanged: {
         newsletter.plain = false
@@ -131,10 +132,10 @@ FocusScope {
                         visible: reader.app.followUpsEnabled && reader.displayedKey === "work:1"
                         iconOnly: reader.width < 560
                         framed: true
-                        text: qsTr("Follow up")
+                        action: reader.app.commands.followUp
+                        showKeys: false
                         glyph: "clock"
                         glyphSize: 18
-                        onClicked: reminder.open()
                         onVisibleChanged: if (!visible) reminder.close()
                         ReminderPopover {
                             id: reminder

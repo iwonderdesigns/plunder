@@ -294,6 +294,15 @@ ScrollView {
         BindingRow { command: pane.commands.archive }
         Divider {}
         BindingRow { command: pane.commands.star }
+        Header { visible: pane.commands.pluginCommands.length > 0; text: qsTr("Plugins") }
+        Repeater {
+            model: pane.commands.pluginCommands
+            BindingRow {
+                required property var modelData
+                command: modelData
+                Component.onDestruction: if (pane.target === command) pane.cancel()
+            }
+        }
         Divider { Layout.topMargin: 13 }
         Tool {
             Layout.alignment: Qt.AlignRight

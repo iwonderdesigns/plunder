@@ -320,6 +320,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Draft-review --check reports the guard decision and Draft Tools result without changing the draft or sending mail.
 - Two CLI clients check Work and Personal drafts together. Opposite decisions stay with their drafts and approval tokens cannot cross accounts.
 - The bridge exposes service availability and queues both checks off the UI thread. Safe mode suppresses registration.
+- The Work reminder action uses the window command registry, shortcut help and conflict editor. Removing its grant unregisters the shortcut.
 <!-- m54-concurrent -->
 
 **M5.2 Linux worker isolation**
