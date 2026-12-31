@@ -31,6 +31,9 @@ impl Profile {
                 PRIMARY KEY(a,name));
             CREATE TABLE IF NOT EXISTS follow_up_reminders(a TEXT,id TEXT,due INTEGER NOT NULL,PRIMARY KEY(a,id),
                 FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS waiting_for(
+                a TEXT,id TEXT,PRIMARY KEY(a,id),
+                FOREIGN KEY(a,id) REFERENCES follow_up_reminders ON UPDATE CASCADE ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS snoozes(a TEXT,id TEXT,due INTEGER NOT NULL,PRIMARY KEY(a,id),
                 FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS local_sent(a TEXT,id TEXT,PRIMARY KEY(a,id),
@@ -42,6 +45,9 @@ impl Profile {
             CREATE TEMP VIEW visible_headers AS SELECT h.a,h.id,h.received,h.sender,h.subject,
                 h.unread AND NOT EXISTS(SELECT 1 FROM local_seen s JOIN connections USING(a,generation)
                     WHERE s.a=h.a AND s.id=h.id) AS unread,h.labels FROM headers h;
+            CREATE TEMP VIEW waiting_messages AS
+              SELECT a,id FROM waiting_for
+              UNION ALL SELECT a,anchor FROM follow_up_contacts WHERE due IS NOT NULL;
             CREATE TEMP VIEW reminder_list AS
               SELECT a,id,due FROM follow_up_reminders
               UNION ALL
@@ -223,6 +229,9 @@ impl Profile {
                 "INSERT OR REPLACE INTO follow_up_reminders VALUES(?,?,?)",
                 params![a, id, due],
             )?;
+            if v["waiting"] == true {
+                tx.execute("INSERT INTO waiting_for VALUES(?,?)", params![a, id])?;
+            }
         }
         tx.commit()?;
         Ok(())
@@ -548,6 +557,7 @@ impl Profile {
             "all" => "1",
             "inbox" => "inbox AND NOT trash AND wake=0",
             "follow-ups" => "reminder>0",
+            "waiting-for" => "reminder>0 AND waiting",
             "follow-ups-completed" => "1",
             "snoozed" => "inbox AND NOT trash AND wake>0",
             "sent" => "sent AND NOT trash",
@@ -568,7 +578,8 @@ impl Profile {
              FROM mail_view h JOIN reminder_history c ON c.a=h.owner AND c.id=h.id
              AND c.seq=(SELECT max(seq) FROM reminder_history e WHERE e.a=h.owner AND e.id=h.id AND e.pending_mid IS NULL)"
         } else {
-            "SELECT * FROM mail_view h"
+            "SELECT h.*, EXISTS(SELECT 1 FROM waiting_messages w
+                WHERE w.a=h.owner AND w.id=h.id) AS waiting FROM mail_view h"
         };
         let source = format!("{projection} WHERE h.owner = CASE WHEN ?1='*' THEN coalesce((SELECT a FROM focused),h.owner) ELSE ?1 END
              AND (NOT ?2 OR unread)
@@ -582,7 +593,7 @@ impl Profile {
         let view = format!("({source}) WHERE ({filter})");
         let sort = if history {
             "completion_seq"
-        } else if folder == "follow-ups" {
+        } else if matches!(folder, "follow-ups" | "waiting-for") {
             "-reminder"
         } else {
             "received"
@@ -652,6 +663,9 @@ impl Profile {
                     row["subject"]=json!(r.get::<_,String>(3)?.chars().take(1024).collect::<String>());
                     row["received"]=json!(r.get::<_,i64>(1)?);
                     row["reminder"]=json!(r.get::<_,i64>(22)?);
+                    if !history && row["reminder"] != 0 {
+                        row["waiting"]=json!(r.get::<_,bool>("waiting")?);
+                    }
                     if history {
                         row["completed"]=json!(r.get::<_,i64>(24)?);
                         row["byReply"]=json!(r.get::<_,bool>(25)?);
