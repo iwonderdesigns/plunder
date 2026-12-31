@@ -17,7 +17,7 @@ node .agents/skills/plunder-make-plugin/scripts/new-plugin.mjs subject-check exa
 
 After `bin/build`, the equivalent command is `build/plunder-dev plugin create example.subject-check`. Run `build/plunder-dev plugin test plugins/subject-check` to execute the generated test.
 For a live summary of declared contributions, run `build/plunder-dev plugin preview plugins/subject-check --watch`. Use the simulator tests for callback behavior. For the bundled Draft Tools worker, follow the fictional fixture exercise in `sdk/README.md`. Its native preview reloads fixture data only.
-For trusted SDK entries, use `build/plunder-dev plugin preview --native plugins/subject-check --fixture FILE.json --watch` for actual callback results. Follow the executable archive walkthrough in `sdk/README.md` to compare the installed preview with source. Keep installation in the developer library.
+For trusted SDK entries, use `build/plunder-dev plugin preview --native plugins/subject-check --fixture FILE.json --watch` for actual callback results. Add `--capture build/shots` before `--watch` to inspect Qt images for each active surface. Follow the executable archive walkthrough in `sdk/README.md` to compare the installed preview with source. Keep installation in the developer library.
 
 
 Replace the empty contribution with the requested behavior and add behavioral tests. Keep the generated plugin self-contained using SDK imports. Use fake headers, a fixed clock and an injected fake transport. Keep real mail, arbitrary file access, network calls and secrets out of this simulator workflow.

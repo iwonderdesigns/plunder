@@ -25,7 +25,7 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [apps/desktop](apps/desktop/) | `plunder-desktop` and its CXX-Qt bridge | `bin/test -R '^(desktop\|qml)$'` |
 | [apps/cli](apps/cli/) | `plunder` for interactive and JSON access to mail | `bin/test -R apps` |
 | [apps/server](apps/server/) | `plunderd` owns the shared sample mailbox | `bin/test -R apps` |
-| [apps/dev-cli](apps/dev-cli/) | `plunder-dev` scaffolds and tests trusted plugins and inspects source archives | `bin/test -R apps` |
+| [apps/dev-cli](apps/dev-cli/) | `plunder-dev` scaffolds, packages and previews trusted plugins with synthetic fixtures | `bin/test -R apps` |
 | [crates](crates/) | Domain types, mail, core, encrypted preview store, fake and controlled alpha providers and local IPC | `cargo test --locked` |
 | [tests](tests/) | Cross-process and native Qt tests | `bin/test` |
 | [sdk](sdk/) | TypeScript plugin contract and simulator | `npm test --workspace @plunder/sdk` |
@@ -360,6 +360,8 @@ The [loopback SMTP test](docs/read-only-alpha.md#loopback-smtp-verification) use
 ### Designed but not built yet
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
+
+- Interactive authored plugin surfaces in the live mailbox. The [Qt preview command](sdk/README.md#capture-the-qt-surfaces) exports static PNGs for trusted developer fixtures.
 
 - The full-width connected Pending table with inline actions. Connected failures and plugin holds reopen in the draft editor. Inline plugin review and retry remain open.
 - Automatic updates, package repositories and beta or nightly channels. [Releases](docs/releasing.md) are direct downloads

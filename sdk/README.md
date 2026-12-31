@@ -220,6 +220,53 @@ and optional `input`) or mail hook (`event`), partial `message` headers,
 `{"event":"beforeSend","message":{"subject":""}}` with
 `plugins/blank-subject` to see the cancellation decision.
 
+### Capture the Qt surfaces
+
+Run this from the repository root after `bin/build` with the trusted fixture
+from the example above. Use a separate output directory for each plugin.
+
+```sh
+$dev plugin preview --native plugins/follow-ups --fixture remind.json --capture build/shots --watch
+```
+
+Use `--installed plunder.follow-ups` in place of `--native plugins/follow-ups`
+to inspect the installed copy. Omit `--watch` for one run. The JSON
+`captures` list identifies the current PNGs. Another save replaces matching
+files and leaves older files for removed contributions in the directory.
+
+The desktop executable draws stills offscreen in Tokyo Night. Review
+`access-1` for the declared permissions, `preferences-1` for active settings,
+and one-based `view-N` and `action-N` for each active contribution in report
+order. Each pair has a desktop image at its reference size and an 800 × 1000
+tiled image. These are isolated component previews using synthetic headers.
+No permission is granted. A control drawn in a PNG is inert. Change
+`settings`, `action`, `event` or `input` in the fixture to exercise another state.
+
+### New contributor exercise
+
+Start with this guide, a built checkout and two new plugin IDs. Use only the
+public SDK, simulator and developer CLI. Record any missing public API or
+instruction. Keep each manifest in sync with the entry point.
+
+1. Create a guard with a preference to allow blank subjects. Verify the
+   default blocks a whitespace subject before transport and the override
+   allows it. Also check a nonempty subject.
+2. Create a sidebar showing the latest arrival. Declare a view ID in
+   `manifest.json` under `views`. In `activate`, retain the most recent
+   `afterReceive` header and return a matching `sidebar.views` entry with
+   `title`, `rows(now)` and `actions`. Use `app.receive(headers)` and
+   `app.ui.sidebar.views.latest.rows(now)` to check empty, updated and
+   disabled states. Keep row data in memory so only `mail.headers` is needed.
+3. For each plugin, run the tests, review the access image, change the toggle
+   with the watcher running, then package and install. Compare the installed
+   result with the source preview. Record the commands, output and any help
+   you needed before consulting the reference solutions.
+
+Maintainers can replay both reference solutions with
+`node tests/authoring.mjs`. The command prints the temporary workspace paths
+for reviewing the generated sources and images. Record a new contributor’s
+independent result separately in the milestone tracker.
+
 ### Package and install for local testing
 
 Use the scaffold's SDK import and default export. Only single-file entries
