@@ -89,12 +89,15 @@ ScrollView {
                 id: row
                 required property var modelData
                 label: modelData.account
+                help: modelData.alerts !== "smart" ? "" : modelData.smartFolders?.length
+                    ? qsTr("Notify when a new sender or subject matches any smart folder.")
+                    : qsTr("No smart folders yet. Create one in this account to receive alerts.")
                 Select {
                     id: choice
                     objectName: "alerts-" + row.modelData.account
                     Accessible.name: qsTr("Notifications for %1").arg(row.modelData.account)
-                    readonly property var modes: ["all", "starred", "off"]
-                    model: [qsTr("All new mail"), qsTr("Starred only"), qsTr("Off")]
+                    readonly property var modes: ["all", "starred", "off", "smart"]
+                    model: [qsTr("All new mail"), qsTr("Starred only"), qsTr("Off"), qsTr("Smart folders only")]
                     currentIndex: modes.indexOf(row.modelData.alerts ?? "all")
                     enabled: !!row.modelData.generation && pane.alerts.enabled && !pane.provider?.busy
                     onActivated: index => {
