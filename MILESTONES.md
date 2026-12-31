@@ -74,6 +74,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - Desktop account status distinguishes a missing Gmail All Mail role from a missing ordinary IMAP archive destination. No provider folder names or credentials are exposed.
 - The reader and bulk toolbar explain missing All Mail visibility, read-only access and mixed selections, with a direct Accounts shortcut when applicable.
 - A scripted two-message Gmail IMAP batch verifies that each Inbox UID becomes the matching All Mail UID and clears its pending edit.
+- Qt tests cover the 800-pixel reader, read-only shortcut behavior, Accounts navigation, missing All Mail guidance and both enabled Archive controls after refresh.
 <!-- gmail-imap -->
 
 - M4.1 offers edit access at setup and a direct permission control for existing connections. It adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Cross-page selection uses an account-scoped snapshot of up to 5,000 matches and lets users stop after a group. Test against controlled accounts before relying on provider behavior. Desktop bulk edits group selections by account and report partial confirmation. Grouped Undo records confirmed read, star and reversible archive changes in encrypted storage and verifies provider state before reversing. Trash, local labels and IMAP moves remain outside grouped Undo.
