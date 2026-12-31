@@ -177,11 +177,21 @@ impl Profile {
     }
 
     pub(super) fn subject_status(&self, a: &str) -> Result<(&'static str, Option<String>)> {
-        Ok(match self.subject_grant(a)? {
-            None => ("off", None),
-            Some(g) if g.current(a, &self.generation(a)?) => ("required", g.approval),
-            Some(g) => ("review", g.approval),
-        })
+        self.guard_status(a, Plugin::Subject)
+    }
+
+    fn guard_status(&self, a: &str, plugin: Plugin) -> Result<(&'static str, Option<String>)> {
+        Ok(
+            match self
+                .guard_grants(a)?
+                .into_iter()
+                .find(|g| g.plugin == plugin)
+            {
+                None => ("off", None),
+                Some(g) if g.current(a, &self.generation(a)?) => ("required", g.approval),
+                Some(g) => ("review", g.approval),
+            },
+        )
     }
 
     #[cfg(test)]
@@ -189,13 +199,32 @@ impl Profile {
         Ok(self.subject_status(a)?.0)
     }
 
-    pub(super) fn configure_subject_check(&self, a: &str, v: &Value) -> Result<()> {
+    pub(super) fn guard_summary(&self, a: &str) -> Result<Vec<Value>> {
+        Plugin::SEND_GUARDS.into_iter().map(|plugin| {
+            let (status, approval) = self.guard_status(a, plugin)?;
+            Ok(json!({"plugin":plugin.id(), "permissions":plugin.permissions(), "status":status, "approval":approval}))
+        }).collect()
+    }
+
+    pub(super) fn configure_send_guard(&self, a: &str, v: &Value) -> Result<()> {
         if !enabled() {
             return Err(Error::Authorization);
         }
         let tx = self.db.unchecked_transaction()?;
         self.check_generation(a, v)?;
-        let (status, approval) = self.subject_status(a)?;
+        let plugin = if v["action"] == "subject-check" {
+            Plugin::Subject
+        } else {
+            let id = field(v, "plugin")?;
+            if v.get("expectedApproval").is_none() {
+                return Err(Error::Stale);
+            }
+            Plugin::SEND_GUARDS
+                .into_iter()
+                .find(|g| g.id() == id)
+                .ok_or(Error::Invalid)?
+        };
+        let (status, approval) = self.guard_status(a, plugin)?;
         let replacing = status != "off";
         if let Some(expected) = v.get("expectedApproval")
             && *expected != json!(approval)
@@ -203,22 +232,36 @@ impl Profile {
             return Err(Error::Stale);
         }
         if v["required"].as_bool().ok_or(Error::Invalid)? {
-            if !self.writable(a)? || v["permissions"] != json!(Plugin::Subject.permissions()) {
+            if !self.writable(a)? || v["permissions"] != json!(plugin.permissions()) {
                 return Err(Error::Authorization);
             }
-            tx.execute(
-                "INSERT OR REPLACE INTO subject_checks VALUES(?,?)",
-                params![a, self.generation(a)?],
-            )?;
-            tx.execute(
-                "INSERT INTO subject_approvals(a,scope,approval) VALUES(?,?,?)",
-                params![a, Plugin::Subject.scope(), auth::random()?],
-            )?;
+            let generation = self.generation(a)?;
+            let approval = auth::random()?;
+            if plugin == Plugin::Subject {
+                tx.execute(
+                    "INSERT OR REPLACE INTO subject_checks VALUES(?,?)",
+                    params![a, generation],
+                )?;
+                tx.execute(
+                    "INSERT INTO subject_approvals(a,scope,approval) VALUES(?,?,?)",
+                    params![a, plugin.scope(), approval],
+                )?;
+            } else {
+                tx.execute("INSERT OR REPLACE INTO send_guards(a,plugin,generation,scope,approval) VALUES(?,?,?,?,?)",
+                    params![a, plugin.id(), generation, plugin.scope(), approval])?;
+            }
         } else {
             if status != "required" || v["expectedApproval"].as_str() != approval.as_deref() {
                 return Err(Error::Stale);
             }
-            tx.execute("DELETE FROM subject_checks WHERE a=?", [a])?;
+            if plugin == Plugin::Subject {
+                tx.execute("DELETE FROM subject_checks WHERE a=?", [a])?;
+            } else {
+                tx.execute(
+                    "DELETE FROM send_guards WHERE a=? AND plugin=?",
+                    params![a, plugin.id()],
+                )?;
+            }
         }
         if replacing {
             // A pending revision must retain its original required approval.

@@ -336,6 +336,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Plunderd --check-send-guards verifies both workers independently using opposing synthetic subject decisions.
 - Provider dispatch resolves callbacks by plugin ID. Non-dispatch commands start with an empty registry. All 47 default submission tests passed.
 - Queued and scheduled claims check every required approval before disclosure and again before transport. Any cancellation, unavailable guard or stale grant prevents delivery.
+- Provider status lists sendGuards for each account. Manage send-guard pins changes to the connection and individual approval while retaining legacy subject-check commands.
 <!-- m55-guards -->
 
 **M5.2 Linux worker isolation**

@@ -354,7 +354,7 @@ impl Profile {
             }
             "writing" => self.set_writing(a, v),
             "imap-filing" => self.configure_filing(a, v),
-            "subject-check" => self.configure_subject_check(a, v),
+            "subject-check" | "send-guard" => self.configure_send_guard(a, v),
             "sender" => self.configure_sender(a, v),
             "remove" => self.forget(a, true),
             "disconnect" => self.forget(a, false),
