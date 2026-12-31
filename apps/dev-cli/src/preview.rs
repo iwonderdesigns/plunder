@@ -35,7 +35,11 @@ pub fn draft(file: &str) -> io::Result<ExitCode> {
 // Reuse one-shot preview, including its diagnostics. Keep watching through
 // invalid intermediate saves and editor replacements of the original file.
 pub fn watch(args: &[&str]) -> io::Result<ExitCode> {
-    let (args_to_watch, fixture) = match args {
+    let inputs = match args {
+        [inputs @ .., "--capture", _] => inputs,
+        _ => args,
+    };
+    let (args_to_watch, fixture) = match inputs {
         [
             "plugin",
             "preview",
@@ -44,7 +48,7 @@ pub fn watch(args: &[&str]) -> io::Result<ExitCode> {
             "--fixture",
             file,
         ] => (&args[..4], Some(file)),
-        _ => (args, None),
+        _ => (inputs, None),
     };
     let mut paths = match args_to_watch {
         ["plugin", "preview", "draft-tools", "--fixture", file] => {

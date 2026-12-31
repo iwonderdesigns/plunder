@@ -15,8 +15,8 @@ const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin preview (DIRECTORY | draft-tools --fixture FILE.json) --watch
        plunder-dev plugin check|preview plugins/my-tool [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
        plunder-dev plugin package plugins/my-tool [--executable] [--sha256 DIGEST]
-       plunder-dev plugin preview --installed ID [--fixture FILE.json] [--watch]
-       plunder-dev plugin preview --native DIRECTORY [--fixture FILE.json] [--watch]
+       plunder-dev plugin preview --installed ID [--fixture FILE.json] [--capture DIR] [--watch]
+       plunder-dev plugin preview --native DIRECTORY [--fixture FILE.json] [--capture DIR] [--watch]
        plunder-dev plugin list
        plunder-dev plugin remove ID
        plunder-dev plugin install FILE.plunder-plugin --sha256 DIGEST
