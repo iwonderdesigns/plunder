@@ -14,7 +14,9 @@ impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
         Self::install_automation(db)?;
         Self::install_reminders(db)?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
+        db.execute_batch("CREATE TABLE IF NOT EXISTS privacy_reports(
+                a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, generation TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
             PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS smart_folders(
                 a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
@@ -373,6 +375,39 @@ impl Profile {
         }))
     }
 
+    pub(super) fn configure_privacy_report(&self, a: &str, v: &Value) -> Result<()> {
+        let tx = self.db.unchecked_transaction()?;
+        self.check_generation(a, v)?;
+        if v["enabled"].as_bool().ok_or(Error::Invalid)? {
+            tx.execute(
+                "INSERT OR REPLACE INTO privacy_reports VALUES(?,?)",
+                params![a, field(v, "generation")?],
+            )?;
+        } else {
+            tx.execute("DELETE FROM privacy_reports WHERE a=?", [a])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // Derive counts from the current reader cache. No history of URLs or openings.
+    fn privacy_report(&self, a: &str) -> Result<Value> {
+        let report = self
+            .db
+            .query_row(
+                "SELECT count(i.id), coalesce(sum(EXISTS(
+                SELECT 1 FROM json_each(i.refs) ref WHERE json_extract(ref.value,'$.tracker') = 1
+             )),0)
+             FROM privacy_reports p JOIN connections c USING(a,generation)
+             LEFT JOIN reader_images i ON i.a=p.a AND json_array_length(i.refs)>0
+             WHERE p.a=? GROUP BY p.a",
+                [a],
+                |r| Ok(json!({"remote":r.get::<_, i64>(0)?, "tracker":r.get::<_, i64>(1)?})),
+            )
+            .optional()?;
+        Ok(report.unwrap_or(Value::Null))
+    }
+
     pub fn status(&self, desktop: bool) -> Result<()> {
         for mut row in self.counts()? {
             if desktop && let Some(a) = row["account"].as_str() {
@@ -382,6 +417,7 @@ impl Profile {
                     None
                 };
                 let writing = self.writing(a)?;
+                let privacy = self.privacy_report(a)?;
                 let automation = self.automation_settings(a)?;
                 let mode = self.alert_mode(a)?;
                 let identities = self.identities(a)?;
@@ -396,6 +432,7 @@ impl Profile {
                 row["smartFolders"] = json!(folders);
                 row["identities"] = json!(identities);
                 row["alerts"] = json!(mode);
+                row["privacyReport"] = privacy;
                 row["automation"] = automation;
                 row["writing"] = writing;
             }

@@ -353,6 +353,7 @@ impl Profile {
         match field(v, "action")? {
             "configure" => self.schedule(a, v),
             "snooze" => self.snooze(a, v),
+            "privacy-report" => self.configure_privacy_report(a, v),
             "automatic-follow-ups" => self.configure_automation(a, v),
             "follow-up" => self.follow_up(a, v),
             "smart-folder" => self.smart_folder(a, v),

@@ -52,6 +52,7 @@
 **M5.7 · Connected identities and privacy**
 
 - Writing can default new drafts to a currently authorized alias for this connection. Reply hints and explicit saved choices take priority. The host also supports exact identity.use checks.
+- The desktop report counts each cached message once per category. Opt-out removes consent, replacing the connection invalidates it, and reporting never changes image protection.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
