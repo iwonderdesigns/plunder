@@ -47,6 +47,7 @@ fn controlled_archive() {
     };
     let inbox = row(&p, "inbox");
     change(&p, &inbox, "archive");
+    p.sync("lab", None).unwrap();
     let archived = row(&p, "archive");
     assert_ne!(archived["id"], inbox["id"]);
     assert_eq!(client.examine("INBOX").unwrap().exists, 0);

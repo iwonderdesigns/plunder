@@ -406,12 +406,8 @@ impl<T: Read + io::Write> Session<T> {
                 }
                 primary
             }
-            Self::Imap(c, epoch, ..) => {
-                let (prefix, n) = id.split_once('-').ok_or(Error::Invalid)?;
-                if prefix != epoch.to_string() {
-                    return Err(Error::Stale);
-                }
-                let uid = n.parse::<u32>().map_err(invalid)?;
+            Self::Imap(c, epoch, folder) => {
+                let uid = pages::imap_uid(id, folder, *epoch)?;
                 let fetched = c
                     .uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)")
                     .map_err(offline)?;
@@ -556,6 +552,7 @@ impl Profile {
             return self.cache_download(a, id, part, files, html, result);
         }
         let result = self.online(a, |s| {
+            s.select_message(id, false)?;
             s.content(id, part, &mut files, &mut html, legacy, html_only)
         });
         if html_only && let Some(plain) = cached {

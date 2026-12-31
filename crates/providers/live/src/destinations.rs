@@ -42,7 +42,26 @@ fn jmap_roles(v: &Value, writable: bool) -> Result<Roles> {
         trash: find("trash"),
     })
 }
-impl Session {
+impl<T: Read + io::Write> Session<T> {
+    pub(super) fn select_message(&mut self, id: &str, write: bool) -> Result<()> {
+        let Self::Imap(_, _, current) = self else {
+            return Ok(());
+        };
+        let archived = id.starts_with("arc");
+        if archived == (current != "INBOX") {
+            return Ok(());
+        }
+        if archived {
+            let roles = self.destinations()?;
+            if roles.create_archive {
+                return Err(Error::Stale);
+            }
+            self.select_folder(&roles.archive.ok_or(Error::Stale)?, write)
+        } else {
+            self.select_folder("INBOX", write)
+        }
+    }
+
     pub(super) fn read_roles(&self) -> Result<Option<Roles>> {
         if let Session::Jmap(w, url, account) = self {
             let v = w.call(
