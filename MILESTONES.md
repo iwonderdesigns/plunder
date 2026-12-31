@@ -345,6 +345,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 **M5.5 account-scoped Follow-ups**
 
 - The host requires distinct Work and Personal approvals for the same reviewed bundle. All nine host tests passed.
+- Schema 12 keeps the Work journal and settings, seeds independent Personal defaults and suspends active grants during restore.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**

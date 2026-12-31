@@ -226,16 +226,17 @@ pub(super) fn restore_with_salt(
         .connection
         .execute("UPDATE outbox SET state='held' WHERE state='queued'", [])
         .map_err(storage_error)?;
-    if store.follow_up_preferences()?["enabled"] == true {
+    {
         // Worker jobs and new events both require a live grant row.
         store
             .database
             .connection
             .execute_batch(
                 "BEGIN;
-             CREATE TABLE pending_follow_up_work AS SELECT id,items,delivered FROM follow_up_work;
+             CREATE TABLE IF NOT EXISTS pending_follow_up_work AS SELECT id,items,delivered FROM follow_up_work WHERE 0;
+             INSERT INTO pending_follow_up_work SELECT id,items,delivered FROM follow_up_work;
+             UPDATE follow_up_preferences SET version=version+1 WHERE id IN (SELECT id FROM follow_up_work);
              DELETE FROM follow_up_work;
-             UPDATE follow_up_preferences SET version=version+1;
              COMMIT;",
             )
             .map_err(storage_error)?;

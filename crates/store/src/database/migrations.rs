@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 11;
+pub(super) const CURRENT: u32 = 12;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -90,6 +90,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
                     UPDATE follow_up_work SET scope='plunder.follow-ups:work:afterSend:afterReceive:remind:edit:mail.headers:storage:2069bf516b680b3e9f17010272167d4e9e0df0f9fe75851a0958174d9e66a8af';")
                     .map_err(storage_error)?;
             }
+            11 => account_reminders(tx)?,
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;
@@ -99,7 +100,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
     // Never recreate a missing state table on an already upgraded profile.
     for query in [
         "SELECT id, items, delivered, scope FROM follow_up_work LIMIT 0",
-        "SELECT id, received, header FROM follow_up_events LIMIT 0",
+        "SELECT id, received, header, account FROM follow_up_events LIMIT 0",
         "SELECT id,query FROM search_history LIMIT 0",
         "SELECT name,expression FROM smart_folders LIMIT 0",
         "SELECT keep,paused FROM search_options LIMIT 0",
@@ -163,13 +164,49 @@ fn add_follow_ups(db: &Connection) -> io::Result<()> {
             "CREATE TABLE follow_up_preferences (
                id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, options BLOB NOT NULL);",
         ).map_err(storage_error)?;
-        let defaults =
-            json!({"time":"09:00","cancel":true,"automatic":false,"action":true,"sidebar":true});
         db.execute(
             "INSERT INTO follow_up_preferences VALUES(1,0,?1)",
-            [serde_json::to_vec(&defaults)?],
+            [serde_json::to_vec(&reminder_defaults())?],
         )
         .map_err(storage_error)?;
     }
+    Ok(())
+}
+
+fn reminder_defaults() -> serde_json::Value {
+    json!({"time":"09:00","cancel":true,"automatic":false,"action":true,"sidebar":true})
+}
+
+// Keep the original Work slot and event sequence, including outstanding retries.
+// The legacy table name is also used by profile selection and backup recovery.
+fn account_reminders(tx: &Transaction<'_>) -> io::Result<()> {
+    tx.execute_batch("
+        ALTER TABLE follow_up_events ADD COLUMN account INTEGER NOT NULL DEFAULT 1 CHECK(account IN (1,2));
+        ALTER TABLE follow_up_work RENAME TO old_grants;
+        CREATE TABLE follow_up_work(
+            id INTEGER PRIMARY KEY CHECK(id IN (1,2)), items BLOB NOT NULL,
+            delivered INTEGER NOT NULL, scope TEXT NOT NULL);
+        INSERT INTO follow_up_work SELECT id,items,delivered,scope FROM old_grants;
+        DROP TABLE old_grants;
+        ALTER TABLE follow_up_preferences RENAME TO old_preferences;
+        CREATE TABLE follow_up_preferences(
+            id INTEGER PRIMARY KEY CHECK(id IN (1,2)), version INTEGER NOT NULL, options BLOB NOT NULL);
+        INSERT INTO follow_up_preferences SELECT * FROM old_preferences;
+        DROP TABLE old_preferences;
+        ALTER TABLE follow_up_progress RENAME TO old_progress;
+        CREATE TABLE follow_up_progress(
+            id INTEGER PRIMARY KEY CHECK(id IN (1,2)),
+            acknowledged INTEGER NOT NULL CHECK(acknowledged>=0),
+            failing INTEGER, failures INTEGER NOT NULL CHECK(failures BETWEEN 0 AND 3),
+            CHECK((failing IS NULL) = (failures=0)));
+        INSERT INTO follow_up_progress SELECT * FROM old_progress;
+        DROP TABLE old_progress;
+        INSERT INTO follow_up_progress VALUES(2,0,NULL,0);
+    ").map_err(storage_error)?;
+    tx.execute(
+        "INSERT INTO follow_up_preferences VALUES(2,0,?1)",
+        [serde_json::to_vec(&reminder_defaults())?],
+    )
+    .map_err(storage_error)?;
     Ok(())
 }
