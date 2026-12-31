@@ -10,6 +10,13 @@ in callback data do not affect the broker.
 | Subject check and Subject placeholders | beforeSend | Subject string and allow or cancel decision |
 | Follow-ups | afterSend, afterReceive, manual reminder | Approved sample account headers and its reminder storage |
 | Follow-ups | Edit reminder | Work reminder storage without mail |
+| Draft Tools | [Connected draft review](../providers/live/src/draft_review.rs) | One saved plain text body, To, subject and optionally one chosen text attachment |
+
+A connected Draft Tools approval is scoped to the bundled artifact and current
+account generation. Saving requires a separate body edit approval for the same
+proposal. The worker receives no file path, sender grant or transport capability.
+The identity broker checks the exact approved address against the enabled aliases
+supplied by the host. Selecting a default in Composing does not grant a plugin access.
 
 [Connected sending](../providers/live/src/submission.rs) requires an account
 generation and a current approval ID. The service checks the approved bundle

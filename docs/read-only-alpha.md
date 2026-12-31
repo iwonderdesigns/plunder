@@ -695,6 +695,38 @@ literal in sender, subject or cached plain text. `notifications ALIAS` lists new
 unread IDs since initial sync, without message contents. These are persistent
 CLI events. Desktop alerts use a separate progress stream.
 
+## Review a connected draft
+
+Save a plain text draft locally. In **Drafts**, highlight the row using the arrow keys, then
+choose **More → Review with Draft Tools**. The bundled tool can expand
+`{{subject}}`, `{{recipient}}` and `{{file}}`. For example, try
+`Notes for {{recipient}} about {{subject}}`.
+
+**Allow and preview** shares the subject, To field, body and optionally one saved
+UTF-8 text attachment up to 32 KiB with the local worker for this review.
+Cc and Bcc stay private. **Save changes** reruns the review and replaces only
+the body if the saved revision and proposal still match. Close to leave the draft
+alone. Draft Tools cannot send mail. Pending messages, recovery copies and safe
+mode are excluded. To check with synthetic mail after building, run
+
+```sh
+PLUNDER_TEST_GUARD_BIN="$PWD/build/plunderd" cargo test --locked -p plunder-live draft_review:: -- --include-ignored
+```
+
+## Connected identities and privacy
+
+In **Preferences → Composing**, select an account with multiple authorized senders,
+choose the default From address and save. New drafts use this choice. A matching
+reply identity or an explicit saved selection takes priority. Removing an alias or
+replacing the connection makes that default unavailable. This preference grants
+no additional sending privileges.
+
+In **Preferences → Privacy and security**, turn on **Privacy report** for an account.
+The counts cover locally cached reader documents. A message containing several
+remote images counts once, and a likely tracking pixel also includes that message
+in the tracking count. These figures describe the contents of messages, regardless
+of whether images loaded. Turning reporting off leaves blocking settings intact.
+
 ## Connected Follow-ups
 
 Open a message and choose **More → Follow up**. Set a reminder for one hour, 24 hours or one week from now. This gives the bundled plugin one use of the sender, subject and date. No body, attachments or other reminders enter that action. This does not turn on automatic processing of sent mail or replies.

@@ -11,7 +11,7 @@ build/plunder-dev plugin create example.subject-check
 build/plunder-dev plugin test plugins/subject-check
 ```
 
-The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports four reviewed bundles, Follow-ups for the Work and Personal samples, Draft Tools for saved sample drafts and two [independently approved send guards](../docs/read-only-alpha.md#multiple-required-send-guards) for controlled sending. Trusted local scaffolds also run in the native developer preview described below.
+The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports four reviewed bundles, Follow-ups for sample and connected accounts, Draft Tools for saved sample and [connected plain text drafts](../docs/read-only-alpha.md#review-a-connected-draft) and two [independently approved send guards](../docs/read-only-alpha.md#multiple-required-send-guards) for controlled sending. Trusted local scaffolds also run in the native developer preview described below.
 
 ## Preview changes while editing
 

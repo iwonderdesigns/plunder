@@ -8,6 +8,7 @@ This repository contains a Qt Quick desktop app, a mail CLI, a local Rust servic
 - [Implementation milestones](MILESTONES.md) · [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release review](REVIEW.md) · [Design guide](DESIGN.md)
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
 - [Mac inbox](mockups/macos.png) · [Omarchy inbox](mockups/omarchy.png) · [Tiled reader](mockups/omarchy-tiled.png)
+- [Connected Draft Tools, default senders and privacy reports](docs/read-only-alpha.md#review-a-connected-draft)
 - [Plugin authoring guide](sdk/README.md) · [Follow-ups example](plugins/follow-ups/index.mts)
 - [Contributing and review](CONTRIBUTING.md) · [Code of conduct](CODE_OF_CONDUCT.md) · [Report a security issue privately](SECURITY.md)
 - [Provider and release prerequisites](docs/provider-and-release-readiness.md)
