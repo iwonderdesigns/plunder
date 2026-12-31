@@ -12,6 +12,9 @@ done
 test -s /usr/share/icons/hicolor/index.theme
 grep -qx 'Icon=plunder' /usr/share/applications/plunder.desktop
 test -s /usr/share/icons/hicolor/scalable/apps/plunder.svg
+for size in 16 22 24 32 48 64 96 128 256 512 1024; do
+  test -s "/usr/share/icons/hicolor/${size}x${size}/apps/plunder.png"
+done
 test -f /usr/share/licenses/plunder/LICENSE
 home=$(mktemp -d)
 # Chromium refuses to start as root with its sandbox. Only this check runs so.

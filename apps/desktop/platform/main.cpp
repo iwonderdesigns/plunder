@@ -42,9 +42,7 @@ int main(int argc, char *argv[]) {
   app.setApplicationVersion(PLUNDER_VERSION);
 
 #ifdef Q_OS_LINUX
-  app.setWindowIcon(QIcon::fromTheme("plunder", QIcon(":/plunder.svg")));
-#else
-  app.setWindowIcon(QIcon::fromTheme("internet-mail"));
+  app.setWindowIcon(QIcon::fromTheme("plunder", QIcon(":/brand/plunder.png")));
 #endif
 
   QQuickStyle::setStyle("Basic");

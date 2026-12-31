@@ -23,6 +23,9 @@ for name in plunder plunderd plunder-desktop; do
 done
 [[ $(plutil -extract CFBundleShortVersionString raw "$work/Plunder.app/Contents/Info.plist") == "$version" ]] ||
   fail "the app is not version $version"
+[[ $(plutil -extract CFBundleIconFile raw "$work/Plunder.app/Contents/Info.plist") == Plunder.icns ]] ||
+  fail "unexpected app icon"
+[[ -s "$work/Plunder.app/Contents/Resources/Plunder.icns" ]] || fail "missing app icon"
 # An older Mac should refuse the app with a clear message instead of a crash.
 if [[ -n ${MINIMUM_MACOS:-} ]]; then
   [[ $(plutil -extract LSMinimumSystemVersion raw "$work/Plunder.app/Contents/Info.plist") == "$MINIMUM_MACOS" ]] ||

@@ -33,6 +33,7 @@ try {
   const desktop = join(appDir, 'plunder-desktop')
   const programs = [join(bin, 'plunder'), join(bin, 'plunderd'), join(bin, 'plunder-dev'), desktop]
   for (const file of programs) accessSync(file, constants.X_OK)
+  const brand = new URL('../packaging/brand/', import.meta.url)
   if (mac) {
     accessSync(join(appDir, 'plunderd'), constants.X_OK)
     const plist = join(prefix, 'plunder-desktop.app', 'Contents', 'Info.plist')
@@ -40,12 +41,24 @@ try {
     const [, version] = readFileSync(new URL('../Cargo.toml', import.meta.url), 'utf8').match(/^version = "(.+)"$/m)
     assert.equal(field('CFBundleShortVersionString'), version)
     assert.equal(field('CFBundleVersion'), version)
+    assert.equal(field('CFBundleIconFile'), 'Plunder.icns')
+    const icon = readFileSync(join(appDir, '..', 'Resources', 'Plunder.icns'))
+    assert.equal(icon.toString('ascii', 0, 4), 'icns')
+    assert.deepEqual(icon, readFileSync(new URL('macOS/Plunder.icns', brand)))
   } else {
     const entry = readFileSync(join(prefix, datadir, 'applications', 'plunder.desktop'), 'utf8')
     assert.match(entry, /^Exec=plunder-desktop$/m)
     assert.match(entry, /^Icon=plunder$/m)
-    const icon = join(prefix, datadir, 'icons', 'hicolor', 'scalable', 'apps', 'plunder.svg')
-    assert.deepEqual(readFileSync(icon), readFileSync(new URL('../packaging/linux/plunder.svg', import.meta.url)))
+    const icons = join(prefix, datadir, 'icons', 'hicolor')
+    const svg = readFileSync(join(icons, 'scalable', 'apps', 'plunder.svg'))
+    assert.deepEqual(svg, readFileSync(new URL('Brand/app-icon.svg', brand)))
+    for (const size of [16, 22, 24, 32, 48, 64, 96, 128, 256, 512, 1024]) {
+      const path = `${size}x${size}/apps/plunder.png`
+      const png = readFileSync(join(icons, path))
+      assert.deepEqual(png, readFileSync(new URL('linux/hicolor/' + path, brand)))
+      assert.equal(png.readUInt32BE(16), size)
+      assert.equal(png.readUInt32BE(20), size)
+    }
   }
 
   const tests = fileURLToPath(new URL('apps.test.mjs', import.meta.url))

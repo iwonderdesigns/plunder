@@ -366,9 +366,7 @@ Settled by the owner on 28 December 2026 and recorded in [DECISIONS.md](DECISION
 2. **Relaxed density** (U14) is left out for now. The five list layouts cover density.
 3. **Quit** (B06) also stops the mail service. Closing the last window does not (B01). Label the command "Quit Plunder" and say once that mail stops syncing until it is reopened.
 
-Still open:
-
-1. **Brand.** Plunder has no logo, app icon or brand color yet. Use the name in plain text until it does.
+**Brand update · 31 December 2026.** Use the [paper ship artwork](packaging/brand/Brand/) for Plunder’s identity. Use the supplied app tile for launchers, the standard mark on light surfaces and the reverse mark on dark surfaces. Preserve the proportions and clear space. The red pennant is decorative. Keep functional icons and theme colors independent.
 
 ## 14. Review checklist
 

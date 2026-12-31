@@ -37,16 +37,14 @@ endfunction()
 
 qt_add_executable(plunder-desktop MACOSX_BUNDLE platform/main.cpp)
 setup_client(plunder-desktop)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    qt_add_resources(plunder-desktop launcher_icon
-        PREFIX "/"
-        BASE "${PROJECT_SOURCE_DIR}/packaging/linux"
-        FILES "${PROJECT_SOURCE_DIR}/packaging/linux/plunder.svg"
-    )
-endif()
+set(brand_dir "${PROJECT_SOURCE_DIR}/packaging/brand")
 target_compile_definitions(plunder-desktop PRIVATE PLUNDER_VERSION="${PROJECT_VERSION}")
 if(APPLE)
+    set(app_icon "${brand_dir}/macOS/Plunder.icns")
+    set_source_files_properties("${app_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
+    target_sources(plunder-desktop PRIVATE "${app_icon}")
     set_target_properties(plunder-desktop PROPERTIES
+        MACOSX_BUNDLE_ICON_FILE Plunder.icns
         MACOSX_BUNDLE_BUNDLE_NAME Plunder
         MACOSX_BUNDLE_GUI_IDENTIFIER com.iwonderdesigns.plunder.desktop
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
@@ -56,6 +54,15 @@ if(APPLE)
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:plunderd>" "$<TARGET_FILE_DIR:plunder-desktop>/plunderd"
         DEPENDS plunder-desktop plunderd
+    )
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    set(icon_dir "${brand_dir}/linux/hicolor")
+    install(DIRECTORY "${icon_dir}/" DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor"
+        FILES_MATCHING PATTERN "plunder.png" PATTERN "plunder.svg")
+    qt_add_resources(plunder-desktop plunder_brand
+        PREFIX "/brand"
+        BASE "${icon_dir}/256x256/apps"
+        FILES "${icon_dir}/256x256/apps/plunder.png"
     )
 endif()
 install(TARGETS plunder-desktop BUNDLE DESTINATION . RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

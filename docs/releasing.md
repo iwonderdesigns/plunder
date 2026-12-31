@@ -46,6 +46,14 @@ when built with SDK 27.
 
 The IPC protocol, plugins and the private `@plunder/sdk` package have their own versions. A plugin's `minimumHost` is the oldest Plunder version it accepts, so a release does not change it.
 
+## Desktop artwork
+
+The [paper ship kit](../packaging/brand/) includes the vector originals, the
+Linux hicolor icons and the macOS bundle icon. Linux uses the desktop ID
+`plunder` and embeds the 256 px PNG for builds without an installed icon.
+macOS uses `Plunder.icns` in the app bundle before signing. The tray keeps
+its separate mail and unread indicators.
+
 ## Identifiers
 
 | Identifier | Used for |
@@ -79,4 +87,4 @@ Pull requests that change the packaging run the whole workflow without secrets, 
 ## Not covered yet
 
 - Arch packages have checksums and no pacman signature. There is no package repository, so `pacman -Syu` does not update Plunder.
-- Automatic updates on macOS, beta and nightly channels, a software bill of materials and a macOS app icon are still open. See [PLAN.md](../PLAN.md#12-distribution-and-maintenance).
+- Automatic updates on macOS, beta and nightly channels and a software bill of materials are still open. See [PLAN.md](../PLAN.md#12-distribution-and-maintenance).
