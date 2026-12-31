@@ -1,12 +1,6 @@
 // This expression is the only invocation surface in a fresh QuickJS context.
 // No loaders, native callbacks, Node globals or OS modules are installed.
 ;(input => {
-  if (plugin.id !== 'plunder.follow-ups' || plugin.apiVersion !== 1 ||
-      plugin.version !== '1.0.0' ||
-      !Array.isArray(plugin.permissions) || plugin.permissions.length !== 2 ||
-      plugin.permissions[0] !== 'mail.headers' || plugin.permissions[1] !== 'storage' ||
-      !Array.isArray(plugin.events) || plugin.events.length !== 2 ||
-      plugin.events[0] !== 'afterSend' || plugin.events[1] !== 'afterReceive') throw Error('Unexpected manifest')
   const request = JSON.parse(input)
   const { mail, items, received, sent, reminder, edit, settings, event } = request
   if (!Array.isArray(items) || items.some(row => row?.account !== 'work' || typeof row.done !== 'boolean'))
@@ -45,17 +39,14 @@
     committed = Object.freeze({ apiVersion: 1, kind, account: mail.account, id: event.id })
   } else if (event != null) throw Error('Unexpected receipt')
   let stored = items
-  const ui = plugin.activate({
-    settings: settings ?? Object.fromEntries(Object.entries(plugin.preferences).map(([k, f]) => [k, f.default])),
-    storage: {
-      get(key) {
-        if (key !== 'items') throw Error('Unknown key')
-        return JSON.parse(JSON.stringify(stored))
-      },
-      set(key, value) {
-        if (key !== 'items') throw Error('Unknown key')
-        stored = value
-      }
+  const { ui, emit } = activateReviewed(settings, {
+    get(key) {
+      if (key !== 'items') throw Error('Unknown key')
+      return JSON.parse(JSON.stringify(stored))
+    },
+    set(key, value) {
+      if (key !== 'items') throw Error('Unknown key')
+      stored = value
     }
   })
   // The reviewed fixture uses synchronous hooks.
@@ -71,9 +62,9 @@
     result = edit.time === null ? actions.complete(row.id) : actions.reschedule(row.id, edit.time)
   } else {
     if (sent) {
-      result = ui.hooks.afterSend(mail, committed)
+      result = emit('afterSend', mail, committed)
     } else if (received) {
-      result = ui.hooks.afterReceive(mail, committed)
+      result = emit('afterReceive', mail, committed)
     } else {
       const [hour, minute] = (settings?.time ?? '09:00').split(':').map(Number)
       const tomorrow = new Date(mail.timestamp).setUTCHours(24 + hour, minute, 0, 0)

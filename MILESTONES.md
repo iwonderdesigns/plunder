@@ -332,6 +332,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 
 - Subject placeholders cancels double-brace templates independently of blank-subject policy. Its SDK tests cover enabled, disabled and transport behavior.
 - The host registry preserves Subject check scope keys and tests that identical permissions cannot share approvals.
+- Follow-ups and Subject check validate bundled manifests and invoke declared SDK hooks through one adapter. All 37 server tests passed.
 <!-- m55-guards -->
 
 **M5.2 Linux worker isolation**

@@ -1,28 +1,20 @@
-//! A fixed, reviewed beforeSend hook. Only the subject crosses the pipe.
+//! Reviewed beforeSend hooks receive only the subject.
 use crate::plugin_worker;
 
-pub(super) const SOURCE: &str = concat!(
-    include_str!("../../../plugins/blank-subject/bundle.js"),
-    r#"
-;(input => {
-  if (plugin.id !== 'plunder.blank-subject' || plugin.apiVersion !== 1 ||
-      plugin.version !== '1.0.0' ||
-      !Array.isArray(plugin.permissions) || plugin.permissions.length !== 2 ||
-      plugin.permissions[0] !== 'mail.headers' || plugin.permissions[1] !== 'send.cancel' ||
-      !Array.isArray(plugin.events) || plugin.events.length !== 1 ||
-      plugin.events[0] !== 'beforeSend') throw Error('Unexpected manifest')
-  const subject = JSON.parse(input)
-  if (typeof subject !== 'string') throw Error('Invalid subject')
-  const ui = plugin.activate({ settings: { enabled: true } })
-  const result = ui.hooks.beforeSend(Object.freeze({ subject }))
-  if (result === undefined) return 'allow'
-  if (result && typeof result === 'object' && !Array.isArray(result) &&
-      Object.keys(result).length === 1 && Object.hasOwn(result, 'cancel') &&
-      typeof result.cancel === 'string' && result.cancel.trim()) return 'cancel'
-  throw Error('Invalid decision')
-})
-"#
-);
+macro_rules! guard_source {
+    ($directory:literal) => {
+        concat!(
+            include_str!(concat!("../../../plugins/", $directory, "/bundle.js")),
+            "\nconst reviewed = ",
+            include_str!(concat!("../../../plugins/", $directory, "/manifest.json")),
+            ";\n",
+            include_str!("sdk_adapter.js"),
+            include_str!("send_guard.js")
+        )
+    };
+}
+
+pub(super) const SOURCE: &str = guard_source!("blank-subject");
 
 // Provider commands run on a blocking thread. The runtime owns the timer and
 // child process so timeout also terminates a stuck worker.

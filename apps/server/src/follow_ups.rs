@@ -175,7 +175,10 @@ impl Service {
 
 pub(super) const SOURCE: &str = concat!(
     include_str!("../../../plugins/follow-ups/bundle.js"),
-    "\n",
+    "\nconst reviewed = ",
+    include_str!("../../../plugins/follow-ups/manifest.json"),
+    ";\n",
+    include_str!("sdk_adapter.js"),
     include_str!("follow_ups.js"),
 );
 
