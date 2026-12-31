@@ -273,6 +273,10 @@ Pane {
         paused: bulkToast.visible
     }
     property string status: ""
+    onStatusChanged: {
+        if (visible && ["disconnected", "revoked"].includes(status))
+            feedback.post(qsTr("Sign in again to sync. Downloaded mail is still available."), true)
+    }
     property string replyAddress: ""
     property string copies: ""
     property string replyIdentity: ""
@@ -1299,40 +1303,8 @@ Pane {
             }
         }
         Divider {}
-        Ink {
-            Layout.fillWidth: true
-            Layout.margins: 12
-            visible: !!text
-            text: ["disconnected", "revoked"].includes(live.status) ?
-                  qsTr("Sign in again to sync. Downloaded mail is still available.") : ""
-            color: theme.colors["status-danger"]
-            wrapMode: Text.Wrap
-        }
-        RowLayout {
-            visible: !!live.archiveBlock
-            Layout.fillWidth: true
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
-            Layout.topMargin: 4
-            Layout.bottomMargin: 4
-            spacing: 8
-            Ink {
-                objectName: "archiveReason"
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                muted: true
-                wrapMode: Text.Wrap
-                elide: Text.ElideNone
-                text: live.archiveBlock?.text ?? ""
-            }
-            Tool {
-                objectName: "archiveAccounts"
-                visible: !!live.archiveBlock?.accounts
-                text: qsTr("Accounts…")
-                plain: true
-                onClicked: live.app.preferences()
-            }
-        }
+        // Mailbox notices belong in FeedbackToast. Keep this divider
+        // adjacent to the content so feedback never shifts a message row.
         GridLayout {
             id: splitPane
             readonly property bool stacked: live.visible && live.app.bottom && !live.narrow
