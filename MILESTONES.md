@@ -309,6 +309,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Action previews use the authored icon, label and checkbox in a 320 px host popover over synthetic headers.
 - Use --capture DIR before --watch to refresh PNGs and list output paths in the native report.
 - Process tests check 12 Follow-ups images, PNG geometry and distinct populated and empty workspaces.
+- The repeatable guard exercise scaffolds, checks transport and opt-out, reloads, captures permission review and verifies the installed package using public APIs.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**
