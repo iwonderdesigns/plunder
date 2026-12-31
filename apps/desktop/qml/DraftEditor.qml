@@ -371,6 +371,42 @@ Sheet {
         format = next
         body.forceActiveFocus()
     }
+    function insertSnippet(source, start = body.selectionStart, end = body.selectionEnd) {
+        if (!sourceAccount || body.readOnly || app.locked || app.masked || !visible) return
+        const fields = {recipient: recipient.text, subject: subject.text, account: fromId}
+        let missing = false
+        const text = source.replace(/\{\{([a-z]+)\}\}/g, (token, key) => {
+            if (!Object.prototype.hasOwnProperty.call(fields, key) || !fields[key].trim()) {
+                missing = true
+                return token
+            }
+            return fields[key]
+        })
+        if (missing) {
+            snippetFeedback.post(qsTr("Fill in the snippet fields before inserting."), true)
+            return
+        }
+        if (start !== end) body.remove(start, end)
+        body.insert(start, text)
+        body.cursorPosition = start + text.length
+        body.forceActiveFocus()
+    }
+    SnippetSheet {
+        id: snippets
+        account: editor.sourceAccount
+        service: editor.app.providers
+        onInsertText: text => editor.insertSnippet(text)
+        onNotice: (message, failed) => snippetFeedback.post(message, failed)
+    }
+    FeedbackToast {
+        id: snippetFeedback
+        parent: editor.contentItem.parent
+        undoName: "dismissComposerFeedback"
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottomMargin: 96
+        width: Math.min(implicitWidth, parent.width - 32)
+    }
     function insertTemplate() {
         const values = {recipient: recipient.text, subject: subject.text, account: fromId}
         const text = writingSettings.template.replace(/\{\{(recipient|subject|account)\}\}/g,
@@ -504,6 +540,8 @@ Sheet {
         else discard()
     }
     onClosed: {
+        snippets.close()
+        snippetFeedback.reset()
         clearSpelling()
         copyReview.close()
         savedRevision = 0
@@ -892,6 +930,15 @@ Sheet {
                 glyph: "square-pen"
                 text: qsTr("Edit body externally")
                 onClicked: editor.externalEdit()
+            }
+            Tool {
+                objectName: "draftSnippets"
+                visible: !!editor.sourceAccount
+                enabled: visible && !editor.conflict && !editor.app.providers?.busy
+                text: qsTr("Snippets…")
+                glyph: "file"
+                iconOnly: true
+                onClicked: snippets.begin(body.selectedText)
             }
             Tool {
                 objectName: "insertTemplate"
