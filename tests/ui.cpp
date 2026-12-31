@@ -3761,7 +3761,14 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void liveImapArchive_data() {
+    QTest::addColumn<QString>("phase");
+    for (const auto *phase : {"opened", "focused", "loading", "marking"})
+      QTest::newRow(phase) << QString::fromLatin1(phase);
+  }
+
   void liveImapArchive() {
+    QFETCH(QString, phase);
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
@@ -3776,17 +3783,25 @@ case "$2" in
          echo '{"account":"two","provider":"imap","status":"connected","generation":"v2"}' ;;
  headers|browse)
  data=$(cat)
+ unread=false; if test -e marking; then unread=true; fi
  if test -e archived; then id=arc123_42-7; inbox=false; folder=archive
  else id=42-7; inbox=true; folder=inbox; fi
  case "$data" in
-  *'"folder":"'"$folder"'"'*) echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"'"$id"'","sender":"Maya Chen","subject":"Archive proof","received":1,"writable":true,"inbox":'"$inbox"',"canArchive":true}]}' ;;
+  *'"folder":"'"$folder"'"'*) echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"'"$id"'","sender":"Maya Chen","subject":"Archive proof","received":1,"writable":true,"inbox":'"$inbox"',"canArchive":true,"canTrash":true,"unread":'"$unread"'}]}' ;;
   *) echo '{"account":"*","status":"local","offset":0,"total":0,"headers":[]}' ;;
  esac ;;
- desktop-read) cat >/dev/null; echo '{"text":"Synthetic archive body"}' ;;
+ viewed) cat >/dev/null; touch saving
+ while test -e marking; do sleep 0.03; done
+ echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}' ;;
+ desktop-read) cat >/dev/null; touch fetched
+ if test -e loading; then exec sleep 60; fi
+ echo '{"text":"Synthetic archive body"}' ;;
  sync) cat >/dev/null; exec sleep 60 ;;
  edit)
  test "$3" = lab
+ while test -e hold; do sleep 0.03; done
  case "$(cat)" in
+  '{"action":"trash","generation":"v1","ids":["42-7"]}') touch rejected; exit 1 ;;
   '{"action":"archive","generation":"v1","ids":["42-7"]}') touch archived ;;
   '{"action":"inbox","generation":"v1","ids":["arc123_42-7"]}') mv archived restored ;;
   *) exit 1 ;;
@@ -3797,6 +3812,9 @@ esac
 )SH");
     runner.close();
     QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QFile gate(app.dir.filePath(phase));
+    QVERIFY(gate.open(QIODevice::WriteOnly));
+    gate.close();
     QVERIFY(app.open());
     app.win->resize(1440,1024);
     auto *list = app.item("liveList");
@@ -3809,16 +3827,52 @@ esac
     };
     // The initial header request owns the provider until its reply arrives.
     QTRY_VERIFY(list->property("count").toInt() == 1 && !app.providers.busy());
+    QTRY_VERIFY(visualChild(list, "providerRow-0"));
+    auto *first = visualChild(list, "providerRow-0");
+    QVERIFY(first->property("outlined").toBool());
+    QVERIFY(!first->property("selected").toBool());
+    if (phase != "opened") {
+      if (phase == "focused") {
+        QTest::keyClick(app.win, Qt::Key_E);
+      } else {
+        QTest::keyClick(app.win, Qt::Key_Return);
+        const auto started = phase == "loading" ? "fetched" : "saving";
+        QTRY_VERIFY(QFile::exists(app.dir.filePath(started)));
+        QVERIFY(app.providers.editBusy());
+        auto *archive = app.item("liveArchive");
+        QVERIFY(archive->isVisible() && archive->isEnabled());
+        app.click("liveArchive");
+      }
+      QCOMPARE(list->property("count").toInt(), 0);
+      QVERIFY(gate.remove());
+      QTRY_VERIFY(QFile::exists(app.dir.filePath("archived")) && !app.providers.busy());
+      if (phase == "focused") QVERIFY(!QFile::exists(app.dir.filePath("fetched")));
+      return;
+    }
+    openMessage();
+    QVERIFY(first->property("selected").toBool());
+    QFile hold(app.dir.filePath("hold"));
+    QVERIFY(hold.open(QIODevice::WriteOnly));
+    hold.close();
+    app.click("liveTrash");
+    QCOMPARE(list->property("count").toInt(), 0);
+    QVERIFY(app.providers.editBusy());
+    QVERIFY(hold.remove());
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("rejected")));
+    QTRY_VERIFY(list->property("count").toInt() == 1 && !app.providers.busy());
+    QTRY_VERIFY(app.item("liveProblem")->property("text").toString().contains("not confirmed"));
     QVERIFY(app.providers.sync("lab", {{"account","lab"}}));
     openMessage();
     QVERIFY(app.providers.syncing());
     app.click("liveArchive");
+    QCOMPARE(list->property("count").toInt(), 0);
     QTRY_VERIFY(QFile::exists(app.dir.filePath("archived")));
     QTRY_COMPARE(list->property("count").toInt(), 0);
     app.call("navigate", "live:archive");
     openMessage();
     QCOMPARE(app.item("liveArchive")->property("text").toString(), "Move to inbox");
     QTest::keyClick(app.win, Qt::Key_E);
+    QCOMPARE(list->property("count").toInt(), 0);
     QTRY_VERIFY(QFile::exists(app.dir.filePath("restored")));
     QTRY_COMPARE(list->property("count").toInt(), 0);
     QVERIFY(app.providers.syncing());
@@ -3826,6 +3880,137 @@ esac
     QTRY_VERIFY(!app.providers.busy());
     app.call("navigate", "provider:*");
     openMessage();
+  }
+
+  void queuedArchives_data() {
+    QTest::addColumn<bool>("duringSync");
+    QTest::newRow("rejected") << false;
+    QTest::newRow("sync") << true;
+  }
+
+  void queuedArchives() {
+    QFETCH(bool, duringSync);
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"JS(#!/usr/bin/env node
+const fs = require('node:fs')
+process.chdir(process.env.PLUNDER_RUNTIME_DIR)
+const [, , , command, account] = process.argv
+const emit = value => console.log(JSON.stringify(value))
+const rows = [['lab','same'], ['two','same'], ['lab','third'], ['two','last']]
+  .map(([account,id]) => ({account,id,generation:account+'-v1',sender:'Sam Rivera',
+    subject:id,received:1,writable:true,inbox:true,canArchive:true}))
+const syncing = fs.existsSync('syncing')
+if (syncing) rows.pop()
+if (command === 'status') {
+  for (const account of ['lab','two']) emit({account,generation:account+'-v1',status:'connected'})
+} else if (command === 'browse') {
+  fs.readFileSync(0)
+  const headers = rows.filter(m => !fs.existsSync(m.account+'-'+m.id))
+  if (fs.existsSync('incoming')) headers.unshift({...rows[0],id:'new'})
+  emit({account,status:'local',offset:0,total:headers.length+(syncing ? 25 : 0),headers})
+} else if (command === 'edit') {
+  const {action,generation,ids} = JSON.parse(fs.readFileSync(0))
+  if (action !== 'archive' || generation !== account+'-v1' || ids.length !== 1) process.exit(1)
+  const key = account+'-'+ids[0]
+  if (syncing && key === 'two-same' && !fs.existsSync('retried')) {
+    fs.writeFileSync('retried','')
+    console.error('Plunder service already running')
+    process.exit(1)
+  }
+  fs.appendFileSync('order',key+'\n')
+  if (!syncing && key === 'two-same') process.exit(1)
+  const finish = () => {
+    if (fs.existsSync('hold-'+key)) return setTimeout(finish, 20)
+    fs.writeFileSync(key,'')
+    emit({generation,updated:1})
+  }
+  finish()
+} else process.exit(1)
+)JS");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QFile first(app.dir.filePath("hold-lab-same")), third(app.dir.filePath("hold-lab-third"));
+    QVERIFY(first.open(QIODevice::WriteOnly) && third.open(QIODevice::WriteOnly));
+    first.close();
+    third.close();
+    if (duringSync) {
+      QFile mode(app.dir.filePath("syncing"));
+      QVERIFY(mode.open(QIODevice::WriteOnly));
+    }
+    QSignalSpy pages(&app.providers, &ProviderSetup::mailReady);
+    QVERIFY(app.open());
+    app.win->resize(800, 1000);
+    auto *list = app.item("liveList");
+    const int size = duringSync ? 3 : 4;
+    QTRY_VERIFY(list->hasActiveFocus() && list->property("count").toInt() == size);
+    auto *live = app.win->property("connectedMail").value<QObject *>();
+    QVariantList stale;
+    for (const auto &reply : pages)
+      if (reply[0] == "headers") stale = reply[3].toMap()["headers"].toList();
+    QCOMPARE(stale.size(), size);
+    pages.clear();
+    if (duringSync) app.providers.serviceProgress(true, 1, false, false);
+    auto order = [&] {
+      QFile log(app.dir.filePath("order"));
+      return log.open(QIODevice::ReadOnly) ? log.readAll() : QByteArray{};
+    };
+    for (int left = size - 1; left >= size - 3; --left) {
+      QTest::keyClick(app.win, Qt::Key_E);
+      QCOMPARE(list->property("count").toInt(), left);
+    }
+    QTRY_COMPARE(order(), QByteArray("lab-same\n"));
+    if (duringSync) {
+      QCOMPARE(live->property("total").toInt(), 25);
+      auto *range = app.item("liveRange");
+      QVERIFY(range);
+      QCOMPARE(range->property("text").toString(), "25 remaining");
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(app.win->grabWindow().save(dir + "/archive-refill.png"));
+      }
+      auto incoming = stale.first().toMap();
+      incoming["id"] = "new";
+      stale.prepend(incoming);
+      QFile arrival(app.dir.filePath("incoming"));
+      QVERIFY(arrival.open(QIODevice::WriteOnly));
+      arrival.close();
+      QVariantMap page{{"account","*"},{"status","local"},{"total",29},{"offset",0},{"headers",stale}};
+      app.providers.syncPage(page);
+      QCOMPARE(list->property("count").toInt(), 1);
+      QCOMPARE(range->property("text").toString(), "1–1 of 26");
+      QVERIFY(first.remove());
+      QTRY_COMPARE(order(), QByteArray("lab-same\ntwo-same\nlab-third\n"));
+      QCOMPARE(list->property("count").toInt(), 1);
+      QSignalSpy refreshed(&app.providers, &ProviderSetup::mailReady);
+      QVERIFY(third.remove());
+      QTRY_VERIFY(headersReady(refreshed, "*") && !app.providers.editBusy());
+      // A delayed page from the same sync must not undo confirmed writes.
+      app.providers.syncPage(page);
+      QCOMPARE(list->property("count").toInt(), 1);
+      QCOMPARE(live->property("total").toInt(), 26);
+      app.providers.serviceProgress(false, 0, false, false);
+      QVERIFY(app.errors.isEmpty());
+      return;
+    }
+    QVERIFY(first.remove());
+    // The rejected second move returns without disturbing the next cursor.
+    const QByteArray expected("lab-same\ntwo-same\nlab-third\n");
+    QTRY_COMPARE(order(), expected);
+    QCOMPARE(list->property("count").toInt(), 2);
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    QVERIFY(app.item("liveProblem")->property("text").toString().contains("not confirmed"));
+    QVERIFY(third.remove());
+    QTRY_VERIFY(headersReady(pages, "*") && !app.providers.busy());
+    QTRY_VERIFY(app.item("liveProblem")->property("text").toString().contains("not confirmed"));
+    QCOMPARE(list->property("count").toInt(), 2);
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    QCOMPARE(order(), expected);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
   void liveBulk() {
@@ -3970,6 +4155,7 @@ esac
     QTRY_VERIFY(!app.providers.busy() && !app.item("selectMatches")->isVisible());
     frame();
     app.click("bulkArchive");
+    QCOMPARE(list->property("count").toInt(), 0);
     QTRY_VERIFY2(app.item("liveProblem")->property("text").toString().contains("2 of 4"),
                  qPrintable(app.item("liveProblem")->property("text").toString()));
     auto *undo=app.item("bulkToastUndo");

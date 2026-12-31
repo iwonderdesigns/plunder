@@ -131,7 +131,7 @@ Pane {
     readonly property bool batchArchive: batchWritable && picked.every(m => m.inbox && !m.trash && (m.gmail || m.canArchive))
     // Explain a blocked selection without silently dropping any targets.
     readonly property string archiveBlock: {
-        const rows = selecting ? picked : messageOpen && current ? [current] : []
+        const rows = selecting ? picked : archiveTarget ? [archiveTarget] : []
         const blocked = rows.find(m => !m.writable || m.pending ||
             (!m.gmail && !m.canArchive) || m.trash || (selecting && !m.inbox))
         if (!blocked || drafts || editingBatch) return ""
@@ -150,8 +150,21 @@ Pane {
             return qsTr("Check the Archive folder and IMAP MOVE support for %1.").arg(blocked.account)
         return qsTr("No archive destination for %1. Sync to refresh folders.").arg(blocked.account)
     }
-    readonly property bool canRequestArchive: !busy && !service?.editBusy &&
-        (canArchive || (messageOpen && !!archiveBlock))
+    // Archive needs only a header. Never infer a target from an unfocused
+    // list, a different open message or a page being replaced by a filter.
+    readonly property var archiveTarget: {
+        if (drafts || selecting || editingBatch || !current?.generation || !current.id || !current.account) return null
+        if (archiving) {
+            // Cross-folder views may retain a moved row. Repeated E must
+            // never restore the message we just archived.
+            if (!pendingMove || pendingMove.groups.some(g => g.key === targetKey(current))) return null
+        } else if (pendingMove || (operation && operation !== "read" &&
+                   !(operation === "headers" && refreshingPage))) return null
+        if (!openedId) return list.activeFocus ? current : null
+        return current.id === openedId && current.account === openedAccount &&
+            current.generation === openedGeneration ? current : null
+    }
+    readonly property bool canRequestArchive: !!archiveTarget && (canArchive || !!archiveBlock)
     readonly property bool canRequestBatchArchive: !busy && !service?.editBusy && selecting &&
         (batchArchive || !!archiveBlock)
     readonly property bool batchTrash: batchWritable && picked.every(m => !m.trash && (m.gmail || m.canTrash))
@@ -228,6 +241,7 @@ Pane {
         confirmed = 0
         problem = ""
         nextBatch()
+        if (editingBatch && !groups[0].change.undoBatch) previewMove(groups)
     }
     function nextBatch() {
         const group = batches[0]
@@ -239,6 +253,7 @@ Pane {
         editError = failed ? qsTr("Confirmed %1 of %2. Sync to check the remaining messages before retrying.").arg(confirmed + processed).arg(batchSize) : ""
         if (!failed && stoppingBatch && confirmed < batchSize)
             editError = qsTr("Stopped after %1 of %2. Remaining messages were skipped.").arg(confirmed).arg(batchSize)
+        finishMove(failed || stoppingBatch)
         batches = []
         picked = []
         operation = ""
@@ -292,7 +307,7 @@ Pane {
     property string replyIdentity: ""
     property bool showAddress: false
     readonly property int position: list.currentIndex
-    readonly property bool canNavigate: !busy || operation === "read"
+    readonly property bool canNavigate: !busy || operation === "read" || (!!pendingMove && !editingBatch)
     function step(delta) {
         if (!canNavigate) return
         const index = list.currentIndex + delta
@@ -436,12 +451,18 @@ Pane {
     }
     function clock(seconds) { return Qt.formatDateTime(new Date(seconds * 1000), "h:mm AP") }
     readonly property bool syncing: !!service?.syncing
-    readonly property bool busy: !!operation
+    readonly property bool busy: !!operation || !!pendingMove || archiving
     readonly property int checkedHeaders: service?.checkedHeaders ?? 0
     // The background worker keeps the view from the start of this sync.
     // Ignore its pages while browsing another account, folder, filter or offset.
     property string syncViewKey: ""
-    onSyncingChanged: syncViewKey = syncing ? JSON.stringify(syncView()) : ""
+    // Streamed pages have no edit revision. After a move settles, use the
+    // rest of this sync's notifications to read the latest committed page.
+    property bool refreshSyncPages: false
+    onSyncingChanged: {
+        syncViewKey = syncing ? JSON.stringify(syncView()) : ""
+        refreshSyncPages = false
+    }
     function syncView() {
         if (!visible || !account || drafts || selecting) return {}
         return {account, folder, query, unread: onlyUnread, offset}
@@ -480,7 +501,8 @@ Pane {
     readonly property string route: completedView || waitingView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
     readonly property bool canEdit: !service?.editBusy && !!openedId && !!current?.writable && !current.pending && !busy &&
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
-    readonly property bool canArchive: canEdit && (!!current.gmail || !!current.canArchive) && !current.trash
+    readonly property bool canArchive: !!archiveTarget?.writable && !archiveTarget.pending &&
+        (!!archiveTarget.gmail || !!archiveTarget.canArchive) && !archiveTarget.trash
     readonly property bool canTrash: canEdit && (!!current.gmail || !!current.canTrash) && !current.trash
     readonly property var sender: unified ? (current ?? service?.accounts[0]) : {account, generation}
     readonly property bool canCompose: !syncing && !selecting && !!sender?.generation && !busy
@@ -611,16 +633,15 @@ Pane {
         }
     }
     function perform(action) {
-        if ((action === "archive" || action === "restore") && canRequestArchive && !canArchive) {
-            feedback.post(archiveBlock, true)
+        if (action === "archive" || action === "restore") {
+            if (canArchive) archive(archiveTarget)
+            else if (canRequestArchive) feedback.post(archiveBlock, true)
             return
         }
         if (!canEdit) return
         if (action === "star") edit(current.starred ? "unstar" : "star")
         if (action === "read") edit(current.unread ? "read" : "unread")
         if (action === "trash" && canTrash) edit("trash")
-        if ((action === "archive" || action === "restore") && canArchive)
-            edit(current.inbox ? "archive" : "inbox")
     }
     function reveal() {
         if (!visible || !app.navigating) return
@@ -671,6 +692,7 @@ Pane {
         refreshDue = true
         ensure()
     }
+    property bool refreshingPage: false
     function request(action, arg, keepOpen = false) {
         if (busy) return
         if (action === "headers") {
@@ -687,6 +709,7 @@ Pane {
             if (!service.sync(account, syncView())) problem = describe("busy")
             return
         }
+        refreshingPage = action === "headers" && keepOpen
         operation = action
         // Only a background reload should follow the open message to a
         // different page. Paging and filtering explicitly choose their offset.
@@ -714,11 +737,154 @@ Pane {
             ? {owner, generation: change.generation, ids: change.ids} : null
         return true
     }
+    // The provider serializes writes. Keep one page for rollback and ignore
+    // sync pages until the edit settles. IMAP may assign a new destination ID.
+    property var pendingMove: null
+    function previewMove(groups) {
+        const action = groups[0].change.action
+        if (!["archive", "inbox", "trash", "untrash"].includes(action)) return
+        pendingMove = pendingMove ? Object.assign({}, pendingMove, {
+            groups: pendingMove.groups.concat(groups)
+        }) : {headers, total, position, groups}
+        picked = []
+        anchorIndex = -1
+        projectMove(pendingMove.groups)
+        reveal()
+    }
+    function projectMove(groups) {
+        const before = pendingMove
+        const removed = new Set()
+        const patches = new Map()
+        for (const group of groups) {
+            const action = group.change.action
+            // All mail and cross-folder views can still contain a moved message.
+            const leaves = action === "archive" ? ["inbox", "snoozed"].includes(folder)
+                : action === "inbox" ? folder === "archive"
+                : action === "untrash" ? folder === "trash"
+                : ["inbox", "snoozed", "archive", "stars", "sent"].includes(folder) || folder.startsWith("label:")
+            const patch = action === "archive" || action === "inbox" ? {inbox: action === "inbox"} : {trash: action === "trash"}
+            for (const id of group.change.ids) {
+                const key = targetKey({account: group.account, generation: group.change.generation, id})
+                if (leaves) removed.add(key)
+                else patches.set(key, patch)
+            }
+        }
+        const cursor = current
+        const fallback = position < 0 ? before.position : position
+        if (openedId && cursor && removed.has(targetKey(cursor))) {
+            openedId = ""
+            body = ""
+        }
+        headers = before.headers.filter(row => !removed.has(targetKey(row))).map(row => {
+            const patch = patches.get(targetKey(row))
+            return patch ? Object.assign({}, row, patch) : row
+        })
+        // A refreshed page may already exclude some confirmed moves. Only
+        // subtract rows still present, except for explicit off-page batches.
+        const hidden = editingBatch ? removed.size : before.headers.length - headers.length
+        total = Math.max(0, before.total - hidden)
+        const index = cursor ? headers.findIndex(row => matches(row, cursor)) : -1
+        list.currentIndex = index >= 0 ? index : Math.min(fallback, headers.length - 1)
+        if (list.currentIndex >= 0) list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+    }
+    function finishMove(rollback) {
+        if (!pendingMove) return
+        // Only completed groups are confirmed. Refresh resolves partial writes.
+        if (rollback) {
+            const done = editingBatch ? pendingMove.groups.length - batches.length : 0
+            projectMove(pendingMove.groups.slice(0, done))
+        }
+        pendingMove = null
+    }
+    // A body download or background page can yield immediately. Let an
+    // automatic mark-read finish, then submit this exact account-scoped ID
+    // before starting any further reads, even if the cursor has moved.
+    property var archiveQueue: []
+    property bool archiveSending: false
+    property bool readingArchivePage: false
+    property int archiveRetries: 0
+    Timer {
+        id: retryArchive
+        onTriggered: live.sendArchive()
+    }
+    readonly property bool archiving: archiveQueue.length > 0
+    readonly property string moveProgress: archiveQueue.length === 1 ? qsTr("1 move pending")
+        : qsTr("%1 moves pending").arg(archiveQueue.length)
+    function archive(row) {
+        const group = {key: targetKey(row), account: row.account, change: {action: row.inbox ? "archive" : "inbox",
+            generation: row.generation, ids: [row.id]}}
+        const cancelRead = (operation === "read" && !restartRead) || operation === "headers"
+        restartRead = false
+        loadingImages = false
+        problem = ""
+        operation = "edit"
+        archiveQueue = archiveQueue.concat([group])
+        if (!body) openedId = ""
+        previewMove([group])
+        if (!headers.length && total > 0) refreshDue = true
+        if (cancelRead) service.cancel()
+        sendArchive()
+    }
+    function sendArchive() {
+        if (!archiving || archiveSending || readingArchivePage || retryArchive.running || service.editBusy) return
+        const group = archiveQueue[0]
+        archiveSending = true
+        if (!submitEdit(group.account, group.change)) finishArchive("busy")
+    }
+    function mergeArchivePage(page) {
+        if (!pendingMove || page.offset !== offset) return
+        if (openedId && (!current || !page.headers.some(m => matches(m, current)))) return
+        // Replace the base, then render once with both queued and confirmed
+        // moves applied. A stale page must never flash an archived row.
+        pendingMove.headers = page.headers
+        pendingMove.total = page.total
+        projectMove(pendingMove.groups)
+    }
+    function finishArchive(error) {
+        const group = archiveQueue[0]
+        archiveSending = false
+        // The provider lock is acquired before executing an edit. Retry
+        // contention only, never an uncertain network result.
+        if (error === "busy" && archiveRetries < 3) {
+            retryArchive.interval = 200 * (1 << archiveRetries++)
+            retryArchive.start()
+            return
+        }
+        archiveRetries = 0
+        if (error) {
+            // Retain confirmed moves and every later intent on the same page.
+            if (pendingMove) {
+                pendingMove.groups = pendingMove.groups.filter(g => g.key !== group.key)
+                projectMove(pendingMove.groups)
+            }
+            const reason = error === "invalid" ? "" : " " + describe(error)
+            feedback.post(qsTr("Change not confirmed. Sync the account to check the result.") + reason, true)
+        }
+        archiveQueue = archiveQueue.slice(1)
+        if (archiving) {
+            // Background service sync sends counters only. Read its changes
+            // between writes, also refilling a depleted page from local mail.
+            if (refreshDue && pendingMove && !service.foregroundBusy) {
+                refreshDue = false
+                readingArchivePage = service.browse(account, {folder, query, unread: onlyUnread, offset})
+                if (readingArchivePage) return
+            }
+            Qt.callLater(sendArchive)
+            return
+        }
+        if (syncing) refreshSyncPages = true
+        pendingMove = null
+        if (operation === "edit") operation = ""
+        refreshDue = visible
+        service.refresh()
+    }
     function edit(action) {
         if (!canEdit) return
         problem = ""
         operation = "edit"
-        if (!submitEdit(openedAccount, {action, ids: [openedId], generation: openedGeneration})) {
+        const change = {action, ids: [openedId], generation: openedGeneration}
+        if (submitEdit(openedAccount, change)) previewMove([{account: openedAccount, change}])
+        else {
             operation = ""
             problem = qsTr("Another account operation is running. Try again shortly.")
         }
@@ -732,7 +898,7 @@ Pane {
         return viewQueue.some(v => matches(v, row)) || confirmedViews.some(v => matches(v, row))
     }
     function saveNextView() {
-        if (!viewQueue.length || service.busy || app.locked) return
+        if (!viewQueue.length || archiving || service.busy || app.locked) return
         const first = viewQueue[0]
         service.markViewed(first.account, first.generation, first.id)
     }
@@ -750,7 +916,7 @@ Pane {
         }
     }
     function read(index, policyChanged = false) {
-        if ((busy && operation !== "read") || index < 0 || index >= headers.length) return
+        if (!canNavigate || index < 0 || index >= headers.length) return
         if (selecting) { selectRow(index, 0); return }
         list.currentIndex = index
         if (drafts) {
@@ -779,9 +945,13 @@ Pane {
         body = ""
         article.contentY = 0
         if (operation === "read") {
-            restartRead = true
-            service.cancel()
-        } else if (service.foregroundBusy) {
+            // A queued body request does not own the provider. In particular,
+            // cancelling a page refill would strand the next archive.
+            if (!restartRead) {
+                restartRead = true
+                service.cancel()
+            }
+        } else if (archiving || service.foregroundBusy) {
             // Opening Preferences refreshes accounts. Keep the scoped read
             // queued until onChanged can start it, including policy reloads.
             operation = "read"
@@ -790,9 +960,10 @@ Pane {
         if (narrow) article.read()
     }
     function stopReading() {
+        const downloading = !restartRead
         restartRead = false
         operation = ""
-        service.cancel()
+        if (downloading) service.cancel()
         openedId = ""
         body = ""
         list.forceActiveFocus(Qt.TabFocusReason)
@@ -842,6 +1013,16 @@ Pane {
         followUp.close()
         if (!keepSyncView) syncViewKey = ""
         pendingNotice = ""
+        pendingMove = null
+        if (readingArchivePage) {
+            readingArchivePage = false
+            service.cancel()
+        }
+        if (app.locked) {
+            archiveQueue = archiveQueue.slice(0, archiveSending ? 1 : 0)
+            retryArchive.stop()
+            archiveRetries = 0
+        }
         bulkToast.hide()
         feedback.reset()
         batches = []
@@ -923,8 +1104,11 @@ Pane {
         }
         function onSyncPage(page) {
             if (!live.visible || live.app.locked || live.selecting || live.editingBatch ||
-                    live.operation === "edit" || live.operation === "headers" || page.account !== live.account) return
-            if (live.syncViewKey === JSON.stringify(live.syncView())) live.applyHeaders(page, true)
+                    page.account !== live.account || live.syncViewKey !== JSON.stringify(live.syncView())) return
+            if (live.refreshSyncPages) live.committedPage()
+            else if (live.archiving) live.mergeArchivePage(page)
+            else if (!live.pendingMove && live.operation !== "edit" && live.operation !== "headers")
+                live.applyHeaders(page, true)
         }
         function onSyncStopped(failed) {
             if (failed && live.visible) live.editError = qsTr("Some mail couldn’t sync. Check the account and retry.")
@@ -944,8 +1128,14 @@ Pane {
             Qt.callLater(live.ensure)
         }
         function onChanged() {
+            // changed precedes mailReady. Drain the old reply before sending
+            // a queued archive, even when both requests use the same account.
+            if (live.archiving && !live.archiveSending && !live.service.editBusy) {
+                Qt.callLater(live.sendArchive)
+                return
+            }
             if (!live.service.busy && live.viewQueue.length) Qt.callLater(live.saveNextView)
-            if (live.restartRead && live.visible && !live.service.foregroundBusy) {
+            if (live.restartRead && !live.pendingMove && live.visible && !live.service.foregroundBusy) {
                 live.restartRead = false
                 live.operation = ""
                 live.request("read", live.openedId)
@@ -972,6 +1162,12 @@ Pane {
                 }
                 return
             }
+            if (action === "headers" && live.readingArchivePage) {
+                live.readingArchivePage = false
+                if (!error && name === live.account) live.mergeArchivePage(result)
+                Qt.callLater(live.sendArchive)
+                return
+            }
             if (action === "edit" && live.pendingReadOverride) {
                 const edit = live.pendingReadOverride
                 live.pendingReadOverride = null
@@ -979,6 +1175,12 @@ Pane {
                     live.viewQueue = live.viewQueue.filter(row => row.account !== name ||
                         row.generation !== arg || !edit.ids.includes(row.id))
                 }
+            }
+            if (action === "edit" && live.archiving) {
+                const group = live.archiveQueue[0]
+                if (live.archiveSending && name === group.account && arg === group.change.generation)
+                    live.finishArchive(error)
+                return
             }
             if (live.editingBatch && action === live.operation) {
                 const group = live.batches[0]
@@ -998,7 +1200,20 @@ Pane {
                 else if (arg === "follow-up") feedback.post(qsTr("Follow-ups updated"), false)
                 return
             }
-            const specific = action === "save-part" || action === "read" || action === "edit" || action === "local-label" || (action === "draft" && arg === "open")
+            if (action === "edit") {
+                // Navigation may already have queued a read for another account.
+                const group = live.pendingMove?.groups[0]
+                if (!live.visible || (!group && live.operation !== "edit") ||
+                        name !== (group?.account ?? live.openedAccount) ||
+                        arg !== (group?.change.generation ?? live.openedGeneration)) return
+                live.finishMove(!!error)
+                if (live.operation === "edit") live.operation = ""
+                live.editError = error ? qsTr("Change not confirmed. Sync the account to check the result.") : ""
+                live.refreshDue = true
+                live.service.refresh()
+                return
+            }
+            const specific = action === "save-part" || action === "read" || action === "local-label" || (action === "draft" && arg === "open")
             const stale = live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation
             if (action === "read" && result.htmlUrl && (stale || arg !== live.openedId || error))
                 live.service.releaseHtml(result.htmlUrl)
@@ -1028,13 +1243,6 @@ Pane {
                 return
             }
             if (action === "local-label" && !error) {
-                live.refreshDue = true
-                live.service.refresh()
-                return
-            }
-            if (action === "edit") {
-                if (arg !== live.openedGeneration) return
-                live.editError = error ? qsTr("Change not confirmed. Sync the account to check the result.") : ""
                 live.refreshDue = true
                 live.service.refresh()
                 return
@@ -1491,6 +1699,7 @@ Pane {
                     }
                 }
                 readonly property string text: live.editingBatch ? qsTr("Saving %1 of %2…").arg(live.confirmed + live.processed).arg(live.batchSize) :
+                      live.archiving ? live.moveProgress :
                       live.operation === "save-part" ? (live.processed ? qsTr("Saving attachment · %1 KiB").arg(Math.ceil(live.processed / 1024)) : qsTr("Saving attachment…")) :
                       live.operation === "edit" ? qsTr("Saving…") :
                       live.loadingImages ? qsTr("Downloading images…") :
@@ -1599,13 +1808,24 @@ Pane {
                         accountHue: live.app.accountHue(modelData.account)
                         objectName: "providerRow-" + index
                         selecting: live.selecting
-                        selected: selecting ? live.isPicked(modelData) : list.currentIndex === index
+                        selected: selecting ? live.isPicked(modelData) : live.messageOpen &&
+                                  list.currentIndex === index && modelData.id === live.openedId &&
+                                  modelData.account === live.openedAccount &&
+                                  (modelData.generation ?? "") === live.openedGeneration
                         listFocused: list.activeFocus && list.currentIndex === index
                         onActivated: modifiers => {
                             list.forceActiveFocus()
                             if (!live.drafts && (live.selecting || (modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.ShiftModifier)))) live.selectRow(index, modifiers)
                             else live.read(index)
                         }
+                    }
+                    Ink {
+                        anchors.centerIn: parent
+                        width: parent.width - 32
+                        horizontalAlignment: Text.AlignHCenter
+                        muted: true
+                        visible: !list.count && live.archiving
+                        text: live.moveProgress
                     }
                     EmptyState {
                         anchors.centerIn: parent
@@ -1635,7 +1855,9 @@ Pane {
                     Ink {
                         Layout.fillWidth: true
                         horizontalAlignment: Text.AlignHCenter
-                        text: qsTr("%1–%2 of %3").arg(live.offset + 1).arg(live.offset + list.count).arg(live.total)
+                        objectName: "liveRange"
+                        text: list.count ? qsTr("%1–%2 of %3").arg(live.offset + 1).arg(live.offset + list.count).arg(live.total)
+                                         : qsTr("%1 remaining").arg(live.total)
                     }
                     Tool {
                         glyph: "chevron-right"

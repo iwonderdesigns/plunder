@@ -27,7 +27,7 @@ Rectangle {
     // Checkboxes need contrast, so multi-selection keeps the quiet fill and
     // shows the keyboard position as an outline, even on an unchecked row.
     readonly property bool strong: selected && listFocused && !selecting
-    readonly property bool outlined: listFocused && (selected || selecting)
+    readonly property bool outlined: listFocused
     readonly property color normal: theme.colors[strong ? "selection-on-strong" : "text-primary"]
     readonly property color quiet: strong ? normal : theme.colors["text-muted"]
     height: dense ? 32 : columns ? 40 : compact ? 56 : 60 + 18 * lines
@@ -35,7 +35,7 @@ Rectangle {
     color: strong ? theme.colors["selection-strong"] : selected ? theme.colors["selection-quiet"]
            : hover.hovered ? Qt.alpha(theme.colors["selection-quiet"], 0.5) : "transparent"
     border.width: outlined ? 2 : 0
-    border.color: theme.colors[selecting ? "focus" : "selection-outline"]
+    border.color: theme.colors[strong ? "selection-outline" : "focus"]
     Accessible.role: Accessible.ListItem
     Accessible.ignored: masked
     Accessible.name: masked ? "" : [message.sender, message.subject, message.time,
