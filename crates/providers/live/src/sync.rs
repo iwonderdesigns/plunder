@@ -403,7 +403,8 @@ impl Profile {
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             }
             let tracking: bool = tx.query_row(
-                "SELECT EXISTS(SELECT 1 FROM follow_up_contacts WHERE a=?)",
+                "SELECT EXISTS(SELECT 1 FROM follow_up_contacts WHERE a=?1)
+                    OR EXISTS(SELECT 1 FROM reminder_history WHERE a=?1 AND pending_mid IS NOT NULL)",
                 [a],
                 |r| r.get(0),
             )?;

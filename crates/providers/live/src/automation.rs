@@ -117,6 +117,10 @@ impl Profile {
         // JMAP submission IDs need not equal Email IDs. Link a synced copy
         // by its RFC Message-ID, keeping the indexed SMTP copy as its anchor.
         if h.message_id.contains("@plunder.invalid") {
+            self.db.execute(
+                "UPDATE reminder_history SET id=?,pending_mid=NULL WHERE a=? AND pending_mid=?",
+                params![h.id, a, h.message_id.trim()],
+            )?;
             self.db.execute("UPDATE follow_up_contacts SET anchor=? WHERE a=? AND mid=?
                 AND NOT EXISTS(SELECT 1 FROM local_sent WHERE a=follow_up_contacts.a AND id=anchor)",
                 params![h.id,a,h.message_id.trim()])?;
@@ -254,8 +258,20 @@ impl Profile {
             let Some(job) = job else { break };
             let Some(due) = job.invoke(worker) else { break };
             if due == 0 {
-                self.db.execute("DELETE FROM follow_up_contacts WHERE a=? AND mid=? AND contact=? AND reply=? AND due=?",
-                    params![job.account,job.mid,job.contact,job.reply,job.due])?;
+                let tx = self.db.unchecked_transaction()?;
+                // Journal one completion for the sent message only when the
+                // last outstanding recipient has replied. The Sent header can
+                // arrive on a later sync, particularly with JMAP.
+                let key = params![job.account, job.mid, job.contact, job.reply, job.due];
+                tx.execute("INSERT INTO reminder_history(a,id,due,completed,by_reply,pending_mid)
+                    SELECT f.a,f.anchor,f.due,unixepoch(),1,
+                        CASE WHEN NOT EXISTS(SELECT 1 FROM headers WHERE a=f.a AND id=f.anchor) THEN f.mid END
+                    FROM follow_up_contacts f
+                    WHERE f.a=?1 AND f.mid=?2 AND f.contact=?3 AND f.reply=?4 AND f.due=?5
+                    AND NOT EXISTS(SELECT 1 FROM follow_up_contacts other
+                        WHERE other.a=?1 AND other.mid=?2 AND other.contact<>?3)",key)?;
+                tx.execute("DELETE FROM follow_up_contacts WHERE a=? AND mid=? AND contact=? AND reply=? AND due=?",key)?;
+                tx.commit()?;
             } else {
                 self.db.execute("UPDATE follow_up_contacts SET due=? WHERE a=? AND mid=? AND contact=? AND due IS NULL",
                     params![due,job.account,job.mid,job.contact])?;

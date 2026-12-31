@@ -1150,6 +1150,15 @@ mod tests {
             p.pull("a", &mut page).unwrap();
             p.deliver_follow_ups().unwrap();
             assert_eq!(list(&p)["total"], count, "{id}");
+            assert_eq!(
+                p.db.query_row(
+                    "SELECT count(*) FROM reminder_history WHERE by_reply AND id='sent'",
+                    [],
+                    |r| r.get::<_, i64>(0)
+                )
+                .unwrap(),
+                1 - count
+            );
         }
     }
 
