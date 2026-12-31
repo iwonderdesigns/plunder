@@ -2280,6 +2280,7 @@ name = "plunderd"
 version = "0.2.0"
 dependencies = [
  "chrono",
+ "dbus",
  "libc",
  "pdf-extract",
  "plunder-fake",

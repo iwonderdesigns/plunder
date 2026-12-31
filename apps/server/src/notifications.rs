@@ -1,72 +1,147 @@
-//! Only the arrival signal crosses this boundary. Neither platform can receive
-//! message text, identifiers or an action that opens the mailbox.
-use std::{process::Stdio, time::Duration};
-use tokio::{process::Command, time::timeout};
+//! Header previews stay inside the notification path, never in process arguments.
+use chrono::Timelike;
+use std::{path::Path, time::Duration};
 
-pub type Notifier = Box<dyn Fn() + Send + Sync>;
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Notice {
+    pub sender: String,
+    pub subject: String,
+}
 
-pub fn for_profile(isolated: bool) -> Notifier {
-    if isolated {
-        return Box::new(|| {});
+impl Notice {
+    pub fn from_progress(row: &serde_json::Value) -> Self {
+        let info = &row["notification"];
+        Self {
+            sender: info["sender"].as_str().unwrap_or_default().to_owned(),
+            subject: info["subject"].as_str().unwrap_or_default().to_owned(),
+        }
     }
-    Box::new(|| {
-        // A slow or unavailable desktop must never delay a mailbox operation.
-        tokio::spawn(async {
-            if !deliver(new_mail(cfg!(target_os = "macos"))).await {
+
+    fn lines(&self) -> (&str, &str) {
+        let title = if self.sender.is_empty() {
+            "Plunder"
+        } else {
+            &self.sender
+        };
+        let body = if !self.subject.is_empty() {
+            &self.subject
+        } else if self.sender.is_empty() {
+            "New mail"
+        } else {
+            "(No subject)"
+        };
+        (title, body)
+    }
+}
+
+pub type Notifier = Box<dyn Fn(Notice) + Send + Sync>;
+
+pub fn for_profile(dir: &Path, isolated: bool) -> Notifier {
+    let profile = dir.to_owned();
+    Box::new(move |notice| {
+        if isolated {
+            return;
+        }
+        let dir = profile.clone();
+        tokio::spawn(async move {
+            let Some(details) = super::background::alert_policy(&dir, chrono::Local::now().hour())
+            else {
+                return;
+            };
+            let notice = if details { notice } else { Notice::default() };
+            if !deliver(notice).await {
                 eprintln!("Plunder could not submit the new mail notification");
             }
         });
     })
 }
 
-fn new_mail(macos: bool) -> Command {
-    if macos {
-        let mut command = Command::new("/usr/bin/osascript");
-        command.args([
-            "-e",
-            r#"display notification "New mail" with title "Plunder""#,
-        ]);
-        command
-    } else {
-        let mut command = Command::new("/usr/bin/notify-send");
-        command.args(["--app-name=Plunder", "New mail"]);
-        command
-    }
+#[cfg(target_os = "linux")]
+fn escaped(text: &str) -> String {
+    text.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
 }
 
-async fn deliver(mut command: Command) -> bool {
-    let status = command
-        .stdin(Stdio::null())
+#[cfg(target_os = "linux")]
+async fn deliver(notice: Notice) -> bool {
+    // Keep sender and subject out of ps and /proc. D-Bus interprets body markup.
+    tokio::task::spawn_blocking(move || -> Result<(), dbus::Error> {
+        let bus = dbus::blocking::Connection::new_session()?;
+        let proxy = bus.with_proxy(
+            "org.freedesktop.Notifications",
+            "/org/freedesktop/Notifications",
+            Duration::from_secs(3),
+        );
+        let (title, body) = notice.lines();
+        let _: (u32,) = proxy.method_call(
+            "org.freedesktop.Notifications",
+            "Notify",
+            (
+                "Plunder",
+                0u32,
+                "mail-unread",
+                title,
+                escaped(body),
+                Vec::<String>::new(),
+                dbus::arg::PropMap::new(),
+                -1i32,
+            ),
+        )?;
+        Ok(())
+    })
+    .await
+    .is_ok_and(|r| r.is_ok())
+}
+
+#[cfg(target_os = "macos")]
+async fn deliver(notice: Notice) -> bool {
+    use std::process::Stdio;
+    use tokio::{io::AsyncWriteExt, process::Command};
+    // The script is constant. Notification text is data on stdin.
+    const SCRIPT: &str = r#"ObjC.import('Foundation')
+const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
+const lines = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)))
+const app = Application.currentApplication()
+app.includeStandardAdditions = true
+app.displayNotification(lines[1], {withTitle:lines[0]})"#;
+    let Ok(mut child) = Command::new("/usr/bin/osascript")
+        .args(["-l", "JavaScript", "-e", SCRIPT])
+        .stdin(Stdio::piped())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .kill_on_drop(true)
-        .status();
-    matches!(timeout(Duration::from_secs(3), status).await, Ok(Ok(exit)) if exit.success())
+        .spawn()
+    else {
+        return false;
+    };
+    let data = serde_json::to_vec(&notice.lines()).unwrap();
+    matches!(tokio::time::timeout(Duration::from_secs(3),async {
+        child.stdin.take().unwrap().write_all(&data).await?;
+        child.wait().await
+    }).await, Ok(Ok(status)) if status.success())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
-    fn generic_without_actions() {
-        let mac = new_mail(true);
+    fn previews_and_private_fallback() {
+        let row = serde_json::json!({"notification":{"sender":"Maya","subject":"Field notes","body":"private"}});
+        assert_eq!(Notice::from_progress(&row).lines(), ("Maya", "Field notes"));
+        assert_eq!(Notice::default().lines(), ("Plunder", "New mail"));
         assert_eq!(
-            mac.as_std().get_args().collect::<Vec<_>>(),
-            [
-                "-e",
-                r#"display notification "New mail" with title "Plunder""#
-            ]
+            Notice {
+                sender: "Maya".into(),
+                subject: String::new()
+            }
+            .lines(),
+            ("Maya", "(No subject)")
         );
-        let linux = new_mail(false);
+        #[cfg(target_os = "linux")]
         assert_eq!(
-            linux.as_std().get_args().collect::<Vec<_>>(),
-            ["--app-name=Plunder", "New mail"]
+            escaped("<b>One & two</b>"),
+            "&lt;b&gt;One &amp; two&lt;/b&gt;"
         );
-    }
-
-    #[tokio::test]
-    async fn unavailable_helper() {
-        assert!(!deliver(Command::new("/dev/null/missing")).await);
     }
 }

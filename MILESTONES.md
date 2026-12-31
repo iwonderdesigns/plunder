@@ -5,6 +5,7 @@
 **Desktop notifications and connected mail features**
 
 - A dedicated desktop progress stream includes bounded sender and subject fields from the newest eligible arrival on each page. CLI diagnostics stay counts-only.
+- The service sends header previews via Linux D-Bus or macOS notification script input. Account filters, quiet hours, lock checks and one alert per check still apply. The sample arrival includes details too.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

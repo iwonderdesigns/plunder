@@ -155,15 +155,20 @@ impl Service {
     }
 
     fn receive_sample(&self) -> Reply {
+        let reply = plunder_fake::reply();
+        let notice = notifications::Notice {
+            sender: reply.sender.clone(),
+            subject: reply.subject.clone(),
+        };
         let (received, revision) = {
             let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
-            let received = state.receive(plunder_fake::reply())?;
+            let received = state.receive(reply)?;
             (received, state.latest()["revision"].clone())
         };
         if received {
             self.changes.send_replace(());
             self.worker.wake.notify_one();
-            (self.new_mail)();
+            (self.new_mail)(notice);
         }
         Ok(json!({"received":received, "revision":revision}))
     }
@@ -643,7 +648,10 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
         changes: watch::channel(()).0,
         stop: Notify::new(),
         worker: follow_ups::Worker::default(),
-        new_mail: notifications::for_profile(std::env::var_os("PLUNDER_RUNTIME_DIR").is_some()),
+        new_mail: notifications::for_profile(
+            dir,
+            std::env::var_os("PLUNDER_RUNTIME_DIR").is_some(),
+        ),
     });
     let extractor = tokio::spawn(extraction::run(service.clone()));
     let worker = tokio::spawn(service.clone().run_follow_ups());
@@ -763,7 +771,7 @@ mod tests {
             changes: watch::channel(()).0,
             stop: Notify::new(),
             worker: follow_ups::Worker::default(),
-            new_mail: Box::new(|| panic!("unexpected alert")),
+            new_mail: Box::new(|_| panic!("unexpected alert")),
         };
         let changes = service.changes.subscribe();
         assert!(service.receive_sample().is_err());
@@ -785,7 +793,9 @@ mod tests {
             changes: watch::channel(()).0,
             stop: Notify::new(),
             worker: follow_ups::Worker::default(),
-            new_mail: Box::new(move || {
+            new_mail: Box::new(move |notice| {
+                assert_eq!(notice.sender, "Maya Chen");
+                assert_eq!(notice.subject, "Re: Winter field notes");
                 captured.fetch_add(1, Ordering::Relaxed);
             }),
         };

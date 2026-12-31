@@ -21,16 +21,17 @@ fn unlocked(dir: &Path) -> bool {
     matches!(dir.join("desktop.locked").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound)
 }
 
-fn alerts(dir: &Path, hour: u32) -> bool {
+pub(super) fn alert_policy(dir: &Path, hour: u32) -> Option<bool> {
     if !unlocked(dir) {
-        return false;
+        return None;
     }
     let options = match fs::read(dir.join("notifications.json")) {
         Ok(bytes) => serde_json::from_slice::<Value>(&bytes).unwrap_or_default(),
-        Err(e) => return e.kind() == io::ErrorKind::NotFound,
+        Err(e) => return (e.kind() == io::ErrorKind::NotFound).then_some(true),
     };
-    options["enabled"] == true
-        && (options["quiet"] == false || (options["quiet"] == true && (7..22).contains(&hour)))
+    (options["enabled"] == true
+        && (options["quiet"] == false || (options["quiet"] == true && (7..22).contains(&hour))))
+    .then(|| options.get("details").is_none_or(|v| v == true))
 }
 
 impl Background {
@@ -68,6 +69,7 @@ impl Background {
                     let mut command = Command::new(exe);
                     command
                         .args(["provider", "tick", "--background"])
+                        .env("PLUNDER_DESKTOP_PROGRESS", "1")
                         .env("PLUNDER_RUNTIME_DIR", dir);
                     let result = self.execute(dir, run, command, notify).await;
                     if self.state.borrow()["running"] == true {
@@ -95,11 +97,11 @@ impl Background {
         let mut cancel = self.cancel.subscribe();
         let mut child = command
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()?;
-        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        let mut lines = BufReader::new(child.stdout.take().unwrap()).lines();
         let mut headers = 0u64;
         let mut page = 0u64;
         let mut notified = false;
@@ -116,7 +118,9 @@ impl Background {
                         page += 1;
                         if !notified && row["alerts"].as_u64().unwrap_or(0)>0 {
                             notified=true;
-                            if alerts(dir,chrono::Local::now().hour()) { notify(); }
+                            if let Some(details) = alert_policy(dir,chrono::Local::now().hour()) {
+                                notify(if details {notifications::Notice::from_progress(&row)} else {Default::default()});
+                            }
                         }
                     } else if row["started"]!=true {continue}
                     self.state.send_replace(json!({"run":run,"running":true,"headers":headers,"page":page}));
@@ -133,16 +137,26 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
+    fn alerts(dir: &Path, hour: u32) -> bool {
+        alert_policy(dir, hour).is_some()
+    }
+
     #[test]
     fn lock_and_quiet_hours_gate_generic_alerts() {
         let tmp = tempfile::tempdir().unwrap();
         let dir = tmp.path();
-        assert!(alerts(dir, 23));
+        assert_eq!(alert_policy(dir, 23), Some(true));
         let settings = dir.join("notifications.json");
         fs::write(&settings, br#"{"enabled":true,"quiet":true}"#).unwrap();
         for hour in 0..24 {
             assert_eq!(alerts(dir, hour), (7..22).contains(&hour));
         }
+        fs::write(
+            &settings,
+            br#"{"enabled":true,"quiet":false,"details":false}"#,
+        )
+        .unwrap();
+        assert_eq!(alert_policy(dir, 12), Some(false));
         fs::write(&settings, b"invalid").unwrap();
         assert!(!alerts(dir, 12));
         fs::write(&settings, br#"{"enabled":false,"quiet":false}"#).unwrap();
@@ -158,16 +172,18 @@ mod tests {
         let jobs = Background::new(true, true).unwrap();
         let count = Arc::new(AtomicUsize::new(0));
         let captured = count.clone();
-        let notify: notifications::Notifier = Box::new(move || {
+        let notify: notifications::Notifier = Box::new(move |notice| {
+            assert_eq!(notice.sender, "Maya");
+            assert_eq!(notice.subject, "Field notes");
             captured.fetch_add(1, Ordering::SeqCst);
         });
         for run in [1, 2] {
             let mut command = Command::new("/bin/sh");
             command.args([
                 "-c",
-                r#"echo '{"started":true}' >&2
-                echo '{"account":"synthetic","headers":5,"alerts":1}' >&2
-                echo '{"headers":4,"alerts":2}' >&2
+                r#"echo '{"started":true}'
+                echo '{"account":"synthetic","headers":5,"alerts":1,"notification":{"sender":"Maya","subject":"Field notes"}}'
+                echo '{"headers":4,"alerts":2}'
                 exec sleep 30"#,
             ]);
             let mut observer = jobs.state.subscribe();

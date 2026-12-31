@@ -21,6 +21,7 @@ rustix = { version = "1", features = ["process", "thread"] }
 plunder-live = { path = "../../crates/providers/live" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+dbus = "0.9"
 libc = "0.2"
 seccompiler = "0.5.0"
 

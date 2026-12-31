@@ -564,7 +564,7 @@ mod tests {
             mailbox: std::sync::Mutex::new(store),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
-            new_mail: Box::new(|| {}),
+            new_mail: Box::new(|_| {}),
             worker: Worker::default(),
         };
         let schedule = |time| {
@@ -631,7 +631,7 @@ mod tests {
             mailbox: std::sync::Mutex::new(store),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
-            new_mail: Box::new(|| {}),
+            new_mail: Box::new(|_| {}),
             worker: Worker::default(),
         };
         let run = |op| service.follow_ups(op).unwrap();
@@ -702,7 +702,7 @@ mod tests {
             mailbox: std::sync::Mutex::new(store),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
-            new_mail: Box::new(|| {}),
+            new_mail: Box::new(|_| {}),
             worker: Worker::default(),
         };
         let run = |op| service.follow_ups(op).unwrap();
@@ -757,7 +757,7 @@ mod tests {
             mailbox: std::sync::Mutex::new(store),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
-            new_mail: Box::new(|| panic!("unexpected new mail notification")),
+            new_mail: Box::new(|_| panic!("unexpected new mail notification")),
             worker: Worker::default(),
         });
         let plugin = |action| service.follow_ups(action).unwrap().unwrap();
@@ -824,7 +824,7 @@ mod tests {
             mailbox: std::sync::Mutex::new(store),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
-            new_mail: Box::new(|| {}),
+            new_mail: Box::new(|_| {}),
             worker: Worker::default(),
         }
     }
@@ -923,7 +923,7 @@ mod tests {
             mailbox: std::sync::Mutex::new(store),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
-            new_mail: Box::new(|| {}),
+            new_mail: Box::new(|_| {}),
             worker: Worker::default(),
         });
         let task = tokio::spawn(service.clone().run_follow_ups());
