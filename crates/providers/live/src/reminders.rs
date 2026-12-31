@@ -101,3 +101,33 @@ fn a_stale_completion_cannot_duplicate_history() {
     );
     assert!(!p.claim_due_reminders(600).unwrap());
 }
+
+#[test]
+fn history_shows_latest_completion_per_message_and_scopes_search() {
+    let p = sync::fixtures::profile();
+    for a in ["a", "b", "a"] {
+        p.pull(
+            a,
+            &mut sync::fixtures::complete(if a == "a" { "Travel" } else { "Notes" }),
+        )
+        .unwrap();
+        p.db.execute("INSERT INTO follow_up_reminders VALUES(?,'same',501)", [a])
+            .unwrap();
+        p.manage(a,&json!({"action":"follow-up","generation":p.generation(a).unwrap(),"id":"same","previous":501,"due":0})).unwrap();
+    }
+    let history = |a, q| p.browse(a, 0, "follow-ups-completed", q, false).unwrap();
+    let page = history("*", "");
+    assert_eq!(page["total"], 2);
+    let first = &page["headers"][0];
+    assert_eq!(first["account"], "a");
+    assert_eq!(first["previousDue"], 501);
+    assert_eq!(first["byReply"], false);
+    assert_eq!(first["completionCount"], 2);
+    assert_eq!(history("b", "Travel")["total"], 0);
+    assert_eq!(history("*", "Notes")["total"], 1);
+    p.db.execute("INSERT INTO follow_up_reminders VALUES('a','same',700)", [])
+        .unwrap();
+    assert_eq!(history("a", "")["headers"][0]["reminder"], 700);
+    p.db.execute("DELETE FROM headers WHERE a='a'", []).unwrap();
+    assert_eq!(history("*", "")["total"], 1);
+}

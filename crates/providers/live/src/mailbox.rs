@@ -453,6 +453,7 @@ impl Profile {
             "all" => "1",
             "inbox" => "inbox AND NOT trash AND wake=0",
             "follow-ups" => "reminder>0",
+            "follow-ups-completed" => "1",
             "snoozed" => "inbox AND NOT trash AND wake>0",
             "sent" => "sent AND NOT trash",
             "label:Studio" => "local_label='Studio' AND NOT trash",
@@ -463,16 +464,29 @@ impl Profile {
             "trash" => "trash",
             _ => return Err(Error::Invalid),
         };
-        let source = "SELECT * FROM mail_view h WHERE (?1='*' OR h.owner=?1) AND (NOT ?2 OR unread)
+        // Keep the ordinary inbox query unchanged. Group repeat completions
+        // by message so reader anchors and bulk actions retain unique targets.
+        let history = folder == "follow-ups-completed";
+        let projection = if history {
+            "SELECT h.*,c.seq AS completion_seq,c.completed,c.by_reply,c.due,
+                (SELECT count(*) FROM reminder_history e WHERE e.a=h.owner AND e.id=h.id AND e.pending_mid IS NULL)
+             FROM mail_view h JOIN reminder_history c ON c.a=h.owner AND c.id=h.id
+             AND c.seq=(SELECT max(seq) FROM reminder_history e WHERE e.a=h.owner AND e.id=h.id AND e.pending_mid IS NULL)"
+        } else {
+            "SELECT * FROM mail_view h"
+        };
+        let source = format!("{projection} WHERE (?1='*' OR h.owner=?1) AND (NOT ?2 OR unread)
              AND (?3='' OR instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0
-             OR EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0))";
+             OR EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0))");
         // Keep the count and target IDs on one SQLite snapshot. Large
         // selections fail closed instead of silently editing the first page.
         let _snapshot = self.db.unchecked_transaction()?;
         // Follow an open message only on background refresh. Resolve it
         // inside the filtered view, including its connection generation.
         let view = format!("({source}) WHERE ({filter})");
-        let sort = if folder == "follow-ups" {
+        let sort = if history {
+            "completion_seq"
+        } else if folder == "follow-ups" {
             "-reminder"
         } else {
             "received"
@@ -542,6 +556,12 @@ impl Profile {
                     row["subject"]=json!(r.get::<_,String>(3)?.chars().take(1024).collect::<String>());
                     row["received"]=json!(r.get::<_,i64>(1)?);
                     row["reminder"]=json!(r.get::<_,i64>(22)?);
+                    if history {
+                        row["completed"]=json!(r.get::<_,i64>(24)?);
+                        row["byReply"]=json!(r.get::<_,bool>(25)?);
+                        row["previousDue"]=json!(r.get::<_,i64>(26)?);
+                        row["completionCount"]=json!(r.get::<_,i64>(27)?);
+                    }
                     row["wake"]=json!(r.get::<_,i64>(21)?);
                     row["attachment"]=json!(r.get::<_,bool>(20)?);
                     row["cached"]=json!(r.get::<_,bool>(5)?);
