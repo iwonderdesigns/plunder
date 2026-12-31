@@ -396,6 +396,18 @@ pub(super) fn worker_account(input: &str) -> Option<String> {
         if !request["reminder"].is_object() || request["items"] != json!([]) {
             return None;
         }
+    } else if account == "connected-event" {
+        let rows = request["items"].as_array()?;
+        let sent = request["sent"] == true;
+        if sent == (request["received"] == true)
+            || rows.len() != usize::from(!sent)
+            || request["mail"]["to"].as_array()?.len() != usize::from(sent)
+            || (!sent
+                && (rows[0]["thread"] != request["mail"]["thread"]
+                    || rows[0]["contact"] != request["mail"]["from"]))
+        {
+            return None;
+        }
     } else {
         serde_json::from_value::<AccountId>(json!(account)).ok()?;
     }
@@ -1113,4 +1125,24 @@ fn connected_action_runs_with_only_one_header() {
     assert_eq!(rows[0]["title"], "Notes");
     request["items"] = rows;
     assert!(worker_account(&request.to_string()).is_none());
+}
+
+#[test]
+fn connected_worker_schedules_and_closes_one_recipient() {
+    let account = "connected-event";
+    let run = |sent: bool, items: Value| {
+        let kind = if sent { "afterSend" } else { "afterReceive" };
+        let id = if sent { "one" } else { "two" };
+        let input = json!({"account":account,"sent":sent,"received":!sent,"items":items,
+            "settings":{"automatic":true,"cancel":true,"time":"09:00"},
+            "event":{"apiVersion":1,"kind":kind,"account":account,"id":json!([kind,account,id]).to_string()},
+            "mail":{"account":account,"id":id,"thread":"one","from":if sent{"me"}else{"alex"},"to":if sent{vec!["alex"]}else{vec![]},
+                "subject":"Notes","timestamp":if sent{1000}else{2000}}});
+        crate::plugin_worker::Worker::FollowUps
+            .run(input.to_string())
+            .and_then(|s| validate_for(account, &s))
+    };
+    let rows = run(true, json!([])).unwrap();
+    assert_eq!(rows[0]["done"], false);
+    assert_eq!(run(false, rows).unwrap()[0]["done"], true);
 }
