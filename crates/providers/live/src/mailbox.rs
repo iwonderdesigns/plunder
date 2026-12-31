@@ -123,6 +123,19 @@ impl Profile {
         if Some(previous) != v["previous"].as_i64() {
             return Err(Error::Stale);
         }
+        if due == 0 {
+            if previous == 0 {
+                return Err(Error::Stale);
+            }
+            tx.execute(
+                "INSERT INTO reminder_history(a,id,due,completed,by_reply) VALUES(?,?,?,?,0)",
+                params![a, id, previous, now],
+            )?;
+        }
+        tx.execute(
+            "DELETE FROM reminder_alerts WHERE a=? AND id=?",
+            params![a, id],
+        )?;
         // Explicit completion or replacement applies to the whole message.
         tx.execute(
             "DELETE FROM follow_up_contacts WHERE a=? AND anchor=?",

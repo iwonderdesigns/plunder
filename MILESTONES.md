@@ -34,6 +34,7 @@
 - The desktop service handles a generic reminder event independently of new mail. It carries no sender, account, subject or message ID and stays out of sync activity.
 - The service checks deadlines even when sync is manual. Lock, notification preferences and quiet hours defer missed alerts. An attached service replaces the local reminder toast.
 - Synthetic service tests exercise disabled alerts, simultaneous mail, coalescing and reopening the encrypted profile without duplicate delivery.
+- Completing a reminder stores the deadline and completion time atomically. Rescheduling, disabling and stale duplicate actions create no history. Filing moves preserve records with the local message.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

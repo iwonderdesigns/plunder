@@ -577,6 +577,8 @@ impl Profile {
                     params![a, id, new],
                 )?;
                 tx.execute(
+                    "UPDATE reminder_history SET id=?3 WHERE a=?1 AND id=?2 AND pending_mid IS NULL",params![a,id,new])?;
+                tx.execute(
                     "UPDATE reminder_alerts SET id=?3 WHERE a=?1 AND id=?2",
                     params![a, id, new],
                 )?;

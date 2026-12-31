@@ -6,7 +6,18 @@ impl Profile {
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS reminder_alerts(
             a TEXT,id TEXT,due INTEGER NOT NULL,PRIMARY KEY(a,id),
-            FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);",
+            FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS reminder_history(
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+                id TEXT NOT NULL, due INTEGER NOT NULL, completed INTEGER NOT NULL,
+                by_reply INTEGER NOT NULL, pending_mid TEXT);
+            CREATE INDEX IF NOT EXISTS reminder_history_message ON reminder_history(a,id);
+            CREATE INDEX IF NOT EXISTS reminder_history_pending ON reminder_history(a,pending_mid)
+                WHERE pending_mid IS NOT NULL;
+            CREATE TRIGGER IF NOT EXISTS drop_reminder_history AFTER DELETE ON headers BEGIN
+                DELETE FROM reminder_history WHERE a=old.a AND id=old.id AND pending_mid IS NULL;
+            END;",
         )?;
         Ok(())
     }
@@ -66,4 +77,27 @@ fn service_restart_does_not_repeat_missed_deadlines() {
         assert!(p.claim_due_reminders(100).unwrap());
     }
     assert!(!open().claim_due_reminders(200).unwrap());
+}
+
+#[test]
+fn a_stale_completion_cannot_duplicate_history() {
+    let p = sync::fixtures::profile();
+    p.pull("a", &mut sync::fixtures::complete("Note")).unwrap();
+    p.db.execute("INSERT INTO follow_up_reminders VALUES('a','same',501)", [])
+        .unwrap();
+    let mut v = json!({"action":"follow-up","generation":p.generation("a").unwrap(),"id":"same","previous":501,"due":0});
+    p.manage("a", &v).unwrap();
+    assert_eq!(p.manage("a", &v), Err(Error::Stale));
+    v["previous"] = json!(0);
+    assert_eq!(p.manage("a", &v), Err(Error::Stale));
+    assert_eq!(
+        p.db.query_row(
+            "SELECT count(*) FROM reminder_history WHERE due=501 AND NOT by_reply",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        1
+    );
+    assert!(!p.claim_due_reminders(600).unwrap());
 }
