@@ -92,12 +92,9 @@ jobs:
   macos:
     name: macOS app (Apple Silicon)
     needs: plan
-    # Keep branch and tag dispatches off the persistent Mac.
-    runs-on: >-
-      ${{ fromJSON(github.repository == 'iwonderdesigns/plunder' &&
-                   github.ref == 'refs/heads/main' &&
-                   (github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
-                   '["self-hosted","macOS","ARM64"]' || '["macos-latest"]') }}
+    # Homebrew selects bottles for the running OS. SDKROOT alone cannot
+    # lower the target of a prebuilt library copied by macdeployqt.
+    runs-on: macos-26
     env:
       RUSTUP_TOOLCHAIN: stable
     outputs:
@@ -111,17 +108,21 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Use preinstalled tools on the self-hosted Mac
-        if: runner.environment == 'self-hosted'
+      - id: minimum
+        name: Select the macOS 26 toolchain and deployment target
         run: |
-          # SDK 27 kills processes that install the worker's named sandbox.
-          sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
-          test -d "$sdk" || { echo "::error::Install the macOS 26 SDK for the plugin worker"; exit 1; }
+          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          # SDK 27 terminates the service's named sandbox workers.
+          sdk="$(xcrun --sdk macosx --show-sdk-path)"
+          if [[ "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" != 26 ]]; then
+            sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
+          fi
+          test -d "$sdk" || { echo "::error::Missing macOS 26 SDK"; exit 1; }
           echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
-          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
-          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-      - if: runner.environment == 'github-hosted'
-        run: brew install qt qtwebengine
+          echo "MACOSX_DEPLOYMENT_TARGET=26.0" >> "$GITHUB_ENV"
+          echo "version=26.0" >> "$GITHUB_OUTPUT"
+      - run: rustup default stable
+      - run: brew install qt qtwebengine
       - name: Record macOS build environment
         run: |
           uname -sm
@@ -131,18 +132,6 @@ jobs:
           cmake --version
           node --version
           brew list --versions | grep '^qt'
-      - id: minimum
-        name: Set the oldest macOS the app supports
-        # Use the selected SDK on the persistent Mac, even on a newer OS.
-        # The hosted DMG check must launch the bundled Qt build before publishing.
-        run: |
-          version="$(sw_vers -productVersion | cut -d. -f1).0"
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
-            version="$(xcrun --show-sdk-version | cut -d. -f1).0"
-            test "$version" = 26.0
-          fi
-          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
-          echo "MACOSX_DEPLOYMENT_TARGET=$version" >> "$GITHUB_ENV"
       - name: Exercise SMTP delivery and recovery on loopback
         run: cargo test --locked -p plunder-live --lib submission::smtp_tests::implicit_tls_delivery_and_restart -- --ignored --exact
       - name: Test build tree and installed app bundle
@@ -162,7 +151,7 @@ jobs:
   dmg:
     name: macOS disk image
     needs: [plan, macos]
-    runs-on: macos-latest
+    runs-on: macos-26
     # The only job that can read signing secrets. It runs no build tools or
     # third-party packages.
     environment: ${{ needs.plan.outputs.publish == 'true' && 'release' || '' }}
@@ -175,6 +164,11 @@ jobs:
         with:
           name: macos-unsigned
       - run: mkdir dist && tar -xf Plunder.app.tar -C dist
+      - run: python3 -B packaging/macos/test_check_target.py
+      - name: Check bundled macOS targets before signing
+        env:
+          MINIMUM_MACOS: ${{ needs.macos.outputs.minimum }}
+        run: python3 packaging/macos/check_target.py dist/Plunder.app "$MINIMUM_MACOS"
       - name: Sign, notarize and staple
         if: needs.plan.outputs.publish == 'true'
         env:

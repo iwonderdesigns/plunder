@@ -16,21 +16,22 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 ## macOS build environment
 
-Release pushes and manual runs on `iwonderdesigns/plunder`’s `main` branch
-build and test the unsigned app on the self-hosted Mac. Pull requests and
-other refs use GitHub-hosted Macs. Signing, notarization and DMG verification
-stay on GitHub-hosted Macs. Keep signing keys off the build runner.
+Build and verify on separate GitHub-hosted Apple Silicon runners pinned
+to macOS 26. Only the disk image job receives signing secrets. Install
+Homebrew Qt and Qt WebEngine on macOS 26 so Homebrew selects compatible
+bottles. Setting the app deployment target alone cannot change a prebuilt
+dependency. The v0.3.0 bundle contained a macOS 27 GLib that required
+`_pipe2`, preventing launch on macOS 26.
 
-The `plunder` runner group needs access to the repository. If the group
-restricts workflows, allow
-`iwonderdesigns/plunder/.github/workflows/release.yml@refs/heads/main`.
-Check the labels `self-hosted`, `macOS` and `ARM64` if the job stays queued.
+Before signing, the disk image job checks the arm64 Mach-O load commands
+in the unpacked app, including helpers, plugins and frameworks. A binary
+with a newer minimum OS or missing macOS target fails the job. Rebuild
+with compatible dependencies if this happens. Keep the launch check on
+the signed DMG to catch missing runtime symbols.
 
-Use an isolated runner account with Command Line Tools, CMake, Rust stable
-via rustup and Homebrew Qt including WebEngine under `/opt/homebrew`.
-The self-hosted build targets macOS 26 with the matching SDK even if the
-host runs macOS 27. The hosted verification step opens the packaged app
-before publication to catch incompatible bundled libraries.
+Run the fixture tests anywhere with `python3 -B packaging/macos/test_check_target.py`.
+On macOS, check a staged app with
+`python3 packaging/macos/check_target.py dist/Plunder.app 26.0`.
 
 CMake searches Homebrew’s shared prefix so it can find Qt Quick and QML alongside
 Qt Base. Use a fresh CMake build directory after changing the prefix.
