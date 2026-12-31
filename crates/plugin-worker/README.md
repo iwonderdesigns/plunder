@@ -49,7 +49,7 @@ stops the worker. The profile API is deprecated. A supported, independently
 verified deployment strategy remains necessary for third-party activation.
 The macOS subprocess test checks file and loopback access before and after
 installation, verifies the output pipe and checks that the parent retains
-access. Use the native Apple Silicon preview job for runtime evidence.
+access. Use the native Apple Silicon job in the Release workflow for runtime evidence.
 
 ## Reproduce the checks
 

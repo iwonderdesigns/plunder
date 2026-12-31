@@ -35,7 +35,7 @@ Build a quiet, fast desktop mail client for people who move between Mac and Linu
 | [Simulator](sdk/simulator.mts) and [tests](sdk/plugin.test.mjs) | Run `node sdk/plugin.test.mjs` with Node 24+. Trusted local modules, one plugin, sequential callbacks, in-memory state. |
 | [Follow-ups](plugins/follow-ups/index.mts) | Working fixture logic. Reuse as the end-to-end acceptance plugin. |
 
-The [four applications](README.md#monorepo-layout) use a fictional mailbox and a standalone plugin simulator. [Local IPC](docs/decisions/0001-local-service.md) and preview CI are in place. Live providers, encrypted persistence, plugin isolation and release packages remain planned. No live account is required for the first milestone. Keep test profiles separate from real mail throughout development.
+The [four applications](README.md#monorepo-layout) use a fictional mailbox and a standalone plugin simulator. [Local IPC](docs/decisions/0001-local-service.md) and release CI are in place. Live providers, encrypted persistence, plugin isolation and release packages remain planned. No live account is required for the first milestone. Keep test profiles separate from real mail throughout development.
 
 ### Scope and proposed defaults
 
@@ -586,7 +586,7 @@ Start packaging and provider approval work early. Estimate duration after measur
 
 - [x] M0.1 Establish repository metadata, [build instructions](README.md#run-the-desktop-preview), [contribution and review guidance](CONTRIBUTING.md), [issue templates](.github/ISSUE_TEMPLATE/) and a [decision log](DECISIONS.md). Preserve all existing files. Use the approved name before creating application IDs or implementation packages.
 - [x] M0.2 Inventory toolchains on Omarchy and macOS. Build one QML window from CMake with a Rust-backed CXX-Qt property and one queued async update. The [desktop tests](tests/ui.cpp) cover teardown while an update is pending. See the [platform evidence](MILESTONES.md) for `79fda21`.
-- [x] M0.3 Add Cargo formatting, linting, Rust tests, QML lint, SDK tests and TypeScript checking to CI. Keep fixture jobs free of signing and provider credentials. See the [workflow](.github/workflows/preview.yml) and [local checks](bin/check) at `e239531`. Platform run evidence remains under M0.2 and M0.4.
+- [x] M0.3 Add Cargo formatting, linting, Rust tests, QML lint, SDK tests and TypeScript checking to CI. Keep fixture jobs free of signing and provider credentials. See the [workflow](.github/workflows/release.yml) and [local checks](bin/check) at `e239531`. Platform run evidence remains under M0.2 and M0.4.
 - [ ] M0.4 Produce unsigned development artifacts for both systems. Verify Qt plugins, QML resources, WebEngine helpers, fonts and icons on clean machines.
 - [x] M0.5 Document [provider setup, controlled tests and distribution requirements](docs/provider-and-release-readiness.md), including the approved name and open license decision.
 - [ ] M0.5 Confirm registration ownership and begin provider submissions that require lead time. Record submission and approval separately.

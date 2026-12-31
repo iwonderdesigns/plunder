@@ -37,4 +37,4 @@ Keep Qt dependencies out of shared mail logic so a headless client can reuse it.
 
 ## Check the result
 
-The default Cargo workspace members include all Qt-free programs and libraries. Use `cargo test --locked -p plunder-core` for pure behavior. Use `bin/test` to include the bridge, Qt resources and UI. For build changes, run `bin/check` with the locked npm tools installed and compare the actual CI commands in `.github/workflows/preview.yml`. Update contributor instructions if prerequisites change. Keep generated artifacts in `build/` and `target/`.
+The default Cargo workspace members include all Qt-free programs and libraries. Use `cargo test --locked -p plunder-core` for pure behavior. Use `bin/test` to include the bridge, Qt resources and UI. For build changes, run `bin/check` with the locked npm tools installed and compare the actual CI commands in `.github/workflows/release.yml`. Update contributor instructions if prerequisites change. Keep generated artifacts in `build/` and `target/`.

@@ -2,7 +2,7 @@
 
 Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `bin/release minor` followed by `bin/release push` in a terminal.
 
-1. `bin/release` changes the version in `Cargo.toml` and `Cargo.lock` and commits `release: vX.Y.Z` on `main`. It refuses to run on uncommitted work, an outdated `main` or a commit that fails CI. If the commit has no passing [CI run](../.github/workflows/preview.yml), it starts one on Arch Linux and macOS and waits for it.
+1. `bin/release` changes the version in `Cargo.toml` and `Cargo.lock` and commits `release: vX.Y.Z` on `main`. It requires a clean working tree and a local `main` that matches `origin/main`.
 2. `bin/release push` pushes that commit. The [release workflow](../.github/workflows/release.yml) runs only for pushes to `main` whose newest commit has this exact name and matches `Cargo.toml`.
 3. The workflow tests and packages each platform, then installs every package in a clean environment and checks its version.
 4. When all of them pass, it creates the `vX.Y.Z` tag and GitHub release. Versions below 1.0 are marked as prereleases. If any job fails, nothing is published.
@@ -16,31 +16,16 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 The Mac app needs at least the macOS it was built on, because it bundles Homebrew's Qt. The workflow uses `macos-latest`, so the minimum rises when GitHub moves that label to a newer version. The app and the release notes pick it up automatically.
 
-## macOS preview runner
+## macOS build environment
 
-Scheduled and manually dispatched Desktop preview runs on Plunder’s `main`
-branch use a runner with all three labels `self-hosted`, `macOS` and `ARM64`.
-This includes the preview run started by `bin/release`. Other refs and the
-separate release workflow still use GitHub-hosted Macs. If a preview queues,
-check [runner availability](https://github.com/iwonderdesigns/plunder/settings/actions/runners)
-and the labels. GitHub waits for a matching runner.
+The release workflow uses a GitHub-hosted Apple Silicon runner. CMake
+searches Homebrew’s shared prefix so it can find Qt Quick and QML alongside
+Qt Base. Use a fresh CMake build directory after changing the prefix.
 
-Use an isolated runner account with Xcode command line tools, Homebrew in
-`/opt/homebrew`, CMake, Rust stable via rustup and Homebrew Qt including
-Qt WebEngine. Both Mac builds search Homebrew’s shared prefix first so
-CMake finds Qt Quick and QML from `qtdeclarative` alongside `qtbase`.
-After changing the prefix, use a fresh CMake build directory to avoid a
-cached `Qt6_DIR` pointing into the old formula.
-
-The preview job selects Node 24 and the Command Line Tools SDK at
-`/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`. The plugin worker
-uses a named sandbox profile that macOS kills when built with SDK 27.
-For local checks on a Mac with both SDKs, export `SDKROOT` with the same
-path before building or pushing.
-Keep personal credentials and release signing keys off the runner.
-For this public repository, restrict the runner group to the trusted
-`iwonderdesigns/plunder/.github/workflows/preview.yml@refs/heads/main`
-workflow where available. Labels alone do not restrict access.
+For local checks on a Mac with both SDKs, set
+`SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk` before
+building. The plugin worker uses a named sandbox profile that macOS kills
+when built with SDK 27.
 
 ## One version
 

@@ -188,7 +188,7 @@ Commit `e239531` runs a fictional mailbox shared by the desktop and CLI. The ser
 
 | Evidence at the checkpoint | Coverage |
 | --- | --- |
-| [CI configuration](.github/workflows/preview.yml) and [local checks](bin/check) | `bin/check` passed on Omarchy x86-64 with Rust 1.100.1, Qt 6.12.1, CMake 4.5.1 and Node 26.13.1. |
+| [CI configuration](.github/workflows/release.yml) and [local checks](bin/check) | `bin/check` passed on Omarchy x86-64 with Rust 1.100.1, Qt 6.12.1, CMake 4.5.1 and Node 26.13.1. |
 | [Application tests](tests/apps.test.mjs) and [window tests](tests/ui.cpp) | Local install and launch, shared mailbox, service recovery, draft protection, selection, keyboard navigation and right-to-left layout. |
 | [Design comparisons](.agents/skills/plunder-test/SKILL.md#inspect-native-rendering) | Five Linux captures covered the desktop inbox in three palettes and the tiled list and reader. Native macOS behavior and the remaining reference states are open. |
 

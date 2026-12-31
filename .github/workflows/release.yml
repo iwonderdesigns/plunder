@@ -53,6 +53,8 @@ jobs:
       - run: rustup default stable
       - run: rustup component add rustfmt clippy
       - run: npm ci --ignore-scripts
+      - name: Exercise SMTP delivery and recovery on loopback
+        run: cargo test --locked -p plunder-live --lib submission::smtp_tests::implicit_tls_delivery_and_restart -- --ignored --exact
       - name: Check workspace and installed applications
         env:
           # Chromium refuses to start as root with its sandbox. Plunder turns
@@ -109,6 +111,8 @@ jobs:
           node-version: 24
       - run: rustup default stable
       - run: brew install qt qtwebengine
+      - name: Exercise SMTP delivery and recovery on loopback
+        run: cargo test --locked -p plunder-live --lib submission::smtp_tests::implicit_tls_delivery_and_restart -- --ignored --exact
       - name: Test build tree and installed app bundle
         env:
           PLUNDER_REQUIRE_WEBENGINE: "1"
