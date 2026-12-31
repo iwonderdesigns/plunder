@@ -4635,6 +4635,7 @@ draft)
 manage)
   case "$(cat)" in
     *privacy-report*) touch report ;;
+    *focus*) test "$3" = lab; touch focused ;;
     *robot@example.invalid*) test "$3" = lab; touch sender-rule ;;
     *studio@example.invalid*) touch writing ;;
     *) exit 1 ;;
@@ -4684,6 +4685,11 @@ esac
     QTRY_COMPARE(app.providers.accounts().first().toMap()["privacyReport"].toMap()["tracker"].toInt(), 2);
     capture("Privacy");
     QVERIFY(prefs->setProperty("page", 6));
+    auto *focus = app.item("focusAccount");
+    QTRY_VERIFY(focus && focus->isVisible() && focus->isEnabled());
+    focus->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("focused")) && !app.providers.busy());
     QTRY_VERIFY(visualChild(app.win->contentItem(), "mutedSender-lab"));
     auto *muted = visualChild(app.win->contentItem(), "mutedSender-lab");
     muted->setProperty("text", "robot@example.invalid");
@@ -4720,11 +4726,19 @@ headers) echo '{"account":"lab","generation":"v1","status":"connected","offset":
 browse)
   data=$(cat)
   case "$data" in
+    *waiting-for*) touch waiting; echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"later","sender":"Maya Chen","subject":"Review notes","received":1798362000,"waiting":true,"reminder":1798485600}]}' ;;
     *follow-ups-completed*)
       echo '{"account":"*","status":"local","offset":0,"total":2,"headers":[{"account":"lab","generation":"v1","id":"reply","subject":"Winter field notes","sender":"Maya Chen","received":1798362000,"completed":1798453200,"byReply":true,"previousDue":1798485600,"completionCount":1},{"account":"lab","generation":"v1","id":"done","subject":"Studio proofs","sender":"Alex Morgan","received":1798362000,"completed":1798448400,"byReply":false,"previousDue":1798452000,"completionCount":2}]}' ;;
     *) echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"later","subject":"Review notes","sender":"Maya Chen","received":1798362000,"reminder":1798485600}]}' ;;
   esac ;;
 desktop-read) cat >/dev/null; echo '{"text":"Thanks for the field notes.","files":[]}' ;;
+manage)
+  data=$(cat)
+  case "$data" in
+    *open-note*) echo '{"id":"reply","note":"Local only","revision":"one"}' ;;
+    *save-note*) echo "$data" | grep -q "Private edit"; touch noted; echo '{"id":"reply"}' ;;
+    *) exit 1 ;;
+  esac ;;
 *) exit 1 ;;
 esac
 )SH");
@@ -4739,6 +4753,9 @@ esac
     auto *list = app.item("liveList");
     auto *completed = app.item("completedReminders");
     QTRY_VERIFY(completed->isVisible() && completed->isEnabled() && list->property("count").toInt() == 1);
+    app.click("waitingReminders");
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("waiting")) && !app.providers.busy());
+    QVERIFY(app.item("waitingReminders")->property("current").toBool());
     completed->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_COMPARE(list->property("count").toInt(), 2);
@@ -4754,6 +4771,19 @@ esac
       QTest::qWait(250);
       QVERIFY(app.win->grabWindow().save(path + ".png"));
     }
+    QTRY_VERIFY(!app.providers.busy());
+    app.choose("livePrivateNote");
+    auto *note = app.item("privateNoteText");
+    QTRY_VERIFY(note && note->isVisible() && note->property("text").toString() == "Local only" && !app.providers.busy());
+    note->setProperty("text", "Private edit");
+    if (const auto path = qEnvironmentVariable("PLUNDER_HISTORY_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(path + "-note.png"));
+    }
+    app.item("savePrivateNote")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("noted")) && !app.providers.busy());
+    QVERIFY(!app.item("liveBody")->property("text").toString().contains("Private edit"));
     app.win->resize(640, 480);
     QTRY_VERIFY(!list->isVisible());
     QTest::keyClick(app.win, Qt::Key_Escape);
@@ -5024,6 +5054,8 @@ esac
     QTRY_VERIFY(!app.providers.busy());
     app.choose("liveFollowUp");
     QTRY_VERIFY(app.popupVisible("liveFollowUpSheet"));
+    app.item("trackWaiting")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
     capture("Live-Follow-Up");
     app.click("liveSetReminder");
     QFile reminder(app.dir.filePath("reminder"));
@@ -5033,6 +5065,7 @@ esac
     QTRY_VERIFY(!app.item("liveProblem")->isVisible());
     QVERIFY(reminder.open(QIODevice::ReadOnly));
     const auto schedule = QJsonDocument::fromJson(reminder.readAll()).object();
+    QVERIFY(schedule["waiting"].toBool());
     QCOMPARE(schedule["scope"].toString(), QString("reviewed"));
     QCOMPARE(schedule["id"].toString(), QString("remote-1"));
     QCOMPARE(schedule["generation"].toString(), QString("v1"));
@@ -6288,6 +6321,8 @@ esac
     QTRY_VERIFY(app.item("dockToggle")->isVisible());
     app.call("toggleSidebar");
     QCOMPARE(win->property("query").toString(), "Winter");
+    // A reply needs the selected header from the asynchronous search.
+    QTRY_VERIFY(!win->property("selectedContent").toString().isEmpty());
     QTRY_VERIFY(show->isVisible());
     app.call("compose", true);
     QTRY_VERIFY(app.item("draftBody")->hasActiveFocus());

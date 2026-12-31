@@ -80,6 +80,7 @@
 - Follow-ups has Active, Waiting for and Completed tabs. More → Follow up lets the reader include a manual reminder in Waiting for and complete it from the same reader.
 - Synthetic two-account tests cover deferred deadlines, restoration of starred alerts, stale note writes and the absence of notes from search and reply data. Waiting for retains a single entry until the last matching reply.
 - The reader keeps dirty note text in the hidden window and blocks accidental close. Tracked reminders carry a Waiting for reply label. Focus selection follows refreshed account state.
+- Qt checks keyboard Focus selection, switching tabs, opening and editing a private note, keeping the reader body clean and sending the manual tracking flag.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
