@@ -82,6 +82,18 @@ fn callback_scope_is_narrower_than_installation() {
 
 impl Plugin {
     /// Durable approval keys include the reviewed projection and bundle.
+    pub fn follow_up_scope(account: &str) -> Option<&'static str> {
+        static PERSONAL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        match account {
+            "work" => Some(Self::FollowUps.scope()),
+            "personal" => Some(
+                PERSONAL
+                    .get_or_init(|| Self::FollowUps.scope().replacen(":work:", ":personal:", 1)),
+            ),
+            _ => None,
+        }
+    }
+
     /// Preserve the existing connected Subject approval format.
     pub fn scope(self) -> &'static str {
         use sha2::{Digest, Sha256};
@@ -126,8 +138,11 @@ impl Grant<'_> {
             || Plugin::SEND_GUARDS.contains(&plugin) != generation.is_some()
             || self.account != account
             || self.generation != generation
-            || self.scope != plugin.scope()
-            || (plugin == Plugin::FollowUps && account != "work")
+            || Some(self.scope)
+                != match plugin {
+                    Plugin::FollowUps => Plugin::follow_up_scope(account),
+                    _ => Some(plugin.scope()),
+                }
         {
             return None;
         }
@@ -198,4 +213,28 @@ fn matching_permissions_do_not_share_guard_approval() {
             );
         }
     }
+}
+
+#[test]
+fn reminders_require_the_selected_account_scope() {
+    for account in ["work", "personal"] {
+        let grant = Grant {
+            account,
+            generation: None,
+            scope: Plugin::follow_up_scope(account).unwrap(),
+        };
+        for target in ["work", "personal"] {
+            assert_eq!(
+                grant
+                    .authorize(Plugin::FollowUps, target, None, Operation::Remind)
+                    .is_some(),
+                account == target
+            );
+        }
+    }
+    assert_ne!(
+        Plugin::follow_up_scope("personal"),
+        Plugin::follow_up_scope("work")
+    );
+    assert!(Plugin::follow_up_scope("unknown").is_none());
 }

@@ -342,6 +342,11 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The controlled sending guide explains per-account CLI approval, the two-guard probe, decision reporting and explicit recovery for held revisions.
 <!-- m55-guards -->
 
+**M5.5 account-scoped Follow-ups**
+
+- The host requires distinct Work and Personal approvals for the same reviewed bundle. All nine host tests passed.
+<!-- m55-accounts -->
+
 **M5.2 Linux worker isolation**
 
 - Both worker modes bypass the service runtime and its reactor descriptors. The worker flag test passed.
