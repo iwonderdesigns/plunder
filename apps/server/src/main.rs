@@ -369,7 +369,10 @@ fn background_job(args: &[PathBuf]) -> bool {
     match args {
         [flag] => flag.as_os_str() == "--extract-pdf",
         [group, action, ..] if group.as_os_str() == "provider" => {
-            matches!(action.to_str(), Some("tick" | "poll" | "sync" | "viewed"))
+            matches!(
+                action.to_str(),
+                Some("tick" | "poll" | "sync" | "discover-archive" | "viewed")
+            )
         }
         _ => false,
     }
@@ -732,6 +735,7 @@ mod tests {
         };
         for args in [
             "provider sync lab --desktop",
+            "provider discover-archive lab generation",
             "provider viewed lab",
             "provider poll",
             "provider poll --desktop",

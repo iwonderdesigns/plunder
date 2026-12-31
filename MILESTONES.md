@@ -83,6 +83,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - Desktop checks missing IMAP destinations once per connection per window after opening cached mail. Manual sync remains manual and bulk selection defers the background check.
 - Removed the entire message strip beneath the toolbar. Account sign-in warnings use the existing feedback toast on status changes.
 - Opening mail and selecting messages stay quiet. Invoking a blocked reader or bulk Archive action gives a dismissible toast without issuing any edit.
+- Disposable Stalwart verified that background discovery resolves the destination with an empty local cache and leaves the server Inbox intact. Archive and Restore still pass.
 <!-- gmail-imap -->
 
 - M4.1 offers edit access at setup and a direct permission control for existing connections. It adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Cross-page selection uses an account-scoped snapshot of up to 5,000 matches and lets users stop after a group. Test against controlled accounts before relying on provider behavior. Desktop bulk edits group selections by account and report partial confirmation. Grouped Undo records confirmed read, star and reversible archive changes in encrypted storage and verifies provider state before reversing. Trash, local labels and IMAP moves remain outside grouped Undo.

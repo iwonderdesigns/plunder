@@ -29,6 +29,12 @@ fn controlled_archive() {
     )
     .unwrap();
     p.access("lab", true).unwrap();
+    // The desktop can discover the Archive role without importing any mail.
+    p.command(&["discover-archive", "lab", &p.generation("lab").unwrap()])
+        .unwrap();
+    assert_eq!(p.archive_help("lab").unwrap(), None);
+    assert_eq!(p.browse("*", 0, "inbox", "", false).unwrap()["total"], 0);
+    assert_eq!(client.examine("INBOX").unwrap().exists, 1);
     p.sync("lab", None).unwrap();
     let row = |p: &Profile, folder: &str| {
         let page = p.browse("*", 0, folder, "", false).unwrap();
