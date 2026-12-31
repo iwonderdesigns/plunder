@@ -65,3 +65,44 @@ impl Profile {
         Ok(())
     }
 }
+
+impl Profile {
+    // Stage only public recipients alongside the immutable acceptance. No
+    // worker or network call belongs in this transaction.
+    pub(super) fn track_acceptance(&self, a: &str, draft: &str, anchor: &str) -> Result<()> {
+        let Some((mid, saved, clock, cancel)) = self
+            .db
+            .query_row(
+                "SELECT s.mid,d.saved,g.clock,g.cancel FROM submissions s
+             JOIN local_drafts d USING(a,id,revision) JOIN connections USING(a,generation)
+             JOIN follow_up_rules g USING(a,generation) JOIN accounts ON alias=s.a
+             WHERE s.a=? AND s.id=? AND g.scope=? AND status='connected'",
+                params![a, draft, Plugin::connected_automation_scope()],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, String>(1)?,
+                        r.get::<_, String>(2)?,
+                        r.get::<_, bool>(3)?,
+                    ))
+                },
+            )
+            .optional()?
+        else {
+            return Ok(());
+        };
+        let identities = self.identities(a)?;
+        let content: Value = serde_json::from_str(&saved).map_err(storage)?;
+        for key in ["recipient", "cc"] {
+            for mailbox in submission::recipients(content[key].as_str().unwrap_or_default())? {
+                let contact = mailbox.email.to_string().to_ascii_lowercase();
+                if identities.iter().any(|s| s.eq_ignore_ascii_case(&contact)) {
+                    continue;
+                }
+                self.db.execute("INSERT OR IGNORE INTO follow_up_contacts(a,mid,contact,anchor,title,clock,cancel) VALUES(?,?,?,?,?,?,?)",
+                params![a,mid,contact,anchor,field(&content,"subject")?,clock,cancel])?;
+            }
+        }
+        Ok(())
+    }
+}

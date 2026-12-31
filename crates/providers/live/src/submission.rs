@@ -19,7 +19,7 @@ pub(super) fn enabled() -> bool {
         || (cfg!(debug_assertions) && std::env::var("PLUNDER_TEST_SEND").as_deref() == Ok("1"))
 }
 
-fn recipients(value: &str) -> Result<Vec<Mailbox>> {
+pub(super) fn recipients(value: &str) -> Result<Vec<Mailbox>> {
     if value.trim().is_empty() {
         return Ok(vec![]);
     }
@@ -914,7 +914,7 @@ impl Profile {
     // Called inside the acceptance transaction while the queued revision
     // and its files are still locked. Never include the private Bcc envelope
     // in the reader or Reply all targets.
-    fn index_smtp_copy(&self, a: &str, draft: &str) -> Result<()> {
+    fn index_smtp_copy(&self, a: &str, draft: &str) -> Result<String> {
         let (saved, sender, received): (String, String, i64) = self.db.query_row(
             "SELECT d.saved,json_extract(s.recipients,'$[0]'),r.accepted
              FROM local_drafts d JOIN submissions s USING(a,id)
@@ -965,7 +965,7 @@ impl Profile {
             "INSERT INTO manifests VALUES(?,?,?,0)",
             params![a, id, json!(files).to_string()],
         )?;
-        Ok(())
+        Ok(id)
     }
     #[cfg(test)]
     fn reconcile_submission(
@@ -1015,6 +1015,7 @@ impl Profile {
         {
             return Err(Error::Storage);
         }
+        let mut anchor = receipt.to_owned();
         // SMTP acceptance does not guarantee a provider Sent copy. Archive the
         // exact payload and private envelope before deleting the local draft.
         if matches!(self.account(a)?, Some((Config::Imap { .. }, _, _))) {
@@ -1022,7 +1023,7 @@ impl Profile {
                 "INSERT INTO smtp_copies SELECT a,mid,raw,recipients FROM submissions WHERE a=? AND id=?",
                 params![a, id],
             )?;
-            self.index_smtp_copy(a, id)?;
+            anchor = self.index_smtp_copy(a, id)?;
             // A Check Sent receipt already identifies a server copy. Only
             // direct SMTP acceptance uses the original Message-ID as receipt.
             tx.execute(
@@ -1033,6 +1034,7 @@ impl Profile {
                 params![a, id, receipt],
             )?;
         }
+        self.track_acceptance(a, id, &anchor)?;
         tx.execute("DELETE FROM submissions WHERE a=? AND id=?", params![a, id])?;
         if tx.execute(
             "DELETE FROM local_drafts WHERE a=? AND id=? AND revision=?",
@@ -1065,6 +1067,37 @@ mod tests {
             "content":{"format":"plain","recipient":"Test <to@example.invalid>","cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello"}});
         (p, v)
     }
+    #[test]
+    fn only_accepted_visible_nonself_recipients_are_tracked() {
+        let (p, mut draft) = setup();
+        let count = || {
+            p.db.query_row("SELECT count(*) FROM follow_up_contacts", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap()
+        };
+        let mut rule = json!({"action":"automatic-follow-ups","generation":draft["generation"],"enabled":true,"time":"09:00","cancel":true,"scope":Plugin::connected_automation_scope()});
+        p.manage("a", &rule).unwrap();
+        draft["content"]["cc"] = json!("lab@example.invalid, cc@example.invalid");
+        p.draft("a", &draft).unwrap();
+        assert_eq!(count(), 0);
+        p.dispatch_once("a", "draft", 1, || Ok("synthetic".into()))
+            .unwrap();
+        assert_eq!(count(), 2);
+        let mut stmt =
+            p.db.prepare("SELECT contact FROM follow_up_contacts ORDER BY contact")
+                .unwrap();
+        let addresses = stmt
+            .query_map([], |r| r.get::<_, String>(0))
+            .unwrap()
+            .collect::<std::result::Result<Vec<_>, _>>()
+            .unwrap();
+        assert_eq!(addresses, ["cc@example.invalid", "to@example.invalid"]);
+        rule["enabled"] = json!(false);
+        p.manage("a", &rule).unwrap();
+        assert_eq!(count(), 0);
+    }
+
     fn approve_both(p: &Profile, draft: &Value) {
         for plugin in Plugin::SEND_GUARDS {
             p.manage(
