@@ -384,6 +384,17 @@ Update this list when you build one of them.
 
 ## Review a sample draft with Draft Tools
 
+Select a saved Work or Personal draft and choose **Check draft** or press
+**Ctrl+Shift+D**. Draft Tools and Subject Check run together. The review
+shows the suggested text and any issues without changing the saved draft.
+Subject Check receives only the subject. For the same checks in the CLI,
+run `plunder draft-review work:16 --check` using your own draft ID.
+
+Enabling the Work Follow-ups action also registers **Ctrl+Shift+F** for
+the supported sample conversation. Customize these bindings in
+**Preferences → Shortcuts → Plugins**. Reassigning a shortcut clears the
+old binding in this window. On macOS use Command in place of Ctrl.
+
 With the sample service running, save a plain text draft containing
 `{{subject}}`, `{{recipient}}` or `{{file}}`. Attach a small UTF-8 text
 file for the last placeholder. Substitute your draft ID and attachment name.

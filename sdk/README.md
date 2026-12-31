@@ -288,9 +288,26 @@ $dev plugin remove plunder.follow-ups
 
 Packaging writes an exclusive file in the current directory. Installation
 copies it into `~/.plunder-dev/plugins` and leaves the mail service unchanged.
-Remove a previous installation before replacing it. Removal preserves the
+Removal preserves the
 original archive and source. Checksums identify bytes and do not authenticate
 the author. Omit `--executable` for a source-only archive.
+
+### Review an installed plugin upgrade
+
+Use a package with the same ID and a higher version. The first command
+reports the installed and proposed digests, permission and event changes,
+and whether the update requires approval. It leaves the installation alone.
+
+```sh
+build/plunder-dev plugin upgrade NEW.plunder-plugin
+build/plunder-dev plugin upgrade NEW.plunder-plugin --sha256 NEW_DIGEST --from INSTALLED_DIGEST
+```
+
+Use `sha256` for the new package and `fromSha256` for the installed copy.
+When `requiresApproval` is true, inspect the new access before appending
+`--approve-access` to the second command. A successful replacement reports
+`upgraded: true`. The next installed preview runs with the new declarations.
+The developer library grants no live mailbox access.
 
 ## Local source review
 
