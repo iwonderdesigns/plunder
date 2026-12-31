@@ -346,6 +346,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 
 - The host requires distinct Work and Personal approvals for the same reviewed bundle. All nine host tests passed.
 - Schema 12 keeps the Work journal and settings, seeds independent Personal defaults and suspends active grants during restore.
+- Approvals, stale scope recovery, preferences and clearing target one account. The portable Work settings import leaves Personal defaults intact.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**

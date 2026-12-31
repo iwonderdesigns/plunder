@@ -1,4 +1,4 @@
-//! Durable, Work-only pilot. A Work grant pins the reviewed bundle.
+//! Durable sample reminders. Each account grant pins the reviewed bundle.
 //! The event and its frozen header commit together with incoming mail.
 use crate::{Store, database::unavailable};
 use plunder_domain::{AccountId, MessageKey};
@@ -27,32 +27,53 @@ pub fn valid_default_time(time: &str) -> bool {
         && matches!(minute, "00" | "30")
 }
 
-pub(super) fn preferences(db: &Connection) -> io::Result<Value> {
+fn slot(account: AccountId) -> i64 {
+    match account {
+        AccountId::Work => 1,
+        AccountId::Personal => 2,
+    }
+}
+
+fn scope(account: AccountId) -> &'static str {
+    Plugin::follow_up_scope(account.as_str()).expect("registered sample account")
+}
+
+fn preferences(db: &Connection, account: AccountId) -> io::Result<Value> {
     let (version,bytes,enabled) = db.query_row(
-        "SELECT version,options,EXISTS(SELECT 1 FROM follow_up_work WHERE scope=?1) FROM follow_up_preferences WHERE id=1",
-        [Plugin::FollowUps.scope()], |r| Ok((r.get::<_,u64>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,bool>(2)?))
+        "SELECT version,options,EXISTS(SELECT 1 FROM follow_up_work WHERE scope=?1 AND id=?2) FROM follow_up_preferences WHERE id=?2",
+        (scope(account), slot(account)), |r| Ok((r.get::<_,u64>(0)?,r.get::<_,Vec<u8>>(1)?,r.get::<_,bool>(2)?))
     ).map_err(unavailable)?;
     let options: Value = serde_json::from_slice(&bytes)?;
     Ok(json!({"version":version,"options":options,"enabled":enabled}))
 }
 
-// One ordered consumer for the bundled plugin and Work grant. The sequence
-// survives revocation, so old completions cannot address a new grant.
 pub(super) fn reconcile(tx: &rusqlite::Transaction<'_>) -> io::Result<()> {
+    for account in [AccountId::Work, AccountId::Personal] {
+        preferences(tx, account)?;
+        reconcile_account(tx, account)?;
+    }
+    Ok(())
+}
+
+fn reconcile_account(tx: &Connection, account: AccountId) -> io::Result<()> {
+    let id = slot(account);
     // Keep stored reminders and the journal dormant across a scope change.
     // The same explicit approval as a restored profile reactivates them.
     let stale: bool = tx
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM follow_up_work WHERE scope<>?)",
-            [Plugin::FollowUps.scope()],
+            "SELECT EXISTS(SELECT 1 FROM follow_up_work WHERE scope<>? AND id=?)",
+            (scope(account), id),
             |r| r.get(0),
         )
         .map_err(unavailable)?;
     if stale {
-        tx.execute_batch(
-            "CREATE TABLE pending_follow_up_work AS SELECT id,items,delivered FROM follow_up_work;
-            DELETE FROM follow_up_work;
-            UPDATE follow_up_preferences SET version=version+1;",
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS pending_follow_up_work AS SELECT id,items,delivered FROM follow_up_work WHERE 0;").map_err(unavailable)?;
+        tx.execute("INSERT INTO pending_follow_up_work SELECT id,items,delivered FROM follow_up_work WHERE id=?", [id]).map_err(unavailable)?;
+        tx.execute("DELETE FROM follow_up_work WHERE id=?", [id])
+            .map_err(unavailable)?;
+        tx.execute(
+            "UPDATE follow_up_preferences SET version=version+1 WHERE id=?",
+            [id],
         )
         .map_err(unavailable)?;
     }
@@ -60,18 +81,25 @@ pub(super) fn reconcile(tx: &rusqlite::Transaction<'_>) -> io::Result<()> {
         .query_row(
             "SELECT acknowledged, failing,
          coalesce((SELECT seq FROM sqlite_sequence WHERE name='follow_up_events'),0)
-         FROM follow_up_progress WHERE id=1",
-            [],
+         FROM follow_up_progress WHERE id=?",
+            [id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(unavailable)?;
     if ack > sequence {
         return Err(io::Error::other("invalid Follow-ups sequence"));
     }
-    tx.execute("DELETE FROM follow_up_events WHERE id<=?1", [ack])
-        .map_err(unavailable)?;
+    tx.execute(
+        "DELETE FROM follow_up_events WHERE id<=?1 AND account=?2",
+        [ack, id],
+    )
+    .map_err(unavailable)?;
     let head: Option<i64> = tx
-        .query_row("SELECT min(id) FROM follow_up_events", [], |r| r.get(0))
+        .query_row(
+            "SELECT min(id) FROM follow_up_events WHERE account=?",
+            [id],
+            |r| r.get(0),
+        )
         .map_err(unavailable)?;
     if failing.is_some() && failing != head {
         return Err(io::Error::other("invalid Follow-ups retry state"));
@@ -83,7 +111,7 @@ pub(super) fn enqueue_sent(db: &Connection, row: &Message, operation: &str) -> i
     if row.key.account_id != AccountId::Work {
         return Ok(());
     }
-    let mut prefs = preferences(db)?;
+    let mut prefs = preferences(db, row.key.account_id)?;
     if prefs["enabled"] != true {
         return Ok(());
     }
@@ -110,7 +138,7 @@ pub(super) fn enqueue(
         "subject":row.subject, "from":row.address, "providerId":row.provider_id});
     // Freeze the granted settings with the event so a later UI toggle cannot
     // invalidate an already accepted action during replay.
-    header["settings"] = preferences(db)?["options"].take();
+    header["settings"] = preferences(db, row.key.account_id)?["options"].take();
     if !received && reminder.is_none() {
         // CLI requests do not depend on the reader button being visible.
         header["settings"]["action"] = json!(true);
@@ -133,6 +161,11 @@ pub(super) fn enqueue(
 
 impl Store {
     pub fn enable_follow_ups(&mut self, enable: bool) -> io::Result<()> {
+        self.enable_follow_ups_for(AccountId::Work, enable)
+    }
+
+    pub fn enable_follow_ups_for(&mut self, account: AccountId, enable: bool) -> io::Result<()> {
+        let id = slot(account);
         let tx = self
             .database
             .connection
@@ -148,35 +181,44 @@ impl Store {
             .map_err(unavailable)?;
         if pending {
             if enable {
-                tx.execute("INSERT INTO follow_up_work SELECT id,items,delivered,? FROM pending_follow_up_work",[Plugin::FollowUps.scope()])
+                tx.execute("INSERT INTO follow_up_work SELECT id,items,delivered,? FROM pending_follow_up_work WHERE id=?",(scope(account),id))
                     .map_err(unavailable)?;
             }
-            tx.execute_batch("DROP TABLE pending_follow_up_work")
+            tx.execute("DELETE FROM pending_follow_up_work WHERE id=?", [id])
                 .map_err(unavailable)?;
         }
         if enable {
             tx.execute(
-                "INSERT OR IGNORE INTO follow_up_work VALUES(1,?1,0,?2)",
-                (b"[]".as_slice(), Plugin::FollowUps.scope()),
+                "INSERT OR IGNORE INTO follow_up_work VALUES(?3,?1,0,?2)",
+                (b"[]".as_slice(), scope(account), id),
             )
             .map_err(unavailable)?;
         } else {
-            tx.execute_batch("DELETE FROM follow_up_events; DELETE FROM follow_up_work;")
+            tx.execute("DELETE FROM follow_up_events WHERE account=?", [id])
+                .map_err(unavailable)?;
+            tx.execute("DELETE FROM follow_up_work WHERE id=?", [id])
                 .map_err(unavailable)?;
         }
         tx.execute(
             "UPDATE follow_up_progress SET failures=0,failing=NULL,
-            acknowledged=CASE WHEN ?1 THEN acknowledged ELSE 0 END",
-            [enable],
+            acknowledged=CASE WHEN ?1 THEN acknowledged ELSE 0 END WHERE id=?2",
+            (enable, id),
         )
         .map_err(unavailable)?;
-        tx.execute("UPDATE follow_up_preferences SET version=version+1", [])
-            .map_err(unavailable)?;
+        tx.execute(
+            "UPDATE follow_up_preferences SET version=version+1 WHERE id=?",
+            [id],
+        )
+        .map_err(unavailable)?;
         tx.commit().map_err(unavailable)
     }
 
     pub fn follow_up_preferences(&self) -> io::Result<Value> {
-        preferences(&self.database.connection)
+        self.follow_up_preferences_for(AccountId::Work)
+    }
+
+    pub fn follow_up_preferences_for(&self, account: AccountId) -> io::Result<Value> {
+        preferences(&self.database.connection, account)
     }
 
     pub fn configure_follow_ups(
@@ -185,14 +227,25 @@ impl Store {
         key: &str,
         value: Value,
     ) -> io::Result<bool> {
-        let mut current = self.follow_up_preferences()?;
+        self.configure_follow_ups_for(AccountId::Work, version, key, value)
+    }
+
+    pub fn configure_follow_ups_for(
+        &mut self,
+        account: AccountId,
+        version: u64,
+        key: &str,
+        value: Value,
+    ) -> io::Result<bool> {
+        let id = slot(account);
+        let mut current = self.follow_up_preferences_for(account)?;
         if current["version"] != version {
             return Ok(false);
         }
         if key == "enabled"
             && let Some(enable) = value.as_bool()
         {
-            self.enable_follow_ups(enable)?;
+            self.enable_follow_ups_for(account, enable)?;
             return Ok(true);
         }
         if current["enabled"] != true {
@@ -205,8 +258,16 @@ impl Store {
             .map_err(unavailable)?;
         match key {
             "clear" if value == true => {
-                tx.execute_batch(
-                    "DELETE FROM follow_up_events; UPDATE follow_up_progress SET failures=0,failing=NULL; UPDATE follow_up_work SET items=CAST('[]' AS BLOB);",
+                tx.execute("DELETE FROM follow_up_events WHERE account=?", [id])
+                    .map_err(unavailable)?;
+                tx.execute(
+                    "UPDATE follow_up_progress SET failures=0,failing=NULL WHERE id=?",
+                    [id],
+                )
+                .map_err(unavailable)?;
+                tx.execute(
+                    "UPDATE follow_up_work SET items=CAST('[]' AS BLOB) WHERE id=?",
+                    [id],
                 )
                 .map_err(unavailable)?;
             }
@@ -219,8 +280,8 @@ impl Store {
             _ => return Ok(false),
         }
         tx.execute(
-            "UPDATE follow_up_preferences SET options=?1,version=version+1",
-            [serde_json::to_vec(&current["options"])?],
+            "UPDATE follow_up_preferences SET options=?1,version=version+1 WHERE id=?2",
+            (serde_json::to_vec(&current["options"])?, id),
         )
         .map_err(unavailable)?;
         tx.commit().map_err(unavailable)?;

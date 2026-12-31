@@ -116,7 +116,7 @@ impl Store {
             let values = incoming.ok_or_else(invalid)?;
             current = digest(&bytes(&values)?);
             let changed=self.database.connection.execute(
-                "UPDATE follow_up_preferences SET options=?1,version=version+1 WHERE version=?2",
+                "UPDATE follow_up_preferences SET options=?1,version=version+1 WHERE id=1 AND version=?2",
                 (serde_json::to_vec(&values)?,prefs["version"].as_u64().ok_or_else(invalid)?)
             ).map_err(crate::database::unavailable)?;
             if changed != 1 {
@@ -167,6 +167,11 @@ mod tests {
         assert!(b.portable(second.path(), "sync", &file).is_err());
         b.portable(second.path(), "import", &file).unwrap();
         let prefs = b.follow_up_preferences().unwrap();
+        assert_eq!(
+            b.follow_up_preferences_for(plunder_domain::AccountId::Personal)
+                .unwrap()["options"]["time"],
+            "09:00"
+        );
         assert_eq!(prefs["enabled"], false);
         assert_eq!(prefs["options"]["time"], "10:30");
         b.enable_follow_ups(true).unwrap();

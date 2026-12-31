@@ -115,7 +115,6 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
     ] {
         tx.prepare(query).map_err(storage_error)?;
     }
-    crate::follow_ups::preferences(tx).map_err(unavailable)?;
     crate::follow_ups::reconcile(tx)?;
     Ok(())
 }
