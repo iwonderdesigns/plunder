@@ -199,8 +199,13 @@ roles and a matching Email state. Standard IMAP moves require MOVE and an unambi
 special-use destination. Gmail over IMAP uses the Inbox label for Archive
 and Restore.
 
-For IMAP, sync the account once after upgrading. Open a message in
-**Unified inbox** and click **Archive** or press **E**. Open it in
+When a connected, writable IMAP account has no saved archive destination,
+Plunder checks the server’s folders automatically after opening cached mail.
+This check runs once per connection in each window and does not download
+messages or create folders. Accounts set to manual sync discover folders
+when you choose **Sync mail**. Regular sync also refreshes the folder list.
+
+Open a message in **Unified inbox** and click **Archive** or press **E**. Open it in
 **Archive** and choose **Move to inbox** or press **E** again. An account
 view includes both folders, so use Unified inbox to check that the message
 left Inbox. Moving back is a separate operation. IMAP bulk Undo and
@@ -209,10 +214,10 @@ restoring from Trash remain unavailable.
 ### Gmail over IMAP
 
 For `imap.gmail.com`, check **Preferences → Accounts** for **Edits allowed**.
-After upgrading, fully quit and reopen Plunder, then sync the account.
-If Plunder asks for All Mail, open Gmail on the web and check **Settings →
+After upgrading, fully quit and reopen Plunder. If Gmail still hides All Mail,
+using **Archive** shows a dismissible toast. Open Gmail on the web and check **Settings →
 See all settings → Labels → All Mail → Show in IMAP** if available. Sync
-again. Plunder recognizes All Mail by its server role in any language.
+after changing the setting. Plunder recognizes All Mail by its server role in any language.
 
 Open an Inbox message and press **E**, or select several Inbox messages
 and click **Archive**. Plunder removes the Inbox label and checks the
