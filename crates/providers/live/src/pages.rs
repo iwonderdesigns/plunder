@@ -45,6 +45,8 @@ fn gmail_header(v: &Value) -> Result<Header> {
     Ok(Header {
         id: safe_id(field(v, "id")?)?.into(),
         received: field(v, "internalDate")?.parse::<i64>().map_err(invalid)? / 1000,
+        message_id: get("message-id"),
+        references: format!("{} {}", get("in-reply-to"), get("references")),
         sender: get("from"),
         reply_to: get("reply-to"),
         recipients: format!("{}, {}", get("to"), get("cc"))
@@ -112,7 +114,7 @@ fn gmail(mut get: impl FnMut(&str) -> Result<Value>, s: &mut State) -> Result<Pa
     }
     for id in ids {
         match get(&format!(
-            "{GMAIL}/messages/{id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=To&metadataHeaders=Cc"
+            "{GMAIL}/messages/{id}?format=metadata&metadataHeaders=Subject&metadataHeaders=From&metadataHeaders=Reply-To&metadataHeaders=To&metadataHeaders=Cc&metadataHeaders=Message-ID&metadataHeaders=In-Reply-To&metadataHeaders=References"
         )) {
             Ok(v) => {
                 let row = gmail_header(&v)?;
@@ -178,7 +180,7 @@ fn jmap(mut call: impl FnMut(&str, Value) -> Result<Value>, s: &mut State) -> Re
     if !ids.is_empty() {
         let v = call(
             "Email/get",
-            json!({"ids":ids,"properties":["id","receivedAt","subject","from","replyTo","to","cc","mailboxIds","keywords"]}),
+            json!({"ids":ids,"properties":["id","receivedAt","subject","messageId","inReplyTo","references","from","replyTo","to","cc","mailboxIds","keywords"]}),
         )?;
         page.deleted.extend(strings(&v["notFound"])?);
         for m in v["list"].as_array().ok_or(Error::Invalid)? {
@@ -197,6 +199,17 @@ fn jmap(mut call: impl FnMut(&str, Value) -> Result<Value>, s: &mut State) -> Re
             };
             page.rows.push(Header {
                 id: id.into(),
+                message_id: m["messageId"][0]
+                    .as_str()
+                    .map(|s| format!("<{s}>"))
+                    .unwrap_or_default(),
+                references: ["inReplyTo", "references"]
+                    .iter()
+                    .flat_map(|key| m[*key].as_array().into_iter().flatten())
+                    .filter_map(Value::as_str)
+                    .map(|s| format!("<{s}>"))
+                    .collect::<Vec<_>>()
+                    .join(" "),
                 reply_to: addresses("replyTo"),
                 recipients: format!("{}, {}", addresses("to"), addresses("cc"))
                     .trim_matches([',', ' '])
@@ -366,6 +379,12 @@ fn imap_page<T: io::Read + io::Write>(
                     .chain(h.get_all_values("Cc"))
                     .collect::<Vec<_>>()
                     .join(", "),
+                message_id: h.get_first_value("Message-ID").unwrap_or_default(),
+                references: format!(
+                    "{} {}",
+                    h.get_first_value("In-Reply-To").unwrap_or_default(),
+                    h.get_first_value("References").unwrap_or_default()
+                ),
                 sender: h.get_first_value("From").unwrap_or_default(),
                 subject: h.get_first_value("Subject").unwrap_or_default(),
                 unread,

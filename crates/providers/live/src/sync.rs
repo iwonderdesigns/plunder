@@ -21,6 +21,8 @@ pub struct State {
 pub struct Header {
     pub id: String,
     pub received: i64,
+    pub message_id: String,
+    pub references: String,
     pub sender: String,
     pub subject: String,
     pub unread: bool,
@@ -400,6 +402,11 @@ impl Profile {
             for id in page.deleted {
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             }
+            let tracking: bool = tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM follow_up_contacts WHERE a=?)",
+                [a],
+                |r| r.get(0),
+            )?;
             let mode = self.alert_mode(a)?;
             let now = Utc::now().timestamp();
             let mut arrivals = 0;
@@ -417,7 +424,12 @@ impl Profile {
                 let notify = !archive && state.ready && h.unread && h.received >= state.started;
                 let recent =
                     !archive && rules.body_days > 0 && h.received > now - rules.body_days * 86400;
-                let new = (notify || recent)
+                let incoming = tracking
+                    && !archive
+                    && state.ready
+                    && h.received >= state.started
+                    && !h.references.is_empty();
+                let new = (notify || recent || incoming)
                     && !tx.query_row(
                         "SELECT EXISTS(SELECT 1 FROM headers WHERE a=? AND id=?)",
                         params![a, h.id],
@@ -429,6 +441,9 @@ impl Profile {
                     params![a, h.id, h.reply_to, h.recipients],
                 )?;
                 Self::set_star(&tx, a, &h.id, h.starred)?;
+                if tracking {
+                    self.observe_follow_up(a, h, new && incoming)?;
+                }
                 if new && recent {
                     Self::queue_body(&tx, a, &h.id, h.received.min(now), rules.body_days)?;
                 }

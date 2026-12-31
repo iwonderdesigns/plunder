@@ -106,3 +106,47 @@ impl Profile {
         Ok(())
     }
 }
+
+impl Profile {
+    pub(super) fn observe_follow_up(
+        &self,
+        a: &str,
+        h: &sync::Header,
+        incoming: bool,
+    ) -> Result<()> {
+        // JMAP submission IDs need not equal Email IDs. Link a synced copy
+        // by its RFC Message-ID, keeping the indexed SMTP copy as its anchor.
+        if h.message_id.contains("@plunder.invalid") {
+            self.db.execute("UPDATE follow_up_contacts SET anchor=? WHERE a=? AND mid=?
+                AND NOT EXISTS(SELECT 1 FROM local_sent WHERE a=follow_up_contacts.a AND id=anchor)",
+                params![h.id,a,h.message_id.trim()])?;
+        }
+        if !incoming {
+            return Ok(());
+        }
+        let Ok(from) = submission::recipients(&h.sender) else {
+            return Ok(());
+        };
+        let [from] = from.as_slice() else {
+            return Ok(());
+        };
+        let contact = from.email.to_string().to_ascii_lowercase();
+        if self
+            .identities(a)?
+            .iter()
+            .any(|s| s.eq_ignore_ascii_case(&contact))
+        {
+            return Ok(());
+        }
+        for mid in h
+            .references
+            .split_ascii_whitespace()
+            .filter(|s| s.starts_with('<') && s.ends_with("@plunder.invalid>"))
+        {
+            self.db.execute("UPDATE follow_up_contacts SET reply=?1 WHERE a=?2 AND mid=?3 AND contact=?4
+                AND cancel AND reply IS NULL AND ?1>(SELECT accepted FROM receipts WHERE a=?2 AND mid=?3)",
+                params![h.received,a,mid,contact])?;
+        }
+        Ok(())
+    }
+}
