@@ -11,8 +11,7 @@ FocusScope {
     readonly property string version: row?.version ?? ""
     readonly property string filter: field.text.trim().toLowerCase()
     readonly property bool popupOpen: picker.visible || field.activeFocus
-    readonly property bool present: !!mail && app.reminderView === app.agendaView
-    readonly property bool shown: present && [mail.sender, mail.subject, mail.account].join(" ").toLowerCase().includes(filter)
+    readonly property bool shown: app.agendaMatches.length > 0
     readonly property string title: app.agendaViews.find(v => v.key === app.agendaView)?.name ?? ""
     readonly property bool today: app.agendaView === "today"
     readonly property int timeWidth: Math.round((width - 48) * 0.237)
@@ -107,6 +106,19 @@ FocusScope {
                     muted: true
                     text: Qt.formatDate(new Date(2026, 11, 28), "dddd, MMMM d")
                 }
+                Select {
+                    objectName: "agendaReminder"
+                    visible: pane.app.agendaMatches.length > 1
+                    Layout.fillWidth: true
+                    Layout.topMargin: 12
+                    Accessible.name: qsTr("Choose reminder")
+                    model: pane.app.agendaMatches.map(r => {
+                        const message = pane.app.reminderHeader(r)
+                        return qsTr("%1 · %2 · %3").arg(message.account).arg(message.sender).arg(message.subject)
+                    })
+                    currentIndex: pane.app.agendaMatches.findIndex(r => r.version === pane.version)
+                    onActivated: index => pane.app.reminderToken = pane.app.agendaMatches[index].version
+                }
                 EmptyState {
                     id: empty
                     visible: !pane.shown
@@ -149,7 +161,7 @@ FocusScope {
                                     anchors.left: parent.left
                                     anchors.leftMargin: 3
                                     width: 36
-                                    enabled: !pane.row?.done && !pane.app.agenda?.pending
+                                    enabled: !pane.row?.done && !pane.row?.pending
                                     iconOnly: true
                                     Accessible.role: Accessible.CheckBox
                                     Accessible.checked: !!pane.row?.done
@@ -191,7 +203,7 @@ FocusScope {
                                 Layout.maximumWidth: pane.accountWidth - 12
                                 Layout.leftMargin: 12
                                 name: pane.mail?.account ?? ""
-                                hue: pane.app.accounts.find(a => a.accountId === "work")?.hue ?? "gray"
+                                hue: pane.app.accounts.find(a => a.accountId === pane.row?.account)?.hue ?? "gray"
                             }
                         }
                     }
@@ -233,7 +245,7 @@ FocusScope {
                     RowLayout {
                         Layout.topMargin: 14
                         spacing: 8
-                        enabled: !pane.app.agenda?.pending
+                        enabled: !pane.row?.pending
                         Tool {
                             visible: !pane.row?.done
                             objectName: "agendaComplete"
@@ -256,7 +268,7 @@ FocusScope {
                                 objectName: "agendaPicker"
                                 contact: ""
                                 rescheduling: true
-                                options: pane.app.pluginPrefs?.options ?? ({})
+                                options: pane.app.followUpAccounts?.[pane.row?.account]?.options ?? ({})
                                 onSchedule: time => {
                                     pane.app.reviseReminder(pane.version, time)
                                     close()

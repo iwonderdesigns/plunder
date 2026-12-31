@@ -20,6 +20,7 @@ FocusScope {
     function openFollowUp() { if (followUp.visible) reminder.open() }
     function read() { scroll.read() }
     onDisplayedKeyChanged: {
+        if (reminder.visible) reminder.close()
         newsletter.plain = false
         preview.close()
         showAddress = false

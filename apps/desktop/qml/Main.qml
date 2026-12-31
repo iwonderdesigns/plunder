@@ -169,9 +169,25 @@ ApplicationWindow {
         configuring = !pluginFailed
     }
     readonly property var agenda: visible && !locked && !backend.disconnected && backend.agenda ? JSON.parse(backend.agenda) : null
-    readonly property var reminder: agenda?.row ?? null
-    readonly property string reminderView: !reminder ? "" : reminder.done ? "completed"
-        : reminder.time < Date.UTC(2026, 11, 29) ? "today" : "upcoming"
+    readonly property var reminderRows: agenda?.rows ?? []
+    property string reminderToken: ""
+    function bucket(row) {
+        return !row ? "" : row.done ? "completed"
+            : row.time < Date.UTC(2026, 11, 29) ? "today" : "upcoming"
+    }
+    function reminderHeader(row) {
+        if (!row) return null
+        const messages = windowed ? state.reminderMails : state.messages
+        return messages?.find(m => m.accountId === row.account && m.id === row.messageId) ?? null
+    }
+    readonly property var agendaMatches: reminderRows.filter(r => {
+        if (bucket(r) !== agendaView) return false
+        const mail = reminderHeader(r)
+        return mail && [mail.sender, mail.subject, mail.account].join(" ").toLowerCase().includes(workspace.filter)
+    })
+    readonly property var reminder: agendaMatches.find(r => r.version === reminderToken) ??
+        agendaMatches[0] ?? reminderRows[0] ?? null
+    readonly property string reminderView: bucket(reminder)
     readonly property var agendaViews: [
         {key: "today", name: qsTr("Due today"), icon: "clock", section: qsTr("Follow-ups")},
         {key: "upcoming", name: qsTr("Upcoming"), icon: "calendar"},
@@ -180,21 +196,22 @@ ApplicationWindow {
     property string agendaView: ""
     readonly property bool inAgenda: !!agendaView
     readonly property string activeView: connected ? live.route : agendaView || view
-    readonly property var reminderMail: reminder ? state.reminderMail ?? state.messages.find(m => messageKey(m) === "work:1") ?? null : null
+    readonly property var reminderMail: reminderHeader(reminder)
     onAgendaChanged: {
+        if (windowed && inAgenda) requestWindow()
         if (!agenda && inAgenda) {
             agendaView = ""
             if (navigating && visible) restoreMailFocus()
         }
     }
     function reviseReminder(version, time) {
-        if (!agenda || !backend.revise(JSON.stringify([version, time])))
+        if (!reminder || reminder.version !== version || !backend.revise(JSON.stringify([reminder.account, version, time])))
             toast.show(qsTr("Couldn’t update reminder. Try again."), false)
     }
     function openReminderMail() {
         const mail = reminderMail
         if (!mail) return
-        navigate(mail.folder === "inbox" ? "account:work" : mail.folder)
+        navigate(mail.folder === "inbox" ? "account:" + mail.accountId : mail.folder)
         if (windowed) {
             selectedKey = messageKey(mail)
             requestWindow()
@@ -262,6 +279,7 @@ ApplicationWindow {
         const key = selectedKey.split(":")
         backend.viewport(windowToken, JSON.stringify({
             view, unread: onlyUnread, query, position,
+            reminders: inAgenda ? reminderRows.map(r => ({accountId:r.account, id:r.messageId})) : [],
             selected: selectedKey ? {accountId: key[0], id: Number(key[1])} : null,
             center: viewportCenter < 0 ? null : viewportCenter,
             preview: find.visible ? searchText : null
@@ -375,7 +393,10 @@ ApplicationWindow {
                 (folder === "drafts" ? row.drafts ?? 0 : folder === "pending" ? row.pendingCount ?? 0 : row.badges?.[folder] ?? 0), 0)
             return total ? String(total) : ""
         }
-        if (agendaViews.some(v => v.key === key)) return reminderView === key ? "1" : ""
+        if (agendaViews.some(v => v.key === key)) {
+            const count = reminderRows.filter(r => bucket(r) === key).length
+            return count ? String(count) : ""
+        }
         if (windowed) return state.counts?.[key] ? String(state.counts[key]) : ""
         const count = state.messages.filter(m => matches(m, key) && (key === "drafts" || m.unread)).length
         return count ? String(count) : ""
@@ -597,6 +618,7 @@ ApplicationWindow {
         }
         if (agenda && agendaViews.some(v => v.key === key)) {
             agendaView = key
+            if (windowed) requestWindow()
             drawer.close()
             workspace.reveal()
             return
@@ -673,7 +695,7 @@ ApplicationWindow {
     function openDrawer() { drawer.open() }
     function openSearch() { drawer.close(); if (connected) live.search(); else if (inAgenda) workspace.search(); else find.begin() }
     function shortcuts() { help.open() }
-    function followUpPreferences() { prefs.open(); prefs.page = prefs.panes.indexOf("clock") }
+    function followUpPreferences() { if (reminder) pluginAccount = reminder.account; prefs.open(); prefs.page = prefs.panes.indexOf("clock") }
     function readingPrivacy() {
         preferences()
         prefs.page = prefs.panes.indexOf("shield")

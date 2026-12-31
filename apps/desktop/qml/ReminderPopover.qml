@@ -14,7 +14,7 @@ Popup {
     readonly property int hour: Number(defaultTime.slice(0, 2))
     readonly property int minute: Number(defaultTime.slice(3))
     property bool custom: false
-    // All times are on the fictional Work mailbox clock, independent of host TZ.
+    // All times are on the shared sample mailbox clock, independent of host TZ.
     readonly property double now: Date.UTC(2026, 11, 28, 10, 45)
     readonly property double selected: Date.UTC(2026, 11 + month.currentIndex, day.currentIndex + 1,
                                                  Number(clock.text.slice(0, 2)), Number(clock.text.slice(3)))
