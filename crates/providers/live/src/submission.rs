@@ -70,13 +70,15 @@ fn connect_smtp(
     Ok(conn)
 }
 
-struct SubjectGrant {
+#[derive(PartialEq)]
+struct GuardGrant {
+    plugin: Plugin,
     account: String,
     generation: String,
     scope: Option<String>,
     approval: Option<String>,
 }
-impl SubjectGrant {
+impl GuardGrant {
     fn current(&self, account: &str, generation: &str) -> bool {
         let Some(scope) = self.scope.as_deref() else {
             return false;
@@ -89,7 +91,7 @@ impl SubjectGrant {
         self.approval.as_ref().is_some_and(|id| !id.is_empty())
             && grant
                 .authorize(
-                    Plugin::Subject,
+                    self.plugin,
                     account,
                     Some(generation),
                     Operation::BeforeSend,
@@ -141,13 +143,37 @@ impl Profile {
         self.db.execute("DELETE FROM senders WHERE a=?", [a])?;
         Ok(())
     }
-    fn subject_grant(&self, a: &str) -> Result<Option<SubjectGrant>> {
+    fn subject_grant(&self, a: &str) -> Result<Option<GuardGrant>> {
         // Legacy profiles have a requirement but no versioned consent.
         Ok(self.db.query_row(
             "SELECT generation,scope,approval,a FROM subject_checks LEFT JOIN subject_approvals USING(a) WHERE a=?",
             [a],
-            |r|Ok(SubjectGrant {account:r.get(3)?,generation:r.get(0)?,scope:r.get(1)?,approval:r.get(2)?})
+            |r|Ok(GuardGrant {plugin:Plugin::Subject,account:r.get(3)?,generation:r.get(0)?,scope:r.get(1)?,approval:r.get(2)?})
         ).optional()?)
+    }
+
+    fn guard_grants(&self, a: &str) -> Result<Vec<GuardGrant>> {
+        // Keep existing and pre-versioned Subject check requirements intact.
+        let mut guards: Vec<_> = self.subject_grant(a)?.into_iter().collect();
+        let mut stmt = self.db.prepare(
+            "SELECT plugin,generation,scope,approval FROM send_guards WHERE a=? ORDER BY plugin",
+        )?;
+        let mut rows = stmt.query([a])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(0)?;
+            let plugin = Plugin::SEND_GUARDS
+                .into_iter()
+                .find(|p| *p != Plugin::Subject && p.id() == id)
+                .ok_or(Error::Invalid)?;
+            guards.push(GuardGrant {
+                plugin,
+                account: a.into(),
+                generation: row.get(1)?,
+                scope: row.get(2)?,
+                approval: row.get(3)?,
+            });
+        }
+        Ok(guards)
     }
 
     pub(super) fn subject_status(&self, a: &str) -> Result<(&'static str, Option<String>)> {
@@ -732,21 +758,19 @@ impl Profile {
         id: &str,
         revision: i64,
         mid: &str,
-        check: impl FnOnce(Plugin, &str) -> Option<bool>,
+        mut check: impl FnMut(Plugin, &str) -> Option<bool>,
     ) -> Result<Option<&'static str>> {
         // No database transaction spans a worker call. Only an approved,
         // current connection may disclose the subject of this exact revision.
-        let grant = self.subject_grant(a)?;
-        // Selection and address validation can race with changes from another
-        // process. Check the current grant, sender and revision in the same
-        // statement that fences transport, including for unattended schedules.
-        let transition = |next: &str, checked: bool| -> Result<()> {
+        let grants = self.guard_grants(a)?;
+        // Compare every approval in the same transaction as the state change.
+        let transition = |next: &str, checked: bool, subject_outcome: Option<&str>| -> Result<()> {
             let tx = self.db.unchecked_transaction()?;
+            if self.guard_grants(a)? != grants {
+                return Err(Error::Stale);
+            }
             if tx.execute(
                 "UPDATE submissions SET state=? WHERE a=? AND id=? AND revision=? AND mid=?
-            AND (SELECT generation FROM subject_checks WHERE a=submissions.a) IS ?6
-            AND (SELECT approval FROM subject_approvals WHERE a=submissions.a) IS ?8
-            AND (SELECT scope FROM subject_approvals WHERE a=submissions.a) IS ?9
             AND generation=(SELECT generation FROM connections WHERE a=submissions.a)
             AND EXISTS (SELECT 1 FROM local_drafts d
                 WHERE d.a=submissions.a AND d.id=submissions.id AND d.revision=submissions.revision
@@ -757,34 +781,14 @@ impl Profile {
                 AND (s.address=json_extract(submissions.recipients,'$[0]')
                     OR EXISTS (SELECT 1 FROM sender_aliases alt WHERE alt.a=s.a
                         AND alt.address=json_extract(submissions.recipients,'$[0]'))))
-            AND ((?7 AND state='checking') OR
-                 (NOT ?7 AND (state='queued' OR (state='scheduled' AND due<=unixepoch()))))",
-                params![
-                    next,
-                    a,
-                    id,
-                    revision,
-                    mid,
-                    grant.as_ref().map(|g| &g.generation),
-                    checked,
-                    grant.as_ref().and_then(|g| g.approval.as_ref()),
-                    grant.as_ref().and_then(|g| g.scope.as_ref())
-                ],
+            AND ((?6 AND state='checking') OR
+                 (NOT ?6 AND (state='queued' OR (state='scheduled' AND due<=unixepoch()))))",
+                params![next, a, id, revision, mid, checked],
             )? != 1
             {
                 return Err(Error::Stale);
             }
-            if grant.is_some() {
-                // Record only the decision, never the subject, addresses,
-                // plugin text, credentials, or the transport outcome.
-                let outcome = match next {
-                    "checking" => "checking",
-                    "uncertain" => "allow",
-                    "subject-required" => "cancel",
-                    "held" if checked => "unavailable",
-                    "held" => "review",
-                    _ => return Err(Error::Invalid),
-                };
+            if let Some(outcome) = subject_outcome {
                 tx.execute("INSERT INTO subject_decisions(a,revision,recorded,outcome) VALUES(?,?,unixepoch(),?)",params![a,revision,outcome])?;
                 tx.execute("DELETE FROM subject_decisions WHERE a=?1 AND seq <=
                     (SELECT seq FROM subject_decisions WHERE a=?1 ORDER BY seq DESC LIMIT 1 OFFSET 100)",[a])?;
@@ -792,37 +796,57 @@ impl Profile {
             tx.commit()?;
             Ok(())
         };
-        let (held, checked) = match &grant {
-            None => (None, false),
-            Some(g) if g.current(a, &self.generation(a)?) && self.writable(a)? => {
-                // Reserve before invoking the worker. An interrupted check
-                // must require review, even if a later check would succeed.
-                transition("checking", false)?;
-                let subject: String = self
-                    .db
+        if grants.is_empty() {
+            transition("uncertain", false, None)?;
+            return Ok(None);
+        }
+        let generation = self.generation(a)?;
+        let has_subject = grants.iter().any(|g| g.plugin == Plugin::Subject);
+        if !self.writable(a)? || grants.iter().any(|g| !g.current(a, &generation)) {
+            transition("held", false, has_subject.then_some("review"))?;
+            return Ok(Some("held"));
+        }
+        transition("checking", false, has_subject.then_some("checking"))?;
+        let mut subject_outcome = None;
+        let mut held = None;
+        for grant in &grants {
+            // A change between callbacks must stop the next disclosure.
+            let subject: String = {
+                let tx = self.db.unchecked_transaction()?;
+                if self.guard_grants(a)? != grants {
+                    return Err(Error::Stale);
+                }
+                let subject = tx
                     .query_row(
                         "SELECT json_extract(d.saved,'$.subject') FROM submissions s
                      JOIN local_drafts d USING(a,id,revision)
-                     JOIN subject_checks g USING(a,generation)
-                     JOIN subject_approvals p USING(a)
                      JOIN connections c USING(a,generation)
                      WHERE s.a=? AND s.id=? AND s.revision=? AND s.mid=? AND d.recovery IS NULL
-                     AND s.state='checking' AND p.approval=? AND p.scope=?",
-                        params![a, id, revision, mid, g.approval, g.scope],
+                     AND s.state='checking' AND s.generation=?",
+                        params![a, id, revision, mid, generation],
                         |r| r.get(0),
                     )
                     .optional()?
                     .ok_or(Error::Stale)?;
-                let decision = match check(Plugin::Subject, &subject) {
-                    Some(true) => None,
-                    Some(false) => Some("subject-required"),
-                    None => Some("held"),
-                };
-                (decision, true)
+                tx.commit()?;
+                subject
+            };
+            let decision = check(grant.plugin, &subject);
+            if grant.plugin == Plugin::Subject {
+                subject_outcome = Some(match decision {
+                    Some(true) => "allow",
+                    Some(false) => "cancel",
+                    None => "unavailable",
+                });
             }
-            _ => (Some("held"), false),
-        };
-        transition(held.unwrap_or("uncertain"), checked)?;
+            match decision {
+                Some(true) => continue,
+                Some(false) if grant.plugin == Plugin::Subject => held = Some("subject-required"),
+                _ => held = Some("held"),
+            }
+            break;
+        }
+        transition(held.unwrap_or("uncertain"), true, subject_outcome)?;
         Ok(held)
     }
 

@@ -335,6 +335,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Follow-ups and Subject check validate bundled manifests and invoke declared SDK hooks through one adapter. All 37 server tests passed.
 - Plunderd --check-send-guards verifies both workers independently using opposing synthetic subject decisions.
 - Provider dispatch resolves callbacks by plugin ID. Non-dispatch commands start with an empty registry. All 47 default submission tests passed.
+- Queued and scheduled claims check every required approval before disclosure and again before transport. Any cancellation, unavailable guard or stale grant prevents delivery.
 <!-- m55-guards -->
 
 **M5.2 Linux worker isolation**
