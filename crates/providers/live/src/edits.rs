@@ -9,7 +9,11 @@ pub(super) enum Action {
     Inbox(bool),
     Trash(bool),
     Label(String, bool),
-    Move { from: String, to: String },
+    Move {
+        from: String,
+        to: String,
+        gmail_labels: bool,
+    },
 }
 
 #[derive(Debug, Default, PartialEq)]
@@ -26,8 +30,8 @@ impl Flags {
         labels.sort_unstable();
         // A change in discovered mailbox roles must not redirect an Undo.
         let route = match action {
-            Action::Move { from, to } if reversing => json!([to, from]),
-            Action::Move { from, to } => json!([from, to]),
+            Action::Move { from, to, .. } if reversing => json!([to, from]),
+            Action::Move { from, to, .. } => json!([from, to]),
             _ => Value::Null,
         };
         json!([self.unread, self.starred, labels, route]).to_string()
@@ -86,7 +90,7 @@ impl Action {
             Self::Inbox(b) => has("INBOX") == *b,
             Self::Trash(b) => has("TRASH") == *b,
             Self::Label(l, b) => has(l) == *b,
-            Self::Move { from, to } => has(to) && !has(from),
+            Self::Move { from, to, .. } => has(to) && !has(from),
         }
     }
     fn flag(&self) -> Result<(&str, &str, bool)> {
@@ -97,7 +101,7 @@ impl Action {
         }
     }
     fn jmap(&self, id: &str, state: &str) -> Result<Value> {
-        if let Self::Move { from, to } = self {
+        if let Self::Move { from, to, .. } = self {
             let source = format!("mailboxIds/{}", safe_id(from)?);
             let target = format!("mailboxIds/{}", safe_id(to)?);
             return Ok(json!({"ifInState":state,"update":{id:{source:null,target:true}}}));
@@ -218,6 +222,14 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
         }
     }
     fn change(&mut self, id: &str, action: &Action, before: &Flags) -> Result<Option<String>> {
+        if let Action::Move {
+            from,
+            to,
+            gmail_labels: true,
+        } = action
+        {
+            return self.gmail_inbox_label(id, from, to).map(Some);
+        }
         match self {
             Session::Gmail(w) => {
                 let (method, args) = action.gmail();
@@ -417,11 +429,13 @@ impl Profile {
                 }
                 if v["action"] == "archive" || v["action"] == "trash" {
                     Action::Move {
+                        gmail_labels: roles.gmail_labels && v["action"] == "archive",
                         from: inbox,
                         to: other,
                     }
                 } else if matches!(config, Config::Jmap { .. }) || v["action"] == "inbox" {
                     Action::Move {
+                        gmail_labels: roles.gmail_labels,
                         from: other,
                         to: inbox,
                     }
@@ -521,37 +535,53 @@ impl Profile {
         let seq = self.begin_edit(a, source, field(request, "action")?, batch, undo)?;
         tx.commit()?;
         let moved = s.change(id, action, &before)?;
-        let after = match s.flags(id) {
-            Err(Error::Missing)
-                if matches!(action, Action::Move { .. })
-                    && matches!(
-                        self.account(a)?.ok_or(Error::Missing)?.0,
-                        Config::Imap { .. }
-                    ) =>
-            {
-                let tx = self.db.unchecked_transaction()?;
-                if let (Some(new), Action::Move { to, .. }) = (moved, action)
-                    && (to == "INBOX" || request["action"] == "archive")
-                    && self.policy(a)?.allows(std::slice::from_ref(to))
-                {
-                    tx.execute("INSERT INTO headers SELECT a,?3,received,sender,subject,?4,json_array(?5) FROM headers WHERE a=?1 AND id=?2",params![a,id,new,before.unread,to])?;
-                    tx.execute("INSERT INTO reply_headers SELECT a,?3,reply_to,recipients FROM reply_headers WHERE a=?1 AND id=?2",params![a,id,new])?;
-                    tx.execute(
-                        "UPDATE local_labels SET id=?3 WHERE a=?1 AND id=?2",
-                        params![a, id, new],
-                    )?;
-                    tx.execute(
-                        "UPDATE local_seen SET id=?3 WHERE a=?1 AND id=?2",
-                        params![a, id, new],
-                    )?;
-                    Self::set_star(&tx, a, &new, before.starred)?;
-                }
-                tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
-                self.finish_edit(a, seq, true)?;
-                tx.commit()?;
-                return Ok(());
+        // A verified Gmail label change leaves the All Mail UID in place.
+        // Ordinary MOVE instead requires confirmation that the source vanished.
+        let after = if matches!(
+            action,
+            Action::Move {
+                gmail_labels: true,
+                ..
             }
-            result => result?,
+        ) && moved.is_some()
+        {
+            None
+        } else {
+            match s.flags(id) {
+                Err(Error::Missing)
+                    if matches!(action, Action::Move { .. })
+                        && matches!(
+                            self.account(a)?.ok_or(Error::Missing)?.0,
+                            Config::Imap { .. }
+                        ) =>
+                {
+                    None
+                }
+                result => Some(result?),
+            }
+        };
+        let Some(after) = after else {
+            let tx = self.db.unchecked_transaction()?;
+            if let (Some(new), Action::Move { to, .. }) = (moved, action)
+                && (to == "INBOX" || request["action"] == "archive")
+                && self.policy(a)?.allows(std::slice::from_ref(to))
+            {
+                tx.execute("INSERT INTO headers SELECT a,?3,received,sender,subject,?4,json_array(?5) FROM headers WHERE a=?1 AND id=?2",params![a,id,new,before.unread,to])?;
+                tx.execute("INSERT INTO reply_headers SELECT a,?3,reply_to,recipients FROM reply_headers WHERE a=?1 AND id=?2",params![a,id,new])?;
+                tx.execute(
+                    "UPDATE local_labels SET id=?3 WHERE a=?1 AND id=?2",
+                    params![a, id, new],
+                )?;
+                tx.execute(
+                    "UPDATE local_seen SET id=?3 WHERE a=?1 AND id=?2",
+                    params![a, id, new],
+                )?;
+                Self::set_star(&tx, a, &new, before.starred)?;
+            }
+            tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
+            self.finish_edit(a, seq, true)?;
+            tx.commit()?;
+            return Ok(());
         };
         let receipt = batch
             .filter(|_| {
@@ -779,14 +809,17 @@ mod tests {
             ..Default::default()
         };
         let archive = Action::Move {
+            gmail_labels: false,
             from: "inbox".into(),
             to: "archive".into(),
         };
         let undo = Action::Move {
+            gmail_labels: false,
             from: "archive".into(),
             to: "inbox".into(),
         };
         let changed = Action::Move {
+            gmail_labels: false,
             from: "archive".into(),
             to: "new".into(),
         };
@@ -907,6 +940,51 @@ mod tests {
         let mut session = Session::Imap(Box::new(inbox), epoch, "INBOX".into());
         session.check_access().unwrap();
         session
+    }
+
+    #[test]
+    fn gmail_imap_round_trip_uses_one_label_and_preserves_message_identity() {
+        let mut commands = vec![];
+        let mut s = imap_fixture(
+            "* 1 FETCH (UID 7 X-GM-MSGID 1234567890123456789)\r\na4 OK fetch\r\n\
+             * OK [UIDVALIDITY 51] valid\r\na5 OK [READ-WRITE] select\r\n\
+             * SEARCH 30\r\na6 OK search\r\n\
+             * 3 FETCH (UID 30 X-GM-LABELS (\\Inbox Studio))\r\na7 OK fetch\r\n\
+             a8 OK store\r\n* 3 FETCH (UID 30 X-GM-LABELS (Studio))\r\na9 OK fetch\r\n\
+             * 3 FETCH (UID 30 X-GM-MSGID 1234567890123456789)\r\na10 OK fetch\r\n\
+             * 3 FETCH (UID 30 X-GM-LABELS (Studio))\r\na11 OK fetch\r\n\
+             a12 OK store\r\n* 3 FETCH (UID 30 X-GM-LABELS (\\Inbox Studio))\r\na13 OK fetch\r\n\
+             * OK [UIDVALIDITY 42] valid\r\na14 OK [READ-WRITE] select\r\n\
+             * SEARCH 88\r\na15 OK search\r\n",
+            &mut commands,
+        );
+        let all = "[Gmail]/All Mail";
+        let change = |from: &str, to: &str| Action::Move {
+            from: from.into(),
+            to: to.into(),
+            gmail_labels: true,
+        };
+        let archived = s
+            .change("42-7", &change("INBOX", all), &Flags::default())
+            .unwrap()
+            .unwrap();
+        assert_eq!(archived, format!("{}-30", pages::imap_prefix(all, 51)));
+        assert_eq!(
+            s.change(&archived, &change(all, "INBOX"), &Flags::default())
+                .unwrap()
+                .as_deref(),
+            Some("42-88")
+        );
+        drop(s);
+        let wire = String::from_utf8(commands).unwrap();
+        assert_eq!(
+            wire.matches("UID SEARCH X-GM-MSGID 1234567890123456789")
+                .count(),
+            2
+        );
+        assert!(wire.contains(r"UID STORE 30 -X-GM-LABELS (\Inbox)"));
+        assert!(wire.contains(r"UID STORE 30 +X-GM-LABELS (\Inbox)"));
+        assert!(!wire.contains(" MOVE ") && !wire.contains("EXPUNGE"));
     }
 
     #[test]
