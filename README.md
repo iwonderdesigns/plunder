@@ -302,9 +302,23 @@ With a tray, expect one live subscription while the window is closed. Without a 
 
 Start the stopped service with `PLUNDER_SAFE_MODE=1 build/plunderd` to pause plugin execution while preserving pending work. Restart without the variable to resume. Follow-ups and Subject check callbacks run in [bounded child processes](crates/plugin-worker/README.md). Linux workers require seccomp filter installation before receiving mail data. Third-party packages cannot run in the service.
 
-The bundled Follow-ups worker is off by default. Open **Preferences → Follow-ups**, turn on **Enabled** and review the Work grant. The gear in the agenda opens the same pane. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The CLI and desktop currently support one fixture conversation.
+The bundled Follow-ups worker is off by default. Open **Preferences → Follow-ups**, turn on **Enabled** and review the Work grant. The gear in the agenda opens the same pane. Enabling it for the fictional Work account grants access to message headers and private reminder storage. Personal stays outside the grant. The desktop controls Work and its **Winter field notes** conversation. The CLI can schedule reminders for either sample mailbox.
 
-Choose a default time in half-hour steps for Tomorrow, Next Monday and the CLI. The cancellation switch applies to new reminders. Changing these defaults keeps existing reminders unchanged. With **Remind me after sending** on, a [simulated Work submission](#simulate-an-outgoing-message) schedules a reminder when acceptance is confirmed. An uncertain attempt waits for a matching receipt. The CLI counts these reminders in `build/plunder follow-ups`. The desktop agenda still shows only **Winter field notes**. Personal submissions and submissions accepted before the grant create no reminders. Hide the sidebar or message action independently while the worker continues running. **Remove stored reminders** clears queued and saved reminders while retaining the grant. Disabling Follow-ups revokes access and deletes those reminders. Both actions require confirmation in the desktop.
+For a separate Personal schedule, run these commands against a running sample service.
+
+```sh
+build/plunder follow-ups enable personal
+build/plunder follow-ups set personal time 11:30
+build/plunder follow-ups set personal automatic true
+build/plunder follow-ups remind personal:3
+build/plunder --json follow-ups status personal
+```
+
+Wait for `pending` to reach zero. The status lists thread keys, completion flags and due times in Unix milliseconds. The manual reminder is due tomorrow at 11:30 UTC on the sample clock. Use `set personal cancel false` after `follow-ups` to turn off reply cancellation for new reminders. Only Work has a simulated incoming reply. Replace `personal` with `work` to manage Work. The bare `follow-ups` command and portable settings file still use Work. Each account requires separate approval after backup restore.
+
+Run `build/plunder follow-ups disable personal` to revoke Personal and **erase its queue and reminders**. Work keeps its settings and saved reminders.
+
+Choose a default time in half-hour steps for Tomorrow, Next Monday and the CLI. The cancellation switch applies to new reminders. Changing these defaults keeps existing reminders unchanged. With **Remind me after sending** on, a [simulated Work submission](#simulate-an-outgoing-message) schedules a reminder when acceptance is confirmed. An uncertain attempt waits for a matching receipt. The CLI counts these reminders in `build/plunder follow-ups`. The desktop agenda still shows only **Winter field notes**. Automatic reminders require an active grant and automatic scheduling enabled for the sending account at acceptance. Hide the sidebar or message action independently while the worker continues running. **Remove stored reminders** clears queued and saved reminders while retaining the grant. Disabling Follow-ups revokes access and deletes those reminders. Both actions require confirmation in the desktop.
 
 Use a running sample profile that has **not** received the reply yet. For this check, leave reply cancellation on. Schedule a reminder for Maya’s **Winter field notes**.
 
@@ -328,7 +342,7 @@ build/plunder --json follow-ups
 
 When `pending` reaches zero, expect one delivery, one completed reminder and zero active reminders. Replaying an old reply never runs the hook again. For a fresh isolated check without changing your profile, use `bin/test -R '^apps$'`.
 
-`build/plunder follow-ups disable work` revokes access and **deletes the queued events and saved reminders**. After three failures on one event, the worker stays paused across restarts. Run `build/plunder follow-ups enable work` to retry the pending event without clearing saved data. If the sidebar is missing after enabling Work on an older build, use **Quit Plunder** and relaunch the rebuilt app to restart the service.
+`build/plunder follow-ups disable work` revokes access and **deletes the queued events and saved reminders**. After three failures on one event, that account stays paused across restarts. Run `build/plunder follow-ups enable work` to retry the pending event without clearing saved data. If the sidebar is missing after enabling Work on an older build, use **Quit Plunder** and relaunch the rebuilt app to restart the service.
 
 ### Service compatibility
 

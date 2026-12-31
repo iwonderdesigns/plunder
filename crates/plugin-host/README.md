@@ -8,7 +8,7 @@ in callback data do not affect the broker.
 | Plugin | Operation | Data and action |
 | --- | --- | --- |
 | Subject check and Subject placeholders | beforeSend | Subject string and allow or cancel decision |
-| Follow-ups | afterSend, afterReceive, manual reminder | Work headers and Work reminder storage |
+| Follow-ups | afterSend, afterReceive, manual reminder | Approved sample account headers and its reminder storage |
 | Follow-ups | Edit reminder | Work reminder storage without mail |
 
 [Connected sending](../providers/live/src/submission.rs) requires an account
@@ -16,8 +16,9 @@ generation and a current approval ID. The service checks the approved bundle
 and subject projection before disclosure. The transaction checks the same
 approval set again before dispatch. A revoked or changed requirement holds mail.
 
-[Follow-ups](../store/src/follow_ups.rs) uses the fixed Work account in the
-sample profile. It has no connected provider generation. Schema 11 records
+[Follow-ups](../store/src/follow_ups.rs) has separate Work and Personal grants in the
+sample profile. Neither has a connected provider generation. Schema 12 preserves
+the original Work journal and gives Personal independent defaults. Each grant records
 the approved scope with the encrypted reminder state. The migration pins
 old grants to the previously reviewed bundle. A different bundle leaves
 the stored reminders and existing queue dormant until explicit reapproval.

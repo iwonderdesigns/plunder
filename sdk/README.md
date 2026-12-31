@@ -11,7 +11,7 @@ build/plunder-dev plugin create example.subject-check
 build/plunder-dev plugin test plugins/subject-check
 ```
 
-The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports four reviewed bundles, Follow-ups for sample Work, Draft Tools for saved sample drafts and two [independently approved send guards](../docs/read-only-alpha.md#multiple-required-send-guards) for controlled sending. Trusted local scaffolds also run in the native developer preview described below.
+The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports four reviewed bundles, Follow-ups for the Work and Personal samples, Draft Tools for saved sample drafts and two [independently approved send guards](../docs/read-only-alpha.md#multiple-required-send-guards) for controlled sending. Trusted local scaffolds also run in the native developer preview described below.
 
 ## Preview changes while editing
 
@@ -189,7 +189,7 @@ To simulate replay across restarts, pass the same synthetic receipt ID to
 `app.accepted(headers, receiptId)` each time. Use a different receipt ID for
 each new acceptance. The returned boolean is true only when the registered
 observer completes under an active grant. A false result never authorizes
-another transport attempt. The bundled Work pilot also supplies this metadata. For an
+another transport attempt. The bundled sample worker also supplies this metadata. For an
 accepted sample send it reuses the original operation ID across retries.
 Connected provider events remain in the encrypted journal.
 
