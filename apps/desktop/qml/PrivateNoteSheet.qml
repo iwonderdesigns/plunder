@@ -11,7 +11,9 @@ Sheet {
     property string revision: ""
     property string operation: ""
     property string original: ""
-    readonly property bool dirty: note.text !== original
+    property string originalTask: ""
+    readonly property var states: ["", "open", "done"]
+    readonly property bool dirty: note.text !== original || states[task.currentIndex] !== originalTask
     width: Math.min(560, parent.width - 32)
     closePolicy: dirty || operation ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
 
@@ -26,6 +28,7 @@ Sheet {
         const args = {action, generation: row.generation, id: row.id}
         if (action === "save-note") {
             args.note = note.text
+            args.task = states[task.currentIndex]
             args.revision = revision
         }
         mailbox.service.manage(row.account, args)
@@ -34,6 +37,8 @@ Sheet {
         feedback.reset()
         row = null
         revision = operation = original = ""
+        originalTask = ""
+        task.currentIndex = 0
         note.clear()
     }
     Connections {
@@ -55,6 +60,8 @@ Sheet {
                 }
             } else if (arg === "open-note") {
                 sheet.revision = result.revision
+                sheet.originalTask = result.task ?? ""
+                task.currentIndex = sheet.states.indexOf(sheet.originalTask)
                 sheet.original = note.text = result.note
                 note.forceActiveFocus(Qt.TabFocusReason)
             } else {
@@ -76,7 +83,7 @@ Sheet {
         }
         ScrollView {
             Layout.fillWidth: true
-            Layout.preferredHeight: Math.min(280, sheet.parent.height * 0.36)
+            Layout.preferredHeight: Math.max(60, Math.min(280, sheet.parent.height - 330))
             TextArea {
                 id: note
                 objectName: "privateNoteText"
@@ -93,6 +100,18 @@ Sheet {
                     border.color: theme.colors[note.activeFocus ? "focus" : "control-border"]
                     radius: theme.assets.sizes["radius-md"]
                 }
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            Ink { text: qsTr("Task"); Layout.fillWidth: true }
+            Select {
+                id: task
+                objectName: "privateNoteTask"
+                Accessible.name: qsTr("Linked task")
+                model: [qsTr("No task"), qsTr("Open task"), qsTr("Completed task")]
+                currentIndex: 0
+                enabled: !sheet.operation && !!note.text.trim()
             }
         }
         RowLayout {

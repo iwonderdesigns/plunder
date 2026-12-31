@@ -86,6 +86,7 @@
 - Linux Qt compared with the Tokyo Night Notifications and Plugin Workspace references at 1100 × 800 and 1440 × 1024. Connected Follow-ups retains its split reader with three tabs. The compact 640 × 480 list fits all three.
 - Each note can track one open or completed task. The task shares the revision check, moves with the note and disappears when the note is removed.
 - Local Notes, Tasks and Completed queries return the linked messages through the paged mailbox. Searching them never matches note text.
+- More → Private note offers No task, Open task and Completed task. A task-only change uses the same save and unsaved-edit protection as the note.
 
 **M5.10 · Connected snippets**
 

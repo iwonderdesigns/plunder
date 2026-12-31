@@ -4985,7 +4985,7 @@ manage)
   data=$(cat)
   case "$data" in
     *open-note*) echo '{"id":"reply","note":"Local only","revision":"one"}' ;;
-    *save-note*) echo "$data" | grep -q "Private edit"; touch noted; echo '{"id":"reply"}' ;;
+    *save-note*) echo "$data" | grep -q "Private edit"; echo "$data" | grep -q '"task":"open"'; touch noted; echo '{"id":"reply"}' ;;
     *) exit 1 ;;
   esac ;;
 *) exit 1 ;;
@@ -5025,6 +5025,11 @@ esac
     auto *note = app.item("privateNoteText");
     QTRY_VERIFY(note && note->isVisible() && note->property("text").toString() == "Local only" && !app.providers.busy());
     note->setProperty("text", "Private edit");
+    auto *task = app.item("privateNoteTask");
+    QTRY_VERIFY(task && task->isEnabled());
+    task->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(task->property("currentIndex").toInt(), 1);
     if (const auto path = qEnvironmentVariable("PLUNDER_HISTORY_CAPTURE"); !path.isEmpty()) {
       QTest::qWait(150);
       QVERIFY(app.win->grabWindow().save(path + "-note.png"));
