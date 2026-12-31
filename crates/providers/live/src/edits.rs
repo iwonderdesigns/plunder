@@ -943,6 +943,81 @@ mod tests {
     }
 
     #[test]
+    fn gmail_imap_bulk_archive_reselects_inbox_and_commits_each_confirmed_uid() {
+        let p = profile();
+        let config = Config::Imap {
+            host: "imap.gmail.com".into(),
+            port: 993,
+            user: "fixture@example.invalid".into(),
+        };
+        p.db.execute(
+            "UPDATE accounts SET config=? WHERE alias='a'",
+            [json!(config).to_string()],
+        )
+        .unwrap();
+        p.access("a", true).unwrap();
+        let roles = json!({"inbox":"INBOX","archive":"All","gmail_labels":true});
+        p.db.execute(
+            "INSERT INTO destinations VALUES('a',?)",
+            [roles.to_string()],
+        )
+        .unwrap();
+        p.db.execute_batch(
+            r#"INSERT INTO headers VALUES ('a','42-7',10,'Lab','One',1,'["INBOX"]'),
+                ('a','42-8',11,'Lab','Two',1,'["INBOX"]');"#,
+        )
+        .unwrap();
+        let headers = p.browse("*", 0, "inbox", "", false).unwrap();
+        assert_eq!(headers["total"], 2);
+        assert!(
+            headers["headers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|row| row["canArchive"] == true && row["writable"] == true)
+        );
+        let request = json!({"generation":p.generation("a").unwrap(),"action":"archive","batch":"pair","ids":["42-7","42-8"]});
+        let plan = p.plan("a", &request).unwrap();
+        let mut script = String::new();
+        let mut tag = 3;
+        let mut reply = |data: &str| {
+            tag += 1;
+            script.push_str(&format!("{data}a{tag} OK done\r\n"));
+        };
+        for uid in [7, 8] {
+            if uid == 8 {
+                reply("* OK [UIDVALIDITY 42] inbox\r\n");
+            }
+            reply(&format!("* 1 FETCH (UID {uid} FLAGS ())\r\n"));
+            reply(&format!("* 1 FETCH (UID {uid} X-GM-MSGID 100{uid})\r\n"));
+            reply("* OK [UIDVALIDITY 51] all\r\n");
+            reply(&format!("* SEARCH 3{uid}\r\n"));
+            reply(&format!("* 3 FETCH (UID 3{uid} X-GM-LABELS (\\Inbox))\r\n"));
+            reply("");
+            reply(&format!("* 3 FETCH (UID 3{uid} X-GM-LABELS ())\r\n"));
+        }
+        let mut commands = vec![];
+        let mut session = imap_fixture(&script, &mut commands);
+        for (id, action) in plan {
+            p.apply_edit("a", &mut session, &id, &action, &request)
+                .unwrap();
+        }
+        drop(session);
+        let wire = String::from_utf8(commands).unwrap();
+        assert_eq!(wire.matches("-X-GM-LABELS").count(), 2);
+        assert!(!wire.contains(" MOVE "));
+        assert_eq!(p.browse("*", 0, "inbox", "", false).unwrap()["total"], 0);
+        assert_eq!(p.browse("*", 0, "archive", "", false).unwrap()["total"], 2);
+        assert_eq!(
+            p.db.query_row("SELECT count(*) FROM pending_edits WHERE a='a'", [], |r| {
+                r.get::<_, i64>(0)
+            })
+            .unwrap(),
+            0
+        );
+    }
+
+    #[test]
     fn gmail_imap_round_trip_uses_one_label_and_preserves_message_identity() {
         let mut commands = vec![];
         let mut s = imap_fixture(
