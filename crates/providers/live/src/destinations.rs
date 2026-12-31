@@ -8,6 +8,8 @@ pub(super) struct Roles {
     pub inbox: Option<String>,
     #[serde(default)]
     pub sent: Option<String>,
+    #[serde(default)]
+    pub create_archive: bool,
     pub archive: Option<String>,
     pub trash: Option<String>,
 }
@@ -35,6 +37,7 @@ fn jmap_roles(v: &Value, writable: bool) -> Result<Roles> {
     Ok(Roles {
         inbox: find("inbox"),
         sent: find("sent"),
+        create_archive: false,
         archive: find("archive"),
         trash: find("trash"),
     })
@@ -65,7 +68,8 @@ impl Session {
                 true,
             ),
             Session::Imap(c, _) => {
-                if !c.capabilities().map_err(offline)?.has_str("MOVE") {
+                let caps = c.capabilities().map_err(offline)?;
+                if !caps.has_str("MOVE") {
                     return Ok(Roles::default());
                 }
                 let names = c.list(None, Some("*")).map_err(offline)?;
@@ -81,10 +85,21 @@ impl Session {
                             .map(|n| n.name().to_owned()),
                     )
                 };
+                // Never commandeer an ordinary folder or resolve an ambiguous role by name.
+                let create_archive = caps.has_str("CREATE-SPECIAL-USE")
+                    && !names.iter().any(|n| {
+                        n.attributes().contains(&NameAttribute::Archive)
+                            || n.name().eq_ignore_ascii_case("Archive")
+                    });
                 Ok(Roles {
+                    create_archive,
                     inbox: Some("INBOX".into()),
                     sent: None,
-                    archive: find(NameAttribute::Archive),
+                    archive: if create_archive {
+                        Some("Archive".into())
+                    } else {
+                        find(NameAttribute::Archive)
+                    },
                     trash: find(NameAttribute::Trash),
                 })
             }
@@ -92,6 +107,21 @@ impl Session {
     }
 }
 impl Profile {
+    pub(super) fn refresh_imap_roles(&self, a: &str, s: &mut Session) -> Result<Roles> {
+        let roles = s.destinations()?;
+        if self.writable(a)? {
+            self.db.execute(
+                "INSERT OR REPLACE INTO destinations VALUES(?,?)",
+                params![a, json!(roles).to_string()],
+            )?;
+        }
+        self.db.execute(
+            "INSERT OR REPLACE INTO mailbox_roles VALUES(?,?)",
+            params![a, json!(roles).to_string()],
+        )?;
+        Ok(roles)
+    }
+
     pub(super) fn destinations(&self, a: &str) -> Result<Roles> {
         let data: Option<String> = self
             .db

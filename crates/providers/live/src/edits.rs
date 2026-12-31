@@ -545,10 +545,22 @@ impl Profile {
         let plan = self.plan(a, v)?;
         self.online(a, |s| {
             s.check_access()?;
-            if matches!(plan[0].1, Action::Move { .. })
-                && self.destinations(a)? != s.destinations()?
-            {
-                return Err(Error::Stale);
+            if let Action::Move { to, .. } = &plan[0].1 {
+                let roles = s.destinations()?;
+                if self.destinations(a)? != roles {
+                    return Err(Error::Stale);
+                }
+                if roles.create_archive
+                    && to == "Archive"
+                    && let Session::Imap(c, ..) = s
+                {
+                    c.run_command_and_check_ok(r#"CREATE "Archive" (USE (\Archive))"#)
+                        .map_err(offline)?;
+                    let actual = self.refresh_imap_roles(a, s)?;
+                    if actual.create_archive || actual.archive.as_ref() != Some(to) {
+                        return Err(Error::Stale);
+                    }
+                }
             }
             for (index, (id, action)) in plan.iter().enumerate() {
                 self.apply_edit_as(a, s, id, action, v, source)?;

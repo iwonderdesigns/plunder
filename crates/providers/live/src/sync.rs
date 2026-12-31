@@ -185,6 +185,9 @@ impl Profile {
                     params![a, json!(roles).to_string()],
                 )?;
             }
+            if matches!(s, Session::Imap(..)) {
+                self.refresh_imap_roles(a, s)?;
+            }
             self.pull_pages(a, s, || {
                 if let Some(page) = view.and_then(|v| v.snapshot(self, a)) {
                     println!("{page}");
