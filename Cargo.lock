@@ -2279,6 +2279,7 @@ dependencies = [
 name = "plunderd"
 version = "0.2.0"
 dependencies = [
+ "chrono",
  "libc",
  "pdf-extract",
  "plunder-fake",
@@ -2291,6 +2292,7 @@ dependencies = [
  "seccompiler",
  "serde_json",
  "sha2",
+ "tempfile",
  "tokio",
  "zeroize",
 ]

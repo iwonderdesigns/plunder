@@ -1,5 +1,6 @@
 //! Versioned local preview protocol. A connection carries one request and a
 //! reply, or a stream of revisioned updates for a subscription.
+mod upgrade;
 pub use plunder_domain::{AccountId, Command, MailEdit, MessageKey, Offline, Outbox, Simulation};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -14,6 +15,7 @@ use tokio::{
     net::UnixStream,
     time::timeout,
 };
+pub use upgrade::retire_older;
 
 pub const VERSION: u32 = 5;
 pub const DEADLINE: Duration = Duration::from_secs(5);
@@ -131,10 +133,29 @@ pub enum Operation {
     Apply {
         command: Command,
     },
+    // Only the service that answered the startup probe may retire.
+    Retire {
+        pid: u32,
+    },
+    CheckMail,
+    StopMail {
+        run: u32,
+    },
     Shutdown,
 }
 
 pub type Reply = Result<Value, String>;
+
+/// Stat the packaged executable once at startup. A rebuild can replace it
+/// without changing the release number. No hashing or process scan is needed.
+pub fn build_stamp(path: &std::path::Path) -> io::Result<u64> {
+    Ok(path
+        .metadata()?
+        .modified()?
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(io::Error::other)?
+        .as_nanos() as u64)
+}
 
 pub fn socket_path() -> io::Result<PathBuf> {
     let dir = env::var_os("PLUNDER_RUNTIME_DIR")

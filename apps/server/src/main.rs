@@ -1,4 +1,6 @@
 //! Local sample mailbox. The process owns state independently of any window.
+mod background;
+const CLIENTS: usize = 32;
 mod draft_tools;
 mod extraction;
 mod follow_ups;
@@ -166,7 +168,12 @@ impl Service {
         Ok(json!({"received":received, "revision":revision}))
     }
 
-    async fn serve(&self, mut stream: UnixStream) -> io::Result<()> {
+    async fn serve(
+        &self,
+        mut stream: UnixStream,
+        jobs: &background::Background,
+        slots: &Semaphore,
+    ) -> io::Result<()> {
         ipc::check_peer(&stream)?;
         let request: Request = timeout(DEADLINE, ipc::read(&mut stream)).await??;
         if request.version != VERSION {
@@ -177,7 +184,8 @@ impl Service {
                 let state = self.mailbox()?;
                 Ok(
                     json!({"version": VERSION, "appVersion": env!("CARGO_PKG_VERSION"), "mode": "sample", "running": true, "supportsBulk":true,"supportsFollowUps":true,"supportsAttachments":true,"supportsOutbox":true,"supportsOffline":true,"supportsLocalSearch":true,
-                    "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
+                    "buildStamp": jobs.stamp, "replaceable": jobs.replaceable,
+                    "backgroundMail": !jobs.state.borrow().is_null(), "pid": std::process::id(), "subscribers": self.changes.receiver_count(),
                     "revision": state.latest()["revision"], "unread": state.unified_unread()}),
                 )
             }
@@ -302,6 +310,29 @@ impl Service {
                 .checkpoint(session, draft)
                 .map(|_| json!({"updated": true}))
                 .map_err(String::from),
+            Operation::CheckMail => {
+                jobs.wake.notify_one();
+                Ok(json!(true))
+            }
+            Operation::StopMail { run } => {
+                jobs.cancel(run);
+                Ok(json!(true))
+            }
+            Operation::Retire { pid } => {
+                // Recheck at the service, after the desktop's status probe.
+                let remaining = slots.try_acquire_many((CLIENTS - 1) as u32);
+                if pid != std::process::id()
+                    || !jobs.replaceable
+                    || remaining.is_err()
+                    || jobs.state.borrow()["running"] == true
+                {
+                    return send(&mut stream, Ok(json!({"stopped":false}))).await;
+                }
+                slots.close();
+                let reply = send(&mut stream, Ok(json!({"stopped":true}))).await;
+                self.stop.notify_one();
+                return reply;
+            }
             Operation::Shutdown => {
                 send(&mut stream, Ok(json!({"stopped":true}))).await?;
                 self.stop.notify_one();
@@ -310,13 +341,16 @@ impl Service {
             Operation::Watch { session } => {
                 let _recovery = RecoverOnDisconnect(self, session);
                 let mut changes = self.changes.subscribe();
+                let mut progress = jobs.state.subscribe();
                 let mut disconnect = [0_u8; 1];
                 loop {
-                    let update = self.watch_update()?;
+                    let mut update = self.watch_update()?;
+                    update["backgroundMail"] = progress.borrow_and_update().clone();
                     send(&mut stream, Ok(update)).await?;
                     tokio::select! {
                         _ = stream.read(&mut disconnect) => return Ok(()),
                         _ = changes.changed() => {}
+                        _ = progress.changed() => {}
                     }
                 }
             }
@@ -610,7 +644,17 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
     });
     let extractor = tokio::spawn(extraction::run(service.clone()));
     let worker = tokio::spawn(service.clone().run_follow_ups());
-    let slots = Arc::new(Semaphore::new(32));
+    let persistent = !password_mode && std::env::var_os("PLUNDER_DISPOSABLE_SAMPLE").is_none();
+    let jobs = Arc::new(background::Background::new(
+        persistent,
+        persistent
+            && schedule.is_none()
+            && sync.is_none()
+            && std::env::var_os("PLUNDER_SAFE_MODE").is_none(),
+    )?);
+    let background = jobs.run(dir, &service.new_mail);
+    tokio::pin!(background);
+    let slots = Arc::new(Semaphore::new(CLIENTS));
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     let mut maintenance = tokio::time::interval(Duration::from_secs(60));
     let mut dispatch = tokio::time::interval(Duration::from_secs(1));
@@ -621,6 +665,7 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
             _ = term.recv() => break,
             _ = tokio::signal::ctrl_c() => break,
             _ = service.stop.notified() => break,
+            _ = &mut background, if persistent => unreachable!(),
             _ = maintenance.tick() => {
                 if let Some(file)=&sync {
                     match service.mailbox()?.portable(dir,"sync",file) {
@@ -654,9 +699,11 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
                 };
                 let Ok(slot) = slots.clone().try_acquire_owned() else { continue };
                 let service = service.clone();
+                let jobs = jobs.clone();
+                let slots = slots.clone();
                 tokio::spawn(async move {
                     let _slot = slot;
-                    if let Err(error) = service.serve(stream).await {
+                    if let Err(error) = service.serve(stream, &jobs, &slots).await {
                         eprintln!("Plunder IPC request failed ({:?})", error.kind());
                     }
                 });

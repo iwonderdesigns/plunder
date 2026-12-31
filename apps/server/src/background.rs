@@ -1,0 +1,199 @@
+//! The service owns the timer and one low-priority provider child. Never
+//! forward account names, mail or provider diagnostics to mailbox watchers.
+use super::*;
+use chrono::Timelike;
+use serde_json::Value;
+use std::{path::Path, process::Stdio};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+};
+
+pub struct Background {
+    pub stamp: u64,
+    pub replaceable: bool,
+    pub state: watch::Sender<Value>,
+    pub wake: Notify,
+    cancel: watch::Sender<u32>,
+}
+
+fn unlocked(dir: &Path) -> bool {
+    matches!(dir.join("desktop.locked").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound)
+}
+
+fn alerts(dir: &Path, hour: u32) -> bool {
+    if !unlocked(dir) {
+        return false;
+    }
+    let options = match fs::read(dir.join("notifications.json")) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes).unwrap_or_default(),
+        Err(e) => return e.kind() == io::ErrorKind::NotFound,
+    };
+    options["enabled"] == true
+        && (options["quiet"] == false || (options["quiet"] == true && (7..22).contains(&hour)))
+}
+
+impl Background {
+    pub fn new(enabled: bool, replaceable: bool) -> io::Result<Self> {
+        Ok(Self {
+            stamp: ipc::build_stamp(&std::env::current_exe()?)?,
+            replaceable,
+            state: watch::channel(if enabled {
+                json!({"run":0})
+            } else {
+                Value::Null
+            })
+            .0,
+            wake: Notify::new(),
+            cancel: watch::channel(0).0,
+        })
+    }
+
+    pub fn cancel(&self, run: u32) {
+        let state = self.state.borrow();
+        if state["running"] == true && state["run"] == run {
+            self.cancel.send_replace(run);
+        }
+    }
+
+    pub async fn run(&self, dir: &Path, notify: &notifications::Notifier) {
+        if self.state.borrow().is_null() {
+            return;
+        }
+        let mut run = 0u32;
+        loop {
+            if dir.join("readonly.sqlite").is_file() && unlocked(dir) {
+                run = run.wrapping_add(1);
+                if let Ok(exe) = std::env::current_exe() {
+                    let mut command = Command::new(exe);
+                    command
+                        .args(["provider", "tick", "--background"])
+                        .env("PLUNDER_RUNTIME_DIR", dir);
+                    let result = self.execute(dir, run, command, notify).await;
+                    if self.state.borrow()["running"] == true {
+                        self.state
+                            .send_replace(json!({"run":run,"failed":!matches!(result, Ok(true))}));
+                    }
+                }
+            }
+            // A new connection or changed policy can bring a deadline forward.
+            // Coalesce simultaneous requests from multiple windows.
+            tokio::select! {
+                _ = sleep(Duration::from_secs(60)) => (),
+                _ = self.wake.notified() => sleep(Duration::from_millis(250)).await,
+            }
+        }
+    }
+
+    async fn execute(
+        &self,
+        dir: &Path,
+        run: u32,
+        mut command: Command,
+        notify: &notifications::Notifier,
+    ) -> io::Result<bool> {
+        let mut cancel = self.cancel.subscribe();
+        let mut child = command
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()?;
+        let mut lines = BufReader::new(child.stderr.take().unwrap()).lines();
+        let mut headers = 0u64;
+        let mut page = 0u64;
+        let mut notified = false;
+        let mut check = tokio::time::interval(Duration::from_millis(500));
+        loop {
+            tokio::select! {
+                _ = check.tick() => if !unlocked(dir) { break; },
+                _ = cancel.changed() => if *cancel.borrow()==run { break; },
+                line = lines.next_line() => {
+                    let Some(line)=line? else {return Ok(child.wait().await?.success())};
+                    let Ok(row)=serde_json::from_str::<Value>(&line) else {continue};
+                    if let Some(count)=row["headers"].as_u64() {
+                        headers += count;
+                        page += 1;
+                        if !notified && row["alerts"].as_u64().unwrap_or(0)>0 {
+                            notified=true;
+                            if alerts(dir,chrono::Local::now().hour()) { notify(); }
+                        }
+                    } else if row["started"]!=true {continue}
+                    self.state.send_replace(json!({"run":run,"running":true,"headers":headers,"page":page}));
+                }
+            }
+        }
+        child.kill().await?;
+        Ok(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn lock_and_quiet_hours_gate_generic_alerts() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        assert!(alerts(dir, 23));
+        let settings = dir.join("notifications.json");
+        fs::write(&settings, br#"{"enabled":true,"quiet":true}"#).unwrap();
+        for hour in 0..24 {
+            assert_eq!(alerts(dir, hour), (7..22).contains(&hour));
+        }
+        fs::write(&settings, b"invalid").unwrap();
+        assert!(!alerts(dir, 12));
+        fs::write(&settings, br#"{"enabled":false,"quiet":false}"#).unwrap();
+        assert!(!alerts(dir, 12));
+        fs::remove_file(settings).unwrap();
+        fs::write(dir.join("desktop.locked"), b"").unwrap();
+        assert!(!alerts(dir, 12));
+    }
+
+    #[tokio::test]
+    async fn progress_without_a_window_is_private_and_cancel_is_scoped() {
+        let tmp = tempfile::tempdir().unwrap();
+        let jobs = Background::new(true, true).unwrap();
+        let count = Arc::new(AtomicUsize::new(0));
+        let captured = count.clone();
+        let notify: notifications::Notifier = Box::new(move || {
+            captured.fetch_add(1, Ordering::SeqCst);
+        });
+        for run in [1, 2] {
+            let mut command = Command::new("/bin/sh");
+            command.args([
+                "-c",
+                r#"echo '{"started":true}' >&2
+                echo '{"account":"synthetic","headers":5,"alerts":1}' >&2
+                echo '{"headers":4,"alerts":2}' >&2
+                exec sleep 30"#,
+            ]);
+            let mut observer = jobs.state.subscribe();
+            let observe = async {
+                observer
+                    .wait_for(|s| s["run"] == run && s["page"] == 2)
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    *observer.borrow(),
+                    json!({"run":run,"running":true,"headers":9,"page":2})
+                );
+                jobs.cancel(run - 1);
+                if run == 1 {
+                    jobs.cancel(run)
+                } else {
+                    fs::write(tmp.path().join("desktop.locked"), b"").unwrap();
+                }
+            };
+            let job = jobs.execute(tmp.path(), run, command, &notify);
+            let (result, ()) =
+                timeout(Duration::from_secs(4), async { tokio::join!(job, observe) })
+                    .await
+                    .unwrap();
+            assert!(result.unwrap());
+            assert_eq!(count.load(Ordering::SeqCst), run as usize);
+        }
+    }
+}

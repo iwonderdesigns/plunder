@@ -20,6 +20,7 @@ mod ffi {
         #[qproperty(bool, disconnected)]
         #[qproperty(bool, draft_checks_enabled)]
         #[qproperty(bool, follow_ups_enabled)]
+        #[qproperty(QString, background_mail)]
         #[qproperty(QString, agenda)]
         #[qproperty(QString, preferences)]
         type Mailbox = super::Backend;
@@ -50,6 +51,10 @@ mod ffi {
         fn edited(self: Pin<&mut Self>, token: u32, accepted: bool, revision: u32, movement: u32);
         #[qinvokable]
         fn shutdown(&self) -> bool;
+        #[qinvokable]
+        fn check_mail(&self) -> bool;
+        #[qinvokable]
+        fn stop_mail(&self, run: u32) -> bool;
         #[qinvokable]
         fn fetch(&self, token: u32, key: &QString);
         #[qinvokable]
@@ -82,6 +87,7 @@ pub struct Backend {
     disconnected: bool,
     draft_checks_enabled: bool,
     follow_ups_enabled: bool,
+    background_mail: QString,
     agenda: QString,
     preferences: QString,
     session: i64,
@@ -90,13 +96,19 @@ pub struct Backend {
 
 async fn connect(session: i64) -> io::Result<tokio::net::UnixStream> {
     use io::ErrorKind::{ConnectionRefused, NotFound};
-    match ipc::subscribe(session).await {
+    let executable = std::env::current_exe()?.with_file_name("plunderd");
+    match ipc::call(Operation::Status).await {
+        Ok(status) => {
+            if !ipc::retire_older(&status, &executable).await? {
+                return ipc::subscribe(session).await;
+            }
+        }
         Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => {}
-        result => return result,
+        Err(e) => return Err(e),
     }
     // Spawn only the adjacent, packaged service. Concurrent launches are
     // serialized by its lock. Closing a window leaves the service alive.
-    let mut child = std::process::Command::new(std::env::current_exe()?.with_file_name("plunderd"))
+    let mut child = std::process::Command::new(executable)
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -149,12 +161,14 @@ impl ffi::Mailbox {
                     loop {
                         let event = ipc::receive(&mut stream).await?;
                         // Grants can change without a mailbox revision.
+                        let background = event["backgroundMail"].to_string();
                         let checks = event["draftChecksEnabled"] == true;
                         let enabled = event["followUpsEnabled"] == true;
                         let agenda = event["agenda"].to_string();
                         let prefs = event["followUpPreferences"].to_string();
                         if gui
                             .queue(move |mut obj| {
+                                obj.as_mut().set_background_mail(QString::from(&background));
                                 obj.as_mut().set_preferences(QString::from(&prefs));
                                 obj.as_mut().set_agenda(QString::from(&agenda));
                                 obj.as_mut().set_draft_checks_enabled(checks);
@@ -274,6 +288,7 @@ impl ffi::Mailbox {
                             Operation::FollowUps(ipc::FollowUps::Configure { .. }) => "configure",
                             Operation::FollowUps(ipc::FollowUps::Edit { .. }) => "revise",
                             Operation::FollowUps(_) => "remind",
+                            Operation::CheckMail | Operation::StopMail { .. } => "",
                             Operation::Shutdown => {
                                 ipc::call(op).await?;
                                 let _ = gui.queue(|obj| obj.stopped());
@@ -468,6 +483,18 @@ impl ffi::Mailbox {
         self.commands
             .as_ref()
             .is_some_and(|tx| tx.try_send(op).is_ok())
+    }
+
+    fn check_mail(&self) -> bool {
+        self.commands
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(Operation::CheckMail).is_ok())
+    }
+
+    fn stop_mail(&self, run: u32) -> bool {
+        self.commands
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(Operation::StopMail { run }).is_ok())
     }
 
     fn shutdown(&self) -> bool {

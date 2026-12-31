@@ -258,6 +258,44 @@ test('login without a tray leaves just the service running', async t => {
   }
 })
 
+test('desktop retires an older idle build and starts its adjacent service', async t => {
+  const options = profile(t)
+  const runtime = options.env.PLUNDER_RUNTIME_DIR
+  mkdirSync(runtime, { mode: 0o700 })
+  writeFileSync(join(runtime, 'mail-v5.lock'), '')
+  const requests = []
+  const old = createServer(stream => {
+    let data = Buffer.alloc(0)
+    stream.on('data', chunk => {
+      data = Buffer.concat([data, chunk])
+      if (data.length < 4 || data.length < 4 + data.readUInt32BE()) return
+      const { operation } = JSON.parse(data.subarray(4))
+      requests.push(operation)
+      const status = { version: 5, pid: 123, subscribers: 0, replaceable: true, appVersion: '0.1.0' }
+      const body = Buffer.from(JSON.stringify({ Ok: operation === 'status' ? status : { stopped: true } }))
+      const size = Buffer.alloc(4)
+      size.writeUInt32BE(body.length)
+      if (operation.retire) old.close()
+      stream.end(Buffer.concat([size, body]))
+    })
+  })
+  old.listen(join(runtime, 'mail-v5.sock'))
+  await once(old, 'listening')
+  try {
+    const launch = async () => {
+      assert.deepEqual(await once(startDesktop(['--background'], options), 'exit'), [0, null])
+      return JSON.parse(execFileSync(cli, ['--json', 'status'], options))
+    }
+    const status = await launch()
+    assert.deepEqual(requests, ['status', { retire: { pid: 123 } }])
+    assert.equal(status.appVersion, version)
+    assert.equal((await launch()).pid, status.pid)
+  } finally {
+    if (old.listening) old.close()
+    else try { execFileSync(cli, ['shutdown'], options) } catch { /* already stopped */ }
+  }
+})
+
 test('desktop starts its own service alongside a legacy mailbox and leaves both running on close', async t => {
   const options = profile(t)
   const runtime = options.env.PLUNDER_RUNTIME_DIR

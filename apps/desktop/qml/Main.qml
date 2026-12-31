@@ -28,10 +28,30 @@ ApplicationWindow {
             providers?.refresh()
         }
     }
-    // Let the cached inbox open first. Only launch a worker for due mail.
-    // Keep checking in the tray, independently of scheduled sending.
+    // An attached service owns the schedule, including while every window
+    // is closed. Its events carry counters only. Each window reads its own view.
+    readonly property var mailJob: !backend.disconnected && backend.background_mail
+                                   ? JSON.parse(backend.background_mail) : null
+    onMailJobChanged: {
+        const running = !!mailJob?.running
+        providers?.serviceProgress(running, mailJob?.headers ?? 0, !!mailJob?.failed,
+                                   !!mailJob?.run && !locked)
+        if (running && mailJob.page && !locked && visible) live.committedPage()
+    }
+    function stopMailSync() {
+        if (mailJob?.running) backend.stop_mail(mailJob.run)
+        else providers.stopSync()
+    }
+    // Wake for a newly due account, including one connected after startup.
+    // Refreshing the same deadline after Stop must not immediately restart it.
+    readonly property string dueMail: mailJob && !locked && providers
+        ? JSON.stringify(providers.accounts.filter(a => a.nextSync != null && a.nextSync <= Date.now()/1000)
+                         .map(a => [a.account, a.generation, a.nextSync])) : "[]"
+    onDueMailChanged: if (dueMail !== "[]" && !mailJob?.running) backend.check_mail()
+    // Compatibility for a disposable profile or an older, shared service.
     Timer {
         running: win.initialized && !win.locked && win.hasConnections &&
+                 (backend.disconnected || backend.background_mail === "null") &&
                  win.providers.accounts.some(a => a.nextSync != null)
         interval: 15000
         repeat: true
@@ -42,14 +62,13 @@ ApplicationWindow {
         id: checkMail
         interval: 250
         onTriggered: {
-            if (!win.locked && !prefs.visible && !editor.visible && !live.popupOpen)
+            if (!win.mailJob && !win.locked && !prefs.visible && !editor.visible && !live.popupOpen)
                 win.providers?.poll(win.visible ? live.syncView() : {}, true)
         }
     }
-    // Scheduled sending remains limited to visible, unlocked windows.
     Timer {
         interval: 60000
-        running: win.visible && !win.locked && !!win.providers
+        running: !win.mailJob && win.visible && !win.locked && !!win.providers
         repeat: true
         onTriggered: if (!prefs.visible && !editor.visible && !live.popupOpen) win.providers.poll(live.syncView())
     }

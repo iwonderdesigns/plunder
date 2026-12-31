@@ -559,7 +559,7 @@ fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
         v["content"]["subject"] = json!("Untrusted replacement");
         if scheduled {
             assert_eq!(p.due_schedules().unwrap().len(), 1);
-            p.tick(None).unwrap();
+            p.background_tick().unwrap();
         } else {
             assert_eq!(p.draft("a", &v).unwrap()["submission"], "held");
         }
@@ -571,7 +571,7 @@ fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
             Some(true)
         });
         assert!(p.due_schedules().unwrap().is_empty());
-        p.tick(None).unwrap();
+        p.background_tick().unwrap();
         assert_eq!(p.draft("a", &v), Err(Error::Stale));
         for action in ["queue", "check-send", "save", "delete"] {
             v["action"] = json!(action);

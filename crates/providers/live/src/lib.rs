@@ -425,6 +425,7 @@ impl Profile {
             ["poll"] => self.poll(None),
             ["poll", "--desktop"] => self.poll(Some(&sync::View::input()?)),
             ["tick"] => self.tick(None),
+            ["tick", "--background"] => self.background_tick(),
             ["tick", "--desktop"] => self.tick(Some(&sync::View::input()?)),
             ["sync", a, "--desktop"] if valid(a) => {
                 let view = sync::View::input()?;
@@ -508,6 +509,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         | ["sync", _]
         | ["sync", _, "--desktop"]
         | ["tick" | "poll"]
+        | ["tick", "--background"]
         | ["tick" | "poll", "--desktop"] => Some("readonly-sync.lock"),
         ["desktop-reader"]
         | ["headers", _, _]
@@ -562,6 +564,11 @@ pub fn run(
     let _locks = lock_profile(dir, &args)?;
     Profile::open(dir)
         .and_then(|mut p| {
+            if args == ["tick", "--background"]
+                && !matches!(dir.join("desktop.locked").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound)
+            {
+                return Ok(());
+            }
             p.guards.extend(guards.iter().copied());
             p.command(&args)
         })

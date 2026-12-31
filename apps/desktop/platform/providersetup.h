@@ -41,10 +41,10 @@ public:
   bool notifyAt(int hour) const;
   Q_INVOKABLE void setAlerts(bool enabled, bool quiet);
   bool awaitingAccounts() const { return unresolved; }
-  bool syncing() const { return syncPending; }
+  bool syncing() const { return syncPending || serviceSync; }
   int checkedHeaders() const { return processed; }
   bool foregroundBusy() const { return pending; }
-  bool busy() const { return pending || syncPending || marking; }
+  bool busy() const { return pending || syncing() || marking; }
   QStringList staleAccounts() const { return stale; }
   QVariantList accounts() const { return rows; }
   QString error() const { return failure; }
@@ -55,6 +55,7 @@ public:
   Q_INVOKABLE void cancel();
   Q_INVOKABLE void closeReader();
   Q_INVOKABLE void stopSync();
+  Q_INVOKABLE void serviceProgress(bool running, int headers, bool failed, bool refreshCounts);
   Q_INVOKABLE void manage(const QString &account, const QVariantMap &settings);
   Q_INVOKABLE QString draftId() const;
   Q_INVOKABLE bool draft(const QString &account, const QVariantMap &input);
@@ -102,6 +103,7 @@ private:
   void finishView(bool success);
   QProcess syncProcess;
   bool syncPending = false;
+  bool serviceSync = false;
   bool syncCanceled = false;
   bool refreshAfterSync = false;
   QString directory, program, failure, adding;

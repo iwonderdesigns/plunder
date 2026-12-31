@@ -3922,6 +3922,13 @@ esac
     app.providers.poll({}, true);
     QVERIFY(!app.providers.syncing());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
+    auto *backend = app.win->findChild<QObject *>("mailbox");
+    QVERIFY(backend);
+    QVERIFY(backend->setProperty("background_mail", QStringLiteral(R"({"run":2,"running":true,"page":1,"headers":7})")));
+    QTRY_VERIFY(app.providers.syncing());
+    QCOMPARE(app.providers.checkedHeaders(), 7);
+    QVERIFY(backend->setProperty("background_mail", QStringLiteral(R"({"run":2,"failed":false})")));
+    QTRY_VERIFY(!app.providers.busy());
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 

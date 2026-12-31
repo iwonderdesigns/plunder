@@ -485,6 +485,19 @@ Pane {
         query = field.text.trim()
         request("headers", "0")
     }
+    // Coalesce fast commits without postponing the first page until sync ends.
+    function committedPage() {
+        if (visible && !drafts && !selecting && !pageRefresh.running) pageRefresh.start()
+    }
+    Timer {
+        id: pageRefresh
+        interval: 150
+        onTriggered: {
+            if (!live.syncing || live.drafts || live.selecting || live.app.locked) return
+            live.refreshDue = true
+            live.ensure()
+        }
+    }
     function ensure() {
         if (!visible || !app.visible || app.settingsOpen || !service || service.foregroundBusy || (drafts && syncing) || busy || localEditor) return
         if (!account && service.accounts.length && app.restoreConnectedTabs()) return
@@ -959,7 +972,7 @@ Pane {
                     iconOnly: true
                     glyph: "x"
                     text: qsTr("Stop sync")
-                    onClicked: live.service.stopSync()
+                    onClicked: live.app.stopMailSync()
                 }
                 Tool {
                     objectName: "liveSync"

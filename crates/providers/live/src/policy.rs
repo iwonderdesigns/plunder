@@ -149,6 +149,19 @@ impl Profile {
         )?;
         Ok(())
     }
+    // Background probes have no desktop view. Signal work only once we hold
+    // the sync lock and the encrypted profile confirms a deadline is due.
+    pub(super) fn background_tick(&self) -> Result<()> {
+        let sending = submission::enabled() && self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM submissions WHERE state='scheduled' AND due<=unixepoch())",
+            [], |r| r.get::<_, bool>(0))?;
+        if sending || !self.due(Utc::now().timestamp())?.is_empty() {
+            eprintln!(r#"{{"started":true}}"#);
+            self.tick(None)?;
+        }
+        Ok(())
+    }
+
     pub fn tick(&self, view: Option<&sync::View>) -> Result<()> {
         let mut failed = false;
         for (a, id, revision) in self.due_schedules()? {

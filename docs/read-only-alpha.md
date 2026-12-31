@@ -20,8 +20,7 @@ Press Return to search or use the filter button to show only unread mail.
 
 Select a message or press Return to read it. Plunder downloads the body if it is missing.
 Escape cancels a download or returns to the list in narrow windows. A failed
-sync leaves downloaded messages available. A tray-enabled desktop requests
-one generic notification per sync with new unread arrivals. Initial imports
+sync leaves downloaded messages available. The service requests one generic notification per automatic sync with new unread arrivals. Initial imports
 are silent. Under **Preferences → Notifications**, choose all new mail, starred only or off for each account. Quiet hours and the master switch still apply.
 
 **Preferences → Accounts → View sample mail** switches to the sample
@@ -155,10 +154,10 @@ and rerun to recover committed pages. Gmail replays history after listing,
 JMAP uses Email/changes, and IMAP compares UID membership, unread flags and stars
 separately for Inbox and the discovered Archive mailbox. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
 recheck previously cached IDs missing from the fresh scan. A message
-falling outside a date range alone never authorizes deletion. The unlocked desktop checks
-for due mail at startup and keeps checking while hidden in the tray.
-Manual accounts only sync on request. A standalone CLI needs a scheduler
-to run `poll` for periodic mail checks. Use `tick` to include scheduled sending.
+falling outside a date range alone never authorizes deletion. While the profile is unlocked, `plunderd` checks for due mail at startup and
+keeps checking after the last desktop window closes. **Quit Plunder** stops
+the service. Manual accounts only sync on request. Without a running service,
+use `poll` for a single check or `tick` to include scheduled sending.
 
 Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
 one-based part (base64url). Transfer byte counts and cache completion are reported on stderr.
@@ -452,9 +451,9 @@ schedule** to edit again before dispatch. This differs from the ordinary Undo
 countdown, which never resumes automatically.
 
 With test sending enabled, a provider tick checks for due schedules even on
-accounts with manual mail sync. The desktop checks about once a minute while
-the mailbox is open, unlocked and idle, outside Preferences and the editor.
-Keep it awake and online. Missed times run on the next eligible check.
+accounts with manual mail sync. The service checks about once a minute while
+the profile is unlocked, even without an open window. Keep the computer
+awake and online and leave the service running. Missed times run on the next eligible check.
 Changed account permissions require canceling and scheduling again.
 An interrupted submission requires review in **Pending** and is never retried
 automatically after the transport starts.

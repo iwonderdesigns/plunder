@@ -4,7 +4,13 @@ The desktop and mail CLI must see the same changes while either client opens or 
 
 ## Startup and shutdown
 
-The desktop subscribes to an existing service. If the socket is absent or refuses a connection, the desktop starts the adjacent `plunderd` and retries for up to five seconds. The CLI connects on demand and reports an unavailable service. Run `build/plunderd` directly to use the CLI without the GUI.
+On a fresh launch the desktop asks the service on the current protocol socket for its release, executable modification time and subscriber count. A higher release wins. Within one release a newer adjacent service executable counts as a rebuild. Before replacing an older idle service, the desktop checks the adjacent binary’s reported version. The running service checks its PID, active connections and background job again before retiring. The desktop waits for the lock to clear before starting its copy. It reuses a compatible server if replacement is declined. Password, disposable, safe-mode and custom backup or settings sessions opt out of retirement.
+
+Older protocol 5 builds lack this handshake. Linux can request ordinary shutdown for a persistent mailbox after checking the socket peer PID, plain launch arguments and idle status. Other platforms require quitting these older builds once. Unversioned in-memory mailboxes remain isolated to protect unsaved mail.
+
+For ordinary persistent profiles, the service checks for due connected mail on startup and roughly once a minute. One low-priority provider subprocess handles due syncs, automatic body caching and eligible scheduled sends under the existing send gate. Locking pauses the worker. Desktop subscribers receive counters and refresh their own local views. The service can run without a desktop subscriber.
+
+The desktop subscribes to the resulting service. If the socket is absent or refuses a connection, the desktop starts the adjacent `plunderd` and retries for up to five seconds. The CLI connects on demand and reports an unavailable service. Run `build/plunderd` directly to use the CLI without the GUI.
 
 Without a tray, closing the last window releases the subscription. With a tray, the desktop remains subscribed for unread counts and releases the selected reader detail. Quit, `plunder shutdown`, SIGINT or SIGTERM ends the service. Only a new profile loads [fictional mail](../../fixtures/inbox.json) as its starting state. The service merges two account databases into one ordered sample mailbox. A successful transaction precedes any mutation acknowledgement or subscriber update. An independent profile lock excludes other writers across protocol versions. The service refuses to reset an unreadable database or replace its missing key.
 

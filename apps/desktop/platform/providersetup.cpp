@@ -417,7 +417,7 @@ bool ProviderSetup::sync(const QString &account, const QVariantMap &view) {
 }
 
 void ProviderSetup::poll(const QVariantMap &view, bool mailOnly) {
-  if (marking || syncPending || (pending && request.value(0) != "read" && request.value(0) != "headers"))
+  if (marking || syncing() || (pending && request.value(0) != "read" && request.value(0) != "headers"))
     return;
   for (const auto &row : rows) {
     const auto account = row.toMap();
@@ -438,6 +438,21 @@ void ProviderSetup::stopSync() {
   if (syncPending) {
     syncCanceled = true;
     syncProcess.kill();
+  }
+}
+
+void ProviderSetup::serviceProgress(bool running, int headers, bool failed, bool refreshCounts) {
+  const bool changedState = serviceSync != running;
+  serviceSync = running;
+  if (running) {
+    processed = headers;
+    emit syncProgress();
+  }
+  if (changedState) emit changed();
+  if (!running && refreshCounts) {
+    emit syncStopped(failed);
+    if (pending) refreshAfterSync = true;
+    else refresh();
   }
 }
 
