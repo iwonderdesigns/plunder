@@ -94,6 +94,16 @@ impl Plugin {
         }
     }
 
+    pub fn connected_automation_scope() -> &'static str {
+        static SCOPE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        SCOPE.get_or_init(|| {
+            let hash = Self::FollowUps.scope().rsplit(':').next().unwrap();
+            format!(
+                "plunder.follow-ups:connected:afterSend:afterReceive:mail.headers:storage:{hash}"
+            )
+        })
+    }
+
     pub fn connected_reminder_scope() -> &'static str {
         static SCOPE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
         SCOPE.get_or_init(|| {
@@ -141,16 +151,21 @@ impl Grant<'_> {
         generation: Option<&str>,
         operation: Operation,
     ) -> Option<Permit> {
+        let automatic = plugin == Plugin::FollowUps
+            && generation.is_some()
+            && matches!(operation, Operation::AfterSend | Operation::AfterReceive);
         let manual = plugin == Plugin::FollowUps
             && generation.is_some()
             && matches!(operation, Operation::Remind);
         if account.is_empty()
             || generation.is_some_and(str::is_empty)
-            || (manual || Plugin::SEND_GUARDS.contains(&plugin)) != generation.is_some()
+            || (manual || automatic || Plugin::SEND_GUARDS.contains(&plugin))
+                != generation.is_some()
             || self.account != account
             || self.generation != generation
             || Some(self.scope)
                 != match plugin {
+                    Plugin::FollowUps if automatic => Some(Plugin::connected_automation_scope()),
                     Plugin::FollowUps if manual => Some(Plugin::connected_reminder_scope()),
                     Plugin::FollowUps => Plugin::follow_up_scope(account),
                     _ => Some(plugin.scope()),
@@ -249,4 +264,35 @@ fn reminders_require_the_selected_account_scope() {
         Plugin::follow_up_scope("work")
     );
     assert!(Plugin::follow_up_scope("unknown").is_none());
+}
+
+#[test]
+fn connected_hooks_require_their_own_account_approval() {
+    let grant = Grant {
+        account: "lab",
+        generation: Some("one"),
+        scope: Plugin::connected_automation_scope(),
+    };
+    for op in [Operation::AfterSend, Operation::AfterReceive] {
+        assert!(
+            grant
+                .authorize(Plugin::FollowUps, "lab", Some("one"), op)
+                .is_some()
+        );
+        assert!(
+            grant
+                .authorize(Plugin::FollowUps, "lab", Some("two"), op)
+                .is_none()
+        );
+        assert!(
+            grant
+                .authorize(Plugin::FollowUps, "other", Some("one"), op)
+                .is_none()
+        );
+    }
+    assert!(
+        grant
+            .authorize(Plugin::FollowUps, "lab", Some("one"), Operation::Remind)
+            .is_none()
+    );
 }
