@@ -17,6 +17,24 @@ ScrollView {
         if (images.enabled && (app.connected || !master.enabled)) images.forceActiveFocus(Qt.TabFocusReason)
         else if (master.enabled) master.forceActiveFocus(Qt.TabFocusReason)
     }
+    Connections {
+        target: pane.provider
+        function onMailReady(action, name, arg, result, error) {
+            if (!pane.visible || action !== "manage" || arg !== "privacy-report" || !error) return
+            feedback.post(qsTr("Couldn’t update the privacy report for %1. Try again.").arg(name), true)
+            pane.provider.refresh()
+        }
+    }
+    FeedbackToast {
+        id: feedback
+        parent: pane.parent
+        paused: !pane.visible
+        undoName: "dismissPrivacyFeedback"
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottomMargin: 16
+        width: Math.min(implicitWidth, parent.width - 32)
+    }
     function change(key, value) {
         const next = Object.assign({}, options)
         next[key] = value
@@ -79,6 +97,28 @@ ScrollView {
                 enabled: !!pane.provider?.imageSupport
                 onToggled: pane.provider.setImagePolicy(pane.provider.blockImages, checked)
                 onActiveFocusChanged: if (activeFocus) pane.reveal(this)
+            }
+        }
+        Repeater {
+            model: pane.provider?.accounts ?? []
+            delegate: SettingRow {
+                required property var modelData
+                id: report
+                readonly property var counts: modelData.privacyReport
+                label: qsTr("Privacy report · %1").arg(modelData.account)
+                help: counts
+                    ? qsTr("Cached messages with remote images: %1. With likely tracking pixels: %2.").arg(counts.remote).arg(counts.tracker)
+                    : qsTr("Count remote images and likely tracking pixels in cached mail. Image blocking stays the same.")
+                SettingSwitch {
+                    objectName: "privacyReport-" + report.modelData.account
+                    Accessible.name: parent.label
+                    Accessible.description: parent.help
+                    checked: !!report.counts
+                    enabled: !pane.provider.busy && !!report.modelData.generation
+                    onToggled: pane.provider.manage(report.modelData.account, {action: "privacy-report",
+                        generation: report.modelData.generation, enabled: checked})
+                    onActiveFocusChanged: if (activeFocus) pane.reveal(this)
+                }
             }
         }
         Ink {
