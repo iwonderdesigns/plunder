@@ -3434,7 +3434,13 @@ else if (command === 'draft') {
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void liveArchiveAccess_data() {
+    QTest::addColumn<bool>("available");
+    QTest::newRow("discovered") << true;
+    QTest::newRow("hidden") << false;
+  }
   void liveArchiveAccess() {
+    QFETCH(bool, available);
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
@@ -3451,7 +3457,14 @@ available=false
 if test -e role; then available=true; fi
 common='"account":"lab","writable":'"$write"',"generation":"'"$generation"'"'
 case "$2" in
- status) echo '{"provider":"imap","archiveHelp":"show-all-mail","status":"connected",'"$common"'}' ;;
+ status)
+ help=null
+ if test "$write" = true && test "$available" = false; then help='"show-all-mail"'; fi
+ echo '{"provider":"imap","archiveHelp":'"$help"',"status":"connected",'"$common"'}' ;;
+ discover-archive)
+ test "$3" = lab && test "$4" = after && test ! -e checked || touch unexpected
+ if test ! -e hidden; then touch role; fi
+ touch checked ;;
  headers|browse)
  cat >/dev/null
  echo '{"status":"connected","offset":0,"total":2,'"$common"',"headers":[
@@ -3478,56 +3491,84 @@ esac
         QVERIFY(app.win->grabWindow().save(dir + "/" + name + ".png"));
       }
     };
-    capture("archive-reader");
     auto *archive = app.item("liveArchive");
-    QTRY_VERIFY(archive->isVisible() && !archive->isEnabled());
-    QCOMPARE(archive->width(), 36);
-    QTRY_VERIFY(app.item("archiveReason")->property("text").toString().contains("read-only"));
-    QTest::keyClick(app.win, Qt::Key_E);
-    app.click("liveBack");
-    QTRY_VERIFY(list->isVisible());
-    list->forceActiveFocus();
-    QTest::keyClick(app.win, Qt::Key_Space);
-    QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
-    QTRY_VERIFY(app.item("bulkArchive")->isVisible() && !app.item("bulkArchive")->isEnabled());
-    capture("archive-selection");
-    QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
-    app.click("archiveAccounts");
-    QTRY_VERIFY(app.win->property("settingsOpen").toBool());
-    QTRY_VERIFY(visualChild(app.win->contentItem(), "access-lab"));
-    QTest::keyClick(app.win, Qt::Key_Escape);
-    QTRY_VERIFY(!app.win->property("settingsOpen").toBool());
-    // Simulate a grant in a second window, followed by folder discovery.
-    QFile granted(app.dir.filePath("granted"));
-    QVERIFY(granted.open(QIODevice::WriteOnly));
-    granted.close();
-    QTRY_VERIFY(!app.providers.busy());
-    app.providers.refresh();
-    QTRY_VERIFY(app.providers.accounts().first().toMap()["writable"].toBool());
-    QTRY_VERIFY(!app.providers.busy());
-    QTRY_VERIFY(!app.item("bulkArchive")->isVisible());
-    list->forceActiveFocus();
-    QTest::keyClick(app.win, Qt::Key_Return);
-    QTRY_VERIFY(archive->isVisible() && !archive->isEnabled());
-    QTRY_VERIFY(app.item("archiveReason")->property("text").toString().contains("All Mail"));
-    QTRY_COMPARE(app.item("liveBody")->property("text").toString(), "Here are the first proofs.");
-    QTRY_VERIFY(!app.providers.busy());
-    capture("archive-missing");
-    QFile role(app.dir.filePath("role"));
-    QVERIFY(role.open(QIODevice::WriteOnly));
-    role.close();
-    app.providers.refresh();
+    auto *notice = app.item("liveProblem");
     QTRY_VERIFY(archive->isVisible() && archive->isEnabled());
-    QVERIFY(!app.item("archiveReason")->isVisible());
-    capture("archive-enabled");
+    QCOMPARE(archive->width(), 36);
+    QVERIFY(!notice->isVisible());
+    QVERIFY(!app.item("archiveReason"));
+    capture("archive-reader");
+    const auto readerTop = archive->mapToScene({});
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_VERIFY(notice->isVisible() && notice->property("text").toString().contains("read-only"));
+    QCOMPARE(archive->mapToScene({}), readerTop);
+    capture("archive-toast");
+    app.click("dismissFeedback");
+    QTRY_VERIFY(!notice->isVisible());
     app.click("liveBack");
     QTRY_VERIFY(list->isVisible());
     list->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_Space);
     QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
     QTRY_VERIFY(app.item("bulkArchive")->isVisible() && app.item("bulkArchive")->isEnabled());
-    capture("archive-bulk-enabled");
+    QVERIFY(!notice->isVisible());
+    const auto listTop = list->mapToScene({});
+    app.click("bulkArchive");
+    QTRY_VERIFY(notice->isVisible());
+    QCOMPARE(list->mapToScene({}), listTop);
+    capture("archive-selection");
+    app.click("dismissFeedback");
+    QTRY_VERIFY(!notice->isVisible());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
+    if (!available) {
+      QFile hidden(app.dir.filePath("hidden"));
+      QVERIFY(hidden.open(QIODevice::WriteOnly));
+    }
+    // A grant in another window exposes an older cache without All Mail.
+    QFile granted(app.dir.filePath("granted"));
+    QVERIFY(granted.open(QIODevice::WriteOnly));
+    granted.close();
+    QTRY_VERIFY(!app.providers.busy());
+    app.providers.serviceProgress(true, 0, false, false);
+    app.providers.refresh();
+    QTRY_VERIFY(app.providers.accounts().first().toMap()["writable"].toBool());
+    QTRY_VERIFY(!app.item("bulkArchive")->isVisible());
+    QTest::qWait(500);
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("checked")));
+    app.providers.serviceProgress(false, 0, false, false);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checked")));
+    QTRY_VERIFY(!app.providers.busy());
+    QTRY_VERIFY(!app.item("bulkArchive")->isVisible());
+    auto *mail = app.win->property("connectedMail").value<QObject *>();
+    QVERIFY(mail);
+    QTRY_COMPARE(mail->property("current").toMap()["canArchive"].toBool(), available);
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(app.item("liveBody")->property("text").toString(), "Here are the first proofs.");
+    QTRY_VERIFY(archive->isVisible() && archive->isEnabled());
+    QVERIFY(!notice->isVisible());
+    if (!available) {
+      app.click("liveArchive");
+      QTRY_VERIFY(notice->isVisible() && notice->property("text").toString().contains("All Mail"));
+      capture("archive-missing");
+      // A still-hidden role must not schedule another check on every refresh.
+      app.click("dismissFeedback");
+      QTRY_VERIFY(!notice->isVisible());
+      QTest::qWait(500);
+      QTRY_VERIFY(!app.providers.busy());
+      QVERIFY(!notice->isVisible());
+    } else {
+      capture("archive-enabled");
+      app.click("liveBack");
+      QTRY_VERIFY(list->isVisible());
+      list->forceActiveFocus();
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
+      QTRY_VERIFY(mail->property("batchArchive").toBool());
+      capture("archive-bulk-enabled");
+    }
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
   void liveImapArchive() {
