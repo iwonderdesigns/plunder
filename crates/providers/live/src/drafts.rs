@@ -691,3 +691,20 @@ fn clearing_an_unsaved_checkpoint_keeps_the_editor_usable() {
     v["content"]["body"] = json!("Second");
     assert_eq!(p.draft("a", &v).unwrap()["revision"], 1);
 }
+
+#[test]
+fn named_snippets_are_local_and_require_the_reviewed_text_to_remove() {
+    let p = sync::fixtures::profile();
+    let mut v = json!({"action":"snippet","generation":p.generation("a").unwrap(),"name":"thanks","body":"Hello {{recipient}}","remove":false});
+    p.manage("a", &v).unwrap();
+    assert_eq!(p.manage("b", &v), Err(Error::Stale));
+    assert_eq!(p.manage("a", &v), Err(Error::Stale));
+    assert_eq!(p.snippets("a").unwrap()[0]["name"], "thanks");
+    assert!(p.snippets("b").unwrap().is_empty());
+    v["remove"] = json!(true);
+    v["body"] = json!("old");
+    assert_eq!(p.manage("a", &v), Err(Error::Stale));
+    v["body"] = json!("Hello {{recipient}}");
+    p.manage("a", &v).unwrap();
+    assert!(p.snippets("a").unwrap().is_empty());
+}
