@@ -98,6 +98,7 @@
 - The composer can save selected text, insert a snippet at the caret and remove an existing entry. Recipient, subject and account placeholders resolve before insertion.
 - Type /name and press Ctrl+Space to replace that command. The shortcut opens the picker if there is no matching command.
 - Storage tests exercise account isolation, duplicate creation and removal after a conflicting edit.
+- The attachment query matches filename, sender or subject and groups files by message. It uses cached manifests, excludes trash and respects Focus.
 
 **M5.11 · Smart folder notifications**
 

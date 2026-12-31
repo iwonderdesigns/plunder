@@ -632,6 +632,7 @@ impl Profile {
             "all" if query.is_empty() => "NOT inbox OR trash OR wake=0",
             "all" => "1",
             "inbox" => "inbox AND NOT trash AND wake=0",
+            "attachments" => "has_file AND NOT trash",
             "notes" => "(owner,id) IN (SELECT a,id FROM private_notes)",
             "tasks" => "(owner,id) IN (SELECT a,id FROM note_tasks WHERE state='open')",
             "tasks-done" => "(owner,id) IN (SELECT a,id FROM note_tasks WHERE state='done')",
@@ -651,7 +652,13 @@ impl Profile {
         // Keep the ordinary inbox query unchanged. Group repeat completions
         // by message so reader anchors and bulk actions retain unique targets.
         let history = folder == "follow-ups-completed";
-        let projection = if history {
+        let projection = if folder == "attachments" {
+            "SELECT h.*, EXISTS(SELECT 1 FROM waiting_messages w
+                WHERE w.a=h.owner AND w.id=h.id) AS waiting,
+                (SELECT substr(group_concat(json_extract(value,'$.name'),', '),1,512)
+                 FROM json_each(f.files)) AS filenames
+             FROM mail_view h JOIN manifests f ON f.a=h.owner AND f.id=h.id"
+        } else if history {
             "SELECT h.*,c.seq AS completion_seq,c.completed,c.by_reply,c.due,
                 (SELECT count(*) FROM reminder_history e WHERE e.a=h.owner AND e.id=h.id AND e.pending_mid IS NULL)
              FROM mail_view h JOIN reminder_history c ON c.a=h.owner AND c.id=h.id
@@ -660,12 +667,17 @@ impl Profile {
             "SELECT h.*, EXISTS(SELECT 1 FROM waiting_messages w
                 WHERE w.a=h.owner AND w.id=h.id) AS waiting FROM mail_view h"
         };
+        let content_match = if folder == "attachments" {
+            "EXISTS(SELECT 1 FROM json_each(f.files) WHERE instr(lower(json_extract(value,'$.name')),lower(?3))>0)"
+        } else {
+            "EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0)"
+        };
         let source = format!("{projection} WHERE h.owner = CASE WHEN ?1='*' THEN coalesce((SELECT a FROM focused),h.owner) ELSE ?1 END
              AND (?1<>'*' OR NOT EXISTS(SELECT 1 FROM focused WHERE address<>'' OR label<>'')
                   OR h.id IN (SELECT id FROM focus_matches))
              AND (NOT ?2 OR unread)
              AND (?3='' OR instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0
-             OR EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0))");
+             OR {content_match})");
         // Keep the count and target IDs on one SQLite snapshot. Large
         // selections fail closed instead of silently editing the first page.
         let _snapshot = self.db.unchecked_transaction()?;
@@ -755,6 +767,9 @@ impl Profile {
                     }
                     row["wake"]=json!(r.get::<_,i64>(21)?);
                     row["attachment"]=json!(r.get::<_,bool>(20)?);
+                    if folder == "attachments" {
+                        row["filenames"]=json!(r.get::<_,Option<String>>("filenames")?);
+                    }
                     row["cached"]=json!(r.get::<_,bool>(5)?);
                 }
                 Ok(row)
@@ -1313,4 +1328,32 @@ fn focus_combines_sender_and_label_for_unified_mail_and_reminders() {
     rule["enabled"] = json!(false);
     p.manage("a", &rule).unwrap();
     assert_eq!(inbox("*")["total"], 2);
+}
+
+#[test]
+fn attachment_browser_matches_local_filenames_once_per_message() {
+    let p = sync::fixtures::profile();
+    for account in ["a", "b"] {
+        p.pull(account, &mut sync::fixtures::complete("Documents"))
+            .unwrap();
+    }
+    let files = json!([{"part":1,"name":"Plan.pdf"},{"part":2,"name":"Proof.pdf"}]);
+    p.db.execute(
+        "INSERT INTO manifests VALUES('a','same',?,0)",
+        [files.to_string()],
+    )
+    .unwrap();
+    let browse = |q| p.browse("*", 0, "attachments", q, false).unwrap();
+    assert_eq!(browse("")["total"], 1);
+    assert_eq!(browse("PDF")["total"], 1);
+    assert_eq!(
+        browse("proof")["headers"][0]["filenames"],
+        "Plan.pdf, Proof.pdf"
+    );
+    assert_eq!(browse("Documents")["headers"][0]["account"], "a");
+    assert_eq!(browse("missing")["total"], 0);
+    assert_eq!(
+        p.browse("*", 0, "all", "Proof.pdf", false).unwrap()["total"],
+        0
+    );
 }
