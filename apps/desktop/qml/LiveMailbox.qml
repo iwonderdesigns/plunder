@@ -397,6 +397,7 @@ Pane {
             time: modelData.completed ? live.day(modelData.completed) || live.clock(modelData.completed) :
                   live.day(modelData.received) || live.clock(modelData.received),
             preview: modelData.completed ? live.completionText(modelData) :
+                     modelData.waiting ? qsTr("Waiting for reply · %1").arg(Qt.formatDateTime(new Date(modelData.reminder*1000),"MMM d, h:mm AP")) :
                      modelData.reminder ? qsTr("Follow up · %1").arg(Qt.formatDateTime(new Date(modelData.reminder*1000),"MMM d, h:mm AP")) :
                      modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, h:mm AP")) :
                      modelData.submission === "scheduled" ? qsTr("Scheduled · %1").arg(modelData.account) :
@@ -452,6 +453,7 @@ Pane {
     }
 
     property string folder: "all"
+    readonly property bool editingNote: privateNote.visible && privateNote.dirty
     PrivateNoteSheet {
         id: privateNote
         mailbox: live
@@ -836,7 +838,7 @@ Pane {
     }
     function clear(keepSyncView = false) {
         draftReview.close()
-        privateNote.close()
+        if (!privateNote.dirty) privateNote.close()
         followUp.close()
         if (!keepSyncView) syncViewKey = ""
         pendingNotice = ""

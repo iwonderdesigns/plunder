@@ -38,7 +38,7 @@ Sheet {
     }
     Connections {
         target: sheet.mailbox.app
-        function onLockedChanged() { if (sheet.mailbox.app.locked) sheet.close() }
+        function onLockedChanged() { if (sheet.mailbox.app.locked && !sheet.dirty) sheet.close() }
     }
     Connections {
         target: sheet.mailbox.service
@@ -105,7 +105,7 @@ Sheet {
             Tool {
                 objectName: "savePrivateNote"
                 text: note.text.trim() ? qsTr("Save note") : qsTr("Remove note")
-                enabled: sheet.dirty && !sheet.operation && !sheet.mailbox.service.busy
+                enabled: sheet.dirty && !sheet.operation && !sheet.mailbox.service.busy && !sheet.mailbox.app.locked
                 primary: true
                 onClicked: sheet.request("save-note")
             }

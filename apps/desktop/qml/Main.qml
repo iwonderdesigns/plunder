@@ -111,7 +111,7 @@ ApplicationWindow {
         id: shield
         guard: win.appLock
         onClosing: close => {
-            if (editor.dirty || editor.hasRecovery || win.appLock?.busy) close.accepted = false
+            if (live.editingNote || editor.dirty || editor.hasRecovery || win.appLock?.busy) close.accepted = false
         }
     }
     function lockMail() {
@@ -147,6 +147,10 @@ ApplicationWindow {
     LayoutMirroring.enabled: Qt.locale().textDirection === Qt.RightToLeft
     LayoutMirroring.childrenInherit: true
     onClosing: close => {
+        if (live.editingNote) {
+            close.accepted = false
+            return
+        }
         if (!editor.dirty && !editor.hasRecovery) return
         close.accepted = false
         editor.cancel(true)

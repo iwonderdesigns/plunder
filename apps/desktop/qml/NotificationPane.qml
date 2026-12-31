@@ -76,7 +76,7 @@ ScrollView {
                 enabled: !pane.provider?.busy
                 onActivated: index => {
                     const target = rows[index ? index - 1 : activeIndex]
-                    currentIndex = activeIndex + 1
+                    currentIndex = Qt.binding(() => activeIndex + 1)
                     if (target && index !== currentIndex)
                         pane.provider.manage(target.account, {action: "focus", generation: target.generation, enabled: index > 0})
                 }
