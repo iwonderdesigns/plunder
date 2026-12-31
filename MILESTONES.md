@@ -27,6 +27,10 @@
 - Connected Preferences offers an account picker, opt-in review, next-day time and reply cancellation. Disabling asks before automatic reminders are removed.
 - Qt exercises keyboard consent and cancellation. The built worker check links an SMTP reminder to the local Sent copy and verifies that later settings changes preserve the original reply rule.
 - The guide covers confirmation, matching, per-account consent and test-build prerequisites. Linux Qt checks include Plugin-Pane in Tokyo Night at 1100 × 800 and compact 640 × 480. Background deadline alerts and history remain open.
+
+**M5.5 · Background reminders and completed history**
+
+- A durable claim covers overdue manual and automatic reminders across accounts in one alert. The same deadline stays claimed through IMAP moves and a new deadline can notify again.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

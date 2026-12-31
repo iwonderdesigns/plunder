@@ -20,6 +20,7 @@ mod mailbox;
 mod pages;
 mod policy;
 mod reader;
+mod reminders;
 mod search;
 mod submission;
 mod sync;

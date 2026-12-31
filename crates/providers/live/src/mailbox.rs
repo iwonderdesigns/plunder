@@ -13,6 +13,7 @@ pub(super) enum BrowsePage<'a> {
 impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
         Self::install_automation(db)?;
+        Self::install_reminders(db)?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
             PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS smart_folders(
