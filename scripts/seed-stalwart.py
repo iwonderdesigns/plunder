@@ -57,7 +57,7 @@ def runtime(name):
     return Path(subprocess.check_output([RUNNER, name, "path"], text=True).strip())
 
 
-def seed(items, config):
+def seed(items, config, *, archive=False):
     name = "stalwart-imap"
     if config["host"] != "localhost" or config["port"] != 993:
         sys.exit("Seeding requires the localhost:993 IMAP profile.")
@@ -67,7 +67,7 @@ def seed(items, config):
     with (directory / "seed.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         subprocess.run(["cargo", "run", "--quiet", "--locked", "-p", "plunder-live",
-                        "--example", "seed_stalwart"], cwd=ROOT, check=True,
+                        "--example", "seed_stalwart", *(["--", "--archive"] if archive else [])], cwd=ROOT, check=True,
                        env=dict(os.environ, PLUNDER_RUNTIME_DIR=str(directory)),
                        input=json.dumps([config["user"], items]).encode())
 
@@ -127,7 +127,7 @@ def verify(name, config, day, items):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["preview", "apply", "verify"], nargs="?", default="preview")
+    parser.add_argument("action", choices=["preview", "apply", "verify", "archive"], nargs="?", default="preview")
     args = parser.parse_args()
     day = datetime.now(timezone.utc).strftime("%Y%m%d")
     items = fixtures(day)
@@ -136,6 +136,9 @@ def main():
             print(item["subject"])
         return
     profiles = json.loads((ROOT / ".live-profiles.json").read_text())
+    if args.action == "archive":
+        seed([], profiles["stalwart-imap"], archive=True)
+        return
     if args.action == "apply":
         seed(items, profiles["stalwart-imap"])
     for name in ("stalwart-imap", "stalwart-jmap"):

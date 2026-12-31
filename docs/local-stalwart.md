@@ -152,6 +152,45 @@ isolated connection and syncs twice with one day of history. Repeat just
 the two `test` commands on later runs. Empty mailboxes pass. No message
 bodies or attachments are requested.
 
+### IMAP Archive and Restore
+
+A fresh Stalwart 0.15.5 mailbox can advertise MOVE without listing an
+Archive folder. With edit access Plunder can create the special-use folder
+on the first Archive action when the server advertises CREATE-SPECIAL-USE.
+Sync discovers existing roles without creating folders.
+
+For a dedicated local test mailbox, you can also prepare it explicitly
+after connecting the localhost IMAP profile above.
+
+```sh
+scripts/seed-stalwart.py archive
+```
+
+This uses the local test credential directly, independently of the app's
+edit grant. It checks MOVE and verifies one selectable `\Archive` role.
+If missing, it requests `CREATE "Archive" (USE (\Archive))` and checks
+LIST again. It appends and moves no mail. If an ordinary folder named
+Archive already exists or roles conflict, assign one Archive role in
+Stalwart and retry. Keep your existing mailboxes intact.
+
+Sync the connected desktop account after setup. For the round trip, use
+**Preferences → Accounts → Allow edits** on the dedicated test account.
+Open a synthetic message in **Unified inbox**, archive it, then open
+**Archive** and choose **Move to inbox**. Confirm the result in Unified
+inbox and in a second IMAP client. The account-wide list can show both
+folders.
+
+For an isolated test on Linux with the binary described under
+[disposable delivery](#disposable-delivery-test-on-linux), run
+
+```sh
+python3 scripts/test-delivery.py /absolute/path/to/stalwart --archive-only
+```
+
+This test starts with no Archive mailbox, appends one synthetic message,
+checks both moves, reopens the encrypted profile and checks the body,
+star and local label. It uses no external recipient or system keyring.
+
 ## 4. Seed and verify synthetic mail
 
 Use a dedicated Stalwart test mailbox. Connect both profiles to that same

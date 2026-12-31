@@ -69,6 +69,43 @@ fn seed() -> Result<(), &'static str> {
         .login(user, password.as_str())
         .map_err(|_| "IMAP login")?;
     drop(password);
+    if std::env::args().nth(1).as_deref() == Some("--archive") {
+        use imap_proto::NameAttribute::{Archive, NoSelect};
+        let caps = session.capabilities().map_err(|_| "IMAP capabilities")?;
+        if !caps.has_str("MOVE") {
+            return Err("IMAP MOVE unavailable");
+        }
+        for attempt in 0..2 {
+            let names = session.list(None, Some("*")).map_err(|_| "IMAP LIST")?;
+            let mut roles = names.iter().filter(|n| n.attributes().contains(&Archive));
+            if let Some(folder) = roles.next() {
+                if roles.next().is_some()
+                    || folder.attributes().contains(&NoSelect)
+                    || folder.name().eq_ignore_ascii_case("INBOX")
+                {
+                    return Err("Expected one selectable special-use Archive");
+                }
+                session
+                    .examine(folder.name())
+                    .map_err(|_| "Archive unavailable")?;
+                session.logout().map_err(|_| "IMAP logout")?;
+                println!("Verified the special-use Archive. Sync Plunder to refresh folder roles.");
+                return Ok(());
+            }
+            if attempt != 0
+                || !caps.has_str("CREATE-SPECIAL-USE")
+                || names
+                    .iter()
+                    .any(|n| n.name().eq_ignore_ascii_case("Archive"))
+            {
+                return Err("Assign the Archive role in Stalwart and retry");
+            }
+            session
+                .run_command_and_check_ok(r#"CREATE "Archive" (USE (\Archive))"#)
+                .map_err(|_| "Cannot create special-use Archive")?;
+        }
+        return Err("Archive role missing after CREATE");
+    }
     session.examine("INBOX").map_err(|_| "INBOX unavailable")?;
     let mut added = 0;
     for f in &fixtures {

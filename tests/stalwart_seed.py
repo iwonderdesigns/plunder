@@ -62,6 +62,16 @@ class SeedTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "missing HTML alternative"):
                 script["verify"]("stalwart-imap", {}, day, [item])
 
+    def test_archive_setup_is_explicit_and_does_not_seed_mail(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as directory, patch("subprocess.run") as run, patch(
+            "subprocess.check_output", return_value=directory
+        ):
+            script["seed"]([], {"host": "localhost", "port": 993, "user": "fixture"}, archive=True)
+            args, options = run.call_args
+            self.assertEqual(args[0][-2:], ["--", "--archive"])
+            self.assertEqual(json.loads(options["input"]), ["fixture", []])
+
     def test_refuses_remote_and_custom_ports_before_login(self):
         with patch("subprocess.run") as run:
             for host, port in [("mail.example.org", 993), ("localhost", 143)]:
