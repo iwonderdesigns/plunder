@@ -727,6 +727,26 @@ remote images counts once, and a likely tracking pixel also includes that messag
 in the tracking count. These figures describe the contents of messages, regardless
 of whether images loaded. Turning reporting off leaves blocking settings intact.
 
+## Focus and private notes
+
+In **Preferences → Notifications → Focus**, choose one connected account.
+Unified mail, search within unified views, badges and desktop mail alerts
+follow that account. Other accounts keep syncing and can still be opened
+directly. Drafts and Pending remain accessible. Choose **All accounts** to
+end Focus. Previously configured alert filters still apply. Due reminders
+from other accounts can notify after Focus ends.
+
+Open a connected message and choose **More → Private note**. Write plain
+Markdown and save it locally. Clear the text and choose **Remove note** to
+delete it. Another window can edit the same note. If saving fails, copy
+your text before discarding and reopening the note.
+
+Notes live separately from message content in the encrypted mailbox.
+They stay out of search, replies, forwards and provider updates. A note
+belongs to the local message. Supported IMAP archive and restore moves
+carry the note across to the new ID. Deleting the cached header, including
+when removing the account, removes the note too.
+
 ## Connected Follow-ups
 
 Open a message and choose **More → Follow up**. Set a reminder for one hour, 24 hours or one week from now. This gives the bundled plugin one use of the sender, subject and date. No body, attachments or other reminders enter that action. This does not turn on automatic processing of sent mail or replies.
@@ -754,6 +774,13 @@ PLUNDER_TEST_GUARD_BIN="$PWD/build/plunderd" cargo test --locked -p plunder-live
 With the default persistent profile and the local service running, you can close the last window. The service checks deadlines about once a minute, even on accounts set to manual sync. It groups newly overdue reminders into one generic desktop alert. Sender, subject and account stay private regardless of your mail preview setting. The master switch under **Preferences → Notifications** applies to both reminders and new mail. Per-account new mail filters only affect mail.
 
 The next eligible check catches up after quiet hours, unlocking or service restart. A stopped service cannot send alerts. Isolated profiles using `PLUNDER_RUNTIME_DIR` stay silent. Plunder records the alert before submitting it to the desktop, so an OS rejection or interruption can lose a notification. Active reminders remain available until completed or removed.
+
+**Follow-ups → Waiting for** lists outstanding automatic requests and
+manual reminders marked **Show in Waiting for**. Use **More → Follow up**
+in the reader to set or complete one. Recipients on the same message share
+one row. Automatic tracking can clear after the last matching reply when
+reply cancellation is enabled. A manual reminder stays until completed.
+Setting a manual deadline replaces automatic tracking for that message.
 
 **Follow-ups → Completed** lists messages in order of latest completion. Search uses the same local mailbox filters as Active. The preview shows whether you marked the reminder complete or the final recipient replied. Repeated completions show a count. Open the message and choose **More → Follow up** to see the previous deadline and set another reminder. A new reminder can appear in Active while the earlier completion stays in Completed.
 
