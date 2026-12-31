@@ -311,6 +311,16 @@ impl Profile {
             Ok(())
         })
     }
+    pub(super) fn muted_sender(&self, a: &str) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT address FROM sender_mutes JOIN connections USING(a,generation) WHERE a=?",
+                [a],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
     pub(super) fn alert_mode(&self, a: &str) -> Result<String> {
         Ok(self
             .db

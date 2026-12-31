@@ -419,6 +419,7 @@ impl Profile {
                 let writing = self.writing(a)?;
                 let privacy = self.privacy_report(a)?;
                 let automation = self.automation_settings(a)?;
+                let muted = self.muted_sender(a)?;
                 let mode = self.alert_mode(a)?;
                 let identities = self.identities(a)?;
                 let folders = self.smart_folders(a)?;
@@ -431,6 +432,7 @@ impl Profile {
                 row["copySender"] = json!(copy_sender);
                 row["smartFolders"] = json!(folders);
                 row["identities"] = json!(identities);
+                row["mutedSender"] = json!(muted);
                 row["alerts"] = json!(mode);
                 row["privacyReport"] = privacy;
                 row["automation"] = automation;

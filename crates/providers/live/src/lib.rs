@@ -131,6 +131,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS edit_grants(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS mailbox_roles(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,roles TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS destinations(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,roles TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS sender_mutes(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,generation TEXT NOT NULL,address TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS alert_rules(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,mode TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS policies(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,rules TEXT,due INTEGER);
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
@@ -357,6 +358,24 @@ impl Profile {
             "automatic-follow-ups" => self.configure_automation(a, v),
             "follow-up" => self.follow_up(a, v),
             "smart-folder" => self.smart_folder(a, v),
+            "mute-sender" => {
+                let address = v["address"].as_str().ok_or(Error::Invalid)?.trim();
+                if address.is_empty() {
+                    self.db.execute(
+                        "DELETE FROM sender_mutes WHERE a=? AND generation=?",
+                        params![a, field(v, "generation")?],
+                    )?;
+                } else {
+                    if address.len() > 320 || address.parse::<lettre::Address>().is_err() {
+                        return Err(Error::Invalid);
+                    }
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO sender_mutes VALUES(?,?,?)",
+                        params![a, field(v, "generation")?, address.to_ascii_lowercase()],
+                    )?;
+                }
+                Ok(())
+            }
             "alerts" => {
                 let mode = field(v, "mode")?;
                 if !matches!(mode, "all" | "starred" | "off") {
