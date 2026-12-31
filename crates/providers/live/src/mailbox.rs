@@ -35,6 +35,9 @@ impl Profile {
         db.execute_batch("CREATE TABLE IF NOT EXISTS private_notes(
                 a TEXT,id TEXT,revision TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(a,id),
                 FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS note_tasks(
+                a TEXT,id TEXT,state TEXT NOT NULL CHECK(state IN ('open','done')),PRIMARY KEY(a,id),
+                FOREIGN KEY(a,id) REFERENCES private_notes ON UPDATE CASCADE ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS focus_account(
                 slot INTEGER PRIMARY KEY CHECK(slot=1),a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
                 generation TEXT NOT NULL);
@@ -111,17 +114,17 @@ impl Profile {
         let id = field(v, "id")?;
         let tx = self.db.unchecked_transaction()?;
         self.check_generation(a, v)?;
-        let (revision, body): (String, String) = tx
+        let (revision, body, task): (String, String, String) = tx
             .query_row(
-                "SELECT coalesce(n.revision,''),coalesce(n.body,'') FROM headers h
-             LEFT JOIN private_notes n USING(a,id) WHERE h.a=? AND h.id=?",
+                "SELECT coalesce(n.revision,''),coalesce(n.body,''),coalesce(t.state,'') FROM headers h
+             LEFT JOIN private_notes n USING(a,id) LEFT JOIN note_tasks t USING(a,id) WHERE h.a=? AND h.id=?",
                 params![a, id],
-                |r| Ok((r.get(0)?, r.get(1)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
             )
             .optional()?
             .ok_or(Error::Stale)?;
         if v["action"] == "open-note" {
-            return Ok(json!({"id":id,"revision":revision,"note":body}));
+            return Ok(json!({"id":id,"revision":revision,"note":body,"task":task}));
         }
         if v["revision"] != revision {
             return Err(Error::Stale);
@@ -136,10 +139,24 @@ impl Profile {
                 params![a, id],
             )?;
         } else {
+            let state = match v.get("task") {
+                None => task.as_str(),
+                Some(value) => value.as_str().ok_or(Error::Invalid)?,
+            };
+            if !matches!(state, "" | "open" | "done") {
+                return Err(Error::Invalid);
+            }
+            // REPLACE cascades the old link. Recreate it on the same transaction.
             tx.execute(
                 "INSERT OR REPLACE INTO private_notes VALUES(?,?,?,?)",
                 params![a, id, auth::random()?, note],
             )?;
+            if !state.is_empty() {
+                tx.execute(
+                    "INSERT INTO note_tasks VALUES(?,?,?)",
+                    params![a, id, state],
+                )?;
+            }
         }
         tx.commit()?;
         Ok(json!({"id":id}))
@@ -1179,10 +1196,16 @@ fn private_notes_never_enter_mail_search_or_reply_context() {
         .unwrap()
     };
     let before = p.reply_context("a", "same").unwrap();
-    let mut save = json!({"action":"save-note","generation":p.generation("a").unwrap(),"id":"same","revision":"","note":"**Private**"});
+    let mut save = json!({"action":"save-note","generation":p.generation("a").unwrap(),"id":"same","revision":"","note":"**Private**","task":"open"});
     p.private_note("a", &save).unwrap();
     assert_eq!(p.private_note("a", &save), Err(Error::Stale));
     assert_eq!(read("b")["note"], "");
+    assert_eq!(read("b")["task"], "");
+    assert_eq!(read("a")["task"], "open");
+    save["revision"] = read("a")["revision"].clone();
+    save["task"] = json!("done");
+    p.private_note("a", &save).unwrap();
+    assert_eq!(read("a")["task"], "done");
     assert_eq!(read("a")["note"], "**Private**");
     assert_eq!(before, p.reply_context("a", "same").unwrap());
     assert_eq!(
@@ -1199,6 +1222,7 @@ fn private_notes_never_enter_mail_search_or_reply_context() {
     save["note"] = json!("");
     p.private_note("a", &save).unwrap();
     assert_eq!(read("a")["note"], "");
+    assert_eq!(read("a")["task"], "");
 }
 
 #[test]

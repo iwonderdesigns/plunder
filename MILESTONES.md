@@ -84,6 +84,7 @@
 - The reader keeps dirty note text in the hidden window and blocks accidental close. Tracked reminders carry a Waiting for reply label. Focus selection follows refreshed account state.
 - Qt checks keyboard Focus selection, switching tabs, opening and editing a private note, keeping the reader body clean and sending the manual tracking flag.
 - Linux Qt compared with the Tokyo Night Notifications and Plugin Workspace references at 1100 × 800 and 1440 × 1024. Connected Follow-ups retains its split reader with three tabs. The compact 640 × 480 list fits all three.
+- Each note can track one open or completed task. The task shares the revision check, moves with the note and disappears when the note is removed.
 
 **M5.10 · Connected snippets**
 
