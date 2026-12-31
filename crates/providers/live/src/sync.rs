@@ -933,3 +933,31 @@ fn sender_mute_keeps_the_latest_other_notification() {
     assert_eq!(alerts.count, 2);
     assert_eq!(alerts.latest.unwrap().sender, robot.sender);
 }
+
+#[test]
+fn smart_alerts_match_each_arrival_once_and_respect_sender_mutes() {
+    let p = fixtures::profile();
+    let generation = p.generation("a").unwrap();
+    p.manage(
+        "a",
+        &json!({"action":"alerts","mode":"smart","generation":generation}),
+    )
+    .unwrap();
+    assert_eq!(p.effective_alert_mode("a").unwrap(), "smart");
+    let row = Header {
+        subject: "Field Notes".into(),
+        sender: "Maya <maya@example.invalid>".into(),
+        unread: true,
+        ..Default::default()
+    };
+    let mut alerts = Alerts::default();
+    let folders = ["notes".to_owned(), "maya".to_owned()];
+    alerts.record_arrival("smart", &[], None, &row);
+    alerts.record_arrival("smart", &folders, Some("maya@example.invalid"), &row);
+    alerts.record_arrival("smart", &["absent".into()], None, &row);
+    assert_eq!(alerts.count, 0);
+    alerts.record_arrival("smart", &folders, None, &row);
+    assert_eq!(alerts.count, 1);
+    alerts.record_arrival("smart", &[String::new()], None, &row);
+    assert_eq!(alerts.count, 2);
+}
