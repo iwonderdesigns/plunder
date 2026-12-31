@@ -410,6 +410,12 @@ void ProviderSetup::startSync(const QStringList &args, const QVariantMap &view) 
   syncProcess.closeWriteChannel();
 }
 
+bool ProviderSetup::discoverArchive(const QString &account, const QString &generation) {
+  if (busy() || account.isEmpty() || generation.isEmpty()) return false;
+  startSync({"provider", "discover-archive", account, generation}, {});
+  return true;
+}
+
 bool ProviderSetup::sync(const QString &account, const QVariantMap &view) {
   if (busy() || account.isEmpty()) return false;
   startSync({"provider", "sync", account, "--desktop"}, view);

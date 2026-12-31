@@ -50,6 +50,7 @@ public:
   QString error() const { return failure; }
   Q_INVOKABLE void refresh();
   Q_INVOKABLE void poll(const QVariantMap &view = {}, bool mailOnly = false);
+  Q_INVOKABLE bool discoverArchive(const QString &account, const QString &generation);
   Q_INVOKABLE bool sync(const QString &account, const QVariantMap &view);
   Q_INVOKABLE void add(const QString &alias, const QVariantMap &settings);
   Q_INVOKABLE void cancel();

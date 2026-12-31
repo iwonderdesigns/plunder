@@ -79,6 +79,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - Added a folder-only IMAP discovery command using the sync lock and the current account grant. It skips accounts whose Archive destination is already known.
 - Older imap.gmail.com profiles no longer receive generic MOVE guidance. Only advertised server capabilities and roles enable edits.
 - The scripted Gmail test now loads pre-upgrade destinations and verifies the existing Inbox row becomes archivable without fetching or editing any message.
+- Qt runs folder discovery on the existing background process and refreshes account status when the worker finishes.
 <!-- gmail-imap -->
 
 - M4.1 offers edit access at setup and a direct permission control for existing connections. It adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Cross-page selection uses an account-scoped snapshot of up to 5,000 matches and lets users stop after a group. Test against controlled accounts before relying on provider behavior. Desktop bulk edits group selections by account and report partial confirmation. Grouped Undo records confirmed read, star and reversible archive changes in encrypted storage and verifies provider state before reversing. Trash, local labels and IMAP moves remain outside grouped Undo.
