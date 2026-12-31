@@ -359,7 +359,23 @@ fn main() -> io::Result<()> {
 
 #[tokio::main(flavor = "current_thread")]
 async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
-    const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd --check-send-guard | plunderd provider COMMAND | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
+    const USAGE: &str = "Usage: plunderd [--password-stdin] | plunderd --check-send-guard | plunderd --check-send-guards | plunderd provider COMMAND | plunderd backup FILE [GROUPS] | plunderd restore FILE NEW_PROFILE | plunderd settings import|export|diff|sync FILE | plunderd --backup-every MINUTES DIR GROUPS [--sync-settings FILE]";
+    if args.len() == 1 && args[0].as_os_str() == "--check-send-guards" {
+        let verified = tokio::task::spawn_blocking(|| {
+            subject_check::check(" ") == Some(false)
+                && subject_check::check("{{date}}") == Some(true)
+                && subject_check::placeholders("{{date}}") == Some(false)
+                && subject_check::placeholders(" ") == Some(true)
+        })
+        .await
+        .unwrap_or(false);
+        if !verified {
+            return Err(io::Error::other("Send guards unavailable"));
+        }
+        let guards = plunder_plugin_host::Plugin::SEND_GUARDS.map(|plugin| plugin.id());
+        println!("{}", json!({"guards":guards,"verified":true}));
+        return Ok(());
+    }
     if args.len() == 1 && args[0].as_os_str() == "--check-send-guard" {
         // Exercise the actual blocking dispatch callback, subprocess and
         // watchdog with fixed probes, without opening any mailbox.

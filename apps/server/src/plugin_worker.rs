@@ -14,6 +14,7 @@ pub enum Worker {
     FollowUps,
     DraftTools,
     Subject,
+    Placeholders,
 }
 
 impl Worker {
@@ -22,26 +23,32 @@ impl Worker {
             Self::FollowUps => "--follow-ups-worker",
             Self::DraftTools => "--draft-tools-worker",
             Self::Subject => "--subject-worker",
+            Self::Placeholders => "--placeholders-worker",
         }
     }
 
     pub fn parse(args: &[std::path::PathBuf]) -> Option<Self> {
         let [arg] = args else { return None };
-        [Self::FollowUps, Self::Subject, Self::DraftTools]
-            .into_iter()
-            .find(|worker| arg.as_os_str() == worker.flag())
+        [
+            Self::FollowUps,
+            Self::Subject,
+            Self::Placeholders,
+            Self::DraftTools,
+        ]
+        .into_iter()
+        .find(|worker| arg.as_os_str() == worker.flag())
     }
 
     pub(super) fn reply_limit(self) -> usize {
         match self {
-            Self::Subject => "cancel".len(), // Only "allow" or "cancel".
+            Self::Subject | Self::Placeholders => "cancel".len(), // Only "allow" or "cancel".
             Self::FollowUps | Self::DraftTools => OUTPUT_LIMIT,
         }
     }
 
     fn accepts_reply(self, reply: &str) -> bool {
         match self {
-            Self::Subject => matches!(reply, "allow" | "cancel"),
+            Self::Subject | Self::Placeholders => matches!(reply, "allow" | "cancel"),
             Self::FollowUps | Self::DraftTools => reply.len() <= self.reply_limit(),
         }
     }
@@ -56,14 +63,15 @@ impl Worker {
             Self::FollowUps => crate::follow_ups::SOURCE,
             Self::DraftTools => include_str!("../../../plugins/draft-tools/bundle.js"),
             Self::Subject => crate::subject_check::SOURCE,
+            Self::Placeholders => crate::subject_check::PLACEHOLDERS,
         };
         let reply = evaluate(self, source, input)?;
         match self {
             Self::FollowUps => {
                 crate::follow_ups::validate(&reply)?;
             }
-            Self::Subject if !self.accepts_reply(&reply) => return None,
-            Self::Subject | Self::DraftTools => {}
+            Self::Subject | Self::Placeholders if !self.accepts_reply(&reply) => return None,
+            Self::Subject | Self::Placeholders | Self::DraftTools => {}
         }
         Some(reply)
     }
@@ -267,7 +275,7 @@ fn evaluate(worker: Worker, source: &str, input: String) -> Option<String> {
     // Keep the synchronous scripts on their required built-ins only.
     use rquickjs::context::intrinsic::{Date, Eval, Json, RegExp, RegExpCompiler};
     let context = match worker {
-        Worker::Subject => Context::custom::<(Eval, Json)>(&runtime),
+        Worker::Subject | Worker::Placeholders => Context::custom::<(Eval, Json)>(&runtime),
         Worker::FollowUps | Worker::DraftTools => {
             Context::custom::<(Eval, Json, Date, RegExpCompiler, RegExp)>(&runtime)
         }
@@ -365,7 +373,12 @@ mod tests {
 
     #[test]
     fn worker_flags_select_only_one_bundled_script() {
-        for worker in [Worker::Subject, Worker::FollowUps, Worker::DraftTools] {
+        for worker in [
+            Worker::Subject,
+            Worker::Placeholders,
+            Worker::FollowUps,
+            Worker::DraftTools,
+        ] {
             assert_eq!(Worker::parse(&[worker.flag().into()]), Some(worker));
             assert_eq!(Worker::parse(&[worker.flag().into(), "extra".into()]), None);
         }
