@@ -699,7 +699,7 @@ CLI events. Desktop alerts use a separate progress stream.
 
 Open a message and choose **More → Follow up**. Set a reminder for one hour, 24 hours or one week from now. This gives the bundled plugin one use of the sender, subject and date. No body, attachments or other reminders enter that action. This does not turn on automatic processing of sent mail or replies.
 
-The local encrypted mailbox saves the deadline with the downloaded header. The message stays in its folder and no provider write permission is required. Removing the local header or account removes the reminder. While the connected mailbox is visible and unlocked, a toast flags the earliest due reminder for each account. Check **Follow-ups** in the sidebar for the full list. Open a message there and use **More → Change follow-up** to reschedule or **Mark complete** to remove its reminder.
+The local encrypted mailbox saves the deadline with the downloaded header. The message stays in its folder and no provider write permission is required. Removing the local header or account removes the reminder. Check **Follow-ups → Active** in the sidebar for the full list. Open a message there and use **More → Change follow-up** to reschedule or **Mark complete** to remove its reminder.
 
 ### Automatic reminders for connected accounts
 
@@ -709,13 +709,23 @@ In **Preferences → Follow-ups**, pick the account and turn on **Remind me afte
 - Plunder tracks To and Cc separately, excluding configured sending identities. The plugin gets one recipient at a time, the sent subject and timing information. It never receives Bcc or the body. The list groups outstanding recipients under one message. SMTP uses the local Sent copy. Gmail and JMAP need their Sent header downloaded and included by sync policy.
 - A new reply must come from a tracked address in the same account, arrive after acceptance and reference the original Message-ID in In-Reply-To or References. A message already read on another device can qualify. The first import is ignored. A missing or rewritten Message-ID can prevent matching.
 - A manual reschedule replaces automatic tracking for that message. Marking complete closes it for all recipients. Turning off automation or changing the connection generation clears automatic tracking for the account. Manual reminders remain separate.
-- The encrypted mailbox records work before calling the plugin. Later sends and sync checks can retry pending work. The connected mailbox shows due reminders while visible. Background deadline alerts and completed history are still pending.
+- The encrypted mailbox records work before calling the plugin. Later sends and sync checks can retry pending work. The service checks for local deadlines independently of provider polling.
 
 For a synthetic check with the built service, run the following from the repository root.
 
 ```sh
 PLUNDER_TEST_GUARD_BIN="$PWD/build/plunderd" cargo test --locked -p plunder-live smtp_connected_follow_ups_built_worker -- --ignored
 ```
+
+### Reminder alerts and history
+
+With the default persistent profile and the local service running, you can close the last window. The service checks deadlines about once a minute, even on accounts set to manual sync. It groups newly overdue reminders into one generic desktop alert. Sender, subject and account stay private regardless of your mail preview setting. The master switch under **Preferences → Notifications** applies to both reminders and new mail. Per-account new mail filters only affect mail.
+
+The next eligible check catches up after quiet hours, unlocking or service restart. A stopped service cannot send alerts. Isolated profiles using `PLUNDER_RUNTIME_DIR` stay silent. Plunder records the alert before submitting it to the desktop, so an OS rejection or interruption can lose a notification. Active reminders remain available until completed or removed.
+
+**Follow-ups → Completed** lists messages in order of latest completion. Search uses the same local mailbox filters as Active. The preview shows whether you marked the reminder complete or the final recipient replied. Repeated completions show a count. Open the message and choose **More → Follow up** to see the previous deadline and set another reminder. A new reminder can appear in Active while the earlier completion stays in Completed.
+
+History starts with this version. Rescheduling and disabling automation do not count as completions. Removing the downloaded header or account removes the associated history. For Gmail and JMAP, a reply can complete a reminder before its Sent copy downloads. The history becomes visible once the matching header syncs.
 
 ## Privacy review
 

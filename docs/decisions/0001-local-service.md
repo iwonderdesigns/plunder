@@ -119,6 +119,12 @@ The service calls a [notification adapter](../../apps/server/src/notifications.r
 
 Unlocked profiles show sender and subject by default. Preferences can request generic “New mail” alerts. The lock marker suppresses alerts. Desktop notification history may retain earlier previews. Linux sends the title and body over session D-Bus. On macOS the script reads JSON from standard input. Delivery is best effort and replay never retries a notification. Run `cargo test --locked -p plunderd` to check policy and preview behavior without displaying an alert.
 
+## Connected reminder alerts
+
+The background provider command checks encrypted reminder deadlines after processing committed mail and reply events. The service authorizes a deadline check only when desktop notifications are eligible. The provider records due account, message and deadline keys in one transaction, then sends a single boolean event over the private progress pipe. The service checks lock and quiet hours again before delivery. The event bypasses sync progress and uses a dedicated generic notification even when sender previews are enabled.
+
+The [reminder tests](../../crates/providers/live/src/reminders.rs) cover coalescing, rescheduling and restart. Manual completion and the final matching reply each record history in the transaction that removes the active reminder. History joins the downloaded header for display and stores no separate body or subject.
+
 ## Manual desktop lock
 
 The desktop records an empty `desktop.locked` marker in the runtime directory before hiding its window. The marker survives process exit. Another desktop watching the same profile locks when it detects the marker. Each locked window requires its own authentication. Removing the marker alone cannot reveal a running window. The marker is a UI preference under the OS user's control. It does not restrict that user's access to the service, CLI or files.
