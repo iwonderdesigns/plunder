@@ -62,6 +62,7 @@
 - Each profile can save or clear one daily local-time launch of another existing profile. Saving after the chosen time schedules tomorrow.
 - An atomic checkpoint and shared lock prevent duplicate launches across windows and restarts. Late checks run once after the local time, without replaying previous days. Safe mode suspends launches.
 - Desktop checks run every 30 seconds and resume when visible and unmasked after editing or reviewing. The existing launcher leaves drafts and the original window open.
+- Preferences → Profiles exposes the destination, local clock, next date and removal action. Profile feedback uses toasts.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
