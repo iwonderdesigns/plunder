@@ -40,6 +40,10 @@
 - Active and Completed share the connected reader and search. Completed rows show the time and reason, and More → Follow up shows the prior deadline and can set another reminder.
 - The Qt fixture switches to Completed by keyboard, opens the original message and returns to Active in a compact window.
 - Linux Qt checks passed for connected history and notification preferences. Compared Tokyo Night at 1440 × 1024 and 1100 × 800, plus the compact 640 × 480 list. Connected history uses the existing split reader and groups repeat completions.
+
+**M5.6 · Connected permission checks**
+
+- The host checks the bundled worker fingerprint and exact read, attachment and edit approvals. Cross-account, network and command requests remain denied.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

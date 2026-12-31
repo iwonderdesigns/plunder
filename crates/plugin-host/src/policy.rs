@@ -445,3 +445,69 @@ fn reservation_is_bound_to_one_approval_and_unchanged_envelope() {
         Some(vec![work().plugin])
     );
 }
+
+/// Trusted identity of the bundled Draft Tools worker. The caller supplies
+/// the reviewed artifact and grant, never the identity of the loaded code.
+pub fn draft_artifact() -> &'static str {
+    use sha2::{Digest, Sha256};
+    static HASH: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    HASH.get_or_init(|| {
+        format!(
+            "{:x}",
+            Sha256::digest(include_bytes!("../../../plugins/draft-tools/bundle.js"))
+        )
+    })
+}
+
+pub fn draft_action(
+    account: &str,
+    generation: &str,
+    artifact: &str,
+    attachment: bool,
+    apply: bool,
+    approved: &[Permission],
+) -> Option<(Principal, Broker)> {
+    if artifact != draft_artifact() {
+        return None;
+    }
+    let owner = Principal {
+        plugin: "plunder.draft-tools".into(),
+        artifact: artifact.into(),
+        account: account.into(),
+        generation: generation.into(),
+    };
+    let mut declared = vec![Permission::DraftRead];
+    if attachment {
+        declared.push(Permission::AttachmentRead)
+    }
+    if apply {
+        declared.push(Permission::DraftWrite {
+            action: "expand-template".into(),
+        })
+    }
+    let mut broker = Broker::default();
+    broker
+        .approve(owner.clone(), &declared, approved)
+        .then_some((owner, broker))
+}
+
+#[test]
+fn connected_draft_grants_do_not_imply_other_actions() {
+    let read = [Permission::DraftRead];
+    let grant = |file, apply| draft_action("lab", "v1", draft_artifact(), file, apply, &read);
+    assert!(grant(true, false).is_none());
+    assert!(grant(false, true).is_none());
+    assert!(draft_action("lab", "v1", "stale", false, false, &read).is_none());
+    let (mut caller, broker) = grant(false, false).unwrap();
+    assert!(broker.read_draft(&caller));
+    assert!(!broker.propose_edit(&caller, "expand-template"));
+    assert!(!broker.read_attachment(&caller, false));
+    assert!(!broker.command(&caller, "/bin/echo", &[]));
+    assert!(
+        broker
+            .destination(&caller, &["https://example.invalid"])
+            .is_none()
+    );
+    caller.account = "other".into();
+    assert!(!broker.read_draft(&caller));
+}
