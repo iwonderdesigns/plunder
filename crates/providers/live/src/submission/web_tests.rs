@@ -181,13 +181,25 @@ enum Reply {
 }
 
 fn exercise(gmail: bool, reply: Reply, expected: &str) {
-    exercise_with_guard(gmail, reply, expected, |subject| {
-        assert_eq!(subject, "Résumé");
-        Some(true)
-    });
+    exercise_with_guard(
+        gmail,
+        reply,
+        expected,
+        |subject| {
+            assert_eq!(subject, "Résumé");
+            Some(true)
+        },
+        None,
+    );
 }
 
-fn exercise_with_guard(gmail: bool, reply: Reply, expected: &str, guard: fn(&str) -> Option<bool>) {
+fn exercise_with_guard(
+    gmail: bool,
+    reply: Reply,
+    expected: &str,
+    guard: GuardCallback,
+    second: Option<GuardCallback>,
+) {
     use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     let tmp = tempfile::tempdir().unwrap();
     let open = || {
@@ -201,6 +213,15 @@ fn exercise_with_guard(gmail: bool, reply: Reply, expected: &str, guard: fn(&str
         "generation":input["generation"],"permissions":["mail.headers","send.cancel"]}),
     )
     .unwrap();
+    if second.is_some() {
+        p.manage(
+            "a",
+            &json!({"action":"send-guard","plugin":Plugin::Placeholders.id(),
+            "generation":input["generation"],"expectedApproval":null,"required":true,
+            "permissions":Plugin::Placeholders.permissions()}),
+        )
+        .unwrap();
+    }
     let mid: String =
         p.db.query_row("SELECT mid FROM submissions", [], |row| row.get(0))
             .unwrap();
@@ -292,6 +313,9 @@ fn exercise_with_guard(gmail: bool, reply: Reply, expected: &str, guard: fn(&str
             let mut p = open();
             p.test_web = Some(addr);
             p.guards.insert(Plugin::Subject, guard);
+            if let Some(check) = second {
+                p.guards.insert(Plugin::Placeholders, check);
+            }
             p.draft("a", &input)
         },
     );
@@ -340,7 +364,7 @@ fn guarded_web_delivery() {
             (Reply::Reject, "rejected"),
             (Reply::Lost, "uncertain"),
         ] {
-            exercise_with_guard(gmail, reply, outcome, built_guard);
+            exercise_with_guard(gmail, reply, outcome, built_guard, Some(built_placeholders));
         }
         let dir = tempfile::tempdir().unwrap();
         let mut p =

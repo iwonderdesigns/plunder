@@ -568,8 +568,13 @@ test('installed send guard verifies both decisions without opening a profile', t
   const before = readdirSync(options.cwd)
   const check = () => execFileSync(server, ['--check-send-guard'], options)
   assert.deepEqual(JSON.parse(check()), { guard: 'plunder.blank-subject', verified: true })
+  const both = () => execFileSync(server, ['--check-send-guards'], options)
+  assert.deepEqual(JSON.parse(both()), {
+    guards: ['plunder.blank-subject', 'plunder.subject-placeholders'], verified: true
+  })
   options.env.PLUNDER_SAFE_MODE = '1'
   assert.throws(check, /Required subject check unavailable/)
+  assert.throws(both, /Send guards unavailable/)
   assert.deepEqual(readdirSync(options.cwd), before)
 })
 

@@ -98,6 +98,13 @@ fn tls_cases(guard: Option<fn(&str) -> Option<bool>>) {
                 "required":true,"permissions":["mail.headers","send.cancel"]}),
             )
             .unwrap();
+            p.manage(
+                "lab",
+                &json!({"action":"send-guard","plugin":Plugin::Placeholders.id(),
+                "generation":v["generation"],"expectedApproval":null,"required":true,
+                "permissions":Plugin::Placeholders.permissions()}),
+            )
+            .unwrap();
         }
         let file = dir.join("sample.bin");
         std::fs::write(&file, (0..=255).collect::<Vec<u8>>()).unwrap();
@@ -124,6 +131,7 @@ fn tls_cases(guard: Option<fn(&str) -> Option<bool>>) {
         let mut p = open();
         if let Some(check) = guard {
             p.guards.insert(Plugin::Subject, check);
+            p.guards.insert(Plugin::Placeholders, built_placeholders);
         }
         let mut server = Command::new("python3")
             .current_dir(dir)
@@ -152,6 +160,7 @@ fn tls_cases(guard: Option<fn(&str) -> Option<bool>>) {
             if guard.is_some() {
                 let last:String=p.db.query_row("SELECT outcome FROM subject_decisions WHERE a='lab' ORDER BY seq DESC LIMIT 1",[],|r|r.get(0)).unwrap();
                 assert_eq!(last,"allow");
+                assert_eq!(p.guard_summary("lab").unwrap()[1]["lastDecision"]["outcome"],"allow");
             }
             assert_eq!(host, "smtp.example.invalid");
             connect_smtp(("127.0.0.1", port), &tls, user, "synthetic")

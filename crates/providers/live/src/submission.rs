@@ -1065,6 +1065,114 @@ mod tests {
             "content":{"format":"plain","recipient":"Test <to@example.invalid>","cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello"}});
         (p, v)
     }
+    fn approve_both(p: &Profile, draft: &Value) {
+        for plugin in Plugin::SEND_GUARDS {
+            p.manage(
+                "a",
+                &json!({"action":"send-guard", "plugin":plugin.id(),
+                "generation":draft["generation"], "expectedApproval":null, "required":true,
+                "permissions":plugin.permissions()}),
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn independent_guards_require_every_allow_before_transport() {
+        for (subject, expected, outcomes) in [
+            ("Agenda", "accepted", ["allow", "allow"]),
+            ("Agenda {{date}}", "held", ["allow", "cancel"]),
+            (" ", "subject-required", ["cancel", "skipped"]),
+            ("Offline", "held", ["allow", "unavailable"]),
+        ] {
+            let (mut p, mut draft) = setup();
+            approve_both(&p, &draft);
+            p.guards
+                .insert(Plugin::Subject, |s| Some(!s.trim().is_empty()));
+            if subject != "Offline" {
+                p.guards
+                    .insert(Plugin::Placeholders, |s| Some(!s.contains("{{")));
+            }
+            assert_eq!(
+                p.send_setup_report("a").unwrap()["guardVerified"],
+                subject != "Offline"
+            );
+            draft["content"]["subject"] = json!(subject);
+            p.draft("a", &draft).unwrap();
+            let mut calls = 0;
+            let result = p
+                .dispatch_once("a", "draft", 1, || {
+                    calls += 1;
+                    Ok("synthetic".into())
+                })
+                .unwrap();
+            assert_eq!(result["submission"], expected);
+            assert_eq!(calls, usize::from(expected == "accepted"));
+            let summary = p.guard_summary("a").unwrap();
+            assert_ne!(summary[0]["approval"], summary[1]["approval"]);
+            for (guard, outcome) in summary.iter().zip(outcomes) {
+                assert_eq!(
+                    guard["lastDecision"],
+                    json!({"revision":1,"outcome":outcome})
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn independent_guards_revocation_during_check_prevents_next_disclosure() {
+        let (p, draft) = setup();
+        approve_both(&p, &draft);
+        p.draft("a", &draft).unwrap();
+        let summary = p.guard_summary("a").unwrap();
+        let mut revoke = json!({"action":"send-guard","plugin":Plugin::Placeholders.id(),
+            "generation":draft["generation"],"required":false,"expectedApproval":summary[0]["approval"]});
+        assert_eq!(p.manage("a", &revoke), Err(Error::Stale));
+        revoke["expectedApproval"] = summary[1]["approval"].clone();
+        let mid: String =
+            p.db.query_row("SELECT mid FROM submissions WHERE a='a'", [], |r| r.get(0))
+                .unwrap();
+        let outcome = p.claim("a", "draft", 1, &mid, |plugin, _| {
+            assert_eq!(plugin, Plugin::Subject);
+            p.manage("a", &revoke).unwrap();
+            Some(true)
+        });
+        assert_eq!(outcome, Err(Error::Stale));
+        assert_eq!(
+            p.submission_state("a", "draft").unwrap().as_deref(),
+            Some("held")
+        );
+        let after = p.guard_summary("a").unwrap();
+        assert_eq!(after[0]["approval"], summary[0]["approval"]);
+        assert_eq!(after[1]["status"], "off");
+    }
+
+    #[test]
+    #[ignore = "requires the built plunderd workers"]
+    fn independent_guards_built_workers() {
+        for (subject, expected) in [
+            ("Agenda", "accepted"),
+            ("{{name}}", "held"),
+            (" ", "subject-required"),
+        ] {
+            let (mut p, mut draft) = setup();
+            approve_both(&p, &draft);
+            p.guards.insert(Plugin::Subject, built_guard);
+            p.guards.insert(Plugin::Placeholders, |s| {
+                built_worker("--placeholders-worker", s)
+            });
+            draft["content"]["subject"] = json!(subject);
+            p.draft("a", &draft).unwrap();
+            let result = p
+                .dispatch_once("a", "draft", 1, || {
+                    assert_eq!(expected, "accepted");
+                    Ok("fake receipt".into())
+                })
+                .unwrap();
+            assert_eq!(result["submission"], expected);
+        }
+    }
+
     #[test]
     fn sender_confirmation_binds_the_reviewed_list() {
         let (p, mut v) = setup();
@@ -1777,7 +1885,17 @@ mod tests {
 // Explicit integration tests only. Exercise the built worker with synthetic
 // subjects on stdin, never a real account, inherited credentials or arguments.
 #[cfg(test)]
+fn built_placeholders(subject: &str) -> Option<bool> {
+    built_worker("--placeholders-worker", subject)
+}
+
+#[cfg(test)]
 fn built_guard(subject: &str) -> Option<bool> {
+    built_worker("--subject-worker", subject)
+}
+
+#[cfg(test)]
+fn built_worker(flag: &str, subject: &str) -> Option<bool> {
     use std::process::{Command, Stdio};
     let program = std::path::PathBuf::from(
         std::env::var_os("PLUNDER_TEST_GUARD_BIN")
@@ -1786,7 +1904,7 @@ fn built_guard(subject: &str) -> Option<bool> {
     assert!(program.is_absolute());
     let mut child = Command::new(program)
         .env_clear()
-        .arg("--subject-worker")
+        .arg(flag)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()
