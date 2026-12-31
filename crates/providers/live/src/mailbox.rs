@@ -262,12 +262,27 @@ impl Profile {
     pub fn status(&self, desktop: bool) -> Result<()> {
         for mut row in self.counts()? {
             if desktop && let Some(a) = row["account"].as_str() {
+                let archive_help = if row["provider"] == "imap" && row["writable"] == true {
+                    let roles = self.destinations(a)?;
+                    if roles.gmail_labels && roles.archive.is_none() {
+                        Some("show-all-mail")
+                    } else if roles.archive.is_none() {
+                        Some("check-archive")
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                };
                 let writing = self.writing(a)?;
                 let mode = self.alert_mode(a)?;
                 let identities = self.identities(a)?;
                 let folders = self.smart_folders(a)?;
                 let undo = self.undo_targets(a)?;
                 let copy_sender = self.copy_sender(a)?;
+                if let Some(reason) = archive_help {
+                    row["archiveHelp"] = json!(reason);
+                }
                 row["undo"] = json!(undo);
                 row["copySender"] = json!(copy_sender);
                 row["smartFolders"] = json!(folders);
