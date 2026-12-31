@@ -707,9 +707,16 @@ private slots:
       QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
     QTRY_VERIFY(app.item("mailAlerts")->hasActiveFocus());
     QTest::keyClick(app.win, Qt::Key_Tab);
+    auto *details = app.item("notificationDetails");
+    QTRY_VERIFY(details->hasActiveFocus());
+    QVERIFY(details->property("checked").toBool());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QVERIFY(!app.providers.alerts()["details"].toBool());
+    QTest::keyClick(app.win, Qt::Key_Tab);
     QTRY_VERIFY(app.item("quietHours")->hasActiveFocus());
     QTest::keyClick(app.win, Qt::Key_Space);
     ProviderSetup restored(app.dir.path());
+    QVERIFY(!restored.alerts()["details"].toBool());
     QVERIFY(!restored.notifyAt(22) && !restored.notifyAt(6));
     QVERIFY(restored.notifyAt(7) && restored.notifyAt(21));
     if (const auto path = qEnvironmentVariable("PLUNDER_ALERT_CAPTURE"); !path.isEmpty()) {
@@ -720,6 +727,7 @@ private slots:
     app.item("mailAlerts")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(!app.item("quietHours")->isEnabled());
+    QVERIFY(!details->isEnabled());
     QCOMPARE(app.item("quietHours")->opacity(), 0.5);
     QVERIFY(!app.providers.notifyAt(12));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
@@ -4517,7 +4525,8 @@ esac
         " echo '{\"account\":\"lab\",\"status\":\"connected\",\"generation\":\"v1\",\"sender\":\"lab@example.invalid\",\"identities\":[\"lab@example.invalid\",\"alias@example.invalid\"],\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
         " tick) echo '{\"headers\":42,\"arrivals\":0}' >&2; exec sleep 15 ;;\n"
         " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced\n"
-        " for page in 1 2; do echo '{\"headers\":1,\"arrivals\":1}' >&2; done ;;\n"
+        " test \"$PLUNDER_DESKTOP_PROGRESS\" = 1\n"
+        " for page in 1 2; do echo '{\"headers\":1,\"alerts\":1,\"notification\":{\"sender\":\"Maya Chen\",\"subject\":\"Winter field notes\"}}'; done ;;\n"
         " headers|browse) if test \"$2\" = browse; then data=$(cat); echo \"$data\" > filter; fi\n"
         " if test \"$3\" = '*'; then\n"
         " echo '{\"account\":\"*\",\"status\":\"local\",\"offset\":0,\"total\":2,\"headers\":["
@@ -4584,6 +4593,8 @@ esac
     QVERIFY(app.win->property("connected").toBool());
     QCOMPARE(app.ids(), sample);
     QCOMPARE(notices.size(), 1);
+    QCOMPARE(notices.first().at(0).toString(), QString("Maya Chen"));
+    QCOMPARE(notices.first().at(1).toString(), QString("Winter field notes"));
     QTRY_VERIFY(app.item("liveStar")->isVisible());
     QCOMPARE(app.item("liveStar")->width(), 36);
     app.providers.poll();
