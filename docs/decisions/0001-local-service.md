@@ -115,9 +115,9 @@ The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any
 
 ## New mail alerts
 
-The service calls a [notification adapter](../../apps/server/src/notifications.rs) after a successful insert, outside the mailbox lock. Its only input is the arrival signal. The preview uses the generic “New mail” wording from the locked state of Tray-Notifications in all sessions. The service does not know whether a desktop is locked, so the alert omits the unlock instruction. The OS owns banner presentation.
+The service calls a [notification adapter](../../apps/server/src/notifications.rs) after a sample insert or the first eligible page of an automatic mail check. Manual sync uses the Qt tray. Initial imports stay silent. A private progress pipe carries sender and subject separately from CLI diagnostics and mailbox watcher updates.
 
-Submission is best effort. The helper has three seconds to exit. A blocked helper, a denied permission or shutdown after the commit can lose the alert. The stored message remains available and replay never retries a notification. Run `cargo test --locked -p plunderd` to check delivery, replay, rejected inserts, both command payloads and helper failure without displaying an alert.
+Unlocked profiles show sender and subject by default. Preferences can request generic “New mail” alerts. The lock marker suppresses alerts. Desktop notification history may retain earlier previews. Linux sends the title and body over session D-Bus. On macOS the script reads JSON from standard input. Delivery is best effort and replay never retries a notification. Run `cargo test --locked -p plunderd` to check policy and preview behavior without displaying an alert.
 
 ## Manual desktop lock
 

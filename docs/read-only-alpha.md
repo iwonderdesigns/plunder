@@ -20,7 +20,7 @@ Press Return to search or use the filter button to show only unread mail.
 
 Select a message or press Return to read it. Plunder downloads the body if it is missing.
 Escape cancels a download or returns to the list in narrow windows. A failed
-sync leaves downloaded messages available. The service requests one generic notification per automatic sync with new unread arrivals. Initial imports
+sync leaves downloaded messages available. Automatic checks and manual sync request one notification for new unread arrivals. An unlocked profile shows the sender and subject by default. Turn off **Show sender and subject** in **Preferences → Notifications** for generic alerts. Initial imports
 are silent. Under **Preferences → Notifications**, choose all new mail, starred only or off for each account. Quiet hours and the master switch still apply.
 
 **Preferences → Accounts → View sample mail** switches to the sample
@@ -693,7 +693,13 @@ report still requires Subject check and probes every additional requirement.
 `list` emits JSON lines with account and ID. `search --local TEXT` matches a
 literal in sender, subject or cached plain text. `notifications ALIAS` lists new
 unread IDs since initial sync, without message contents. These are persistent
-CLI events. The desktop notification service remains sample-only.
+CLI events. Desktop alerts use a separate progress stream.
+
+## Connected Follow-ups
+
+Open a message and choose **More → Follow up**. Set a reminder for one hour, 24 hours or one week from now. This gives the bundled plugin one use of the sender, subject and date. No body, attachments or other reminders enter that action. This does not turn on automatic processing of sent mail or replies.
+
+The local encrypted mailbox saves the deadline with the downloaded header. The message stays in its folder and no provider write permission is required. Removing the local header or account removes the reminder. While the connected mailbox is visible and unlocked, a toast flags the earliest due reminder for each account. Check **Follow-ups** in the sidebar for the full list. Open a message there and use **More → Change follow-up** to reschedule or **Mark complete** to remove its reminder.
 
 ## Privacy review
 

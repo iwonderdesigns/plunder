@@ -294,9 +294,17 @@ build/plunder --json status
 
 On a fresh profile, the first delivery adds Maya’s fictional **Re: Winter field notes** to Work. The retry reports `received: false`. The service process ID stays the same and the revision advances once. The unread count goes up by one if Work is in the unified inbox. Reopen the desktop to see the reply. Repeating the command preserves any read or archive changes. The reply is stored once per profile.
 
-The default service requests one **New mail** notification after saving the reply. It includes no sender, subject, count or action, even when the window is open. macOS uses `osascript` and Linux needs `/usr/bin/notify-send` and a desktop notification service. OS permissions and Focus settings can suppress alerts. Profiles with `PLUNDER_RUNTIME_DIR` set stay silent.
+The default service requests one notification after saving the reply. Unlocked profiles show the sender and subject by default. To keep those details out of new alerts and desktop notification history, turn off **Preferences → Notifications → Show sender and subject**. Plunder suppresses new alerts while locked. Previously delivered alerts may remain in your desktop history.
+
+Automatic checks use the Linux desktop notification service over D-Bus or macOS `osascript`. Manual sync uses the Qt tray. OS permissions and Focus settings can suppress alerts. The background service stays silent when `PLUNDER_RUNTIME_DIR` is set.
 
 With a tray, expect one live subscription while the window is closed. Without a tray, expect zero after the last client exits. For an isolated repeatable check, run `bin/test -R '^desktop$'`. On macOS, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests statusTray deliveryWhileClosed` after building to exercise the native Close Window and Quit commands. See the [background delivery check](docs/decisions/0001-local-service.md#background-delivery-check).
+
+### Follow-ups for connected mail
+
+Open a downloaded message and choose **More → Follow up**. Choose one hour, 24 hours or one week, then **Set reminder**. Open **Follow-ups** in the sidebar to see reminders across your accounts, earliest first. Use **More → Change follow-up** to reschedule or mark one complete.
+
+This works on read-only accounts. Each approval lets the bundled plugin use the selected sender, subject and message date once. The reminder stays with your [local copy](docs/read-only-alpha.md#connected-follow-ups).
 
 ### Follow-ups while locked
 
@@ -384,7 +392,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Automatic updates, package repositories and beta or nightly channels. [Releases](docs/releasing.md) are direct downloads
 - Automatic two-way provider draft synchronization, importing Sent mail from other IMAP clients, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
 - Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
-- Server-side search, automatic discovery, push sync and detailed native live-account notifications
+- Server-side search, automatic discovery, and push sync
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)
 - Full sender styling, clickable links, trusted sender and domain controls, and inline attachment previews (section 8, Mail content and trust)
 - In-place rich rendering, continuous spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
