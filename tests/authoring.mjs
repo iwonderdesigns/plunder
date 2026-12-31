@@ -83,3 +83,37 @@ await exercise('subject-rule', {
 })`, { event: 'beforeSend', message: { subject: '' } }, (report, enabled) => {
   assert.deepEqual(report.decision, enabled ? { cancel: 'Enter a subject.' } : null)
 })
+
+await exercise('latest-mail', {
+  permissions: ['mail.headers'], events: ['afterReceive'], views: ['latest'],
+  preferences: { enabled: { type: 'toggle', label: 'Show latest arrival', default: true } }
+}, `activate({ settings }) {
+    let latest: import('../../sdk/index.mts').Headers | undefined
+    return {
+      hooks: { afterReceive(mail) { if (settings.enabled) latest = mail } },
+      sidebar: { title: 'Arrivals', icon: 'inbox', views: {
+        latest: { title: 'Latest arrival', actions: {}, rows() {
+          if (!latest) return []
+          const { id, account, thread, timestamp, subject, from } = latest
+          return [{ id, account, thread, time: timestamp, title: subject, subtitle: from }]
+        } }
+      } }
+    }
+  }`, `test('latest arrival replaces the previous header only when enabled', async () => {
+  for (const enabled of [true, false]) {
+    const app = simulate(plugin, { enabled })
+    await app.start()
+    const rows = () => app.ui.sidebar.views.latest.rows(0)
+    assert.deepEqual(rows(), [])
+    for (const id of ['1', '2']) {
+      await app.receive({ id, account: 'work', thread: 't', from: 'a@example.invalid',
+        to: ['b@example.invalid'], timestamp: 1, subject: 'Agenda ' + id })
+      assert.deepEqual(rows().map(row => row.id), enabled ? [id] : [])
+    }
+    await app.shutdown()
+    assert.deepEqual(app.errors, [])
+  }
+})`, { event: 'afterReceive', message: { subject: 'Agenda' } }, (report, enabled) => {
+  assert.deepEqual(report.views[0].rows.map(row => row.title), enabled ? ['Agenda'] : [])
+  assert.ok(report.captures.includes('shots/view-1-tiled.png'))
+})
