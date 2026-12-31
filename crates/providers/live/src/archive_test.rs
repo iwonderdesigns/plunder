@@ -46,9 +46,14 @@ fn controlled_archive() {
         .unwrap();
     };
     let inbox = row(&p, "inbox");
+    p.local_label(
+        "lab",
+        &json!({"id":inbox["id"],"generation":inbox["generation"],"label":"Studio"}),
+    )
+    .unwrap();
     change(&p, &inbox, "archive");
-    p.sync("lab", None).unwrap();
     let archived = row(&p, "archive");
+    assert_eq!(archived["label"], "Studio");
     assert_ne!(archived["id"], inbox["id"]);
     assert_eq!(client.examine("INBOX").unwrap().exists, 0);
     assert_eq!(client.examine("Archive").unwrap().exists, 1);
@@ -67,8 +72,9 @@ fn controlled_archive() {
     change(&p, &archived, "star");
     assert_eq!(row(&p, "archive")["starred"], true);
     change(&p, &archived, "inbox");
+    assert_eq!(row(&p, "inbox")["starred"], true);
     p.sync("lab", None).unwrap();
-    row(&p, "inbox");
+    assert_eq!(row(&p, "inbox")["label"], "Studio");
     assert_eq!(p.browse("*", 0, "archive", "", false).unwrap()["total"], 0);
     assert_eq!(client.examine("INBOX").unwrap().exists, 1);
     assert_eq!(client.examine("Archive").unwrap().exists, 0);

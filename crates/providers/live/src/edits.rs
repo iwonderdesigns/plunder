@@ -108,10 +108,36 @@ impl Action {
     }
 }
 
+// RFC 6851 sends COPYUID before expunging the source. Without a single
+// matching receipt, rely on folder sync instead of guessing a new identity.
+fn moved_key(mut data: &[u8], uid: u32, to: &str) -> Option<String> {
+    use imap_proto::{Response, ResponseCode, Status, UidSetMember::Uid};
+    let mut key = None;
+    while !data.is_empty() {
+        let (rest, response) = Response::from_bytes(data).ok()?;
+        data = rest;
+        if let Response::Data {
+            status: Status::Ok,
+            code: Some(ResponseCode::CopyUid(epoch, source, dest)),
+            ..
+        } = response
+        {
+            let ([Uid(from)], [Uid(target)]) = (source.as_slice(), dest.as_slice()) else {
+                return None;
+            };
+            if key.is_some() || *from != uid || *target == 0 || epoch == 0 {
+                return None;
+            }
+            key = Some(format!("{}-{target}", pages::imap_prefix(to, epoch)));
+        }
+    }
+    key
+}
+
 pub(super) trait MailEdits {
     fn check_write_access(&mut self) -> Result<()>;
     fn flags(&mut self, id: &str) -> Result<Flags>;
-    fn change(&mut self, id: &str, action: &Action, before: &Flags) -> Result<()>;
+    fn change(&mut self, id: &str, action: &Action, before: &Flags) -> Result<Option<String>>;
 }
 impl<T: io::Read + io::Write> MailEdits for Session<T> {
     fn check_write_access(&mut self) -> Result<()> {
@@ -191,7 +217,7 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
             }
         }
     }
-    fn change(&mut self, id: &str, action: &Action, before: &Flags) -> Result<()> {
+    fn change(&mut self, id: &str, action: &Action, before: &Flags) -> Result<Option<String>> {
         match self {
             Session::Gmail(w) => {
                 let (method, args) = action.gmail();
@@ -207,9 +233,15 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
             }
             Session::Imap(c, epoch, folder) => {
                 if let Action::Move { to, .. } = action {
-                    c.uid_mv(pages::imap_uid(id, folder, *epoch)?.to_string(), to)
+                    let uid = pages::imap_uid(id, folder, *epoch)?;
+                    if to.chars().any(char::is_control) {
+                        return Err(Error::Invalid);
+                    }
+                    let quoted = to.replace('\\', "\\\\").replace('"', "\\\"");
+                    let reply = c
+                        .run_command_and_read_response(format!(r#"UID MOVE {uid} "{quoted}""#))
                         .map_err(offline)?;
-                    return Ok(());
+                    return Ok(moved_key(&reply, uid, to));
                 }
                 let (_, flag, add) = action.flag()?;
                 let op = if add { "+" } else { "-" };
@@ -220,7 +252,7 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                 .map_err(offline)?;
             }
         }
-        Ok(())
+        Ok(None)
     }
 }
 
@@ -488,7 +520,7 @@ impl Profile {
         tx.execute("INSERT INTO pending_edits VALUES(?,?)", params![a, id])?;
         let seq = self.begin_edit(a, source, field(request, "action")?, batch, undo)?;
         tx.commit()?;
-        s.change(id, action, &before)?;
+        let moved = s.change(id, action, &before)?;
         let after = match s.flags(id) {
             Err(Error::Missing)
                 if matches!(action, Action::Move { .. })
@@ -498,6 +530,22 @@ impl Profile {
                     ) =>
             {
                 let tx = self.db.unchecked_transaction()?;
+                if let (Some(new), Action::Move { to, .. }) = (moved, action)
+                    && (to == "INBOX" || request["action"] == "archive")
+                    && self.policy(a)?.allows(std::slice::from_ref(to))
+                {
+                    tx.execute("INSERT INTO headers SELECT a,?3,received,sender,subject,?4,json_array(?5) FROM headers WHERE a=?1 AND id=?2",params![a,id,new,before.unread,to])?;
+                    tx.execute("INSERT INTO reply_headers SELECT a,?3,reply_to,recipients FROM reply_headers WHERE a=?1 AND id=?2",params![a,id,new])?;
+                    tx.execute(
+                        "UPDATE local_labels SET id=?3 WHERE a=?1 AND id=?2",
+                        params![a, id, new],
+                    )?;
+                    tx.execute(
+                        "UPDATE local_seen SET id=?3 WHERE a=?1 AND id=?2",
+                        params![a, id, new],
+                    )?;
+                    Self::set_star(&tx, a, &new, before.starred)?;
+                }
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
                 self.finish_edit(a, seq, true)?;
                 tx.commit()?;
@@ -588,12 +636,12 @@ mod tests {
                 ..Flags::default()
             })
         }
-        fn change(&mut self, _: &str, _: &Action, _: &Flags) -> Result<()> {
+        fn change(&mut self, _: &str, _: &Action, _: &Flags) -> Result<Option<String>> {
             self.changes += 1;
             if self.lose {
                 Err(Error::Offline)
             } else {
-                Ok(())
+                Ok(None)
             }
         }
     }
@@ -619,7 +667,7 @@ mod tests {
                 ..Default::default()
             })
         }
-        fn change(&mut self, _: &str, action: &Action, _: &Flags) -> Result<()> {
+        fn change(&mut self, _: &str, action: &Action, _: &Flags) -> Result<Option<String>> {
             let Action::Star(value) = action else {
                 panic!("unexpected action")
             };
@@ -628,7 +676,7 @@ mod tests {
             if self.lose {
                 Err(Error::Offline)
             } else {
-                Ok(())
+                Ok(None)
             }
         }
     }
@@ -1124,5 +1172,17 @@ fn jmap_moves_patch_only_the_two_confirmed_memberships() {
     assert_eq!(
         p.headers("a", 0).unwrap()["headers"][0]["canArchive"],
         false
+    );
+}
+
+#[test]
+fn imap_move_receipt_requires_exact_source_and_one_destination() {
+    let receipt = b"* OK [COPYUID 53 8 12] Moved\r\n* 2 EXPUNGE\r\n";
+    assert_eq!(moved_key(receipt, 8, "INBOX").as_deref(), Some("53-12"));
+    assert_eq!(moved_key(receipt, 7, "INBOX"), None);
+    assert_eq!(moved_key(b"* 2 EXPUNGE\r\n", 8, "Archive"), None);
+    assert_eq!(
+        moved_key(b"* OK [COPYUID 53 8 12:13] Moved\r\n", 8, "Archive"),
+        None
     );
 }
