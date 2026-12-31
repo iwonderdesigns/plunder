@@ -7,12 +7,21 @@ ScrollView {
     id: pane
     required property var provider
     readonly property var alerts: provider?.alerts ?? ({enabled: false, quiet: false})
-    property string failure: ""
+    FeedbackToast {
+        id: feedback
+        parent: pane
+        undoName: "dismissNotificationFeedback"
+        anchors.bottom: parent.bottom
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottomMargin: 16
+        width: Math.min(implicitWidth, parent.width - 32)
+    }
     Connections {
         target: pane.provider
         function onMailReady(action, account, arg, result, error) {
-            if (action !== "manage" || arg !== "alerts") return
-            pane.failure = error ? qsTr("Couldn’t save alerts for %1. Check the account and try again.").arg(account) : ""
+            if (!pane.visible || action !== "manage" || !["alerts", "mute-sender"].includes(arg)) return
+            if (error) feedback.post(qsTr("Couldn’t save alerts for %1. Check the account and address.").arg(account), true)
+            else if (arg === "mute-sender") feedback.post(qsTr("Notification rule updated"), false)
         }
     }
     contentWidth: availableWidth
@@ -77,7 +86,37 @@ ScrollView {
                 }
             }
         }
-        Ink { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: !!text; text: pane.failure; color: theme.colors["status-danger"] }
+        Repeater {
+            model: pane.provider?.accounts ?? []
+            SettingRow {
+                id: mute
+                required property var modelData
+                label: qsTr("Mute sender · %1").arg(modelData.account)
+                help: qsTr("Silence alerts from one address. Clear and save to resume.")
+                RowLayout {
+                    Field {
+                        id: address
+                        objectName: "mutedSender-" + mute.modelData.account
+                        Accessible.name: mute.label
+                        Layout.preferredWidth: Math.max(100, Math.min(290, pane.availableWidth - 168))
+                        text: mute.modelData.mutedSender ?? ""
+                        maximumLength: 320
+                        placeholderText: qsTr("sender@example.com")
+                        onAccepted: if (save.enabled) save.clicked()
+                    }
+                    Tool {
+                        id: save
+                        text: qsTr("Save")
+                        framed: true
+                        enabled: !pane.provider.busy && !!mute.modelData.generation &&
+                            address.text.trim() !== (mute.modelData.mutedSender ?? "")
+                        onClicked: pane.provider.manage(mute.modelData.account, {
+                            action: "mute-sender", generation: mute.modelData.generation, address: address.text.trim()
+                        })
+                    }
+                }
+            }
+        }
         Divider { Layout.topMargin: 12 }
         Ink { Layout.topMargin: 16; styleName: "heading"; text: qsTr("Quiet hours") }
         SettingRow {
