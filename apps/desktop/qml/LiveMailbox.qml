@@ -567,7 +567,7 @@ Pane {
         onTriggered: {
             live.today = live.midnight()
             if (live.busy || live.service.busy || live.localEditor || live.selecting || live.popupOpen) return
-            const due = live.service.accounts.filter(a => a.nextReminder && a.nextReminder <= Date.now()/1000)
+            const due = live.app.unifiedAccounts.filter(a => a.nextReminder && a.nextReminder <= Date.now()/1000)
                 .map(a => JSON.stringify([a.account, a.generation, a.nextReminder]))
             if (!live.app.mailJob && due.some(key => !live.announcedReminders.includes(key)))
                 feedback.post(qsTr("A reminder is due. Open Follow-ups to review it."), false)

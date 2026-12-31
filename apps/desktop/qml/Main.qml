@@ -373,9 +373,11 @@ ApplicationWindow {
         {name: "Travel", icon: "tag", hue: "orange"},
         {name: "Receipts", icon: "tag", hue: "purple"}
     ]
-    readonly property int providerUnread: (providers?.accounts ?? []).reduce((n, row) => n + (row.inboxUnread ?? row.unread ?? 0), 0)
+    readonly property var focusedAccount: providers?.accounts.find(a => a.focused)
+    readonly property var unifiedAccounts: focusedAccount ? [focusedAccount] : providers?.accounts ?? []
+    readonly property int providerUnread: unifiedAccounts.reduce((n, row) => n + (row.inboxUnread ?? row.unread ?? 0), 0)
     readonly property var views: awaitingAccounts ? [] : connected ? [
-        {key: "provider:*", name: qsTr("Unified inbox"), icon: "inbox"},
+        {key: "provider:*", name: focusedAccount ? qsTr("Focus · %1").arg(focusedAccount.account) : qsTr("Unified inbox"), icon: "inbox"},
         {key: "live:stars", name: qsTr("Starred"), icon: "star"},
         {key: "live:drafts", name: qsTr("Drafts"), icon: "file"},
         ...(providers.accounts.some(a => a.sender || a.pendingCount) ?
@@ -433,7 +435,8 @@ ApplicationWindow {
         }
         if (key.startsWith("live:")) {
             const folder = key.slice(5)
-            const total = providers.accounts.reduce((sum, row) => sum +
+            const rows = ["drafts", "pending"].includes(folder) ? providers.accounts : unifiedAccounts
+            const total = rows.reduce((sum, row) => sum +
                 (folder === "drafts" ? row.drafts ?? 0 : folder === "pending" ? row.pendingCount ?? 0 : row.badges?.[folder] ?? 0), 0)
             return total ? String(total) : ""
         }

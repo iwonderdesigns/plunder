@@ -19,7 +19,7 @@ ScrollView {
     Connections {
         target: pane.provider
         function onMailReady(action, account, arg, result, error) {
-            if (!pane.visible || action !== "manage" || !["alerts", "mute-sender"].includes(arg)) return
+            if (!pane.visible || action !== "manage" || !["alerts", "mute-sender", "focus"].includes(arg)) return
             if (error) feedback.post(qsTr("Couldn’t save alerts for %1. Check the account and address.").arg(account), true)
             else if (arg === "mute-sender") feedback.post(qsTr("Notification rule updated"), false)
         }
@@ -59,6 +59,27 @@ ScrollView {
                 checked: !!pane.alerts.details
                 enabled: pane.alerts.enabled
                 onToggled: pane.provider.setAlerts(pane.alerts.enabled, pane.alerts.quiet, checked)
+            }
+        }
+        SettingRow {
+            visible: !!pane.provider?.accounts.length
+            label: qsTr("Focus")
+            help: qsTr("Show unified mail and alerts from one account. Other accounts keep syncing.")
+            Select {
+                id: focusAccount
+                objectName: "focusAccount"
+                readonly property var rows: pane.provider?.accounts ?? []
+                readonly property int activeIndex: rows.findIndex(a => a.focused)
+                Accessible.name: parent.label
+                model: [qsTr("All accounts")].concat(rows.map(a => a.account))
+                currentIndex: activeIndex + 1
+                enabled: !pane.provider?.busy
+                onActivated: index => {
+                    const target = rows[index ? index - 1 : activeIndex]
+                    currentIndex = activeIndex + 1
+                    if (target && index !== currentIndex)
+                        pane.provider.manage(target.account, {action: "focus", generation: target.generation, enabled: index > 0})
+                }
             }
         }
         Repeater {
