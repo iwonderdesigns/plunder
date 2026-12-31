@@ -95,6 +95,10 @@
 - New unread arrivals can match any saved sender or subject query on the account. The existing arrival ledger prevents replay and simultaneous matches produce one alert.
 - Notifications adds Smart folders only. It explains when a missing folder would silence alerts and keeps the existing sender mute and Focus rules.
 - Synthetic arrivals cover multiple matches, empty and unread-only rules, missing matches and muted senders.
+
+**M5.12 · External editor review**
+
+- Review edit compares the latest external result with its original in plain text. Restore uses the normal draft checkpoint and is available only while the result still matches.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

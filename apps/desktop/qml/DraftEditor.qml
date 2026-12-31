@@ -62,8 +62,8 @@ Sheet {
             editor.externalEditing = false
             if (!ok) editor.externalError = qsTr("Editor stopped. Your original text is unchanged.")
             else if (text !== body.text) {
+                editor.previousFormat = {external: true, format: editor.format, source: body.text, result: text}
                 body.text = text
-                editor.previousFormat = null
                 editor.checkpoint()
             }
             body.forceActiveFocus()
@@ -407,6 +407,66 @@ Sheet {
         anchors.bottomMargin: 96
         width: Math.min(implicitWidth, parent.width - 32)
     }
+    Sheet {
+        id: compareEdit
+        objectName: "externalComparison"
+        width: Math.min(720, parent.width - 32)
+        contentItem: ColumnLayout {
+            spacing: 12
+            Ink { styleName: "heading"; text: qsTr("External editor changes") }
+            GridLayout {
+                Layout.fillWidth: true
+                columns: compareEdit.width < 600 ? 1 : 2
+                columnSpacing: 14
+                Repeater {
+                    model: 2
+                    ColumnLayout {
+                        id: panel
+                        required property int index
+                        Layout.fillWidth: true
+                        Layout.preferredWidth: 1
+                        Ink { muted: true; text: index ? qsTr("Current draft") : qsTr("Before editing") }
+                        ScrollView {
+                            Layout.fillWidth: true
+                            Layout.preferredHeight: Math.min(320, compareEdit.parent.height * (compareEdit.width < 600 ? 0.21 : 0.45))
+                            TextArea {
+                                readOnly: true
+                                textFormat: TextEdit.PlainText
+                                wrapMode: TextEdit.Wrap
+                                color: theme.colors["text-primary"]
+                                background: null
+                                text: compareEdit.visible ? (panel.index ? body.text : editor.previousFormat?.source ?? "") : ""
+                            }
+                        }
+                    }
+                }
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Tool {
+                    objectName: "restoreExternalEdit"
+                    text: qsTr("Restore original")
+                    framed: true
+                    enabled: editor.canSave && !editor.conflict && !!editor.previousFormat?.external &&
+                        editor.previousFormat?.result === body.text && !editor.app.locked && !editor.app.masked
+                    onClicked: {
+                        body.text = editor.previousFormat.source
+                        editor.previousFormat = null
+                        editor.externalError = ""
+                        editor.checkpoint()
+                        compareEdit.close()
+                    }
+                }
+                Tool {
+                    objectName: "keepExternalEdit"
+                    text: qsTr("Keep changes")
+                    primary: true
+                    onClicked: compareEdit.close()
+                }
+            }
+        }
+        onClosed: if (editor.visible) body.forceActiveFocus()
+    }
     function insertTemplate() {
         const values = {recipient: recipient.text, subject: subject.text, account: fromId}
         const text = writingSettings.template.replace(/\{\{(recipient|subject|account)\}\}/g,
@@ -540,6 +600,7 @@ Sheet {
         else discard()
     }
     onClosed: {
+        compareEdit.close()
         snippets.close()
         snippetFeedback.reset()
         clearSpelling()
@@ -923,8 +984,13 @@ Sheet {
             }
             Tool {
                 visible: !!editor.previousFormat && body.text === editor.previousFormat.result
-                text: qsTr("Undo conversion")
+                objectName: "reviewPreviousEdit"
+                text: editor.previousFormat?.external ? qsTr("Review edit…") : qsTr("Undo conversion")
                 onClicked: {
+                    if (editor.previousFormat.external) {
+                        compareEdit.open()
+                        return
+                    }
                     editor.format = editor.previousFormat.format
                     body.text = editor.previousFormat.source
                     editor.previousFormat = null
@@ -945,7 +1011,7 @@ Sheet {
                 visible: !!editor.sourceAccount
                 enabled: visible && !editor.conflict && !editor.app.providers?.busy
                 text: qsTr("Snippets…")
-                glyph: "file"
+                glyph: "layers"
                 iconOnly: true
                 onClicked: snippets.begin(body.selectedText)
             }
