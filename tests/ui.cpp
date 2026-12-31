@@ -4840,9 +4840,15 @@ set -eu
 cd "$PLUNDER_RUNTIME_DIR"
 case "$2" in
 status)
+  focus=false
+  address=""
+  label=""
+  if test -f focused; then focus=true; fi
+  if test -f focus-address; then address=maya@example.invalid; fi
+  if test -f focus-label; then label=Studio; fi
   report=null
   if test -f report; then report='{"remote":4,"tracker":2}'; fi
-  echo '{"account":"lab","status":"connected","generation":"v1","sender":"alex@example.invalid","identities":["alex@example.invalid","studio@example.invalid"],"privacyReport":'"$report"'}' ;;
+  echo '{"account":"lab","status":"connected","generation":"v1","sender":"alex@example.invalid","identities":["alex@example.invalid","studio@example.invalid"],"focused":'"$focus"',"focusSender":"'"$address"'","focusLabel":"'"$label"'","privacyReport":'"$report"'}' ;;
 headers|browse) echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":0,"headers":[]}' ;;
 draft)
   data=$(cat)
@@ -4864,6 +4870,8 @@ draft)
 manage)
   case "$(cat)" in
     *privacy-report*) touch report ;;
+    *maya@example.invalid*Studio*) touch focus-label ;;
+    *maya@example.invalid*) touch focus-address ;;
     *focus*) test "$3" = lab; touch focused ;;
     *robot@example.invalid*) test "$3" = lab; touch sender-rule ;;
     *studio@example.invalid*) touch writing ;;
@@ -4919,6 +4927,18 @@ esac
     focus->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Down);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("focused")) && !app.providers.busy());
+    auto *sender = app.item("focusSender");
+    QTRY_VERIFY(sender && sender->isVisible());
+    sender->forceActiveFocus();
+    sender->setProperty("text", "maya@example.invalid");
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("focus-address")) && !app.providers.busy());
+    auto *label = app.item("focusLabel");
+    QTRY_VERIFY(label && label->isVisible() && label->isEnabled());
+    label->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("focus-label")) && !app.providers.busy());
+    QTRY_COMPARE(label->property("currentText").toString(), QString("Studio"));
     QTRY_VERIFY(visualChild(app.win->contentItem(), "mutedSender-lab"));
     auto *muted = visualChild(app.win->contentItem(), "mutedSender-lab");
     muted->setProperty("text", "robot@example.invalid");

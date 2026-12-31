@@ -75,9 +75,17 @@ impl<'a> Alerts<'a> {
         &mut self,
         mode: &str,
         folders: &[String],
+        focus: Option<&(String, String)>,
         muted: Option<&str>,
         h: &'a Header,
     ) {
+        // New arrivals have no local label. The caller records the arrival
+        // before filtering so ending Focus cannot replay alerts.
+        if focus.is_some_and(|(address, label)| {
+            !label.is_empty() || !mailbox::sender_matches(&h.sender, address)
+        }) {
+            return;
+        }
         if mode != "smart" {
             self.record(mode, muted, h);
             return;
@@ -94,9 +102,7 @@ impl<'a> Alerts<'a> {
 
     fn record(&mut self, mode: &str, muted: Option<&str>, h: &'a Header) {
         if let Some(address) = muted
-            && h.sender
-                .parse::<lettre::message::Mailbox>()
-                .is_ok_and(|sender| sender.email.to_string().eq_ignore_ascii_case(address))
+            && mailbox::sender_matches(&h.sender, address)
         {
             return;
         }
@@ -464,6 +470,7 @@ impl Profile {
                 Vec::new()
             };
             let muted = self.muted_sender(a)?;
+            let focus = self.focus_filter(a)?;
             let now = Utc::now().timestamp();
             let mut arrivals = 0;
             let mut alerts = Alerts::default();
@@ -510,7 +517,7 @@ impl Profile {
                     )?;
                     arrivals += added;
                     if added > 0 {
-                        alerts.record_arrival(&mode, &folders, muted.as_deref(), h);
+                        alerts.record_arrival(&mode, &folders, focus.as_ref(), muted.as_deref(), h);
                     }
                 }
                 if !h.unread {
@@ -952,12 +959,37 @@ fn smart_alerts_match_each_arrival_once_and_respect_sender_mutes() {
     };
     let mut alerts = Alerts::default();
     let folders = ["notes".to_owned(), "maya".to_owned()];
-    alerts.record_arrival("smart", &[], None, &row);
-    alerts.record_arrival("smart", &folders, Some("maya@example.invalid"), &row);
-    alerts.record_arrival("smart", &["absent".into()], None, &row);
+    alerts.record_arrival("smart", &[], None, None, &row);
+    alerts.record_arrival("smart", &folders, None, Some("maya@example.invalid"), &row);
+    alerts.record_arrival("smart", &["absent".into()], None, None, &row);
     assert_eq!(alerts.count, 0);
-    alerts.record_arrival("smart", &folders, None, &row);
+    alerts.record_arrival("smart", &folders, None, None, &row);
     assert_eq!(alerts.count, 1);
-    alerts.record_arrival("smart", &[String::new()], None, &row);
+    alerts.record_arrival("smart", &[String::new()], None, None, &row);
     assert_eq!(alerts.count, 2);
+}
+
+#[test]
+fn focus_filters_arrivals_before_smart_folder_and_mute_rules() {
+    let row = Header {
+        sender: "Maya <maya@example.invalid>".into(),
+        ..Default::default()
+    };
+    let mut alerts = Alerts::default();
+    let mut filter = ("other@example.invalid".to_owned(), String::new());
+    alerts.record_arrival("all", &[], Some(&filter), None, &row);
+    filter.0 = "MAYA@example.invalid".into();
+    filter.1 = "Travel".into();
+    alerts.record_arrival("all", &[], Some(&filter), None, &row);
+    filter.1.clear();
+    alerts.record_arrival(
+        "all",
+        &[],
+        Some(&filter),
+        Some("maya@example.invalid"),
+        &row,
+    );
+    assert_eq!(alerts.count, 0);
+    alerts.record_arrival("smart", &["maya".into()], Some(&filter), None, &row);
+    assert_eq!(alerts.count, 1);
 }

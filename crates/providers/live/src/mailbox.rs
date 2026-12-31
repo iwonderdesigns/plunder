@@ -10,8 +10,26 @@ pub(super) enum BrowsePage<'a> {
     Selection,
 }
 
+pub(super) fn sender_matches(sender: &str, address: &str) -> bool {
+    sender
+        .parse::<lettre::message::Mailbox>()
+        .is_ok_and(|sender| sender.email.to_string().eq_ignore_ascii_case(address))
+}
+
 impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
+        db.create_scalar_function(
+            "sender_matches",
+            2,
+            rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC
+                | rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+            |ctx| {
+                Ok(sender_matches(
+                    ctx.get_raw(0).as_str()?,
+                    ctx.get_raw(1).as_str()?,
+                ))
+            },
+        )?;
         Self::install_automation(db)?;
         Self::install_reminders(db)?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS private_notes(
@@ -20,7 +38,15 @@ impl Profile {
             CREATE TABLE IF NOT EXISTS focus_account(
                 slot INTEGER PRIMARY KEY CHECK(slot=1),a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
                 generation TEXT NOT NULL);
-            CREATE TEMP VIEW focused AS SELECT a FROM focus_account JOIN connections USING(a,generation);
+            CREATE TABLE IF NOT EXISTS focus_filter(
+                slot INTEGER PRIMARY KEY REFERENCES focus_account ON DELETE CASCADE,
+                address TEXT NOT NULL, label TEXT NOT NULL);
+            CREATE TEMP VIEW focused AS SELECT a,address,label FROM focus_account
+                JOIN connections USING(a,generation) LEFT JOIN focus_filter USING(slot);
+            CREATE TEMP VIEW focus_matches AS SELECT h.a,h.id FROM headers h
+                JOIN focused f ON h.a=f.a LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id
+                WHERE (coalesce(f.address,'')='' OR sender_matches(h.sender,f.address))
+                AND (coalesce(f.label,'')='' OR f.label=l.name);
             CREATE TABLE IF NOT EXISTS privacy_reports(
                 a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, generation TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
@@ -308,14 +334,15 @@ impl Profile {
     }
 
     fn badges(&self, account: &str) -> Result<Value> {
+        let restricted = self.focus_filter(account)?.is_some();
         Ok(self.db.query_row("SELECT count(*) FILTER(WHERE inbox AND NOT trash AND wake=0),
             count(*) FILTER(WHERE starred AND NOT trash),count(*) FILTER(WHERE sent AND NOT trash),
             count(*) FILTER(WHERE NOT trash AND (archived OR (gmail AND NOT inbox AND NOT special))),
             count(*) FILTER(WHERE trash), count(*) FILTER(WHERE NOT trash AND local_label='Studio'),
             count(*) FILTER(WHERE NOT trash AND local_label='Travel'),
             count(*) FILTER(WHERE NOT trash AND local_label='Receipts'),count(*) FILTER(WHERE inbox AND NOT trash AND wake>0),
-            (SELECT count(*) FROM reminder_list WHERE a=?1)
-            FROM mail_view WHERE owner=?1 AND unread", [account], |r| {
+            (SELECT count(*) FROM reminder_list WHERE a=?1 AND (NOT ?2 OR id IN (SELECT id FROM focus_matches)))
+            FROM mail_view WHERE owner=?1 AND unread AND (NOT ?2 OR id IN (SELECT id FROM focus_matches))", params![account,restricted], |r| {
             Ok(json!({"inbox":r.get::<_,i64>(0)?,"stars":r.get::<_,i64>(1)?,
                 "sent":r.get::<_,i64>(2)?,"archive":r.get::<_,i64>(3)?,"trash":r.get::<_,i64>(4)?,
                 "label:Studio":r.get::<_,i64>(5)?,"label:Travel":r.get::<_,i64>(6)?,"label:Receipts":r.get::<_,i64>(7)?,"snoozed":r.get::<_,i64>(8)?,"follow-ups":r.get::<_,i64>(9)?}))
@@ -430,6 +457,17 @@ impl Profile {
         }))
     }
 
+    pub(super) fn focus_filter(&self, account: &str) -> Result<Option<(String, String)>> {
+        Ok(self
+            .db
+            .query_row(
+                "SELECT address,label FROM focused WHERE a=? AND (address<>'' OR label<>'')",
+                [account],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?)
+    }
+
     pub(super) fn focus(&self) -> Result<Option<String>> {
         Ok(self
             .db
@@ -482,6 +520,7 @@ impl Profile {
                 let snippets = self.snippets(a)?;
                 let writing = self.writing(a)?;
                 let focused = focus.as_deref() == Some(a);
+                let (address, label) = self.focus_filter(a)?.unwrap_or_default();
                 let privacy = self.privacy_report(a)?;
                 let automation = self.automation_settings(a)?;
                 let muted = self.muted_sender(a)?;
@@ -500,6 +539,8 @@ impl Profile {
                 row["mutedSender"] = json!(muted);
                 row["alerts"] = json!(mode);
                 row["focused"] = json!(focused);
+                row["focusSender"] = json!(address);
+                row["focusLabel"] = json!(label);
                 row["privacyReport"] = privacy;
                 row["automation"] = automation;
                 row["snippets"] = json!(snippets);
@@ -584,6 +625,8 @@ impl Profile {
                 WHERE w.a=h.owner AND w.id=h.id) AS waiting FROM mail_view h"
         };
         let source = format!("{projection} WHERE h.owner = CASE WHEN ?1='*' THEN coalesce((SELECT a FROM focused),h.owner) ELSE ?1 END
+             AND (?1<>'*' OR NOT EXISTS(SELECT 1 FROM focused WHERE address<>'' OR label<>'')
+                  OR h.id IN (SELECT id FROM focus_matches))
              AND (NOT ?2 OR unread)
              AND (?3='' OR instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0
              OR EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0))");
@@ -1156,4 +1199,55 @@ fn private_notes_never_enter_mail_search_or_reply_context() {
     save["note"] = json!("");
     p.private_note("a", &save).unwrap();
     assert_eq!(read("a")["note"], "");
+}
+
+#[test]
+fn focus_combines_sender_and_label_for_unified_mail_and_reminders() {
+    let p = sync::fixtures::profile();
+    let mut page = sync::fixtures::complete("Shared");
+    let rows = &mut page.0[0].as_mut().unwrap().rows;
+    rows[0].sender = "Maya <MAYA@example.invalid>".into();
+    rows[0].labels = vec!["INBOX".into()];
+    let mut other = sync::fixtures::row("Shared");
+    other.id = "other".into();
+    other.sender = "Other <other@example.invalid>".into();
+    other.labels = vec!["INBOX".into()];
+    rows.push(other);
+    p.pull("a", &mut page).unwrap();
+    p.db.execute(
+        "INSERT INTO follow_up_reminders VALUES('a','same',100),('a','other',100)",
+        [],
+    )
+    .unwrap();
+    let mut rule = json!({"action":"focus","enabled":true,"generation":p.generation("a").unwrap(),
+        "address":"maya@example.invalid","label":"Travel"});
+    p.manage("a", &rule).unwrap();
+    let inbox = |a| p.browse(a, 0, "inbox", "", false).unwrap();
+    assert_eq!(inbox("*")["total"], 0);
+    assert_eq!(inbox("a")["total"], 2);
+    assert!(!p.claim_due_reminders(101).unwrap());
+    p.local_label(
+        "a",
+        &json!({"generation":rule["generation"],"ids":["same","other"],"label":"Travel"}),
+    )
+    .unwrap();
+    assert_eq!(inbox("*")["total"], 1);
+    assert_eq!(inbox("*")["headers"][0]["id"], "same");
+    assert_eq!(p.badges("a").unwrap()["inbox"], 1);
+    assert_eq!(p.badges("a").unwrap()["follow-ups"], 1);
+    assert!(p.claim_due_reminders(102).unwrap());
+    rule["address"] = json!("invalid");
+    assert_eq!(p.manage("a", &rule), Err(Error::Invalid));
+    assert_eq!(inbox("*")["total"], 1);
+    rule["address"] = json!("");
+    p.manage("a", &rule).unwrap();
+    assert_eq!(inbox("*")["total"], 2);
+    assert!(p.claim_due_reminders(103).unwrap());
+    rule["label"] = json!("");
+    rule["address"] = json!("other@example.invalid");
+    p.manage("a", &rule).unwrap();
+    assert_eq!(inbox("*")["headers"][0]["id"], "other");
+    rule["enabled"] = json!(false);
+    p.manage("a", &rule).unwrap();
+    assert_eq!(inbox("*")["total"], 2);
 }

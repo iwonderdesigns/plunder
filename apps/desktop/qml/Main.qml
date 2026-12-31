@@ -385,7 +385,7 @@ ApplicationWindow {
     readonly property var unifiedAccounts: focusedAccount ? [focusedAccount] : providers?.accounts ?? []
     readonly property int providerUnread: unifiedAccounts.reduce((n, row) => n + (row.inboxUnread ?? row.unread ?? 0), 0)
     readonly property var views: awaitingAccounts ? [] : connected ? [
-        {key: "provider:*", name: focusedAccount ? qsTr("Focus · %1").arg(focusedAccount.account) : qsTr("Unified inbox"), icon: "inbox"},
+        {key: "provider:*", name: focusedAccount ? qsTr("Focus · %1").arg(focusedAccount.focusSender || focusedAccount.focusLabel || focusedAccount.account) : qsTr("Unified inbox"), icon: "inbox"},
         {key: "live:stars", name: qsTr("Starred"), icon: "star"},
         {key: "live:drafts", name: qsTr("Drafts"), icon: "file"},
         ...(providers.accounts.some(a => a.sender || a.pendingCount) ?

@@ -366,17 +366,32 @@ impl Profile {
                 Ok(())
             }
             "focus" => {
+                let tx = self.db.unchecked_transaction()?;
+                self.check_generation(a, v)?;
                 if v["enabled"].as_bool().ok_or(Error::Invalid)? {
-                    self.db.execute(
+                    let address = v["address"].as_str().unwrap_or_default().trim();
+                    let label = v["label"].as_str().unwrap_or_default();
+                    if (!address.is_empty()
+                        && (address.len() > 320 || address.parse::<lettre::Address>().is_err()))
+                        || !matches!(label, "" | "Studio" | "Travel" | "Receipts")
+                    {
+                        return Err(Error::Invalid);
+                    }
+                    tx.execute(
                         "INSERT OR REPLACE INTO focus_account VALUES(1,?,?)",
                         params![a, field(v, "generation")?],
                     )?;
+                    tx.execute(
+                        "INSERT INTO focus_filter VALUES(1,?,?)",
+                        params![address, label],
+                    )?;
                 } else {
-                    self.db.execute(
+                    tx.execute(
                         "DELETE FROM focus_account WHERE a=? AND generation=?",
                         params![a, field(v, "generation")?],
                     )?;
                 }
+                tx.commit()?;
                 Ok(())
             }
             "mute-sender" => {

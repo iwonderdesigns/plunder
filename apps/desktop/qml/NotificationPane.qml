@@ -21,6 +21,7 @@ ScrollView {
         function onMailReady(action, account, arg, result, error) {
             if (!pane.visible || action !== "manage" || !["alerts", "mute-sender", "focus"].includes(arg)) return
             if (error) feedback.post(qsTr("Couldn’t save alerts for %1. Check the account and address.").arg(account), true)
+            else if (arg === "focus") feedback.post(qsTr("Focus updated"), false)
             else if (arg === "mute-sender") feedback.post(qsTr("Notification rule updated"), false)
         }
     }
@@ -70,6 +71,7 @@ ScrollView {
                 objectName: "focusAccount"
                 readonly property var rows: pane.provider?.accounts ?? []
                 readonly property int activeIndex: rows.findIndex(a => a.focused)
+                readonly property var activeRow: rows[activeIndex]
                 Accessible.name: parent.label
                 model: [qsTr("All accounts")].concat(rows.map(a => a.account))
                 currentIndex: activeIndex + 1
@@ -79,6 +81,57 @@ ScrollView {
                     currentIndex = Qt.binding(() => activeIndex + 1)
                     if (target && index !== currentIndex)
                         pane.provider.manage(target.account, {action: "focus", generation: target.generation, enabled: index > 0})
+                }
+            }
+        }
+        SettingRow {
+            visible: !!focusAccount.activeRow
+            label: qsTr("Focus label")
+            help: qsTr("New mail arrives without local labels. Choosing a label silences new mail alerts.")
+            Select {
+                id: focusLabel
+                objectName: "focusLabel"
+                Accessible.name: parent.label
+                readonly property var labels: ["", "Studio", "Travel", "Receipts"]
+                model: [qsTr("All labels")].concat(labels.slice(1))
+                currentIndex: labels.indexOf(focusAccount.activeRow?.focusLabel ?? "")
+                enabled: !pane.provider?.busy
+                onActivated: index => {
+                    const target = focusAccount.activeRow
+                    currentIndex = Qt.binding(() => labels.indexOf(focusAccount.activeRow?.focusLabel ?? ""))
+                    if (target && index !== currentIndex)
+                        pane.provider.manage(target.account, {action: "focus", generation: target.generation,
+                            enabled: true, address: target.focusSender ?? "", label: labels[index]})
+                }
+            }
+        }
+        SettingRow {
+            id: senderRow
+            visible: !!focusAccount.activeRow
+            label: qsTr("Focus sender")
+            help: qsTr("Limit Focus to one email address. Clear and save to include all senders.")
+            RowLayout {
+                Field {
+                    id: focusSender
+                    objectName: "focusSender"
+                    Accessible.name: senderRow.label
+                    Layout.preferredWidth: Math.max(100, Math.min(290, pane.availableWidth - 168))
+                    text: focusAccount.activeRow?.focusSender ?? ""
+                    maximumLength: 320
+                    placeholderText: qsTr("sender@example.com")
+                    onAccepted: if (saveFocus.enabled) saveFocus.clicked()
+                }
+                Tool {
+                    id: saveFocus
+                    text: qsTr("Save")
+                    framed: true
+                    enabled: !pane.provider?.busy && !!focusAccount.activeRow &&
+                        focusSender.text.trim() !== (focusAccount.activeRow?.focusSender ?? "")
+                    onClicked: {
+                        const target = focusAccount.activeRow
+                        pane.provider.manage(target.account, {action: "focus", generation: target.generation,
+                            enabled: true, address: focusSender.text.trim(), label: target.focusLabel ?? ""})
+                    }
                 }
             }
         }
