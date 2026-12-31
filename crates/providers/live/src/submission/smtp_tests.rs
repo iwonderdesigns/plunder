@@ -65,7 +65,7 @@ fn guarded_smtp_delivery() {
     v["action"] = json!("dispatch");
     v["revision"] = json!(1);
     v["now"] = json!(true);
-    p.subject_check = built_guard;
+    p.guards.insert(Plugin::Subject, built_guard);
     let result = p.submit_with_smtp("lab", "draft", &v, |_, _| {
         panic!("cancellation reached SMTP credentials")
     });
@@ -123,7 +123,7 @@ fn tls_cases(guard: Option<fn(&str) -> Option<bool>>) {
         drop(p);
         let mut p = open();
         if let Some(check) = guard {
-            p.subject_check = check;
+            p.guards.insert(Plugin::Subject, check);
         }
         let mut server = Command::new("python3")
             .current_dir(dir)
@@ -492,17 +492,17 @@ fn guard_timeout_precedes_smtp_credentials_and_requires_review() {
     v["action"] = json!("dispatch");
     v["revision"] = json!(1);
     v["now"] = json!(true);
-    p.subject_check = |s| {
+    p.guards.insert(Plugin::Subject, |s| {
         assert_eq!(s, "Résumé");
         None
-    };
+    });
     let attempt = |profile: &Profile| {
         profile.submit_with_smtp("lab", "draft", &v, |_, _| {
             panic!("unexpected credential lookup")
         })
     };
     assert_eq!(attempt(&p).unwrap()["submission"], "held");
-    p.subject_check = |_| Some(true);
+    p.guards.insert(Plugin::Subject, |_| Some(true));
     assert_eq!(attempt(&p), Err(Error::Stale));
     assert_eq!(
         p.submission_state("lab", "draft").unwrap().as_deref(),

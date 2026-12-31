@@ -66,10 +66,12 @@ fn valid(alias: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
+pub type GuardCallback = fn(&str) -> Option<bool>;
+
 struct Profile {
     db: Connection,
     namespace: String,
-    subject_check: fn(&str) -> Option<bool>,
+    guards: std::collections::HashMap<plunder_plugin_host::Plugin, GuardCallback>,
     #[cfg(test)]
     test_imap: Option<fn() -> Session<std::net::TcpStream>>,
     #[cfg(test)]
@@ -199,7 +201,7 @@ impl Profile {
         Ok(Self {
             db,
             namespace,
-            subject_check: |_| None,
+            guards: Default::default(),
             #[cfg(test)]
             test_imap: None,
             #[cfg(test)]
@@ -522,7 +524,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
 pub fn run(
     dir: &Path,
     args: &[std::path::PathBuf],
-    subject_check: fn(&str) -> Option<bool>,
+    guards: &[(plunder_plugin_host::Plugin, GuardCallback)],
 ) -> io::Result<()> {
     if std::env::var_os("PLUNDER_RUNTIME_DIR").is_none()
         || dir.join("password.salt").try_exists()?
@@ -550,7 +552,7 @@ pub fn run(
     let _locks = lock_profile(dir, &args)?;
     Profile::open(dir)
         .and_then(|mut p| {
-            p.subject_check = subject_check;
+            p.guards.extend(guards.iter().copied());
             p.command(&args)
         })
         .map_err(|e| io::Error::other(format!("read-only provider: {e:?}")))

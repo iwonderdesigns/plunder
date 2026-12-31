@@ -291,7 +291,7 @@ fn exercise_with_guard(gmail: bool, reply: Reply, expected: &str, guard: fn(&str
         |addr| {
             let mut p = open();
             p.test_web = Some(addr);
-            p.subject_check = guard;
+            p.guards.insert(Plugin::Subject, guard);
             p.draft("a", &input)
         },
     );
@@ -359,7 +359,7 @@ fn guarded_web_delivery() {
         p.draft("a", &v).unwrap();
         v["revision"] = json!(3);
         v["action"] = json!("dispatch");
-        p.subject_check = built_guard;
+        p.guards.insert(Plugin::Subject, built_guard);
         let result = serve(
             |_, _| panic!("canceled send reached provider"),
             |addr| {
@@ -525,10 +525,10 @@ fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
 
         let mut p = open();
         // The service returns no decision when its worker times out.
-        p.subject_check = |subject| {
+        p.guards.insert(Plugin::Subject, |subject| {
             assert_eq!(subject, "Résumé");
             None
-        };
+        });
         p.test_web = Some("127.0.0.1:0".parse().unwrap());
         v["revision"] = json!(3);
         v["action"] = json!("dispatch");
@@ -542,10 +542,10 @@ fn required_check_holds_across_restart_until_explicit_edit_and_resend() {
         drop(p);
 
         let mut p = open();
-        p.subject_check = |subject| {
+        p.guards.insert(Plugin::Subject, |subject| {
             assert_eq!(subject, "Reviewed");
             Some(true)
-        };
+        });
         assert!(p.due_schedules().unwrap().is_empty());
         p.tick(None).unwrap();
         assert_eq!(p.draft("a", &v), Err(Error::Stale));
@@ -698,7 +698,7 @@ fn crash_during_required_check_never_releases_a_schedule() {
     };
     if let Some(dir) = std::env::var_os(CHILD) {
         let mut p = open(Path::new(&dir));
-        p.subject_check = |_| std::process::exit(42);
+        p.guards.insert(Plugin::Subject, |_| std::process::exit(42));
         p.dispatch_once("a", "draft", 2, || panic!("unexpected transport"))
             .unwrap();
         panic!("guard did not run");
@@ -726,7 +726,8 @@ fn crash_during_required_check_never_releases_a_schedule() {
         .unwrap();
     assert_eq!(status.code(), Some(42));
     let mut p = open(dir.path());
-    p.subject_check = |_| panic!("automatic guard replay");
+    p.guards
+        .insert(Plugin::Subject, |_| panic!("automatic guard replay"));
     assert!(p.due_schedules().unwrap().is_empty());
     assert_eq!(
         p.dispatch_once("a", "draft", 2, || panic!()),
@@ -764,7 +765,7 @@ fn sender_replacement_during_check_requires_review_after_restart() {
         let mid: String =
             p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
                 .unwrap();
-        let result = p.claim("a", "draft", 2, &mid, |_| {
+        let result = p.claim("a", "draft", 2, &mid, |_, _| {
             let other = open();
             for address in ["other@example.invalid", "sender@example.invalid"] {
                 let sql = if replace {
@@ -797,10 +798,10 @@ fn sender_replacement_during_check_requires_review_after_restart() {
         v["content"]["subject"] = json!("Reviewed sender");
         let revision = p.draft("a", &v).unwrap()["revision"].as_i64().unwrap();
         assert_eq!(revision, 3);
-        p.subject_check = |subject| {
+        p.guards.insert(Plugin::Subject, |subject| {
             assert_eq!(subject, "Reviewed sender");
             Some(true)
-        };
+        });
         assert_eq!(
             p.dispatch_once("a", "draft", 2, || panic!("obsolete revision")),
             Err(Error::Stale)
@@ -856,7 +857,7 @@ fn changing_an_alias_during_a_scheduled_check_only_holds_its_own_mail() {
             r.get(0)
         })
         .unwrap();
-    let result = p.claim("a", "later", 1, &mid, |_| {
+    let result = p.claim("a", "later", 1, &mid, |_, _| {
         open()
             .db
             .execute_batch(
@@ -897,10 +898,10 @@ fn a_late_allow_cannot_override_undo_or_reapproval_from_another_window() {
         let mid: String =
             p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
                 .unwrap();
-        let result = p.claim("a", "draft", 2, &mid, |subject| {
+        let result = p.claim("a", "draft", 2, &mid, |_, subject| {
             assert_eq!(subject, "Résumé");
             assert_eq!(
-                other.claim("a", "draft", 2, &mid, |_| panic!("duplicate check")),
+                other.claim("a", "draft", 2, &mid, |_, _| panic!("duplicate check")),
                 Err(Error::Stale)
             );
             if revoke {

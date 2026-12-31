@@ -101,6 +101,10 @@ impl SubjectGrant {
 }
 
 impl Profile {
+    fn run_guard(&self, plugin: Plugin, subject: &str) -> Option<bool> {
+        self.guards.get(&plugin)?(subject)
+    }
+
     pub(super) fn sender(&self, a: &str) -> Result<Option<String>> {
         if !enabled() || !self.writable(a)? {
             return Ok(None);
@@ -217,8 +221,8 @@ impl Profile {
         let (policy, _) = self.subject_status(a)?;
         let pending = self.pending_count(a)? > 0;
         let guard = policy == "required"
-            && (self.subject_check)("Synthetic check") == Some(true)
-            && (self.subject_check)(" ") == Some(false);
+            && self.run_guard(Plugin::Subject, "Synthetic check") == Some(true)
+            && self.run_guard(Plugin::Subject, " ") == Some(false);
         Ok(
             json!({"provider":provider,"sendingEnabled":enabled(),"connected":connected,
             "writable":writable,"senderConfigured":sender,"policy":policy,"guardVerified":guard,
@@ -656,7 +660,9 @@ impl Profile {
                 .query_row("SELECT host,login FROM senders WHERE a=?", [a], |r| {
                     Ok((r.get(0)?, r.get(1)?))
                 })?;
-        if let Some(state) = self.claim(a, id, revision, &mid, self.subject_check)? {
+        if let Some(state) = self.claim(a, id, revision, &mid, |plugin, subject| {
+            self.run_guard(plugin, subject)
+        })? {
             return Ok(json!({"id":id,"revision":revision,"submission":state}));
         }
         // Only definite non-delivery permits editing the original draft.
@@ -712,7 +718,9 @@ impl Profile {
             )
             .optional()?
             .ok_or(Error::Stale)?;
-        if let Some(state) = self.claim(a, id, revision, &mid, self.subject_check)? {
+        if let Some(state) = self.claim(a, id, revision, &mid, |plugin, subject| {
+            self.run_guard(plugin, subject)
+        })? {
             return Ok(json!({"id":id,"revision":revision,"submission":state}));
         }
         self.reconcile_submission(a, id, revision, transport().ok())
@@ -724,7 +732,7 @@ impl Profile {
         id: &str,
         revision: i64,
         mid: &str,
-        check: impl FnOnce(&str) -> Option<bool>,
+        check: impl FnOnce(Plugin, &str) -> Option<bool>,
     ) -> Result<Option<&'static str>> {
         // No database transaction spans a worker call. Only an approved,
         // current connection may disclose the subject of this exact revision.
@@ -805,7 +813,7 @@ impl Profile {
                     )
                     .optional()?
                     .ok_or(Error::Stale)?;
-                let decision = match check(&subject) {
+                let decision = match check(Plugin::Subject, &subject) {
                     Some(true) => None,
                     Some(false) => Some("subject-required"),
                     None => Some("held"),
@@ -1233,7 +1241,8 @@ mod tests {
                     .unwrap();
             }
             assert_eq!(p.subject_policy("a").unwrap(), "review");
-            p.subject_check = |_| panic!("disclosed without consent");
+            p.guards
+                .insert(Plugin::Subject, |_| panic!("disclosed without consent"));
             assert_eq!(
                 p.dispatch_once("a", "draft", 1, || panic!("transport"))
                     .unwrap()["submission"],
@@ -1264,7 +1273,7 @@ mod tests {
             })
             .unwrap();
         assert_eq!(
-            p.claim("a", "draft", 1, &mid, |_| {
+            p.claim("a", "draft", 1, &mid, |_, _| {
                 p.manage("a", &policy).unwrap();
                 Some(true)
             }),
@@ -1313,7 +1322,8 @@ mod tests {
             p.submission_state("a", "draft").unwrap().as_deref(),
             Some("held")
         );
-        p.subject_check = |_| panic!("revoked approval");
+        p.guards
+            .insert(Plugin::Subject, |_| panic!("revoked approval"));
         assert_eq!(
             p.dispatch_once("a", "draft", 1, || panic!()),
             Err(Error::Stale)
@@ -1338,7 +1348,7 @@ mod tests {
     #[test]
     fn setup_report_probes_only_fixed_subjects_and_never_dispatches() {
         let (mut p, v) = setup();
-        p.subject_check = |_| panic!("no consent");
+        p.guards.insert(Plugin::Subject, |_| panic!("no consent"));
         assert_eq!(
             p.send_setup_report("a").unwrap()["readyForControlledTest"],
             false
@@ -1349,16 +1359,16 @@ mod tests {
             "required":true,"permissions":["mail.headers","send.cancel"]}),
         )
         .unwrap();
-        p.subject_check = |_| None;
+        p.guards.insert(Plugin::Subject, |_| None);
         assert_eq!(
             p.send_setup_report("a").unwrap()["readyForControlledTest"],
             false
         );
-        p.subject_check = |s| match s {
+        p.guards.insert(Plugin::Subject, |s| match s {
             "Synthetic check" => Some(true),
             " " => Some(false),
             _ => panic!("private input"),
-        };
+        });
         let report = p.send_setup_report("a").unwrap();
         assert_eq!(report["readyForControlledTest"], true);
         assert!(!report.to_string().contains('@'));
@@ -1393,7 +1403,7 @@ mod tests {
             let mid: String =
                 p.db.query_row("SELECT mid FROM submissions", [], |r| r.get(0))
                     .unwrap();
-            p.claim("a", "draft", 1, &mid, |_| decision).unwrap();
+            p.claim("a", "draft", 1, &mid, |_, _| decision).unwrap();
             let count: i64 =
                 p.db.query_row("SELECT count(*) FROM subject_decisions", [], |r| r.get(0))
                     .unwrap();
@@ -1421,10 +1431,10 @@ mod tests {
             "required":true,"permissions":["mail.headers","send.cancel"]}),
         )
         .unwrap();
-        p.subject_check = |subject| {
+        p.guards.insert(Plugin::Subject, |subject| {
             assert_eq!(subject, "   ");
             Some(false)
-        };
+        });
         assert_eq!(
             p.dispatch_once("a", "draft", 1, || panic!()).unwrap()["submission"],
             "subject-required"

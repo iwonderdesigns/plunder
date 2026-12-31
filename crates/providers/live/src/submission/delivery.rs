@@ -36,7 +36,7 @@ fn attempt(config: &Config, interrupted: bool) {
         let mut p =
             Profile::open_keyed(&tmp.path().join("lab.sqlite"), String::new(), &[9; 32]).unwrap();
         p.test_password = Some(password.clone());
-        p.subject_check = built_guard;
+        p.guards.insert(Plugin::Subject, built_guard);
         p
     };
     let p = open();

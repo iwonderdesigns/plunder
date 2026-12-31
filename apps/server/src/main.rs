@@ -483,11 +483,19 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
             args[1].to_str(),
             Some("draft" | "tick" | "check-send-setup")
         ) {
-            return plunder_live::run(dir, &args[1..], |_| None);
+            return plunder_live::run(dir, &args[1..], &[]);
         }
         let dir = dir.to_owned();
         return tokio::task::spawn_blocking(move || {
-            plunder_live::run(&dir, &args[1..], subject_check::check)
+            use plunder_plugin_host::Plugin;
+            plunder_live::run(
+                &dir,
+                &args[1..],
+                &[
+                    (Plugin::Subject, subject_check::check),
+                    (Plugin::Placeholders, subject_check::placeholders),
+                ],
+            )
         })
         .await
         .map_err(|_| io::Error::other("Provider command failed"))?;

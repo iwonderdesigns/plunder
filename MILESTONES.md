@@ -334,6 +334,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The host registry preserves Subject check scope keys and tests that identical permissions cannot share approvals.
 - Follow-ups and Subject check validate bundled manifests and invoke declared SDK hooks through one adapter. All 37 server tests passed.
 - Plunderd --check-send-guards verifies both workers independently using opposing synthetic subject decisions.
+- Provider dispatch resolves callbacks by plugin ID. Non-dispatch commands start with an empty registry. All 47 default submission tests passed.
 <!-- m55-guards -->
 
 **M5.2 Linux worker isolation**
