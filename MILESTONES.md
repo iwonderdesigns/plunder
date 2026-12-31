@@ -302,6 +302,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Preview --native compiles SDK source in memory. Watch mode refreshes native previews on code, package and fixture saves.
 - An authored send hook reloads and matches the installed preview. Follow-ups exercises action results and storage reset.
 - The SDK guide and coding-agent skill cover the local author walkthrough, archive pins and native preview scope.
+- Native reports include the display name, permission list, preference controls, sidebar metadata and synthetic header for Qt captures.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**
