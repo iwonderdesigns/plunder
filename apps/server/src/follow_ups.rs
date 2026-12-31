@@ -347,6 +347,7 @@ mod tests {
 
     pub(super) fn event(received: bool) -> FollowUpJob {
         FollowUpJob {
+            account: plunder_ipc::AccountId::Work,
             scope: Plugin::FollowUps.scope().into(),
             id: 1,
             received,
