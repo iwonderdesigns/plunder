@@ -832,9 +832,34 @@ OS credential lifecycle and Linux acceptance still require this run.
 
 The provider suite exercises the same progressive search channel with a delayed worker. It releases that worker only after the other account reports completion, checks duplicate IDs against local results and runs a second query with a fresh result set. The local-only path stops before credential lookup. These checks leave controlled-account and cross-platform acceptance open.
 
+## Muting a sender
+
+In **Preferences → Notifications**, find the connected account, enter one address
+under **Mute sender** and press Save or Enter. Clear the address and save to
+receive alerts again. The rule matches a complete sender address, including when
+the From header has a display name. It applies to starred messages too.
+
+Muted arrivals still appear in mail and unread counts. Sync chooses the newest
+eligible arrival for previews. Reminders, quiet hours and other accounts keep
+their own settings. Reconnecting with a new authorization generation clears the
+effective mute.
+
 ## Switching profiles
 
 Choose **Preferences → Profiles** to create a named profile and choose **Switch** to open it. The original window and pending drafts stay in their own profile. New profiles start with separate accounts and settings. Switch back to **Default** for the original directory. Profile names are visible in directory names under the private runtime directory, so avoid personal information. Use a short runtime path to leave room for local socket names.
+
+With at least two profiles, **Daily switch** can open another profile in a
+separate window once each day. Pick the destination and a local time in
+24-hour format, then choose **Save schedule**. The first launch is tomorrow
+if the selected time has already passed. Choose **Remove** to stop it.
+
+Each profile owns one schedule. Keep its desktop window visible, unlocked
+and out of privacy mode. The check runs every 30 seconds and pauses during
+draft editing and Preferences. When you return later the same day, Plunder
+can still open the scheduled window. It skips earlier days and records each
+attempt before opening, so another window cannot repeat the launch. If a
+launch fails, use **Switch** to open the profile manually. Safe mode suspends
+scheduled launches.
 
 ## Smart folders
 
