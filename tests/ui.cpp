@@ -4975,6 +4975,8 @@ headers) echo '{"account":"lab","generation":"v1","status":"connected","offset":
 browse)
   data=$(cat)
   case "$data" in
+    *tasks-done*) touch tasks-done; echo '{"account":"*","offset":0,"total":0,"headers":[]}' ;;
+    *tasks*) touch tasks; echo '{"account":"*","offset":0,"total":0,"headers":[]}' ;;
     *waiting-for*) touch waiting; echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"later","sender":"Maya Chen","subject":"Review notes","received":1798362000,"waiting":true,"reminder":1798485600}]}' ;;
     *follow-ups-completed*)
       echo '{"account":"*","status":"local","offset":0,"total":2,"headers":[{"account":"lab","generation":"v1","id":"reply","subject":"Winter field notes","sender":"Maya Chen","received":1798362000,"completed":1798453200,"byReply":true,"previousDue":1798485600,"completionCount":1},{"account":"lab","generation":"v1","id":"done","subject":"Studio proofs","sender":"Alex Morgan","received":1798362000,"completed":1798448400,"byReply":false,"previousDue":1798452000,"completionCount":2}]}' ;;
@@ -5048,6 +5050,18 @@ esac
     }
     app.click("activeReminders");
     QTRY_COMPARE(list->property("count").toInt(), 1);
+    QTRY_VERIFY(!app.providers.busy());
+    app.call("navigate", "live:notes");
+    QTRY_VERIFY(!app.providers.busy() && visualChild(app.win->contentItem(), "notesTab-tasks"));
+    auto *tasks = visualChild(app.win->contentItem(), "notesTab-tasks");
+    tasks->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!app.providers.busy() && QFileInfo::exists(app.dir.filePath("tasks")));
+    auto *done = visualChild(app.win->contentItem(), "notesTab-tasks-done");
+    QVERIFY(done && done->isVisible());
+    done->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!app.providers.busy() && QFileInfo::exists(app.dir.filePath("tasks-done")));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 

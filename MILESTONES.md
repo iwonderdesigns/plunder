@@ -87,6 +87,7 @@
 - Each note can track one open or completed task. The task shares the revision check, moves with the note and disappears when the note is removed.
 - Local Notes, Tasks and Completed queries return the linked messages through the paged mailbox. Searching them never matches note text.
 - More → Private note offers No task, Open task and Completed task. A task-only change uses the same save and unsaved-edit protection as the note.
+- The connected Notes sidebar opens All notes, Tasks and Completed tabs. Open the linked message to edit the task or schedule a follow-up.
 
 **M5.10 · Connected snippets**
 

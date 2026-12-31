@@ -498,7 +498,8 @@ Pane {
     readonly property bool searchFocused: field.activeFocus
     readonly property bool completedView: folder === "follow-ups-completed"
     readonly property bool waitingView: folder === "waiting-for"
-    readonly property string route: completedView || waitingView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
+    readonly property bool notesView: ["notes", "tasks", "tasks-done"].includes(folder)
+    readonly property string route: notesView ? "live:notes" : completedView || waitingView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
     readonly property bool canEdit: !service?.editBusy && !!openedId && !!current?.writable && !current.pending && !busy &&
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     readonly property bool canArchive: !!archiveTarget?.writable && !archiveTarget.pending &&
@@ -1728,6 +1729,27 @@ Pane {
                 visible: live.listShown
                 spacing: 0
                 RowLayout {
+                    visible: live.notesView
+                    enabled: !live.selecting && !live.busy && !live.localEditor
+                    Layout.fillWidth: true
+                    Layout.margins: 8
+                    spacing: 4
+                    Repeater {
+                        model: ["notes", "tasks", "tasks-done"]
+                        Tool {
+                            required property string modelData
+                            required property int index
+                            objectName: "notesTab-" + modelData
+                            text: [qsTr("All notes"), qsTr("Tasks"), qsTr("Completed")][index]
+                            current: live.folder === modelData
+                            Accessible.selected: current
+                            onClicked: if (!current) live.begin("*", modelData)
+                        }
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+                Divider { visible: live.notesView }
+                RowLayout {
                     id: reminderViews
                     visible: live.folder === "follow-ups" || live.completedView || live.waitingView
                     enabled: !live.selecting && !live.busy && !live.localEditor
@@ -1833,6 +1855,9 @@ Pane {
                         visible: !list.count && !live.busy && (!live.syncing || live.syncViewKey !== JSON.stringify(live.syncView()))
                         glyph: "inbox"
                         title: live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") :
+                            live.folder === "notes" ? qsTr("Add a private note from the message’s More menu.") :
+                            live.folder === "tasks" ? qsTr("No open tasks.") :
+                            live.folder === "tasks-done" ? qsTr("No completed tasks.") :
                             live.waitingView ? qsTr("No messages waiting for a reply.") :
                             live.completedView ? qsTr("No completed reminders.") : live.folder === "follow-ups" ?
                             qsTr("No active reminders.") : qsTr("No downloaded messages.")
