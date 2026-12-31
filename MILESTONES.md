@@ -2,6 +2,11 @@
 
 ## Current checkpoint · 30 December 2026
 
+**Desktop notifications and connected mail features**
+
+- A dedicated desktop progress stream includes bounded sender and subject fields from the newest eligible arrival on each page. CLI diagnostics stay counts-only.
+<!-- mail-features -->
+
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
 
 **Linux verification after the send and worker changes.** The locked Rust workspace suite passed 250 tests with 15 ignored. Five of those tests passed separately, including the two guarded transport exercises, implicit TLS SMTP restart, an IMAP download followed by a cached read and activity search during sync. Formatting, Clippy, TypeScript, all 49 SDK tests, both plugin suites and the design build check passed.

@@ -29,6 +29,59 @@ pub struct Header {
     pub recipients: String,
     pub labels: Vec<String>,
 }
+// Only private desktop pipes carry the preview. Normal CLI diagnostics
+// retain the counts-only format even when the same sync code is used.
+pub(super) fn report(mut progress: Value, preview: Option<&Header>) {
+    if std::env::var_os("PLUNDER_DESKTOP_PROGRESS").is_some() {
+        if let Some(h) = preview {
+            progress["notification"] = json!({
+                "sender": notification_text(&h.sender, 96),
+                "subject": notification_text(&h.subject, 180),
+            });
+        }
+        println!("{progress}");
+    } else {
+        eprintln!("{progress}");
+    }
+}
+
+fn notification_text(value: &str, limit: usize) -> String {
+    value
+        .chars()
+        .take(limit)
+        .map(|c| {
+            if c.is_control() || c.is_whitespace() {
+                ' '
+            } else {
+                c
+            }
+        })
+        .collect::<String>()
+        .trim()
+        .to_owned()
+}
+
+#[derive(Default)]
+struct Alerts<'a> {
+    count: usize,
+    latest: Option<&'a Header>,
+}
+impl<'a> Alerts<'a> {
+    fn record(&mut self, mode: &str, h: &'a Header) {
+        if mode == "all"
+            || (mode == "starred" && (h.starred || h.labels.iter().any(|l| l == "STARRED")))
+        {
+            self.count += 1;
+            if self
+                .latest
+                .is_none_or(|previous| previous.received < h.received)
+            {
+                self.latest = Some(h);
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Page {
     pub rows: Vec<Header>,
@@ -350,7 +403,7 @@ impl Profile {
             let mode = self.alert_mode(a)?;
             let now = Utc::now().timestamp();
             let mut arrivals = 0;
-            let mut alerts = 0;
+            let mut alerts = Alerts::default();
             for h in &page.rows {
                 tx.execute("DELETE FROM reconcile WHERE a=? AND id=?", params![a, h.id])?;
                 if h.received < state.since || !rules.allows(&h.labels) {
@@ -385,11 +438,8 @@ impl Profile {
                         params![a, h.id],
                     )?;
                     arrivals += added;
-                    if mode == "all"
-                        || (mode == "starred"
-                            && (h.starred || h.labels.iter().any(|l| l == "STARRED")))
-                    {
-                        alerts += added;
+                    if added > 0 {
+                        alerts.record(&mode, h);
                     }
                 }
                 if !h.unread {
@@ -439,9 +489,9 @@ impl Profile {
                     tx.commit()?;
                 }
             }
-            eprintln!(
-                "{}",
-                json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"alerts":alerts,"complete":page.done})
+            report(
+                json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"alerts":alerts.count,"complete":page.done}),
+                alerts.latest,
             );
             if page.done {
                 return Ok(true);
@@ -746,4 +796,36 @@ fn alerts_are_scoped_and_preserve_the_sync_policy() {
     p.db.execute("DELETE FROM accounts WHERE alias='a'", [])
         .unwrap();
     assert_eq!(p.alert_mode("a").unwrap(), "all");
+}
+
+#[test]
+fn preview_only_uses_the_latest_eligible_arrival() {
+    let older = Header {
+        received: 1,
+        starred: true,
+        ..Default::default()
+    };
+    let newer = Header {
+        received: 2,
+        labels: vec!["STARRED".into()],
+        subject: "One\nmeeting".into(),
+        ..Default::default()
+    };
+    let muted = Header {
+        received: 3,
+        subject: "Hidden".into(),
+        ..Default::default()
+    };
+    let mut alerts = Alerts::default();
+    alerts.record("off", &newer);
+    alerts.record("starred", &muted);
+    assert!(alerts.latest.is_none());
+    alerts.record("starred", &newer);
+    alerts.record("starred", &older);
+    assert_eq!(alerts.count, 2);
+    assert_eq!(
+        notification_text(&alerts.latest.unwrap().subject, 180),
+        "One meeting"
+    );
+    assert_eq!(notification_text("🌕🌕🌕", 2), "🌕🌕");
 }
