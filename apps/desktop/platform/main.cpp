@@ -22,6 +22,7 @@
 #include "sampleservice.h"
 #include "statustray.h"
 #include "theme.h"
+#include "plugincapture.h"
 #include "translator.h"
 #include <cstdio>
 #include <optional>
@@ -43,6 +44,8 @@ int main(int argc, char *argv[]) {
   app.setWindowIcon(QIcon::fromTheme("internet-mail"));
 
   QQuickStyle::setStyle("Basic");
+  if (argc == 3 && qstrcmp(argv[1], "--plugin-capture") == 0)
+    return capturePlugin(app.arguments().last());
 
   // Installed before anything is translated, and every qsTr() binding is
   // re-evaluated when the Omarchy language changes.

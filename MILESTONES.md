@@ -303,6 +303,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - An authored send hook reloads and matches the installed preview. Follow-ups exercises action results and storage reset.
 - The SDK guide and coding-agent skill cover the local author walkthrough, archive pins and native preview scope.
 - Native reports include the display name, permission list, preference controls, sidebar metadata and synthetic header for Qt captures.
+- Qt draws synthetic access reviews offscreen before any profile, tray or service initialization.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**
