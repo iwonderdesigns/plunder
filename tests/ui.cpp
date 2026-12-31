@@ -4508,6 +4508,75 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void connectedFollowUps() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+status)
+  active=false
+  test ! -e approval || active=true
+  echo '{"account":"lab","status":"connected","generation":"v1","automation":{"enabled":'$active',"scope":"fixture","time":"09:00","cancel":true}}' ;;
+headers|browse)
+  if test "$2" = browse; then cat >/dev/null; fi
+  echo '{"account":"lab","status":"connected","generation":"v1","offset":0,"total":0,"headers":[]}' ;;
+manage) test "$3" = lab; cat > approval; echo '{}' ;;
+*) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("tokyo-night");
+    QVERIFY(app.open());
+    QTRY_COMPARE(app.providers.accounts().size(), 1);
+    QTRY_VERIFY(!app.providers.busy());
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    for (int i = 0; i < 5; ++i)
+      QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("automaticAccount")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Tab);
+    auto *toggle = app.item("automaticEnabled");
+    QTRY_VERIFY(toggle->hasActiveFocus());
+    QVERIFY(!toggle->property("checked").toBool());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.popupVisible("automaticReview"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("automaticReview"));
+    QFile approval(app.dir.filePath("approval"));
+    QVERIFY(!approval.exists());
+    QVERIFY(app.popupVisible("preferencesSheet"));
+    QTRY_VERIFY(toggle->isVisible() && toggle->isEnabled() && toggle->mapToScene({}).x() > 600);
+    QTRY_COMPARE(toggle->width(), 44.);
+    app.click("automaticEnabled");
+    QTRY_VERIFY(app.popupVisible("automaticReview"));
+    QTRY_VERIFY(app.item("automaticConfirm")->isEnabled() && app.item("automaticConfirm")->mapToScene({}).x() > 500);
+    app.click("automaticConfirm");
+    QTRY_VERIFY(toggle->property("checked").toBool() && !app.providers.busy());
+    QVERIFY(approval.open(QIODevice::ReadOnly));
+    const auto data = QJsonDocument::fromJson(approval.readAll()).object();
+    QCOMPARE(data["action"].toString(), QString("automatic-follow-ups"));
+    QCOMPARE(data["scope"].toString(), QString("fixture"));
+    QCOMPARE(data["time"].toString(), QString("09:00"));
+    QVERIFY(data["enabled"].toBool() && data["cancel"].toBool());
+    QVERIFY(app.item("automaticTime")->isEnabled());
+    if (const auto path = qEnvironmentVariable("PLUNDER_AUTO_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(5500);
+      QVERIFY(app.win->grabWindow().save(path + ".png"));
+      app.win->resize(640, 480);
+      QTest::qWait(250);
+      QVERIFY(app.win->grabWindow().save(path + "-compact.png"));
+    }
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
   void liveMailbox() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));

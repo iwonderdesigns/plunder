@@ -22,6 +22,7 @@
 - Send, sync and scheduled checks drain bounded work after commit. A stopped worker leaves work for retry without resending mail. The host resolves the next local morning or selected time.
 - The unified list, badge and due timer include automatic reminders. Tests cover worker retry, already-read replies, unrelated mail and keeping a message until both recipients reply.
 - Connected Preferences offers an account picker, opt-in review, next-day time and reply cancellation. Disabling asks before automatic reminders are removed.
+- Qt exercises keyboard consent and cancellation. The built worker check links an SMTP reminder to the local Sent copy and verifies that later settings changes preserve the original reply rule.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

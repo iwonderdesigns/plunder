@@ -73,17 +73,23 @@ Item {
                 help: !pane.row?.sendSetup ? qsTr("Tracking starts when you send from a sending-enabled Plunder test build.")
                     : !pane.row?.sender ? qsTr("Set up sending in Accounts to start tracking future mail.")
                     : qsTr("Track future mail sent through Plunder in this account.")
-                SettingSwitch {
-                    id: master
-                    objectName: "automaticEnabled"
-                    Accessible.name: parent.label
-                    Accessible.description: parent.help
-                    enabled: pane.ready && (pane.active || pane.row.status === "connected")
-                    checked: pane.active
-                    onToggled: {
-                        checked = Qt.binding(() => pane.active)
-                        review.begin()
+                RowLayout {
+                    Layout.fillWidth: false
+                    Layout.preferredWidth: 380
+                    SettingSwitch {
+                        id: master
+                        Layout.preferredWidth: 44
+                        objectName: "automaticEnabled"
+                        Accessible.name: parent.parent.label
+                        Accessible.description: parent.parent.help
+                        enabled: pane.ready && (pane.active || pane.row.status === "connected")
+                        checked: pane.active
+                        onToggled: {
+                            checked = Qt.binding(() => pane.active)
+                            review.begin()
+                        }
                     }
+                    Item { Layout.fillWidth: true }
                 }
             }
             Divider {}
@@ -133,6 +139,7 @@ Item {
     }
     FeedbackToast {
         id: feedback
+        undoName: "dismissAutomationFeedback"
         anchors.bottom: parent.bottom
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottomMargin: 16

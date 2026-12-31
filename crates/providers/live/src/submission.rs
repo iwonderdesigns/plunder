@@ -1153,6 +1153,73 @@ mod tests {
         }
     }
 
+    #[test]
+    #[ignore = "requires the built plunderd Follow-ups worker"]
+    fn smtp_connected_follow_ups_built_worker() {
+        use std::io::Write;
+        let (mut p, mut draft) = setup();
+        p.db.execute(
+            "UPDATE accounts SET config=? WHERE alias='a'",
+            [
+                json!({"Imap":{"host":"imap.example.invalid","port":993,"user":"test"}})
+                    .to_string(),
+            ],
+        )
+        .unwrap();
+        p.reminder = Some(|input| {
+            use std::process::{Command, Stdio};
+            let mut worker = Command::new(std::env::var_os("PLUNDER_TEST_GUARD_BIN").unwrap())
+                .env_clear()
+                .arg("--follow-ups-worker")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap();
+            worker
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(input.as_bytes())
+                .unwrap();
+            let output = worker.wait_with_output().unwrap();
+            assert!(output.status.success());
+            String::from_utf8(output.stdout).ok()
+        });
+        let mut rule = json!({"action":"automatic-follow-ups","generation":draft["generation"],"enabled":true,"time":"09:00","cancel":true,"scope":Plugin::connected_automation_scope()});
+        p.manage("a", &rule).unwrap();
+        draft["content"]["cc"] = json!("");
+        p.draft("a", &draft).unwrap();
+        p.dispatch_once("a", "draft", 1, || Ok("accepted".into()))
+            .unwrap();
+        p.deliver_follow_ups().unwrap();
+        let list = || p.browse("*", 0, "follow-ups", "", false).unwrap();
+        assert_eq!(list()["total"], 1);
+        assert_eq!(
+            list()["headers"][0]["id"],
+            p.browse("a", 0, "sent", "", false).unwrap()["headers"][0]["id"]
+        );
+        rule["cancel"] = json!(false);
+        p.manage("a", &rule).unwrap();
+        let (mid, accepted): (String, i64) =
+            p.db.query_row("SELECT mid,accepted FROM receipts", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        let h = sync::Header {
+            sender: "to@example.invalid".into(),
+            references: mid,
+            received: accepted + 1,
+            ..Default::default()
+        };
+        p.observe_follow_up("b", &h, true).unwrap();
+        p.observe_follow_up("a", &h, false).unwrap();
+        p.deliver_follow_ups().unwrap();
+        assert_eq!(list()["total"], 1);
+        p.observe_follow_up("a", &h, true).unwrap();
+        p.deliver_follow_ups().unwrap();
+        assert_eq!(list()["total"], 0);
+    }
+
     fn approve_both(p: &Profile, draft: &Value) {
         for plugin in Plugin::SEND_GUARDS {
             p.manage(
