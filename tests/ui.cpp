@@ -724,6 +724,17 @@ private slots:
     toggle();
     QTRY_VERIFY(app.popupVisible("privacyMask"));
     QTRY_VERIFY(visualChild(cover, "maskedTabs"));
+    app.win->setProperty("unified", true);
+    app.win->setProperty("collapseSidebar", false);
+    app.win->resize(960, 768);
+    QTRY_COMPARE(visualChild(cover, "maskedTabs")->mapToScene({}).y(), 56);
+    rows = visualChild(cover, "maskedRows");
+    QVERIFY(rows);
+    QTRY_COMPARE(rows->width(), 280);
+    QTRY_COMPARE(rows->mapToScene({}), list->mapToScene({}));
+    QCOMPARE(rows->mapToScene({}).y(), 100);
+    if (const auto path = qEnvironmentVariable("PLUNDER_SAMPLE_CAPTURE"); !path.isEmpty())
+      QVERIFY(app.win->grabWindow().save(path + "/masked-tabs.png"));
     toggle();
     QTRY_VERIFY(!app.popupVisible("privacyMask"));
     app.call("compose", false);
@@ -5641,6 +5652,8 @@ esac
     // Typing keeps focus in the field, so the choice Enter runs needs a ring.
     auto *choice = app.item("paletteChoices")->property("currentItem").value<QQuickItem *>();
     QVERIFY(choice && choice->property("ringed").toBool());
+    QCOMPARE(choice->property("glyph").toString(), "archive");
+    QCOMPARE(app.item("paletteModes")->height(), 36);
     if (const auto path = qEnvironmentVariable("PLUNDER_PALETTE_CAPTURE"); !path.isEmpty()) {
       QTest::qWait(150);
       QVERIFY(app.win->grabWindow().save(path));
@@ -6047,9 +6060,18 @@ esac
       QCOMPARE(body->property("text").toString(),QString("Changed"));
     }
     body->setProperty("text","**Hello**");
-    app.click("draftSplit");
+    auto *split = visualChild(app.win->contentItem(), "draftSplit");
+    QVERIFY(split);
+    QCOMPARE(split->height(), 34);
+    QTest::mouseClick(app.win, Qt::LeftButton, {}, split->mapToScene(split->boundingRect().center()).toPoint());
     QTRY_VERIFY(app.item("draftPreview")->isVisible());
     capture(1100,"Compose-Markdown");
+    auto *source = visualChild(app.win->contentItem(), "draftSource");
+    QVERIFY(source && split->property("primary").toBool());
+    source->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!app.item("draftPreview")->isVisible());
+    QCOMPARE(body->property("text").toString(), "**Hello**");
     app.click("saveDraft");
     QTRY_COMPARE(app.current("body").toString(), "**Hello**");
     QTRY_VERIFY(app.win->property("navigating").toBool());
@@ -6282,6 +6304,76 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void sampleSelection() {
+    Desktop other, app;
+    QVERIFY(other.open());
+    QVERIFY(app.open());
+    auto *win = app.win;
+    auto *list = app.item("conversations");
+    auto *title = app.item("mailboxTitle");
+    const auto original = app.ids();
+    QTRY_COMPARE(other.ids(), original);
+    win->setProperty("unified", true);
+    win->setProperty("buttonClearance", 79);
+    QTRY_VERIFY(app.item("sampleSelect")->isVisible());
+    app.click("sampleSelect");
+    QTRY_VERIFY(list->hasActiveFocus());
+    QTest::keyClick(win, Qt::Key_Space);
+    QTest::keyClick(win, Qt::Key_Down, Qt::ShiftModifier);
+    QTest::keyClick(win, Qt::Key_Down, Qt::ShiftModifier);
+    QTRY_COMPARE(title->property("text").toString(), "3 selected");
+    auto *first = visualChild(list, "conversation-0");
+    auto *cursor = visualChild(list, "conversation-2");
+    QVERIFY(first && cursor && first->property("selected").toBool());
+    QVERIFY(!first->property("outlined").toBool() && cursor->property("outlined").toBool());
+    auto *archive = visualChild(win->contentItem(), "sampleArchive");
+    QVERIFY(archive && archive->isEnabled());
+    if (const auto path = qEnvironmentVariable("PLUNDER_SAMPLE_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(100);
+      QVERIFY(win->grabWindow().save(path + "/Bulk-Select.png"));
+    }
+    archive->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(win, Qt::Key_Space);
+    QTRY_COMPARE(app.ids(), original.mid(3));
+    QTRY_COMPARE(other.ids(), original.mid(3));
+    QTRY_VERIFY(app.item("toastUndo")->isVisible());
+    app.click("toastUndo");
+    QTRY_COMPARE(app.ids(), original);
+    QTRY_COMPARE(other.ids(), original);
+    // Undo restores the rows but keeps the observer on its surviving neighbor.
+    other.call("openRow", 0);
+    QTRY_COMPARE(other.current("id").toString(), original.first());
+    QVERIFY(other.current("unread").toBool());
+    app.call("openRow", 0);
+    win->resize(800, 1000);
+    QTRY_VERIFY(app.item("sampleCover")->isVisible());
+    QTRY_COMPARE(app.item("sampleCover")->height(), 220);
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(list->hasActiveFocus());
+    QTest::keyClick(win, Qt::Key_A, Qt::ControlModifier);
+    QTRY_COMPARE(title->property("text").toString(), QString("%1 selected").arg(original.size()));
+    QVERIFY(visualChild(win->contentItem(), "sampleRead"));
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(app.item("sampleSelect")->isVisible());
+    QVERIFY(list->hasActiveFocus());
+    QTest::keyClick(win, Qt::Key_Down, Qt::ShiftModifier);
+    QTRY_COMPARE(title->property("text").toString(), "2 selected");
+    auto *mark = visualChild(win->contentItem(), "sampleRead");
+    QVERIFY(mark && mark->isEnabled());
+    QTRY_VERIFY(mark->mapToScene({}).y() >= 56);
+    QTest::mouseClick(win, Qt::LeftButton, {}, mark->mapToScene(mark->boundingRect().center()).toPoint());
+    QTRY_VERIFY(!other.current("unread").toBool());
+    QTRY_VERIFY(app.item("sampleSelect")->isEnabled());
+    app.click("sampleSelect");
+    QTest::keyClick(win, Qt::Key_Space);
+    QTRY_COMPARE(title->property("text").toString(), "1 selected");
+    // A change from a second client invalidates the selection revision.
+    QVERIFY(plunder({"star", "work:1"}));
+    QTRY_VERIFY(app.item("sampleSelect")->isVisible());
+    QCOMPARE(app.ids(), original);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void unifiedSidebar() {
     Desktop app;
     QVERIFY(app.open());
@@ -6303,6 +6395,8 @@ esac
     QTRY_VERIFY(toggle->isVisible() && !show->isVisible());
     QTRY_COMPARE(toggle->mapToScene(toggle->boundingRect().center()).y(), 26);
     QCOMPARE(toggle->property("text").toString(), "Hide Sidebar");
+    QTRY_VERIFY(visualChild(win->contentItem(), "nav-inbox"));
+    QCOMPARE(visualChild(win->contentItem(), "nav-inbox")->height(), 32);
     QTRY_COMPARE(app.item("mailboxTitle")->mapToScene({}).x(), 248);
     const auto id = app.current("id");
     list->setProperty("contentY", 120);
@@ -6334,6 +6428,7 @@ esac
     QTRY_VERIFY(!win->property("wide").toBool());
     win->resize(960, 768);
     QTRY_COMPARE(list->width(), 280);
+    QTRY_COMPARE(visualChild(win->contentItem(), "nav-inbox")->height(), 32);
     QVERIFY(win->property("wide").toBool());
     win->resize(900, 768);
     QTRY_VERIFY(!win->property("narrow").toBool() && show->isVisible());
@@ -6356,6 +6451,7 @@ esac
     // A reply needs the selected header from the asynchronous search.
     QTRY_VERIFY(!win->property("selectedContent").toString().isEmpty());
     QTRY_VERIFY(show->isVisible());
+    QTRY_VERIFY(app.current("subject").toString().contains("Winter"));
     app.call("compose", true);
     QTRY_VERIFY(app.item("draftBody")->hasActiveFocus());
     QTest::keyClick(win, Qt::Key_J);

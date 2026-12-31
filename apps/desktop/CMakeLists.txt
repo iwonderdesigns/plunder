@@ -49,6 +49,8 @@ if(APPLE)
     set_source_files_properties("${app_icon}" PROPERTIES MACOSX_PACKAGE_LOCATION Resources)
     target_sources(plunder-desktop PRIVATE "${app_icon}")
     set_target_properties(plunder-desktop PROPERTIES
+        # Editing the executable's rpaths during install invalidates its Mac signature.
+        BUILD_WITH_INSTALL_RPATH TRUE
         MACOSX_BUNDLE_ICON_FILE Plunder.icns
         MACOSX_BUNDLE_BUNDLE_NAME Plunder
         MACOSX_BUNDLE_GUI_IDENTIFIER com.iwonderdesigns.plunder.desktop

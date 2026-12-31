@@ -32,7 +32,7 @@ Rectangle {
             visible: side.app.unified
             Layout.fillWidth: true
             Layout.preferredHeight: 56 - side.app.headerShift
-            Layout.bottomMargin: side.app.headerShift + (side.floating || side.masked ? 0 : side.app.tabSpace)
+            Layout.bottomMargin: side.app.headerShift + (side.floating ? 0 : side.app.tabSpace)
             Layout.leftMargin: side.app.mirroredButtons ? 0 : side.app.buttonClearance
             spacing: 4
             Ink {
@@ -91,7 +91,7 @@ Rectangle {
                 }
                 Tool {
                     id: button
-                    implicitHeight: side.app.unified ? Math.max(30, implicitContentHeight + 6) : 36
+                    implicitHeight: side.app.unified ? Math.max(32, implicitContentHeight + 6) : 36
                     selection: side.app.unified && theme.colors["mail-selection"]
                         ? theme.colors[side.app.active || !current ? "mail-selection" : "mail-inactive"]
                         : theme.colors["selection-quiet"]

@@ -120,7 +120,7 @@ Rectangle {
                     filled: true
                     ink: row.strong ? row.normal : theme.colors["status-warning"]
                 }
-                Ink { text: row.message.time ?? ""; styleName: "key"; font.weight: Font.Normal; color: row.quiet }
+                Ink { text: row.message.time ?? ""; styleName: "time"; color: row.quiet }
             }
         }
         RowLayout {

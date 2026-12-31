@@ -23,6 +23,14 @@ The app is built in Qt Quick. This HTML is a visual reference, not production co
 
 Theme ids are `light`, `mac-dark`, `tokyo-night`, `catppuccin-latte` and `vantablack`.
 
+## Mac mail window
+
+Compare [Light](wireframes/Main.html), [Mac dark](wireframes/Inbox-Mac-Dark.html) and [Sample](wireframes/Start-Sample.html) against the [unified header rules](../DESIGN.md#unified-mac-mail-window). The circles stand in for native window buttons. Qt window grabs omit those AppKit controls. Offscreen Qt uses the classic header even on macOS.
+
+The viewer scopes `color.mailWindow` in tokens.json to `.pl-unified`. Add `is-inactive` to that shell to inspect inactive selection. Keep the four values aligned with [theme.cpp](../apps/desktop/platform/theme.cpp), which supplies them on Cocoa. Keep them out of the shared palette so classic windows and Omarchy retain their colors.
+
+See the [desktop UI review](../docs/mac-ui-review.md) for observed differences and test coverage.
+
 ## Changing something
 
 Edit `tokens.json`, a component or a wireframe, then regenerate `tokens.css` and `index.html` with Node.js 24 or later:

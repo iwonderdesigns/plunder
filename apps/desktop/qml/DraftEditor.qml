@@ -811,6 +811,17 @@ Sheet {
             visible: !editor.inReader
             label: qsTr("Subject")
             Field { id: subject; objectName: "draftSubject"; bare: true; Layout.fillWidth: true; Accessible.name: qsTr("Subject") }
+            SegmentedControl {
+                visible: editor.format === "markdown"
+                options: [qsTr("Source"), qsTr("Split")]
+                names: ["draftSource", "draftSplit"]
+                currentIndex: editor.split ? 1 : 0
+                onActivated: index => {
+                    if (index === currentIndex) return
+                    editor.showQuote()
+                    editor.split = index === 1
+                }
+            }
             Select {
                 objectName: "draftFormat"
                 Accessible.name: qsTr("Message format")
@@ -1036,7 +1047,8 @@ Sheet {
                 onClicked: editor.checkNext(0)
             }
             Tool {
-                objectName: "draftSplit"
+                objectName: "draftTogglePreview"
+                visible: editor.inReader || editor.format !== "markdown"
                 text: editor.split ? qsTr("Source only") : qsTr("Split preview")
                 onClicked: { editor.showQuote(); editor.split = !editor.split }
             }

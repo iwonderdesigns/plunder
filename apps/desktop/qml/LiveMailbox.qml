@@ -1105,7 +1105,7 @@ Pane {
                 visible: live.listShown
                 // Include the native controls in the list half, never in
                 // addition to its width. Keep the split aligned when pinned.
-                readonly property int inner: (live.app.unified ? live.app.listWidth : 359) - 32 - live.app.leadingInset
+                readonly property int inner: live.app.listWidth - 32 - live.app.leadingInset
                 Layout.preferredWidth: inner
                 Layout.minimumWidth: live.narrow ? 0 : inner
                 Layout.maximumWidth: live.narrow ? Infinity : inner
@@ -1514,7 +1514,7 @@ Pane {
                 Layout.fillHeight: true
                 Layout.preferredHeight: splitPane.stacked ? Math.round(live.app.height * 0.36) : -1
                 Layout.maximumHeight: splitPane.stacked ? Math.round(live.app.height * 0.4) : Infinity
-                Layout.preferredWidth: live.app.unified ? live.app.listWidth : 359
+                Layout.preferredWidth: live.app.listWidth
                 Layout.fillWidth: live.narrow || splitPane.stacked
                 visible: live.listShown
                 spacing: 0
@@ -1748,8 +1748,7 @@ Pane {
                             Ink {
                                 objectName: "liveTime"
                                 Layout.rightMargin: star.visible || addresses.visible ? 4 : 0
-                                styleName: "key"
-                                font.weight: Font.Normal
+                                styleName: "time"
                                 muted: true
                                 text: live.current ? live.clock(live.current.received) : ""
                             }

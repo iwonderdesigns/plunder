@@ -6,6 +6,8 @@ import "controls"
 FocusScope {
     id: pane
     required property var app
+    readonly property var selection: app.sampleSelection
+    readonly property bool popupOpen: actions.popupOpen
     readonly property alias rowView: rows
     function reveal() {
         rows.forceActiveFocus()
@@ -26,13 +28,40 @@ FocusScope {
                 objectName: "listToggle"
                 visible: !pane.app.wide
             }
+            Tool {
+                visible: pane.selection.active
+                objectName: "sampleSelectPage"
+                iconOnly: true
+                text: qsTr("Select all loaded conversations")
+                Accessible.checkable: true
+                Accessible.checked: pane.selection.allLoaded
+                CheckMark { anchors.centerIn: parent; on: pane.selection.allLoaded }
+                onClicked: pane.selection.togglePage()
+            }
             Ink {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 styleName: "heading"
                 objectName: "mailboxTitle"
-                text: pane.app.viewTitle
+                text: pane.selection.active ? qsTr("%1 selected").arg(pane.selection.count) : pane.app.viewTitle
             }
             Tool {
+                visible: pane.selection.active
+                text: qsTr("Done")
+                plain: true
+                onClicked: pane.selection.done()
+            }
+            Tool {
+                visible: !pane.selection.active && pane.app.view !== "drafts"
+                enabled: pane.selection.available
+                objectName: "sampleSelect"
+                text: qsTr("Select conversations")
+                glyph: "layers"
+                iconOnly: true
+                onClicked: pane.selection.begin()
+            }
+            Tool {
+                visible: !pane.selection.active
                 objectName: "unreadFilter"
                 iconOnly: true
                 text: qsTr("Unread only")
@@ -49,16 +78,17 @@ FocusScope {
                 muted: true
             }
             Tool {
-                visible: pane.app.narrow
-                Layout.preferredWidth: 240
-                framed: true
-                muted: true
+                visible: pane.app.narrow && !pane.selection.active
+                iconOnly: pane.width - pane.app.leadingInset - pane.app.trailingInset < 612
+                Layout.preferredWidth: iconOnly ? 36 : 240
+                framed: !iconOnly
+                muted: !iconOnly
                 action: pane.app.commands.search
                 glyph: "search"
-                glyphSize: 18
+                glyphSize: iconOnly ? 20 : 18
             }
             Tool {
-                visible: pane.app.narrow || pane.app.unified
+                visible: !pane.selection.active && (pane.app.narrow || pane.app.unified)
                 objectName: "listCompose"
                 iconOnly: true
                 text: qsTr("Compose")
@@ -67,8 +97,25 @@ FocusScope {
             }
         }
         Divider { Layout.bottomMargin: pane.app.tabSpace }
+        SelectionActions {
+            id: actions
+            selection: pane.selection
+            visible: pane.selection.active && pane.app.narrow
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.preferredHeight: 44
+        }
+        Ink {
+            visible: pane.selection.active
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.preferredHeight: 36
+            muted: true
+            styleName: "small"
+            text: qsTr("%1 loaded of %2 matching").arg(pane.app.rows.length).arg(pane.app.rowCount)
+        }
         RowLayout {
-            visible: !!pane.app.query
+            visible: !pane.selection.active && !!pane.app.query
             Layout.leftMargin: 16
             Layout.rightMargin: 16
             Layout.preferredHeight: 44
@@ -127,11 +174,28 @@ FocusScope {
                 if (pane.app.windowed) showCurrent()
                 else Qt.callLater(showCurrent)
             }
-            Keys.onDownPressed: pane.app.commands.next.trigger()
-            Keys.onUpPressed: pane.app.commands.previous.trigger()
-            Keys.onReturnPressed: pane.app.commands.open.trigger()
-            Keys.onEnterPressed: pane.app.commands.open.trigger()
-            Keys.onSpacePressed: pane.app.commands.open.trigger()
+            function step(delta, modifiers) {
+                if (modifiers & Qt.ShiftModifier && pane.selection.available)
+                    pane.selection.select(pane.app.position + delta, true)
+                else (delta > 0 ? pane.app.commands.next : pane.app.commands.previous).trigger()
+            }
+            function activate(modifiers) {
+                if (pane.selection.active || (modifiers & Qt.ControlModifier && pane.selection.available))
+                    pane.selection.select(pane.app.position, modifiers & Qt.ShiftModifier)
+                else pane.app.commands.open.trigger()
+            }
+            Keys.onDownPressed: event => step(1, event.modifiers)
+            Keys.onUpPressed: event => step(-1, event.modifiers)
+            Keys.onReturnPressed: event => activate(event.modifiers)
+            Keys.onEnterPressed: event => activate(event.modifiers)
+            Keys.onSpacePressed: event => activate(event.modifiers)
+            Keys.onPressed: event => {
+                if (event.matches(StandardKey.SelectAll) && pane.selection.available) {
+                    if (!pane.selection.active) pane.selection.begin()
+                    if (!pane.selection.allLoaded) pane.selection.togglePage()
+                    event.accepted = true
+                }
+            }
             ScrollBar.vertical: ScrollBar {}
             EmptyState {
                 anchors.centerIn: parent
@@ -151,16 +215,21 @@ FocusScope {
             delegate: ConversationRow {
                 app: pane.app
                 objectName: "conversation-" + index
-                onHeightChanged: if (selected && !pane.app.installing) Qt.callLater(rows.showCurrent)
+                onHeightChanged: if (index === pane.app.position && !pane.app.installing) Qt.callLater(rows.showCurrent)
                 required property int index
                 width: rows.width
                 message: pane.app.rowAt(index) ?? ({preview: " "})
                 opacity: message.id !== undefined && !pane.app.changingView ? 1 : 0
                 enabled: opacity > 0
-                selected: index === pane.app.position
-                listFocused: rows.activeFocus
+                selecting: pane.selection.active
+                selected: selecting ? pane.selection.contains(message) : index === pane.app.position
+                listFocused: rows.activeFocus && index === pane.app.position
                 accountHue: pane.app.accounts.find(a => a.accountId === message.accountId)?.hue ?? "gray"
-                onActivated: pane.app.openRow(index)
+                onActivated: modifiers => {
+                    if (selecting || (pane.selection.available && (modifiers & (Qt.ControlModifier | Qt.ShiftModifier))))
+                        pane.selection.select(index, modifiers & Qt.ShiftModifier)
+                    else pane.app.openRow(index)
+                }
             }
         }
     }

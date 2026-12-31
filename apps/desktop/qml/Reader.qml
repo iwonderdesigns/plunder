@@ -13,7 +13,8 @@ FocusScope {
     // Archived and trashed mail keeps its original role.
     readonly property string role: mail.origin ?? mail.folder ?? ""
     readonly property bool outgoing: role === "drafts" || role === "sent"
-    readonly property bool popupOpen: toolbar.popupOpen || preview.visible || reminder.visible
+    readonly property bool selecting: app.sampleSelection.active
+    readonly property bool popupOpen: actions.popupOpen || summaryActions.popupOpen || toolbar.popupOpen || preview.visible || reminder.visible
     readonly property string cover: "data:image/svg+xml," + encodeURIComponent(theme.assets.cover)
     property bool showAddress: false
     readonly property string displayedKey: app.messageKey(app.current)
@@ -32,6 +33,7 @@ FocusScope {
         spacing: 0
         ReaderToolbar {
             id: toolbar
+            visible: !reader.selecting
             app: reader.app
             mail: reader.mail
             readonly property int shift: reader.app.bottom ? 0 : reader.app.headerShift
@@ -41,27 +43,59 @@ FocusScope {
             Layout.leftMargin: 16 + (reader.app.narrow ? reader.app.leadingInset : 0)
             Layout.rightMargin: 16 + (reader.app.bottom ? 0 : reader.app.trailingInset)
         }
+        SelectionActions {
+            id: actions
+            visible: reader.selecting
+            selection: reader.app.sampleSelection
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16 + reader.app.trailingInset
+            Layout.preferredHeight: 55 - toolbar.shift
+            Layout.bottomMargin: toolbar.shift
+        }
         Divider {
             Layout.bottomMargin: reader.app.bottom ? 0 : reader.app.tabSpace
             color: reader.mail.id && !reader.app.loaded && !reader.app.detailFailed
                 ? theme.colors["accent-fill"] : theme.colors.divider
         }
         Item {
-            visible: !reader.mail.id
+            visible: reader.selecting || !reader.mail.id
             Layout.fillWidth: true
             Layout.fillHeight: true
-            EmptyState {
+            ColumnLayout {
                 anchors.centerIn: parent
                 width: parent.width - 32
-                glyph: "mail"
-                title: qsTr("No conversation selected")
+                spacing: 12
+                EmptyState {
+                    Layout.fillWidth: true
+                    glyph: reader.selecting ? "layers" : "mail"
+                    title: !reader.selecting ? qsTr("No conversation selected")
+                        : reader.app.sampleSelection.count === 1 ? qsTr("1 conversation selected")
+                        : qsTr("%1 conversations selected").arg(reader.app.sampleSelection.count)
+                }
+                Ink {
+                    Layout.fillWidth: true
+                    visible: reader.selecting
+                    horizontalAlignment: Text.AlignHCenter
+                    muted: true
+                    text: !reader.app.sampleSelection.count ? qsTr("Select conversations from the list.")
+                        : [...new Set(reader.app.sampleSelection.picked.map(m => m.account))].join(", ")
+                }
+                SelectionActions {
+                    id: summaryActions
+                    Layout.alignment: Qt.AlignHCenter
+                    visible: reader.selecting && reader.app.sampleSelection.count > 0 &&
+                        reader.width >= implicitWidth + 32 && reader.height >= 300
+                    expanded: true
+                    selection: reader.app.sampleSelection
+                }
             }
         }
         MessageScroll {
             id: scroll
             objectName: "messageScroll"
             focus: true
-            visible: !!reader.mail.id
+            visible: !reader.selecting && !!reader.mail.id
             Layout.fillHeight: true
             Layout.fillWidth: true
             contentHeight: article.implicitHeight + 48
@@ -126,8 +160,7 @@ FocusScope {
                     Ink {
                         Layout.rightMargin: 4
                         text: reader.mail.time ?? ""
-                        styleName: "key"
-                        font.weight: Font.Normal
+                        styleName: "time"
                         muted: true
                     }
                     Tool {
@@ -211,10 +244,36 @@ FocusScope {
                 Image {
                     visible: !!reader.mail.previewCover
                     Layout.fillWidth: true
-                    Layout.preferredHeight: Math.min(240, article.width * .35)
+                    objectName: "sampleCover"
+                    Layout.preferredHeight: reader.app.coverHeight(article.width)
                     source: visible ? reader.cover : ""
                     fillMode: Image.PreserveAspectCrop
                     clip: true
+                    // Paint only the four corner cutouts. Works with the software renderer too.
+                    Repeater {
+                        model: 4
+                        Canvas {
+                            required property int index
+                            readonly property color surface: theme.colors["surface-window"]
+                            width: theme.assets.sizes["radius-sm"]
+                            height: width
+                            x: index & 1 ? parent.width - width : 0
+                            y: index & 2 ? parent.height - height : 0
+                            onSurfaceChanged: requestPaint()
+                            onPaint: {
+                                const ctx = getContext("2d")
+                                ctx.reset()
+                                ctx.fillStyle = surface
+                                ctx.translate(index & 1 ? width : 0, index & 2 ? height : 0)
+                                ctx.scale(index & 1 ? -1 : 1, index & 2 ? -1 : 1)
+                                ctx.beginPath()
+                                ctx.moveTo(0, 0)
+                                ctx.arc(width, width, width, Math.PI, 1.5 * Math.PI)
+                                ctx.closePath()
+                                ctx.fill()
+                            }
+                        }
+                    }
                     Accessible.role: Accessible.Graphic
                     Accessible.name: qsTr("Cover illustration of mountains at sunrise")
                 }
@@ -250,7 +309,7 @@ FocusScope {
             }
         }
         Tool {
-            visible: !!reader.mail.id
+            visible: !reader.selecting && !!reader.mail.id
             Layout.fillWidth: true
             Layout.margins: 24
             Layout.topMargin: 8

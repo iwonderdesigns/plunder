@@ -1,6 +1,6 @@
 # Plunder · Design guide
 
-**Status** First draft, 28 December 2026. For anyone building or reviewing Plunder's interface, including coding agents and plugin authors.
+**Status** Draft updated 31 December 2026. For anyone building or reviewing Plunder's interface, including coding agents and plugin authors.
 
 This guide turns the [plan](PLAN.md), the [product decisions](DECISIONS.md) and the nine [mockups](mockups) into rules you can build from. When sources disagree, follow this order: DECISIONS.md, PLAN.md, this guide, then the mockups.
 
@@ -34,7 +34,7 @@ The plan asks for "a quiet, fast desktop mail client" that works entirely from t
 
 All sizes are logical pixels.
 
-### Window widths (Plan)
+### Default window widths (Plan)
 
 | Window width | Panes |
 | --- | --- |
@@ -52,6 +52,8 @@ All sizes are logical pixels.
 
 ### Main window
 
+Use this arrangement for Linux and classic Mac windows. The unified Mac mail window changes the first row as described below.
+
 | Region | Contents, in order |
 | --- | --- |
 | Sidebar | Compose, mail views with unread counts, Accounts, Labels, plugin sections. Profile and Preferences stay pinned at the bottom. |
@@ -66,13 +68,23 @@ All sizes are logical pixels.
 - Limit message text to about 72 characters per line, aligned to the leading edge of the reader. Images and wide mail may use the full width. *(Proposed)*
 - Preferences is a 1100 × 800 window with a 248 sidebar. Each pane has labels on the left and one control column on the right.
 
+### Unified Mac mail window
+
+Use [Main](design/wireframes/Main.html) and [Inbox-Mac-Dark](design/wireframes/Inbox-Mac-Dark.html) at 1440 × 1024 for the docked state. [Start-Sample](design/wireframes/Start-Sample.html) shows the Sample label. This layout applies to the Cocoa mail window with expanded client area support (Qt 6.9+). Preferences and separate dialogs keep their own headers.
+
+- **One 56 px row.** Hide the visible title while keeping the window name available to the system. Let AppKit position the window buttons. Measure their actual edge and clearance again after full screen or a display change, including when the system and app use opposite reading directions. Align controls to the buttons without moving the bottom divider. Blank space drags the window and double-click follows the system setting. Controls take precedence.
+- **Docked.** Put the sidebar toggle at the trailing edge of the sidebar header. Reserve the space between the window buttons and toggle for the muted Sample label in sample mail. Start navigation directly below. Move Compose to a 36 × 36 square-pen button after Filter in the list header. Keep Search at the trailing edge of the reader toolbar. When visible, the 40 px tab strip sits below the header across the panes.
+- **Hidden.** Move the toggle to the start of the list header or the single visible pane, after any native buttons on that edge. Move Sample into the visible toolbar. Keep Compose available in the single-pane reader after More. Preserve Back before the mail actions. Collapse Search to an icon and move secondary actions to More as space runs out.
+- **Interaction.** The button and View menu share **Hide Sidebar** and **Show Sidebar**. Above the docking threshold, hiding affects only this window. Keep its choice across resizing, along with selection, query and scroll position. Return focus to mail if the focused sidebar disappears. Below the threshold the same command opens or dismisses the drawer without changing the docked choice. Keep it unavailable during lock, masking and modal editing.
+- **Widths.** Dock by default at 1120 and above. Turning off **Collapse sidebar in narrow windows** permits docking from 960, with the sidebar and list shrinking toward their minimums. Below 900, keep one mail pane. The classic layout retains the full sidebar Compose button and uses the menu icon for its drawer.
+
 ## 3. Color
 
 Components use semantic tokens only, never raw colors or theme keys.
 
 ### Tokens
 
-The Light column follows the Mac mockups. The Mac dark column is proposed, as no mockup covers it. Tokyo Night is the test fixture and comes from the mapping below.
+The Light column follows the Mac mockups. See Inbox-Mac-Dark for the dark reference. Tokyo Night is the test fixture and comes from the mapping below.
 
 | Token | Use | Light | Mac dark | Tokyo Night |
 | --- | --- | --- | --- | --- |
@@ -94,6 +106,17 @@ The Light column follows the Mac mockups. The Mac dark column is proposed, as no
 | `status-success` | Connected, completed | `#146329` | `#5fd07a` | `#9ece6a` |
 | `status-warning` | Needs attention, held | `#7a4b00` | `#f0b95a` | `#e0af68` |
 | `status-danger` | Failed, destructive | `#a81e14` | `#ff8a80` | `#f7768e` |
+
+### Mac mail sidebar
+
+Use these overrides only in the unified Light and Mac dark mail window. Other themes and classic windows retain the shared roles above. Keep the conversation selection independent of window activation.
+
+| Role | Use | Light | Mac dark | Shared fallback |
+| --- | --- | --- | --- | --- |
+| `mail-sidebar` | Dock and drawer background | `#f3f3f5` | `#252528` | `surface-sidebar` |
+| `mail-selection` | Current view in an active window and navigation hover | `#dfe5ed` | `#414751` | `selection-quiet` |
+| `mail-inactive` | Current view in an inactive window | `#e6e6e8` | `#363639` | `selection-quiet` |
+| `mail-divider` | Sidebar edge and footer rule | `#d9d9dc` | `#39393d` | `divider-sidebar` |
 
 ### Following an Omarchy theme
 
@@ -152,7 +175,8 @@ Use the system interface font, and the system monospace font only for times and 
 | Reading | 16 / 26 | 400 | Message body, composer |
 | Interface | 14 / 20 | 400 | Sidebar, buttons, fields, subject in list |
 | Interface strong | 14 / 20 | 600 | Unread sender, sender in reader |
-| Small | 13 / 18 | 400 | Preview, time, description, section label |
+| Small | 13 / 18 | 400 | Preview, description, section label |
+| Time | 12 / 16 | 400 | Message and reminder times, monospace |
 | Keycap | 12 / 16 | 500 | Shortcut hints |
 
 Message text size is a user setting and does not affect the interface. Interface text follows the system text scale.
@@ -343,6 +367,7 @@ The mockups remain the visual direction. Build these details differently.
 | Mockup | Shows | Build |
 | --- | --- | --- |
 | All | KMail name, including the shortcut preset | Plunder (L01) |
+| Mac inbox | Separate title and sidebar Compose button | Unified 56 px header, sidebar toggle and list Compose icon on supported windows |
 | Inboxes | The star takes the unread dot's place, so a starred unread row is ambiguous | Separate positions |
 | Inboxes | Read and unread senders both bold | Semibold for unread only |
 | Omarchy inbox | Selected row and focused row look the same | Separate selection and focus |
@@ -356,7 +381,7 @@ The mockups remain the visual direction. Build these details differently.
 | Buttons | Mix of "Add Account" and "Mark complete" | Sentence case |
 | Sidebar | "Settings" opens "Preferences" | Preferences in both places |
 
-**Screens still to design:** first run, composer, palette and search workspace, pending operations, lock and privacy screens, multi-select, contacts, invitations, AI requests, the 900–1119 layout, Mac dark, and empty and error states. Start with the ones the early preview needs: first run, composer, search and pending mail.
+See the [screen inventory](design/wireframes.json) for the current references. The [drawer](design/wireframes/Drawer.html) illustrates the intermediate layout. Use the unified Mac rules above for its native header.
 
 ## 13. Settled and open
 
@@ -372,6 +397,7 @@ Settled by the owner on 28 December 2026 and recorded in [DECISIONS.md](DECISION
 
 - [ ] Uses semantic tokens only, in Light, Mac dark, Tokyo Night, one light Omarchy theme and one monochrome theme.
 - [ ] Works at 640 × 480, 800 × 1000, 1024 × 768, 1100 × 800 and 1440 × 1024 as applicable.
+- [ ] On Mac, check docked, hidden and drawer states, inactive selection, tab placement, native button clearance and focus after resizing. Verify the View command and toolbar button agree.
 - [ ] Every action works from the keyboard, focus is visible, and Escape returns to the right place.
 - [ ] Matches its wireframe side by side at the listed size, and each component matches the sizes in its note.
 - [ ] Anything specified but not built is listed in the README.

@@ -179,6 +179,18 @@
   --chip-ink: #10111b;
   --shadow-popover: 0 8px 24px #000000b3;
 }
+[data-theme="light"] .pl-unified {
+  --mail-sidebar: #f3f3f5;
+  --mail-selection: #dfe5ed;
+  --mail-inactive: #e6e6e8;
+  --mail-divider: #d9d9dc;
+}
+[data-theme="mac-dark"] .pl-unified {
+  --mail-sidebar: #252528;
+  --mail-selection: #414751;
+  --mail-inactive: #363639;
+  --mail-divider: #39393d;
+}
 :root {
   --space-4: 4px;
   --space-8: 8px;
@@ -198,3 +210,4 @@
 .text-ui-strong { font-family: var(--font-ui); font-size: 14px; line-height: 20px; font-weight: 600; }
 .text-small { font-family: var(--font-ui); font-size: 13px; line-height: 18px; font-weight: 400; }
 .text-key { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 500; }
+.text-time { font-family: var(--font-mono); font-size: 12px; line-height: 16px; font-weight: 400; }

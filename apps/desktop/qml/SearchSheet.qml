@@ -13,10 +13,16 @@ Sheet {
         if (!mode) return []
         const c = app.commands
         const term = input.text.trim().toLowerCase()
+        const icons = {
+            "message.archive": c.restorable ? "inbox" : "archive",
+            "message.star": "star", "message.read": c.mail?.unread ? "mail-open" : "mail",
+            "message.reply": "reply", "draft.new": "square-pen", "mailbox.undo": "undo-2",
+            "message.trash": "trash-2", "window.preferences": "settings", "window.shortcuts": "keyboard"
+        }
         const choices = mode === 2 ? app.views :
             [c.archive, c.star, c.read, c.reply, c.compose, c.undo, c.trash, c.preferences, c.help]
                 .filter(item => item.enabled)
-                .map(item => ({name: item.text, command: item, keys: item.keys}))
+                .map(item => ({name: item.text, icon: icons[item.commandId], command: item, keys: item.keys}))
         return choices.filter(item => item.name.toLowerCase().includes(term))
     }
     function switchMode(next) {
@@ -67,20 +73,12 @@ Sheet {
             Keys.onDownPressed: choices.incrementCurrentIndex()
             Keys.onUpPressed: choices.decrementCurrentIndex()
         }
-        RowLayout {
-            Layout.fillWidth: true
-            spacing: 4
-            Repeater {
-                model: sheet.modes
-                Tool {
-                    required property int index
-                    required property string modelData
-                    text: modelData
-                    current: index === sheet.mode
-                    Accessible.selected: current
-                    onClicked: sheet.switchMode(index)
-                }
-            }
+        SegmentedControl {
+            objectName: "paletteModes"
+            Layout.leftMargin: 4
+            options: sheet.modes
+            currentIndex: sheet.mode
+            onActivated: index => sheet.switchMode(index)
         }
         ListView {
             id: choices
@@ -99,6 +97,7 @@ Sheet {
                 Accessible.selected: current
                 text: modelData.name
                 glyph: modelData.icon ?? ""
+                glyphSize: 18
                 hint: modelData.keys ?? ""
                 onClicked: sheet.activate(index)
             }

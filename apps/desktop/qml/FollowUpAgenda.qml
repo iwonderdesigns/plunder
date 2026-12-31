@@ -86,8 +86,7 @@ FocusScope {
                 leftPadding: 12
                 rightPadding: 8
                 text: pane.due(entry.item)
-                styleName: "key"
-                font.weight: Font.Normal
+                styleName: "time"
                 wrapMode: Text.WordWrap
                 muted: true
             }

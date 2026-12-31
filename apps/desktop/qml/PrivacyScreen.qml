@@ -31,35 +31,37 @@ Item {
         Accessible.ignored: true
         Mask { over: bars }
     }
-    ColumnLayout {
-        anchors.fill: parent
-        spacing: 0
-        Item { visible: screen.app.unified && tabs.visible; Layout.preferredHeight: 56 }
-        Item {
-            id: tabs
-            objectName: "maskedTabs"
-            readonly property var source: screen.app.mailTabStrip
-            visible: source.pages.length > 1
-            Layout.fillWidth: true
-            Layout.preferredHeight: 39
-            Row {
-                anchors.fill: parent
-                spacing: 2
-                Repeater {
-                    model: tabs.source.pages
-                    Tool {
-                        required property var modelData
-                        required property int index
-                        enabled: false
-                        inert: true
-                        width: Math.min(200, (tabs.width - 100) / tabs.source.pages.length)
-                        current: index === tabs.source.active
-                        text: screen.app.maskedName(modelData.view)
-                    }
+    Item {
+        id: tabs
+        objectName: "maskedTabs"
+        readonly property var source: screen.app.mailTabStrip
+        visible: source.pages.length > 1
+        y: screen.app.unified ? 56 : 0
+        width: parent.width
+        height: source.height
+        z: 1
+        Divider { anchors.bottom: parent.bottom; width: parent.width }
+        Row {
+            anchors.fill: parent
+            spacing: 2
+            Repeater {
+                model: tabs.source.pages
+                Tool {
+                    required property var modelData
+                    required property int index
+                    enabled: false
+                    inert: true
+                    width: Math.min(200, (tabs.width - 100) / tabs.source.pages.length)
+                    current: index === tabs.source.active
+                    text: screen.app.maskedName(modelData.view)
                 }
             }
         }
-        Divider { visible: tabs.visible }
+    }
+    ColumnLayout {
+        anchors.fill: parent
+        anchors.topMargin: !screen.app.unified && tabs.visible ? tabs.height : 0
+        spacing: 0
         RowLayout {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -86,8 +88,8 @@ Item {
                 columnSpacing: 0
                 ColumnLayout {
                     visible: screen.listShown && !screen.app.narrow
-                    Layout.preferredWidth: screen.app.bottom ? -1 : 359
-                    Layout.maximumWidth: screen.app.bottom ? Infinity : 359
+                    Layout.preferredWidth: screen.app.bottom ? -1 : screen.app.listWidth
+                    Layout.maximumWidth: screen.app.bottom ? Infinity : screen.app.listWidth
                     Layout.preferredHeight: screen.app.bottom ? Math.round(screen.height * 0.4) : -1
                     Layout.maximumHeight: screen.app.bottom ? Math.round(screen.height * 0.4) : Infinity
                     Layout.fillWidth: screen.app.bottom
@@ -98,7 +100,7 @@ Item {
                         Layout.leftMargin: 16 + screen.app.leadingInset
                         Layout.rightMargin: 16
                         spacing: 4
-                        Tool { visible: !screen.app.wide; enabled: false; inert: true; iconOnly: true; glyph: "menu" }
+                        Tool { visible: !screen.app.wide; enabled: false; inert: true; iconOnly: true; glyph: screen.app.unified ? "sidebar" : "menu" }
                         Ink {
                             objectName: "maskedTitle"
                             Layout.fillWidth: true
@@ -107,7 +109,7 @@ Item {
                         }
                         Tool { enabled: false; inert: true; iconOnly: true; glyph: "filter" }
                     }
-                    Divider {}
+                    Divider { Layout.bottomMargin: screen.app.tabSpace }
                     MaskedList { visible: parent.visible }
                 }
                 Rectangle {
@@ -150,7 +152,7 @@ Item {
                             onClicked: screen.app.manualPrivacy = false
                         }
                     }
-                    Divider {}
+                    Divider { Layout.bottomMargin: screen.app.bottom ? 0 : screen.app.tabSpace }
                     MaskedList { visible: screen.app.narrow && screen.listShown }
                     Item {
                         id: page
@@ -196,7 +198,7 @@ Item {
                             Rectangle {
                                 visible: !!screen.mail?.previewCover
                                 Layout.fillWidth: true
-                                Layout.preferredHeight: Math.min(240, parent.width * .35)
+                                Layout.preferredHeight: screen.app.coverHeight(parent.width)
                                 radius: theme.assets.sizes["radius-sm"]
                                 color: theme.colors["selection-quiet"]
                             }

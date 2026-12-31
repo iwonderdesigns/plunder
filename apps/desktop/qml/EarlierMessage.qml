@@ -29,7 +29,7 @@ ColumnLayout {
             Glyph { name: earlier.expanded ? "chevron-down" : "chevron-right"; size: 18; ink: theme.colors["text-muted"] }
             Ink { text: earlier.message?.sender ?? ""; styleName: "ui-strong" }
             Ink { Layout.fillWidth: true; muted: true; text: earlier.expanded ? "" : earlier.message?.body ?? "" }
-            Ink { text: earlier.message?.time ?? ""; styleName: "key"; font.weight: Font.Normal; muted: true }
+            Ink { text: earlier.message?.time ?? ""; styleName: "time"; muted: true }
         }
     }
     Ink {

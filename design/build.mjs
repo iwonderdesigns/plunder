@@ -20,6 +20,11 @@ for (const { id } of themes) {
   for (const token of [...t.color.tokens, ...t.shadow.tokens]) css += line(token.name, value(token, id))
   css += '}\n'
 }
+for (const [id, colors] of Object.entries(t.color.mailWindow)) {
+  css += `[data-theme="${id}"] .pl-unified {\n`
+  for (const [name, color] of Object.entries(colors)) css += line(name, color)
+  css += '}\n'
+}
 css += ':root {\n'
 for (const token of [...t.spacing.tokens, ...t.radius.tokens]) css += line(token.name, token.value)
 for (const [name, family] of Object.entries(t.type.families)) css += line(`font-${name}`, family)
@@ -51,6 +56,14 @@ for (const token of t.color.tokens) {
   if (cells) ['light', 'mac-dark', 'tokyo-night'].forEach((id, i) => {
     if (!cells[i].includes(value(token, id))) problems.push(`DESIGN.md and tokens.json disagree on ${token.name} in ${id}`)
   })
+}
+const mailRoles = Object.keys(t.color.mailWindow.light)
+for (const name of mailRoles) {
+  const cells = guide.get(name)
+  for (const [index, id] of ['light', 'mac-dark'].entries()) {
+    if (!cells?.[index].includes(t.color.mailWindow[id][name]))
+      problems.push(`DESIGN.md and tokens.json disagree on ${name} in ${id}`)
+  }
 }
 if (!guide.has('surface-window')) problems.push('The color table in DESIGN.md was not found')
 
@@ -90,6 +103,10 @@ iframe{border:0;display:block}.comp iframe{width:100%;border:1px solid var(--div
 <div class="scroll"><table><tr><th>Name</th>${themes.map(x => `<th>${esc(x.name)}</th>`).join('')}<th>Use</th></tr>
 ${t.color.tokens.map(k => `<tr><td><code>${k.name}</code></td>${themes.map(x => `<td class="v"><i style="background:${value(k, x.id)}"></i>${value(k, x.id)}</td>`).join('')}<td>${esc(k.usage)}</td></tr>`).join('\n')}
 </table></div>
+<h3>Unified Mac mail sidebar</h3>
+<table><tr><th>Name</th><th>Mac light</th><th>Mac dark</th><th>Shared fallback</th></tr>
+${mailRoles.map(name => `<tr><td><code>${name}</code></td>${['light', 'mac-dark'].map(id => `<td class="v"><i style="background:${t.color.mailWindow[id][name]}"></i>${t.color.mailWindow[id][name]}</td>`).join('')}<td>${esc(guide.get(name)?.[2].replaceAll('`', '').trim() ?? '')}</td></tr>`).join('\n')}
+</table>
 <h3>Type</h3>
 <table>${styles.map(s => `<tr><td class="${s.name}">Winter field notes</td><td><code>${s.name}</code></td><td>${s.fontSize} / ${s.lineHeight}, ${s.fontWeight}</td><td>${esc(s.usage)}</td></tr>`).join('\n')}</table>
 <h3>Spacing, radius and shadow</h3>
@@ -120,4 +137,4 @@ for (const [file, text] of [['tokens.css', css], ['index.html', html]]) {
   else if (!fs.existsSync(at(file)) || read(file) !== text) problems.push(`${file} is out of date. Run node design/build.mjs`)
 }
 if (problems.length) { console.error(problems.join('\n')); process.exit(1) }
-console.log(`${t.color.tokens.length} colors, ${themes.length} themes, ${components.length} components, ${screens.length} screens`)
+console.log(`${t.color.tokens.length} shared colors, ${mailRoles.length} Mac mail colors, ${themes.length} themes, ${components.length} components, ${screens.length} screens`)

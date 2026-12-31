@@ -8,7 +8,7 @@ Item {
     required property var app
     required property var editor
     readonly property var mail: app.connected ? app.connectedMail.current : app.current
-    readonly property bool selected: app.connected ? app.connectedMail.canEdit : app.ready && !app.inAgenda && !!mail
+    readonly property bool selected: app.connected ? app.connectedMail.canEdit : app.ready && !app.inAgenda && !app.sampleSelection.active && !app.sampleSelection.busy && !!mail
     readonly property bool draft: mail?.folder === "drafts"
     readonly property bool restorable: app.connected ? !!mail && !mail.inbox : mail?.folder === "archive" || mail?.folder === "trash"
 
@@ -154,7 +154,7 @@ Item {
               live.canUndoBulk ? live.undoTitle : qsTr("Undo last batch")
         defaultSequence: "Ctrl+Z"
         enabled: registry.app.connected ? live.canUndoBulk && !live.searchFocused :
-                 registry.app.ready && (registry.app.pendingMove || !!registry.app.state.undo)
+                 registry.app.ready && !registry.app.sampleSelection.busy && !registry.app.sampleSelection.active && (registry.app.pendingMove || !!registry.app.state.undo)
         // The toast keeps the revision it announced, even if selection changed.
         onTriggered: source => {
             if (registry.app.connected) live.undoBulk()

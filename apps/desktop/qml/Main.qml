@@ -120,6 +120,7 @@ ApplicationWindow {
     onLockedChanged: {
         if (!initialized) return
         if (locked) {
+            selection.clear()
             const present = visible && visibility !== Window.Minimized
             hide()
             if (present) shield.present()
@@ -198,6 +199,7 @@ ApplicationWindow {
     property int position: 0
     // The selected message, so the selection follows it when rows move.
     property string selectedKey: ""
+    function coverHeight(w) { return Math.min(narrow ? 220 : 240, w * .35) }
     function messageKey(m) { return m ? m.accountId + ":" + m.id : "" }
     property string pluginAccount: "work"
     readonly property var followUpAccounts: !locked && !backend.disconnected && backend.preferences ? JSON.parse(backend.preferences) : null
@@ -291,6 +293,8 @@ ApplicationWindow {
     function checkpoint(draft) { return backend.checkpoint(JSON.stringify(draft)) }
     function reconnect() { backend.start() }
     property var committed: ({messages: []})
+    readonly property alias sampleSelection: selection
+    SampleSelection { id: selection; app: win; service: backend; feedback: toast }
     MailboxEdits { id: edits; app: win; service: backend; feedback: toast }
     readonly property var state: edits.project(committed)
     readonly property int pendingCount: edits.pending.length
@@ -555,6 +559,7 @@ ApplicationWindow {
             else if (win.messageKey(result.target) + "/" + result.revision === win.selectedContent)
                 draftReview.present(result)
         }
+        onBulk_finished: (accepted, changed, revision) => selection.finish(accepted, changed, revision)
         onEdited: (token, accepted, revision, movement) => edits.receipt(token, accepted, revision, movement)
         onHeaders: payload => win.updateHeaders(JSON.parse(payload))
         onWindowReady: (token, payload) => win.installWindow(token, JSON.parse(payload))
@@ -594,6 +599,7 @@ ApplicationWindow {
                 win.pendingWindow = false
                 win.changingView = false
                 win.committed = {messages: []}
+                selection.reset()
                 edits.pending = []
                 win.windowed = false
                 win.results = Object.create(null)
@@ -669,6 +675,7 @@ ApplicationWindow {
         live.begin(account)
     }
     function navigate(key) {
+        selection.clear()
         if (key.startsWith("provider:")) { openProvider(key.slice(9)); return }
         if (connected) {
             drawer.close()
@@ -734,6 +741,7 @@ ApplicationWindow {
         if (!narrow || !reading) list.reveal()
     }
     function back() {
+        if (selection.active) { selection.done(); return }
         if (connected) { live.back(); return }
         if (inAgenda) {
             if (workspace.filter) workspace.clearFilter()
@@ -917,7 +925,7 @@ ApplicationWindow {
         if (key.startsWith("provider:") && key !== "provider:*") return accountLabel(key.slice(9))
         return views.find(v => v.key === key)?.name ?? ""
     }
-    readonly property bool mailActive: !draftReview.visible && !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !workspace.popupOpen
+    readonly property bool mailActive: !draftReview.visible && !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !list.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 

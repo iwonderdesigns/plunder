@@ -45,6 +45,10 @@ mod ffi {
         #[qinvokable]
         fn dispatch(&self, payload: &QString) -> bool;
         #[qinvokable]
+        fn bulk(&self, payload: &QString) -> bool;
+        #[qsignal]
+        fn bulk_finished(self: Pin<&mut Self>, accepted: bool, changed: u32, revision: u32);
+        #[qinvokable]
         fn edit(&self, payload: &QString) -> bool;
         #[qsignal]
         fn edited(self: Pin<&mut Self>, token: u32, accepted: bool, revision: u32, movement: u32);
@@ -267,6 +271,7 @@ impl ffi::Mailbox {
                         };
                         let action = match &op {
                             Operation::Edit(_) => "",
+                            Operation::Bulk { .. } => "bulk",
                             Operation::DraftReview { .. } => "check",
                             Operation::Outbox(_) => "outbox",
                             Operation::Checkpoint { draft: Some(_), .. } => "checkpoint",
@@ -299,7 +304,18 @@ impl ffi::Mailbox {
                             Err(e) if e.kind() == io::ErrorKind::InvalidInput => None,
                             Err(e) => return Err(e),
                         };
-                        if action == "check" {
+                        if action == "bulk" {
+                            let accepted = result.is_some();
+                            let reply = result.unwrap_or_default();
+                            let changed = reply["changed"].as_u64().unwrap_or_default() as u32;
+                            let revision = reply["revision"].as_u64().unwrap_or_default() as u32;
+                            if gui
+                                .queue(move |obj| obj.bulk_finished(accepted, changed, revision))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        } else if action == "check" {
                             let data = result.unwrap_or_default().to_string();
                             if gui
                                 .queue(move |obj| obj.draft_checked(QString::from(&data)))
@@ -458,6 +474,15 @@ impl ffi::Mailbox {
             return false;
         };
         let op = Operation::FollowUps(ipc::FollowUps::Schedule { key, time, cancel });
+        self.commands
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(op).is_ok())
+    }
+
+    fn bulk(&self, payload: &QString) -> bool {
+        let Ok(op @ Operation::Bulk { .. }) = serde_json::from_str(&payload.to_string()) else {
+            return false;
+        };
         self.commands
             .as_ref()
             .is_some_and(|tx| tx.try_send(op).is_ok())

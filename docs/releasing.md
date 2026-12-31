@@ -35,7 +35,7 @@ before publication to catch incompatible bundled libraries.
 CMake searches Homebrew’s shared prefix so it can find Qt Quick and QML alongside
 Qt Base. Use a fresh CMake build directory after changing the prefix.
 
-For local checks on a Mac with both SDKs, set
+For local checks, CMake selects the Command Line Tools copy of SDK 26 for the service and core tests when SDK 27 is the default. It respects explicit SDKROOT and CMAKE_OSX_SYSROOT choices. For direct Cargo builds, set
 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk` before
 building. The plugin worker uses a named sandbox profile that macOS kills
 when built with SDK 27.

@@ -67,6 +67,8 @@ While connected, the editor requests a local recovery copy every 500 ms while ed
 
 Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, Widgets, Network, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
 
+On Macs with SDK 27 as the default, install the macOS 26 SDK alongside it. `bin/build` and `bin/test` automatically use the Command Line Tools copy of SDK 26 when available. SDK 27 terminates the bundled plugin workers during sandbox setup. For another installation path or direct Cargo commands, [set SDKROOT](docs/releasing.md).
+
 For formatted mail in connected inboxes, install Qt WebEngine Quick alongside the same Qt version before running `bin/build` (Homebrew `qtwebengine` or Arch `qt6-webengine`). Builds without this module keep the text and structured newsletter previews.
 
 On Omarchy or Arch Linux with Rust installed via rustup, install the build and check packages with `sudo pacman -S --needed base-devel git cmake nodejs npm dbus openssl pam qt6-base qt6-declarative qt6-svg noto-fonts`. For macOS, use the Xcode command line tools and a Qt 6 installation. Set `CMAKE_PREFIX_PATH` to the Qt prefix if CMake cannot find it.
@@ -94,6 +96,8 @@ Both copies of `plunderd` use the same signature. The build caches the signed he
 Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. The layout stays in place with bars over names, subjects and text, and connected accounts are numbered. Times, labels and unread counts stay visible. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
 
 Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
+
+In sample mail, choose **Select conversations** or use Shift+Up or Shift+Down to select a range. Space toggles the current row in selection mode. Command+A (Ctrl+A on Linux) selects the loaded page. Use the toolbar to archive, move to trash, mark read or unread, or label up to 100 messages. Escape or **Done** clears the selection. Undo reverses the last move as a group.
 
 In the search palette, press **Tab** to cycle through Mail, Commands and Go to. Type to filter actions or destinations. Use the arrow keys and Return to choose.
 
@@ -423,7 +427,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Multi-account smart folders, advanced query editing, document text results and search history
 - Pinned and detachable tabs, independent split views, configurable gestures and a desktop activity view. The [connected edit history](docs/read-only-alpha.md#connected-edit-history) is available through the service command
 - Inline mail result rows and provider matches in the palette (section 6, Search and command palette)
-- Configurable Traditional columns, arbitrary Custom fields including plugin fields, real sender photos and selecting several conversations (sections 5 and 6)
+- Configurable Traditional columns, arbitrary Custom fields including plugin fields and real sender photos (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
 - Choosing a color for a connected account. Colors are currently assigned in account order (section 3)
