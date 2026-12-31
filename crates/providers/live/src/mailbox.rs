@@ -259,18 +259,28 @@ impl Profile {
         tx.commit()?;
         Ok(())
     }
+    pub(super) fn archive_help(&self, a: &str) -> Result<Option<&'static str>> {
+        let roles = self.destinations(a)?;
+        if roles.archive.is_some() {
+            return Ok(None);
+        }
+        // Older caches predate X-GM-EXT-1 discovery. Use the configured
+        // host only for guidance, never to authorize a Gmail label edit.
+        let gmail = roles.gmail_labels
+            || matches!(self.account(a)?,
+            Some((Config::Imap {host, ..}, _, _)) if host.eq_ignore_ascii_case("imap.gmail.com"));
+        Ok(Some(if gmail {
+            "show-all-mail"
+        } else {
+            "check-archive"
+        }))
+    }
+
     pub fn status(&self, desktop: bool) -> Result<()> {
         for mut row in self.counts()? {
             if desktop && let Some(a) = row["account"].as_str() {
                 let archive_help = if row["provider"] == "imap" && row["writable"] == true {
-                    let roles = self.destinations(a)?;
-                    if roles.gmail_labels && roles.archive.is_none() {
-                        Some("show-all-mail")
-                    } else if roles.archive.is_none() {
-                        Some("check-archive")
-                    } else {
-                        None
-                    }
+                    self.archive_help(a)?
                 } else {
                     None
                 };
