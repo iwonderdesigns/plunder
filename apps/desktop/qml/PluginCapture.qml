@@ -46,4 +46,31 @@ Rectangle {
         Item { Layout.fillHeight: true }
         Ink { text: qsTr("Developer preview · No account access granted"); muted: true }
     }
+
+    ColumnLayout {
+        visible: frame.kind === "preferences"
+        anchors.fill: parent
+        anchors.margins: 32
+        spacing: 12
+        Ink { text: qsTr("Preferences  /  Plugins"); muted: true }
+        Ink { Layout.fillWidth: true; styleName: "heading"; text: frame.report.name }
+        Divider {}
+        Repeater {
+            model: frame.report.preferences
+            SettingRow {
+                id: pref
+                required property var modelData
+                label: modelData.label
+                SettingSwitch { visible: pref.modelData.type === "toggle"; checked: !!pref.modelData.value }
+                Ink { Layout.preferredWidth: 380; visible: pref.modelData.type === "time"; text: String(pref.modelData.value) }
+            }
+        }
+        Item { Layout.fillHeight: true }
+        Divider {}
+        Ink {
+            Layout.fillWidth: true
+            text: frame.report.decision?.cancel ?? qsTr("Developer preview · Synthetic settings")
+            color: theme.colors[frame.report.decision?.cancel ? "status-danger" : "text-muted"]
+        }
+    }
 }

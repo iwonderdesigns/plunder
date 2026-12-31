@@ -304,6 +304,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The SDK guide and coding-agent skill cover the local author walkthrough, archive pins and native preview scope.
 - Native reports include the display name, permission list, preference controls, sidebar metadata and synthetic header for Qt captures.
 - Qt draws synthetic access reviews offscreen before any profile, tray or service initialization.
+- Preference captures show active toggles, time fields and cancellation text in the host theme.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**

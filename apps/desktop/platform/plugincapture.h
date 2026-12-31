@@ -42,6 +42,8 @@ inline int capturePlugin(const QString &destination) {
   };
   if (!capture("access", 0, {800, 720}))
     return 1;
+  if (!report["preferences"].toArray().isEmpty() && !capture("preferences", 0, {1100, 800}))
+    return 1;
   std::puts(QJsonDocument(files).toJson(QJsonDocument::Compact).constData());
   return 0;
 }
