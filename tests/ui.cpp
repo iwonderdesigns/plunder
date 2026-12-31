@@ -4522,7 +4522,7 @@ esac
         "test \"$1\" = provider\n"
         "case \"$2\" in\n"
         " status) while test -e hold-status; do sleep 0.05; done\n"
-        " echo '{\"account\":\"lab\",\"status\":\"connected\",\"generation\":\"v1\",\"sender\":\"lab@example.invalid\",\"identities\":[\"lab@example.invalid\",\"alias@example.invalid\"],\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
+        " echo '{\"account\":\"lab\",\"status\":\"connected\",\"generation\":\"v1\",\"sender\":\"lab@example.invalid\",\"identities\":[\"lab@example.invalid\",\"alias@example.invalid\"],\"reminderScope\":\"reviewed\",\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
         " tick) echo '{\"headers\":42,\"arrivals\":0}' >&2; exec sleep 15 ;;\n"
         " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced\n"
         " test \"$PLUNDER_DESKTOP_PROGRESS\" = 1\n"
@@ -4541,7 +4541,7 @@ esac
         "\"label\":\"'\"$label\"'\",\"starred\":'\"$star\"',\"writable\":true,\"gmail\":true,\"inbox\":true,\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
         " else echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":0,\"headers\":[]}' ; fi ;;\n"
         " viewed) cat >> viewed; echo '{\"generation\":\"v1\",\"unread\":0,\"badges\":{\"inbox\":0}}' ;;\n"
-        " manage) test \"$3\" = lab; data=$(cat); echo \"$data\" > snoozed; echo '{}' ;;\n"
+        " manage) test \"$3\" = lab; data=$(cat); case \"$data\" in *follow-up*) echo \"$data\" > reminder ;; *) echo \"$data\" > snoozed ;; esac; echo '{}' ;;\n"
         " local-label) test \"$3\" = lab; test \"$(cat)\" = '{\"generation\":\"v1\",\"id\":\"remote-1\",\"label\":\"Studio\"}'\n"
         " touch tagged; echo '{\"generation\":\"v1\"}' ;;\n"
         " edit) test \"$3\" = lab; data=$(cat)\n"
@@ -4693,6 +4693,22 @@ esac
     QTRY_VERIFY(!notice->isVisible());
     QVERIFY(body->property("text").toString().contains("Review"));
 #endif
+    QTRY_VERIFY(!app.providers.busy());
+    app.choose("liveFollowUp");
+    QTRY_VERIFY(app.popupVisible("liveFollowUpSheet"));
+    capture("Live-Follow-Up");
+    app.click("liveSetReminder");
+    QFile reminder(app.dir.filePath("reminder"));
+    QTRY_VERIFY(reminder.exists() && !app.providers.busy());
+    QTRY_COMPARE(app.item("liveProblem")->property("text").toString(), QString("Follow-ups updated"));
+    app.click("dismissFeedback");
+    QTRY_VERIFY(!app.item("liveProblem")->isVisible());
+    QVERIFY(reminder.open(QIODevice::ReadOnly));
+    const auto schedule = QJsonDocument::fromJson(reminder.readAll()).object();
+    QCOMPARE(schedule["scope"].toString(), QString("reviewed"));
+    QCOMPARE(schedule["id"].toString(), QString("remote-1"));
+    QCOMPARE(schedule["generation"].toString(), QString("v1"));
+    QVERIFY(schedule["due"].toInteger() > QDateTime::currentSecsSinceEpoch() + 3500);
     app.choose("liveSnooze");
     QTRY_VERIFY(app.popupVisible("liveSnoozeMenu"));
     QTest::keyClick(app.win,Qt::Key_Return);
@@ -4776,7 +4792,7 @@ esac
                 syncButton->isVisible() && syncButton->isEnabled());
     syncButton->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
-    QTRY_VERIFY(app.item("liveProblem")->isVisible());
+    QTRY_VERIFY(app.item("liveProblem")->isVisible() && app.item("liveProblem")->property("warning").toBool());
     QCOMPARE(list->property("count").toInt(), 1);
     QVERIFY(body->property("text").toString().contains("Review"));
     list->forceActiveFocus();

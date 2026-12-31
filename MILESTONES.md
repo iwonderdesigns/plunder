@@ -12,6 +12,7 @@
 - Connected manual actions use a distinct bundle approval and a fresh single-message plugin workspace. The worker test runs the reviewed bundle without granting automatic hooks.
 - The encrypted mailbox keeps reminder times with their messages through supported IMAP moves. Tests cover matching IDs in two accounts, stale approvals, completion and unified due order.
 - More → Follow up offers an hour, a day or a week and lets readers complete reminders. The connected sidebar opens the unified list and the visible mailbox toasts when the earliest reminder comes due.
+- The desktop test opens the one-message approval and checks its scope, account generation, message ID and one-hour deadline.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
