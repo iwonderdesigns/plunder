@@ -863,3 +863,36 @@ fn preview_only_uses_the_latest_eligible_arrival() {
     );
     assert_eq!(notification_text("🌕🌕🌕", 2), "🌕🌕");
 }
+
+#[test]
+fn sender_mute_keeps_the_latest_other_notification() {
+    let p = fixtures::profile();
+    let mut rule = json!({"action":"mute-sender","generation":p.generation("a").unwrap(),"address":"bad address"});
+    assert_eq!(p.manage("a", &rule), Err(Error::Invalid));
+    rule["address"] = json!("Robot@example.invalid");
+    p.manage("a", &rule).unwrap();
+    let mute = p.muted_sender("a").unwrap();
+    assert_eq!(mute.as_deref(), Some("robot@example.invalid"));
+    assert_eq!(p.muted_sender("b").unwrap(), None);
+    let robot = Header {
+        sender: "Build robot <ROBOT@example.invalid>".into(),
+        received: 2,
+        starred: true,
+        ..Default::default()
+    };
+    let person = Header {
+        sender: "Alex <alex@example.invalid>".into(),
+        received: 1,
+        ..Default::default()
+    };
+    let mut alerts = Alerts::default();
+    alerts.record("all", mute.as_deref(), &person);
+    alerts.record("starred", mute.as_deref(), &robot);
+    assert_eq!(alerts.count, 1);
+    assert_eq!(alerts.latest.unwrap().sender, person.sender);
+    rule["address"] = json!("");
+    p.manage("a", &rule).unwrap();
+    alerts.record("all", p.muted_sender("a").unwrap().as_deref(), &robot);
+    assert_eq!(alerts.count, 2);
+    assert_eq!(alerts.latest.unwrap().sender, robot.sender);
+}

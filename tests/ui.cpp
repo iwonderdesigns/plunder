@@ -4570,6 +4570,7 @@ draft)
 manage)
   case "$(cat)" in
     *privacy-report*) touch report ;;
+    *robot@example.invalid*) test "$3" = lab; touch sender-rule ;;
     *studio@example.invalid*) touch writing ;;
     *) exit 1 ;;
   esac
@@ -4617,6 +4618,14 @@ esac
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("report")) && !app.providers.busy());
     QTRY_COMPARE(app.providers.accounts().first().toMap()["privacyReport"].toMap()["tracker"].toInt(), 2);
     capture("Privacy");
+    QVERIFY(prefs->setProperty("page", 6));
+    QTRY_VERIFY(visualChild(app.win->contentItem(), "mutedSender-lab"));
+    auto *muted = visualChild(app.win->contentItem(), "mutedSender-lab");
+    muted->setProperty("text", "robot@example.invalid");
+    muted->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("sender-rule")) && !app.providers.busy());
+    capture("Notifications");
     QVERIFY(prefs->setProperty("page", 7));
     auto *from = app.item("writingFrom");
     QTRY_VERIFY(from && from->isVisible());

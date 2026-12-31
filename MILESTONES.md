@@ -67,6 +67,7 @@
 - A local notification rule stores one exact sender address per account generation. Clearing it leaves the existing All, Starred or Off setting intact.
 - Sync applies the sender rule before counting eligible notifications or choosing a preview. It parses display names and leaves downloaded messages, badges and reminders intact.
 - Notifications accepts a sender address per connected account. Press Enter or Save to change the rule. Clear and save to resume alerts.
+- Rust verifies a newer muted message cannot replace another preview, including starred mail. Qt saves the address by keyboard on the selected account.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
