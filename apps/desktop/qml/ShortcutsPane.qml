@@ -84,6 +84,7 @@ ScrollView {
         id: row
         required property var command
         readonly property bool editing: pane.target === command
+        onVisibleChanged: if (!visible && editing) pane.cancel()
         readonly property string title: pane.name(command)
         readonly property bool changed: command.assigned !== command.standard
         Layout.fillWidth: true
@@ -295,14 +296,8 @@ ScrollView {
         Divider {}
         BindingRow { command: pane.commands.star }
         Header { visible: pane.commands.pluginCommands.length > 0; text: qsTr("Plugins") }
-        Repeater {
-            model: pane.commands.pluginCommands
-            BindingRow {
-                required property var modelData
-                command: modelData
-                Component.onDestruction: if (pane.target === command) pane.cancel()
-            }
-        }
+        BindingRow { command: pane.commands.followUp; visible: command.registered }
+        BindingRow { command: pane.commands.checkDraft; visible: command.registered }
         Divider { Layout.topMargin: 13 }
         Tool {
             Layout.alignment: Qt.AlignRight

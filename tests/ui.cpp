@@ -1788,6 +1788,74 @@ private slots:
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void pluginCommands() {
+    QVERIFY(plunder({"follow-ups", "enable", "work"}));
+    Desktop app;
+    QVERIFY(app.open());
+    app.win->resize(1100, 800);
+    auto *registry = app.win->property("commands").value<QObject *>();
+    auto *follow = registry->property("followUp").value<QObject *>();
+    auto *check = registry->property("checkDraft").value<QObject *>();
+    QVERIFY(follow && check);
+    QTRY_VERIFY(follow->property("enabled").toBool());
+    QVERIFY(!check->property("enabled").toBool());
+    auto key = [&](Qt::Key k, Qt::KeyboardModifiers mods = {}) {
+      QTest::keyClick(app.win, k, mods);
+    };
+    const auto chord = Qt::ControlModifier | Qt::ShiftModifier;
+    key(Qt::Key_F, chord);
+    QTRY_VERIFY(app.popupVisible("reminderPopover"));
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("reminderPopover"));
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    key(Qt::Key_Tab, Qt::ControlModifier);
+    key(Qt::Key_Tab, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("shortcutPreset")->isVisible());
+    auto *binding = app.item("binding-plugin.draft-tools.check");
+    auto *use = app.item("reassign-plugin.draft-tools.check");
+    QVERIFY(binding && use);
+    binding->forceActiveFocus(Qt::TabFocusReason);
+    key(Qt::Key_Return);
+    key(Qt::Key_F, chord);
+    QTRY_VERIFY(use->isVisible());
+    QCOMPARE(check->property("sequence").toString(), QString("Ctrl+Shift+D"));
+    use->forceActiveFocus(Qt::TabFocusReason);
+    if (auto path = qEnvironmentVariable("PLUNDER_CONFLICT_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(200);
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    key(Qt::Key_Space);
+    QTRY_COMPARE(check->property("sequence").toString(), QString("Ctrl+Shift+F"));
+    QVERIFY(follow->property("sequence").toString().isEmpty());
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("preferencesSheet"));
+    app.call("navigate", "drafts");
+    QTRY_VERIFY(check->property("available").toBool());
+    key(Qt::Key_F, chord);
+    QTRY_VERIFY(app.popupVisible("draftReview"));
+    QTRY_VERIFY(app.item("draftReviewDone")->hasActiveFocus());
+    QCOMPARE(app.item("subjectDecision")->property("text").toString(), QString("Subject check passed"));
+    if (auto path = qEnvironmentVariable("PLUNDER_CHECK_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    key(Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("draftReview"));
+    app.win->resize(800, 1000);
+    key(Qt::Key_J);
+    QTRY_COMPARE(app.current("accountId").toString(), QString("personal"));
+    key(Qt::Key_Return);
+    QTRY_VERIFY(app.item("checkDraft")->isVisible());
+    app.click("checkDraft");
+    QTRY_VERIFY(app.popupVisible("draftReview"));
+    app.click("draftReviewDone");
+    QTRY_VERIFY(!app.popupVisible("draftReview"));
+    QVERIFY(plunder({"follow-ups", "disable", "work"}));
+    QTRY_VERIFY(!follow->property("registered").toBool());
+    QVERIFY(check->property("registered").toBool());
+  }
+
   void shortcutPreferences() {
     Desktop app;
     QVERIFY(app.open());
