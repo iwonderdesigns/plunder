@@ -64,6 +64,11 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - The connected account guide covers role discovery, filter behavior, immediate moves and sync fallback. Native Stalwart 1.x verification remains open.
 <!-- imap-archive -->
 
+**M4.1 Gmail over IMAP**
+
+- A scripted Gmail IMAP server advertised All Mail but no Archive role. Plunder returned no destination even with writable Inbox access.
+<!-- gmail-imap -->
+
 - M4.1 offers edit access at setup and a direct permission control for existing connections. It adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Cross-page selection uses an account-scoped snapshot of up to 5,000 matches and lets users stop after a group. Test against controlled accounts before relying on provider behavior. Desktop bulk edits group selections by account and report partial confirmation. Grouped Undo records confirmed read, star and reversible archive changes in encrypted storage and verifies provider state before reversing. Trash, local labels and IMAP moves remain outside grouped Undo.
 - M4.2 adds a separate encrypted draft store for connected accounts, a shared Drafts view with account-scoped opens, editor checkpoints, revision conflicts, Cc and Bcc, and plain-text quotes for reply, reply all and forward. Attachments are copied into encrypted storage and survive loss of the source file. Wide readers open replies inline with expandable quoted text and independent Cc and Bcc controls. Provider draft sync remains open.
 - M4.3 and M4.10 add debug-only sending for Gmail, JMAP and TLS SMTP. Synthetic tests cover recipient handling, Undo, Pending, restart without automatic dispatch and a lost response. Accepted SMTP copies appear in local Sent with attachments and stay independent of IMAP cursor resets. Optional IMAP filing checks for server copies before uploading. Real delivery and provider-specific filing behavior still need controlled verification.

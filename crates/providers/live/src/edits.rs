@@ -910,6 +910,20 @@ mod tests {
     }
 
     #[test]
+    fn gmail_imap_uses_the_all_role_in_any_language() {
+        let mut commands = vec![];
+        let mut session = imap_fixture(
+            "* CAPABILITY IMAP4rev1 MOVE X-GM-EXT-1\r\na4 OK capabilities\r\n\
+             * LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n\
+             * LIST (\\All \\HasNoChildren) \"/\" \"[Gmail]/Alle Nachrichten\"\r\na5 OK list\r\n",
+            &mut commands,
+        );
+        let roles = session.destinations().unwrap();
+        assert_eq!(roles.archive.as_deref(), Some("[Gmail]/Alle Nachrichten"));
+        assert!(!roles.create_archive);
+    }
+
+    #[test]
     fn imap_unidentified_flags_require_exact_uid_confirmation() {
         let mut commands = Vec::new();
         let mut session = imap_fixture(
