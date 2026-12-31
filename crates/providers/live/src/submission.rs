@@ -202,7 +202,12 @@ impl Profile {
     pub(super) fn guard_summary(&self, a: &str) -> Result<Vec<Value>> {
         Plugin::SEND_GUARDS.into_iter().map(|plugin| {
             let (status, approval) = self.guard_status(a, plugin)?;
-            Ok(json!({"plugin":plugin.id(), "permissions":plugin.permissions(), "status":status, "approval":approval}))
+            let last = self.db.query_row(
+                "SELECT revision,outcome FROM send_guard_results WHERE a=? AND plugin=? AND approval=?",
+                params![a,plugin.id(),approval],
+                |row| Ok(json!({"revision":row.get::<_,i64>(0)?,"outcome":row.get::<_,String>(1)?}))
+            ).optional()?;
+            Ok(json!({"plugin":plugin.id(), "permissions":plugin.permissions(), "status":status, "approval":approval, "lastDecision":last}))
         }).collect()
     }
 
@@ -289,9 +294,18 @@ impl Profile {
         let sender = self.sender(a)?.is_some();
         let (policy, _) = self.subject_status(a)?;
         let pending = self.pending_count(a)? > 0;
+        let generation = self.generation(a)?;
         let guard = policy == "required"
-            && self.run_guard(Plugin::Subject, "Synthetic check") == Some(true)
-            && self.run_guard(Plugin::Subject, " ") == Some(false);
+            && self.guard_grants(a)?.iter().all(|grant| {
+                let blocked = match grant.plugin {
+                    Plugin::Subject => " ",
+                    Plugin::Placeholders => "{{date}}",
+                    Plugin::FollowUps => return false,
+                };
+                grant.current(a, &generation)
+                    && self.run_guard(grant.plugin, "Synthetic check") == Some(true)
+                    && self.run_guard(grant.plugin, blocked) == Some(false)
+            });
         Ok(
             json!({"provider":provider,"sendingEnabled":enabled(),"connected":connected,
             "writable":writable,"senderConfigured":sender,"policy":policy,"guardVerified":guard,
@@ -807,7 +821,7 @@ impl Profile {
         // current connection may disclose the subject of this exact revision.
         let grants = self.guard_grants(a)?;
         // Compare every approval in the same transaction as the state change.
-        let transition = |next: &str, checked: bool, subject_outcome: Option<&str>| -> Result<()> {
+        let transition = |next: &str, checked: bool, decisions: &[&str]| -> Result<()> {
             let tx = self.db.unchecked_transaction()?;
             if self.guard_grants(a)? != grants {
                 return Err(Error::Stale);
@@ -831,7 +845,12 @@ impl Profile {
             {
                 return Err(Error::Stale);
             }
-            if let Some(outcome) = subject_outcome {
+            for (guard, outcome) in grants.iter().zip(decisions) {
+                tx.execute("INSERT OR REPLACE INTO send_guard_results(a,plugin,approval,revision,outcome) VALUES(?,?,?,?,?)",
+                    params![a,guard.plugin.id(),guard.approval,revision,outcome])?;
+                if guard.plugin != Plugin::Subject {
+                    continue;
+                }
                 tx.execute("INSERT INTO subject_decisions(a,revision,recorded,outcome) VALUES(?,?,unixepoch(),?)",params![a,revision,outcome])?;
                 tx.execute("DELETE FROM subject_decisions WHERE a=?1 AND seq <=
                     (SELECT seq FROM subject_decisions WHERE a=?1 ORDER BY seq DESC LIMIT 1 OFFSET 100)",[a])?;
@@ -840,19 +859,20 @@ impl Profile {
             Ok(())
         };
         if grants.is_empty() {
-            transition("uncertain", false, None)?;
+            transition("uncertain", false, &[])?;
             return Ok(None);
         }
         let generation = self.generation(a)?;
-        let has_subject = grants.iter().any(|g| g.plugin == Plugin::Subject);
+        let mut outcomes = vec!["review"; grants.len()];
         if !self.writable(a)? || grants.iter().any(|g| !g.current(a, &generation)) {
-            transition("held", false, has_subject.then_some("review"))?;
+            transition("held", false, &outcomes)?;
             return Ok(Some("held"));
         }
-        transition("checking", false, has_subject.then_some("checking"))?;
-        let mut subject_outcome = None;
+        outcomes.fill("checking");
+        transition("checking", false, &outcomes)?;
+        outcomes.fill("skipped");
         let mut held = None;
-        for grant in &grants {
+        for (grant, outcome) in grants.iter().zip(&mut outcomes) {
             // A change between callbacks must stop the next disclosure.
             let subject: String = {
                 let tx = self.db.unchecked_transaction()?;
@@ -875,13 +895,11 @@ impl Profile {
                 subject
             };
             let decision = check(grant.plugin, &subject);
-            if grant.plugin == Plugin::Subject {
-                subject_outcome = Some(match decision {
-                    Some(true) => "allow",
-                    Some(false) => "cancel",
-                    None => "unavailable",
-                });
-            }
+            *outcome = match decision {
+                Some(true) => "allow",
+                Some(false) => "cancel",
+                None => "unavailable",
+            };
             match decision {
                 Some(true) => continue,
                 Some(false) if grant.plugin == Plugin::Subject => held = Some("subject-required"),
@@ -889,7 +907,7 @@ impl Profile {
             }
             break;
         }
-        transition(held.unwrap_or("uncertain"), true, subject_outcome)?;
+        transition(held.unwrap_or("uncertain"), true, &outcomes)?;
         Ok(held)
     }
 

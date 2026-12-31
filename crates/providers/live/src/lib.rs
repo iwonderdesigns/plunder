@@ -141,6 +141,9 @@ impl Profile {
     a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE, plugin TEXT NOT NULL,
     generation TEXT NOT NULL, scope TEXT NOT NULL, approval TEXT NOT NULL UNIQUE,
     PRIMARY KEY(a,plugin));
+ CREATE TABLE IF NOT EXISTS send_guard_results(
+    a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE, plugin TEXT NOT NULL,
+    approval TEXT, revision INTEGER NOT NULL, outcome TEXT NOT NULL, PRIMARY KEY(a,plugin));
  CREATE TABLE IF NOT EXISTS subject_decisions(
     seq INTEGER PRIMARY KEY,a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
     revision INTEGER NOT NULL, recorded INTEGER NOT NULL, outcome TEXT NOT NULL

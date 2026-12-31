@@ -337,6 +337,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Provider dispatch resolves callbacks by plugin ID. Non-dispatch commands start with an empty registry. All 47 default submission tests passed.
 - Queued and scheduled claims check every required approval before disclosure and again before transport. Any cancellation, unavailable guard or stale grant prevents delivery.
 - Provider status lists sendGuards for each account. Manage send-guard pins changes to the connection and individual approval while retaining legacy subject-check commands.
+- Readiness probes all required guards with synthetic subjects. Account status reports the latest revision and outcome for each current approval without mail content.
 <!-- m55-guards -->
 
 **M5.2 Linux worker isolation**
