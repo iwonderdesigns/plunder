@@ -7,14 +7,14 @@ in callback data do not affect the broker.
 
 | Plugin | Operation | Data and action |
 | --- | --- | --- |
-| Subject check | beforeSend | Subject string and allow or cancel decision |
+| Subject check and Subject placeholders | beforeSend | Subject string and allow or cancel decision |
 | Follow-ups | afterSend, afterReceive, manual reminder | Work headers and Work reminder storage |
 | Follow-ups | Edit reminder | Work reminder storage without mail |
 
 [Connected sending](../providers/live/src/submission.rs) requires an account
 generation and a current approval ID. The service checks the approved bundle
 and subject projection before disclosure. The transaction checks the same
-approval again before dispatch. A revoked or changed requirement holds mail.
+approval set again before dispatch. A revoked or changed requirement holds mail.
 
 [Follow-ups](../store/src/follow_ups.rs) uses the fixed Work account in the
 sample profile. It has no connected provider generation. Schema 11 records

@@ -30,6 +30,7 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [tests](tests/) | Cross-process and native Qt tests | `bin/test` |
 | [sdk](sdk/) | TypeScript plugin contract and simulator | `npm test --workspace @plunder/sdk` |
 | [plugins/blank-subject](plugins/blank-subject/) | Bundled Subject check and its tests | `npm test --workspace @plunder/subject-check` |
+| [plugins/subject-placeholders](plugins/subject-placeholders/) | Optional [subject template guard](docs/read-only-alpha.md#multiple-required-send-guards) | `npm test --workspace @plunder/subject-placeholders` |
 | [plugins/follow-ups](plugins/follow-ups/) | Bundled example and its behavior tests | `npm test --workspace @plunder/follow-ups` |
 | [design](design/) | Tokens, components, wireframes and generator | `npm test --workspace @plunder/design` |
 | [fixtures](fixtures/) | Fictional data compiled into the preview | `cargo test --locked` |

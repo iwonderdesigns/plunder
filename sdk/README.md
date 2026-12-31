@@ -11,7 +11,7 @@ build/plunder-dev plugin create example.subject-check
 build/plunder-dev plugin test plugins/subject-check
 ```
 
-The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports three reviewed bundles, Follow-ups for sample Work, Draft Tools for saved sample drafts and Subject check for controlled sending. Trusted local scaffolds also run in the native developer preview described below.
+The generated test checks startup and shutdown. Add tests for each contribution. The test command runs the selected directory's `test.mjs` with Node. The service supports four reviewed bundles, Follow-ups for sample Work, Draft Tools for saved sample drafts and two [independently approved send guards](../docs/read-only-alpha.md#multiple-required-send-guards) for controlled sending. Trusted local scaffolds also run in the native developer preview described below.
 
 ## Preview changes while editing
 
@@ -139,7 +139,7 @@ The [service demo](../README.md#follow-ups-while-locked) invokes the real `remin
 
 The [Subject check](../docs/read-only-alpha.md#required-subject-check) pilot invokes the bundled synchronous `beforeSend` hook in a separate child. Its header snapshot contains only `subject`. The service checks the account grant and treats a missing or invalid decision as unavailable. An explicit cancellation never crosses the transport boundary.
 
-After changing the reviewed SDK or examples, run `node plugins/follow-ups/bundle.mjs` and `node plugins/follow-ups/bundle.mjs --subject` with the locked TypeScript compiler installed. Review the generated `bundle.js` diff, then run `npm run typecheck`, `npm test` and `bin/test -R '^(apps|installed|desktop)$'`. The workspace tests verify both checked-in bundles are current. Cargo embeds them at build time. The installed service does not require Node or a plugin directory.
+After changing the reviewed SDK or examples, run `node plugins/follow-ups/bundle.mjs` with no arguments, then with `--subject` and `--placeholders` using the locked TypeScript compiler installed. Review the generated `bundle.js` diff, then run `npm run typecheck`, `npm test` and `bin/test -R '^(apps|installed|desktop)$'`. The workspace tests verify the checked-in SDK bundles are current. Cargo embeds them at build time. The installed service does not require Node or a plugin directory.
 
 ## Desktop integration roadmap
 

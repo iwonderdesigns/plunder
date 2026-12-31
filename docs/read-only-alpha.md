@@ -476,12 +476,12 @@ mailboxes, a loopback HTTP server and a local TLS SMTP listener. Python 3
 and OpenSSL are required. No mailbox credentials are needed.
 
 ```sh
-build/plunderd --check-send-guard
-PLUNDER_TEST_GUARD_BIN="$PWD/build/plunderd" cargo test --locked -p plunder-live --lib -- --ignored --exact submission::web_tests::guarded_web_delivery submission::smtp_tests::guarded_smtp_delivery
+build/plunderd --check-send-guards
+PLUNDER_TEST_GUARD_BIN="$PWD/build/plunderd" cargo test --locked -p plunder-live --lib -- --ignored --exact submission::tests::independent_guards_built_workers submission::web_tests::guarded_web_delivery submission::smtp_tests::guarded_smtp_delivery
 ```
 
 The self-test verifies the supervised callback in the service. The transport
-tests invoke its subject worker directly and check cancellation before
+tests invoke both workers directly and check cancellation before
 provider contact, successful acceptance, rejection and lost replies. IMAP
 matching uses a simulated Sent folder. Third-party plugin loading remains
 outside this exercise.
@@ -597,7 +597,7 @@ account. Neither restoring approval nor restarting will send held mail.
 Open **Pending**, choose the message, select **Edit draft**, then review
 and explicitly send or schedule a new revision.
 
-The encrypted profile retains the last 100 guard transitions per account.
+The encrypted profile retains the last 100 Subject check transitions per account.
 Each records a sequence, account alias, revision, time and outcome. It omits
 message content and addresses. An allow decision does not prove delivery.
 
@@ -607,6 +607,45 @@ The service reports `subjectCheck` as `off`, `required` or `review` in
 on stdin. Supply the account's current generation. Echo the status row’s `subjectApproval` as `expectedApproval` (null on first use).
 To revoke, set `required` to false, include the current approval and omit
 `permissions`. An obsolete confirmation cannot disable a replacement check.
+
+### Multiple required send guards
+
+For controlled sending, **Subject placeholders** stops subjects containing
+an unfilled pair such as `Meeting {{date}}`. It can run alone or alongside
+Subject check. Each guard receives only the saved subject, with its own
+approval for the account, connection and bundled code. Neither can edit mail.
+
+Run `build/plunderd --check-send-guards` for an offline probe. To manage
+guards in a sending-enabled development profile, read `provider status`.
+The account’s `sendGuards` entries give the plugin ID, requested permissions,
+status, approval and last decision. Choose the relevant entry and pass a
+JSON object like this to `provider manage ALIAS` on stdin. Replace
+`CURRENT` with the account generation. For a first approval use JSON null.
+
+```json
+{
+  "action": "send-guard",
+  "plugin": "plunder.subject-placeholders",
+  "generation": "CURRENT",
+  "expectedApproval": null,
+  "required": true,
+  "permissions": ["mail.headers", "send.cancel"]
+}
+```
+
+To change an approval, echo that plugin’s current `approval` value as
+`expectedApproval`. To revoke it, set `required` to false and omit
+`permissions`. Use `plunder.blank-subject` for the original guard. The
+desktop preference controls only that guard. Manage placeholders via the
+provider CLI. No approval transfers between guards.
+
+Subject check runs first when required. A cancellation skips subsequent
+checks. A blank subject yields **Subject required**. Placeholder cancellation
+or a missing worker yields **Held for review**. Check `lastDecision` for the
+revision and outcome under each approval. An allow result applies only to
+that check. Replacing or revoking a requirement holds pending submissions
+until explicit editing and resubmission. The controlled-test readiness
+report still requires Subject check and probes every additional requirement.
 
 ## Reading offline
 

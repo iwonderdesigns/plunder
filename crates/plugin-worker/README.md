@@ -1,7 +1,7 @@
 # Plugin worker isolation
 
 The [service](../../apps/server/src/plugin_worker.rs) runs only the reviewed
-Follow-ups and Subject check scripts compiled into plunderd. Each event gets
+Follow-ups, Draft Tools, Subject check and Subject placeholders scripts compiled into plunderd. Each event gets
 a fresh synchronous child. The parent clears the environment, uses `/` as
 the working directory and exchanges one request and reply over private pipes.
 The supervised child sends one readiness byte after confinement succeeds.
@@ -20,7 +20,7 @@ runs trusted Node tests separately with ordinary user permissions.
 | Linux worker virtual address space | 256 MiB or the tighter inherited soft limit |
 
 No modules or native callbacks are exposed. The parent requires a successful
-exit and validates the reply. A failed required Subject check holds delivery.
+exit and validates the reply. A failed required guard holds delivery.
 Follow-ups uses its normal bounded retry and pause behavior.
 
 ## Linux
@@ -58,7 +58,7 @@ From the repository root on Linux or macOS run
 ```sh
 cargo test --locked -p plunderd plugin_worker
 bin/test -R '^(apps|installed)$'
-build/plunderd --check-send-guard
+build/plunderd --check-send-guards
 ```
 
 The Linux native test installs the filter in a subprocess without lowering its
