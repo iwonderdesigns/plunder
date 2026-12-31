@@ -18,6 +18,7 @@ mod ffi {
         #[qobject]
         #[qml_element]
         #[qproperty(bool, disconnected)]
+        #[qproperty(bool, draft_checks_enabled)]
         #[qproperty(bool, follow_ups_enabled)]
         #[qproperty(QString, agenda)]
         #[qproperty(QString, preferences)]
@@ -37,6 +38,10 @@ mod ffi {
         fn revise(&self, payload: &QString) -> bool;
         #[qinvokable]
         fn remind(&self, payload: &QString) -> bool;
+        #[qinvokable]
+        fn check_draft(&self, payload: &QString) -> bool;
+        #[qsignal]
+        fn draft_checked(self: Pin<&mut Self>, payload: QString);
         #[qinvokable]
         fn dispatch(&self, payload: &QString) -> bool;
         #[qinvokable]
@@ -75,6 +80,7 @@ pub struct Backend {
     windows: Option<watch::Sender<Option<(u32, HeaderWindow)>>>,
     searches: Option<watch::Sender<(u32, String)>>,
     disconnected: bool,
+    draft_checks_enabled: bool,
     follow_ups_enabled: bool,
     agenda: QString,
     preferences: QString,
@@ -143,6 +149,7 @@ impl ffi::Mailbox {
                     loop {
                         let event = ipc::receive(&mut stream).await?;
                         // Grants can change without a mailbox revision.
+                        let checks = event["draftChecksEnabled"] == true;
                         let enabled = event["followUpsEnabled"] == true;
                         let agenda = event["agenda"].to_string();
                         let prefs = event["followUpPreferences"].to_string();
@@ -150,6 +157,7 @@ impl ffi::Mailbox {
                             .queue(move |mut obj| {
                                 obj.as_mut().set_preferences(QString::from(&prefs));
                                 obj.as_mut().set_agenda(QString::from(&agenda));
+                                obj.as_mut().set_draft_checks_enabled(checks);
                                 obj.set_follow_ups_enabled(enabled);
                             })
                             .is_err()
@@ -249,6 +257,7 @@ impl ffi::Mailbox {
                         };
                         let action = match &op {
                             Operation::Edit(_) => "",
+                            Operation::DraftReview { .. } => "check",
                             Operation::Outbox(_) => "outbox",
                             Operation::Checkpoint { draft: Some(_), .. } => "checkpoint",
                             Operation::Checkpoint { draft: None, .. } => "clear",
@@ -277,7 +286,15 @@ impl ffi::Mailbox {
                             Err(e) if e.kind() == io::ErrorKind::InvalidInput => None,
                             Err(e) => return Err(e),
                         };
-                        if action == "outbox" {
+                        if action == "check" {
+                            let data = result.unwrap_or_default().to_string();
+                            if gui
+                                .queue(move |obj| obj.draft_checked(QString::from(&data)))
+                                .is_err()
+                            {
+                                break;
+                            }
+                        } else if action == "outbox" {
                             let data = result.unwrap_or_default().to_string();
                             if gui
                                 .queue(move |obj| obj.pending_result(QString::from(&data)))
@@ -399,6 +416,20 @@ impl ffi::Mailbox {
             return false;
         };
         let op = Operation::FollowUps(ipc::FollowUps::Edit { version, time });
+        self.commands
+            .as_ref()
+            .is_some_and(|tx| tx.try_send(op).is_ok())
+    }
+
+    fn check_draft(&self, payload: &QString) -> bool {
+        let Ok(target) = serde_json::from_str(&payload.to_string()) else {
+            return false;
+        };
+        let op = Operation::DraftReview {
+            target,
+            action: ipc::DraftAction::Check,
+            file: None,
+        };
         self.commands
             .as_ref()
             .is_some_and(|tx| tx.try_send(op).is_ok())

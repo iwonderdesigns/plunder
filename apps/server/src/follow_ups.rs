@@ -27,6 +27,7 @@ impl Service {
     pub fn watch_update(&self) -> io::Result<Value> {
         let store = self.mailbox()?;
         let mut update = store.latest().clone();
+        update["draftChecksEnabled"] = json!(!safe_mode());
         let mut prefs = store.follow_up_preferences()?;
         let paused = safe_mode() || store.follow_ups_paused()?;
         prefs["paused"] = json!(paused);
