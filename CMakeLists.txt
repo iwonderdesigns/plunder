@@ -40,6 +40,10 @@ endif()
 install(FILES LICENSE design/LUCIDE-LICENSE apps/desktop/OMARCHY-LICENSE
     DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/plunder)
 add_test(NAME core COMMAND cargo test --locked WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
+add_test(NAME connected_draft_tools
+    COMMAND ${CMAKE_COMMAND} -E env "PLUNDER_TEST_GUARD_BIN=$<TARGET_FILE:plunderd>"
+        cargo test --locked -p plunder-live --lib -- --ignored --exact draft_review::tests::connected_draft_tools_built_worker
+    WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME sdk COMMAND "${NODE}" sdk/plugin.test.mjs WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME design COMMAND "${NODE}" design/build.mjs --check WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})
 add_test(NAME hooks COMMAND bash tests/pre-push.sh WORKING_DIRECTORY ${CMAKE_SOURCE_DIR})

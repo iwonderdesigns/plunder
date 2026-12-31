@@ -4508,6 +4508,102 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void connectedPermissions() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+status)
+  report=null
+  if test -f report; then report='{"remote":4,"tracker":2}'; fi
+  echo '{"account":"lab","status":"connected","generation":"v1","sender":"alex@example.invalid","identities":["alex@example.invalid","studio@example.invalid"],"privacyReport":'"$report"'}' ;;
+headers|browse) echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":0,"headers":[]}' ;;
+draft)
+  data=$(cat)
+  case "$data" in
+    *'"action":"list"'*) echo '{"headers":[{"account":"lab","generation":"v1","id":"draft","revision":1,"sender":"Maya Chen","subject":"Winter field notes","received":1798362000}],"total":1,"offset":0}' ;;
+    *review-info*) echo '{"id":"draft","revision":1,"artifact":"bundle","files":[{"name":"notes.txt","token":"file"}]}' ;;
+    *review-draft*)
+      test "$3" = lab
+      echo "$data" | grep -q draft.read
+      if echo "$data" | grep -Eq 'fileToken|draft.write|attachments.read'; then exit 1; fi
+      echo '{"id":"draft","revision":1,"body":"Hello Maya,\n\nHere are the notes from our winter field trip.\n\nAlex","issues":[],"changed":true,"review":"approved"}' ;;
+    *apply-review*)
+      echo "$data" | grep -q draft.write
+      echo "$data" | grep -q approved
+      touch saved
+      echo '{"id":"draft","revision":2}' ;;
+    *) exit 1 ;;
+  esac ;;
+manage)
+  case "$(cat)" in
+    *privacy-report*) touch report ;;
+    *studio@example.invalid*) touch writing ;;
+    *) exit 1 ;;
+  esac
+  echo '{}' ;;
+*) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("tokyo-night");
+    QVERIFY(app.open());
+    QTRY_COMPARE(app.providers.accounts().size(), 1);
+    QTRY_VERIFY(!app.providers.busy());
+    app.win->resize(1440, 1024);
+    app.call("navigate", "live:drafts");
+    QTRY_COMPARE(app.item("liveList")->property("count").toInt(), 1);
+    app.choose("liveDraftTools");
+    auto *confirm = app.item("draftReviewConfirm");
+    QTRY_VERIFY(confirm && confirm->isVisible() && confirm->isEnabled());
+    confirm->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_COMPARE(confirm->property("text").toString(), QString("Save changes"));
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("saved")));
+    auto capture = [&](const QString &name) {
+      if (const auto path = qEnvironmentVariable("PLUNDER_PERMISSION_CAPTURE"); !path.isEmpty()) {
+        QTest::qWait(120);
+        QVERIFY(app.win->grabWindow().save(path + name + ".png"));
+      }
+    };
+    capture("Drafts");
+    app.win->resize(640, 480);
+    capture("Compact");
+    confirm->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("saved")) && !app.providers.busy());
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    auto *prefs = app.win->findChild<QObject *>("preferencesSheet");
+    QTRY_VERIFY(!app.providers.busy());
+    QVERIFY(prefs && prefs->setProperty("page", 4));
+    QTRY_VERIFY(visualChild(app.win->contentItem(), "privacyReport-lab"));
+    auto *report = visualChild(app.win->contentItem(), "privacyReport-lab");
+    report->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("report")) && !app.providers.busy());
+    QTRY_COMPARE(app.providers.accounts().first().toMap()["privacyReport"].toMap()["tracker"].toInt(), 2);
+    capture("Privacy");
+    QVERIFY(prefs->setProperty("page", 7));
+    auto *from = app.item("writingFrom");
+    QTRY_VERIFY(from && from->isVisible());
+    from->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(from->property("currentText").toString(), QString("studio@example.invalid"));
+    capture("Writing");
+    app.item("saveWriting")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("writing")) && !app.providers.busy());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void connectedReminderHistory() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));

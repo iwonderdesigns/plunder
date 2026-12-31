@@ -980,3 +980,35 @@ fn connected_reminders_follow_the_selected_account_and_sort_by_due_time() {
         1
     );
 }
+
+#[test]
+fn connected_privacy_reports_require_current_consent() {
+    let p = sync::fixtures::profile();
+    for a in ["a", "b"] {
+        p.db.execute("INSERT INTO headers(a,id,received) VALUES(?,'same',1)", [a])
+            .unwrap();
+        p.db.execute(
+            "INSERT INTO reader_images VALUES(?,'same',?)",
+            params![a, r#"[{"tracker":true},{"tracker":true}]"#],
+        )
+        .unwrap();
+    }
+    assert_eq!(p.privacy_report("a").unwrap(), Value::Null);
+    let mut change =
+        json!({"action":"privacy-report","generation":p.generation("a").unwrap(),"enabled":true});
+    p.manage("a", &change).unwrap();
+    assert_eq!(
+        p.privacy_report("a").unwrap(),
+        json!({"remote":1,"tracker":1})
+    );
+    assert_eq!(p.privacy_report("b").unwrap(), Value::Null);
+    change["enabled"] = json!(false);
+    p.manage("a", &change).unwrap();
+    assert_eq!(p.privacy_report("a").unwrap(), Value::Null);
+    change["enabled"] = json!(true);
+    p.manage("a", &change).unwrap();
+    p.db.execute("UPDATE connections SET generation='next' WHERE a='a'", [])
+        .unwrap();
+    assert_eq!(p.privacy_report("a").unwrap(), Value::Null);
+    assert_eq!(p.manage("a", &change), Err(Error::Stale));
+}

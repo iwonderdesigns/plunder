@@ -27,7 +27,7 @@ ScrollView {
     }
     FeedbackToast {
         id: feedback
-        parent: pane.parent
+        parent: pane
         paused: !pane.visible
         undoName: "dismissPrivacyFeedback"
         anchors.bottom: parent.bottom

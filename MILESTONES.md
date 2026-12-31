@@ -54,6 +54,7 @@
 - Writing can default new drafts to a currently authorized alias for this connection. Reply hints and explicit saved choices take priority. The host also supports exact identity.use checks.
 - The desktop report counts each cached message once per category. Opt-out removes consent, replacing the connection invalidates it, and reporting never changes image protection.
 - Preferences lets each account show or hide cached message counts for remote images and likely tracking pixels. Report failures use a toast.
+- Qt tests preview before save, opt-in counts and selecting a default address. Rust tests cover account boundaries, consent expiry and removed aliases. CTest now runs the built Draft Tools worker.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

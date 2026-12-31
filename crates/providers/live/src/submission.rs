@@ -1386,6 +1386,23 @@ mod tests {
     }
 
     #[test]
+    fn connected_default_identity_tracks_enabled_aliases() {
+        let (p, _) = setup();
+        let alias = "studio@example.invalid";
+        let change = json!({"action":"writing","generation":p.generation("a").unwrap(),
+            "defaultFrom":alias,"warn":true,"format":"plain","undo":10,"revision":0});
+        assert_eq!(p.manage("a", &change), Err(Error::Stale));
+        p.db.execute("INSERT INTO sender_aliases VALUES('a',?)", [alias])
+            .unwrap();
+        p.manage("a", &change).unwrap();
+        assert_eq!(p.writing("a").unwrap()["defaultFrom"], alias);
+        assert!(p.writing("b").unwrap()["defaultFrom"].is_null());
+        p.db.execute("DELETE FROM sender_aliases WHERE a='a'", [])
+            .unwrap();
+        assert!(p.writing("a").unwrap()["defaultFrom"].is_null());
+    }
+
+    #[test]
     fn pending_preserves_removed_envelope_sender_without_a_saved_identity() {
         let (p, mut v) = setup();
         let alias = "alias@example.invalid";

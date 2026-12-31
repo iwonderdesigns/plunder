@@ -523,3 +523,26 @@ fn connected_draft_grants_do_not_imply_other_actions() {
     caller.account = "other".into();
     assert!(!broker.read_draft(&caller));
 }
+
+#[test]
+fn connected_identity_needs_both_approval_and_an_enabled_alias() {
+    let caller = work();
+    let alias = "studio@example.invalid";
+    let allowed = [Permission::IdentityUse {
+        address: alias.into(),
+    }];
+    let addresses = [alias.into(), "office@example.invalid".into()];
+    let mut broker = Broker::default();
+    assert!(broker.approve(caller.clone(), &allowed, &allowed));
+    assert!(broker.select_identity(&caller, alias, &addresses));
+    assert!(!broker.select_identity(&caller, alias, &[]));
+    assert!(!broker.select_identity(&caller, &addresses[1], &addresses));
+    assert!(!broker.select_identity(
+        &Principal {
+            account: "b".into(),
+            ..caller
+        },
+        alias,
+        &addresses
+    ));
+}

@@ -11,6 +11,7 @@ Sheet {
     property var proposal: null
     property string operation: ""
     signal finished(string message, bool failed)
+    closePolicy: operation === "apply-review" ? Popup.NoAutoClose : Popup.CloseOnEscape | Popup.CloseOnPressOutside
     width: Math.min(600, parent.width - 32)
     function begin() {
         if (!mailbox.current || mailbox.app.locked) return
@@ -104,7 +105,7 @@ Sheet {
         }
         RowLayout {
             Layout.alignment: Qt.AlignRight
-            Tool { text: qsTr("Close"); framed: true; onClicked: sheet.close() }
+            Tool { text: qsTr("Close"); enabled: sheet.operation !== "apply-review"; framed: true; onClicked: sheet.close() }
             Tool {
                 objectName: "draftReviewConfirm"
                 primary: true

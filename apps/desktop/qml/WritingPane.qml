@@ -74,6 +74,7 @@ ScrollView {
             Select {
                 id: from
                 objectName: "writingFrom"
+                Layout.preferredWidth: Math.min(380, pane.availableWidth - 48)
                 model: pane.row?.identities ?? []
                 Accessible.name: parent.label
             }
