@@ -411,7 +411,7 @@ Pane {
                 modelData.id === live.openedId && live.files.length > 0),
             time: modelData.completed ? live.day(modelData.completed) || live.clock(modelData.completed) :
                   live.day(modelData.received) || live.clock(modelData.received),
-            preview: modelData.completed ? live.completionText(modelData) :
+            preview: modelData.filenames || (modelData.completed ? live.completionText(modelData) :
                      modelData.waiting ? qsTr("Waiting for reply · %1").arg(Qt.formatDateTime(new Date(modelData.reminder*1000),"MMM d, h:mm AP")) :
                      modelData.reminder ? qsTr("Follow up · %1").arg(Qt.formatDateTime(new Date(modelData.reminder*1000),"MMM d, h:mm AP")) :
                      modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, h:mm AP")) :
@@ -422,7 +422,7 @@ Pane {
                      modelData.submission === "blocked" ? qsTr("Not sent · %1").arg(modelData.account) :
                      modelData.submission === "rejected" ? qsTr("Rejected · %1").arg(modelData.account) :
                      modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :
-                     modelData.recovered ? qsTr("Recovery copy") : ""
+                     modelData.recovered ? qsTr("Recovery copy") : "")
         })
     }
     property string openedId: ""
@@ -1646,7 +1646,7 @@ Pane {
                     Layout.maximumWidth: 240
                     Layout.minimumWidth: 96
                     glyph: "search"
-                    placeholderText: qsTr("Search downloaded mail")
+                    placeholderText: live.folder === "attachments" ? qsTr("File, sender or subject") : qsTr("Search downloaded mail")
                     Accessible.name: placeholderText
                     onAccepted: live.filter(live.onlyUnread)
                 }
@@ -1855,6 +1855,7 @@ Pane {
                         visible: !list.count && !live.busy && (!live.syncing || live.syncViewKey !== JSON.stringify(live.syncView()))
                         glyph: "inbox"
                         title: live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") :
+                            live.folder === "attachments" ? qsTr("Open messages to discover their attachments.") :
                             live.folder === "notes" ? qsTr("Add a private note from the message’s More menu.") :
                             live.folder === "tasks" ? qsTr("No open tasks.") :
                             live.folder === "tasks-done" ? qsTr("No completed tasks.") :

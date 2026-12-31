@@ -92,13 +92,14 @@
 - Pause Focus and Resume Focus keep the saved account selected. Choose All accounts to clear the rule.
 - The SDK models paused Focus, exact contacts and local labels. Its replay test preserves sender mutes and suppresses old arrivals after resume.
 
-**M5.10 · Connected snippets**
+**M5.10 · Connected snippets and attachments**
 
 - Each account has up to 32 named snippets. Saving rejects duplicate names and removal checks the displayed text and connection generation.
 - The composer can save selected text, insert a snippet at the caret and remove an existing entry. Recipient, subject and account placeholders resolve before insertion.
 - Type /name and press Ctrl+Space to replace that command. The shortcut opens the picker if there is no matching command.
 - Storage tests exercise account isolation, duplicate creation and removal after a conflicting edit.
 - The attachment query matches filename, sender or subject and groups files by message. It uses cached manifests, excludes trash and respects Focus.
+- Attachments in the connected sidebar shows cached filenames. Use search or the unread filter, then open a message to download its files on demand.
 
 **M5.11 · Smart folder notifications**
 
@@ -545,8 +546,8 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 | M5.6 | Connected Draft Tools enforces separate read, attachment and body edit grants. Send guards and policy tests cover scopes, revocation, loops, redirects, command arguments and recipients. | Keep external commands, plugin network and plugin sending disabled pending dispatch verification |
 | M5.7 | Connected default aliases and opt-in remote image and tracker reports in Preferences. [Policy fixtures](sdk/privacy.mts) cover optional security findings. | Bundled plugin integration for optional security findings and approved aliases |
 | M5.8 | Native daily profile launch with a durable once-per-day claim and per-account sender mutes. [Automation fixtures](sdk/automation.test.mjs) cover scheduling, preferences and replay. | Route rules through the bundled automation plugin and verify independent plugin configurations |
-| M5.9 | Account, sender and local label Focus filter unified mail and alerts. Encrypted message notes, manual tracking and an automatic Waiting for list are available in the reader. | Bundled Focus integration, linked task notes and plugin disable handling |
-| M5.10 | Connected snippets support selected text, field expansion and slash commands. [Composition fixtures](sdk/composition.mts) cover uploads and recurring approval. | Authorized uploads, recurring actions and transport reconciliation through the service |
+| M5.9 | Account, sender and local label Focus filter unified mail and alerts. Encrypted message notes, manual tracking and an automatic Waiting for list are available in the reader. | Bundled Focus integration, plugin disable handling and independent task integration |
+| M5.10 | Connected snippets support selected text, field expansion and slash commands. Attachments lists and searches cached filenames. [Composition fixtures](sdk/composition.mts) cover uploads and recurring approval. | Attachment thumbnails, authorized uploads, recurring actions and transport reconciliation through the service |
 | M5.11 | Connected smart-folder alerts match unread arrivals by sender or subject, respecting Focus and sender mutes. [Search fixtures](sdk/search.mts) cover OCR and replay. | Integrate extraction, eviction, OCR and full-content triggers with the encrypted index |
 | M5.12 | Native external editing now includes comparison and restore. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | Plugin command registration and approved macro execution |
 

@@ -4989,8 +4989,11 @@ headers) echo '{"account":"lab","generation":"v1","status":"connected","offset":
 browse)
   data=$(cat)
   case "$data" in
-    *tasks-done*) touch tasks-done; echo '{"account":"*","offset":0,"total":0,"headers":[]}' ;;
-    *tasks*) touch tasks; echo '{"account":"*","offset":0,"total":0,"headers":[]}' ;;
+    *attachments*)
+      case "$data" in *Proof.pdf*) touch file-search ;; esac
+      echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"proof","sender":"Maya","subject":"Documents","attachment":true,"filenames":"Proof.pdf","received":1798362000}]}' ;;
+    *tasks-done*) touch tasks-done; echo '{"account":"*","status":"local","offset":0,"total":0,"headers":[]}' ;;
+    *tasks*) touch tasks; echo '{"account":"*","status":"local","offset":0,"total":0,"headers":[]}' ;;
     *waiting-for*) touch waiting; echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"later","sender":"Maya Chen","subject":"Review notes","received":1798362000,"waiting":true,"reminder":1798485600}]}' ;;
     *follow-ups-completed*)
       echo '{"account":"*","status":"local","offset":0,"total":2,"headers":[{"account":"lab","generation":"v1","id":"reply","subject":"Winter field notes","sender":"Maya Chen","received":1798362000,"completed":1798453200,"byReply":true,"previousDue":1798485600,"completionCount":1},{"account":"lab","generation":"v1","id":"done","subject":"Studio proofs","sender":"Alex Morgan","received":1798362000,"completed":1798448400,"byReply":false,"previousDue":1798452000,"completionCount":2}]}' ;;
@@ -5076,6 +5079,15 @@ esac
     done->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(!app.providers.busy() && QFileInfo::exists(app.dir.filePath("tasks-done")));
+    app.call("navigate", "live:attachments");
+    QTRY_VERIFY(!app.providers.busy() && visualChild(list, "providerRow-0"));
+    QTRY_COMPARE(visualChild(list, "providerRow-0")->property("message").value<QJSValue>().property("preview").toString(), QString("Proof.pdf"));
+    auto *search = app.item("liveSearch");
+    QTRY_VERIFY(search && search->isVisible());
+    search->forceActiveFocus();
+    search->setProperty("text", "Proof.pdf");
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(!app.providers.busy() && QFileInfo::exists(app.dir.filePath("file-search")));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 

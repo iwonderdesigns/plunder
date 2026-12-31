@@ -392,6 +392,7 @@ ApplicationWindow {
             [{key: "live:pending", name: qsTr("Pending"), icon: "clock"}] : []),
         ...(providers.accounts.some(a => a.reminderScope) ?
             [{key: "live:follow-ups", name: qsTr("Follow-ups"), icon: "clock"}] : []),
+        {key: "live:attachments", name: qsTr("Attachments"), icon: "paperclip"},
         {key: "live:notes", name: qsTr("Notes"), icon: "file"},
         {key: "live:snoozed", name: qsTr("Snoozed"), icon: "clock"},
         {key: "live:sent", name: qsTr("Sent"), icon: "send"},
