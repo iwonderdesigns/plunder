@@ -32,6 +32,7 @@
 
 - A durable claim covers overdue manual and automatic reminders across accounts in one alert. The same deadline stays claimed through IMAP moves and a new deadline can notify again.
 - The desktop service handles a generic reminder event independently of new mail. It carries no sender, account, subject or message ID and stays out of sync activity.
+- The service checks deadlines even when sync is manual. Lock, notification preferences and quiet hours defer missed alerts. An attached service replaces the local reminder toast.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

@@ -71,6 +71,14 @@ impl Background {
                         .args(["provider", "tick", "--background"])
                         .env("PLUNDER_DESKTOP_PROGRESS", "1")
                         .env("PLUNDER_RUNTIME_DIR", dir);
+                    // Leave missed deadlines unclaimed while delivery is muted.
+                    if std::env::var_os("PLUNDER_RUNTIME_DIR").is_none()
+                        && alert_policy(dir, chrono::Local::now().hour()).is_some()
+                    {
+                        command.env("PLUNDER_REMINDER_ALERTS", "1");
+                    } else {
+                        command.env_remove("PLUNDER_REMINDER_ALERTS");
+                    }
                     let result = self.execute(dir, run, command, notify).await;
                     if self.state.borrow()["running"] == true {
                         self.state

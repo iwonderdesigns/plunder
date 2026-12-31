@@ -589,6 +589,13 @@ pub fn run(
             if matches!(args.as_slice(),["tick"|"sync"|"poll",..]|["draft",_]) {
                 let _=p.deliver_follow_ups();
             }
+            if args==["tick","--background"]
+                && std::env::var("PLUNDER_REMINDER_ALERTS").as_deref()==Ok("1")
+                && std::env::var_os("PLUNDER_DESKTOP_PROGRESS").is_some()
+                && matches!(dir.join("desktop.locked").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound)
+                && p.claim_due_reminders(chrono::Utc::now().timestamp())? {
+                sync::report(json!({"remindersDue":true}),None);
+            }
             result
         })
         .map_err(|e| io::Error::other(format!("read-only provider: {e:?}")))

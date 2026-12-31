@@ -22,10 +22,10 @@ ScrollView {
         x: 24
         width: pane.availableWidth - 48
         spacing: 0
-        Ink { Layout.topMargin: 16; styleName: "heading"; text: qsTr("New mail") }
+        Ink { Layout.topMargin: 16; styleName: "heading"; text: qsTr("Desktop alerts") }
         SettingRow {
-            label: qsTr("New mail notifications")
-            help: qsTr("Notify me when new unread mail arrives.")
+            label: qsTr("Mail and reminder notifications")
+            help: qsTr("Notify me about new unread mail and due Follow-ups.")
             SettingSwitch {
                 id: master
                 objectName: "mailAlerts"
