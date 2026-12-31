@@ -392,6 +392,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Encrypted profile tests confirm Personal can drain while Work is paused, and a restored queue waits for its own approval. All 65 active store tests passed.
 - Process tests schedule matching IDs at different times and verify one Personal reminder after repeated acceptance checks. Revoking Personal leaves Work unchanged.
 - The sample guide covers Personal setup, scheduling, receipt handling and revocation. Desktop account selection and additional agenda threads remain open.
+- Agenda snapshots now expose every mapped sample thread with an account-specific version, without exposing private plugin contact IDs. Older clients retain their original Work row.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**

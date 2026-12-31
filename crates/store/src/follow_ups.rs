@@ -286,38 +286,55 @@ impl Store {
         Ok(true)
     }
 
-    // The desktop agenda supports work:1. Expose timing and state,
-    // never the plugin's private storage or the contact in its internal ID.
-    pub fn agenda(&self) -> io::Result<Option<Value>> {
-        let row = self
-            .database
-            .connection
-            .query_row(
-                "SELECT items, (SELECT acknowledged FROM follow_up_progress WHERE id=1),
-             EXISTS(SELECT 1 FROM follow_up_events WHERE account=1) FROM follow_up_work WHERE scope=?",
-                [Plugin::FollowUps.scope()],
-                |r| {
-                    Ok((
-                        r.get::<_, Vec<u8>>(0)?,
-                        r.get::<_, Option<i64>>(1)?,
-                        r.get::<_, bool>(2)?,
-                    ))
-                },
-            )
-            .optional()
-            .map_err(unavailable)?;
+    // Subscriber rows carry no private contact IDs. The acknowledged event
+    // and storage position identify a row only within this account snapshot.
+    pub fn agenda_for(&self, account: AccountId) -> io::Result<Option<Value>> {
+        let row = self.database.connection.query_row(
+            "SELECT w.items,p.acknowledged,EXISTS(SELECT 1 FROM follow_up_events WHERE account=w.id)
+             FROM follow_up_work w JOIN follow_up_progress p ON p.id=w.id
+             WHERE w.id=?1 AND w.scope=?2", (slot(account),scope(account)),
+             |r| Ok((r.get::<_, Vec<u8>>(0)?,r.get::<_, i64>(1)?,r.get::<_, bool>(2)?))
+        ).optional().map_err(unavailable)?;
         let Some((bytes, version, pending)) = row else {
             return Ok(None);
         };
         let items: Vec<Value> = serde_json::from_slice(&bytes)?;
-        let item = items
-            .iter()
-            .find(|r| r["account"] == "work" && r["thread"] == "1");
-        Ok(Some(json!({
-            "pending":pending,
-            "row": item.map(|r| json!({"time":r["time"],"done":r["done"],
-                "version":version.map(|id|id.to_string())}))
-        })))
+        let mut rows = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            if item["account"] != account.as_str() {
+                continue;
+            }
+            let Some(thread) = item["thread"].as_str() else {
+                continue;
+            };
+            let Some(id) = thread
+                .strip_prefix("sent:")
+                .unwrap_or(thread)
+                .parse::<u64>()
+                .ok()
+            else {
+                continue;
+            };
+            rows.push(json!({"account":account,"thread":thread,"messageId":id,
+                "time":item["time"],"done":item["done"],"pending":pending,
+                "version":format!("{}:{version}:{index}",account.as_str())}));
+        }
+        Ok(Some(
+            json!({"pending":pending,"rows":rows,"revision":version.to_string()}),
+        ))
+    }
+
+    // Preserve the original Work thread contract for older desktop clients.
+    pub fn agenda(&self) -> io::Result<Option<Value>> {
+        Ok(self.agenda_for(AccountId::Work)?.map(|agenda| {
+            let item = agenda["rows"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|r| r["thread"] == "1");
+            json!({"pending":agenda["pending"],"row":item.map(|r|
+                json!({"time":r["time"],"done":r["done"],"version":agenda["revision"]}))})
+        }))
     }
 
     // The service holds the store lock across this check and insert. Each
