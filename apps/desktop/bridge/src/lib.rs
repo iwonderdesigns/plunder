@@ -19,7 +19,6 @@ mod ffi {
         #[qml_element]
         #[qproperty(bool, disconnected)]
         #[qproperty(bool, draft_checks_enabled)]
-        #[qproperty(bool, follow_ups_enabled)]
         #[qproperty(QString, background_mail)]
         #[qproperty(QString, agenda)]
         #[qproperty(QString, preferences)]
@@ -86,7 +85,6 @@ pub struct Backend {
     searches: Option<watch::Sender<(u32, String)>>,
     disconnected: bool,
     draft_checks_enabled: bool,
-    follow_ups_enabled: bool,
     background_mail: QString,
     agenda: QString,
     preferences: QString,
@@ -163,16 +161,14 @@ impl ffi::Mailbox {
                         // Grants can change without a mailbox revision.
                         let background = event["backgroundMail"].to_string();
                         let checks = event["draftChecksEnabled"] == true;
-                        let enabled = event["followUpsEnabled"] == true;
-                        let agenda = event["agenda"].to_string();
-                        let prefs = event["followUpPreferences"].to_string();
+                        let agenda = event["followUpAgenda"].to_string();
+                        let prefs = event["followUpAccounts"].to_string();
                         if gui
                             .queue(move |mut obj| {
                                 obj.as_mut().set_background_mail(QString::from(&background));
                                 obj.as_mut().set_preferences(QString::from(&prefs));
                                 obj.as_mut().set_agenda(QString::from(&agenda));
-                                obj.as_mut().set_draft_checks_enabled(checks);
-                                obj.set_follow_ups_enabled(enabled);
+                                obj.set_draft_checks_enabled(checks);
                             })
                             .is_err()
                         {
@@ -285,8 +281,10 @@ impl ffi::Mailbox {
                                 Command::Undo { .. } => "undo",
                                 _ => "",
                             },
-                            Operation::FollowUps(ipc::FollowUps::Configure { .. }) => "configure",
-                            Operation::FollowUps(ipc::FollowUps::Edit { .. }) => "revise",
+                            Operation::FollowUps(ipc::FollowUps::ConfigureAccount { .. }) => {
+                                "configure"
+                            }
+                            Operation::FollowUps(ipc::FollowUps::EditAccount { .. }) => "revise",
                             Operation::FollowUps(_) => "remind",
                             Operation::CheckMail | Operation::StopMail { .. } => "",
                             Operation::Shutdown => {
@@ -413,10 +411,11 @@ impl ffi::Mailbox {
     }
 
     fn configure(&self, payload: &QString) -> bool {
-        let Ok((version, key, value)) = serde_json::from_str(&payload.to_string()) else {
+        let Ok((account, version, key, value)) = serde_json::from_str(&payload.to_string()) else {
             return false;
         };
-        let op = Operation::FollowUps(ipc::FollowUps::Configure {
+        let op = Operation::FollowUps(ipc::FollowUps::ConfigureAccount {
+            account,
             version,
             key,
             value,
@@ -427,10 +426,14 @@ impl ffi::Mailbox {
     }
 
     fn revise(&self, payload: &QString) -> bool {
-        let Ok((version, time)) = serde_json::from_str(&payload.to_string()) else {
+        let Ok((account, version, time)) = serde_json::from_str(&payload.to_string()) else {
             return false;
         };
-        let op = Operation::FollowUps(ipc::FollowUps::Edit { version, time });
+        let op = Operation::FollowUps(ipc::FollowUps::EditAccount {
+            account,
+            version,
+            time,
+        });
         self.commands
             .as_ref()
             .is_some_and(|tx| tx.try_send(op).is_ok())

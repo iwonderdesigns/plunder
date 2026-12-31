@@ -154,13 +154,18 @@ ApplicationWindow {
     // The selected message, so the selection follows it when rows move.
     property string selectedKey: ""
     function messageKey(m) { return m ? m.accountId + ":" + m.id : "" }
-    readonly property bool followUpsEnabled: visible && !locked && !backend.disconnected && backend.follow_ups_enabled
-    readonly property var pluginPrefs: !locked && !backend.disconnected && backend.preferences ? JSON.parse(backend.preferences) : null
+    property string pluginAccount: "work"
+    readonly property var followUpAccounts: !locked && !backend.disconnected && backend.preferences ? JSON.parse(backend.preferences) : null
+    readonly property var pluginPrefs: followUpAccounts?.[pluginAccount] ?? null
+    readonly property var readerPrefs: followUpAccounts?.[current?.accountId] ?? null
+    readonly property bool followUpsEnabled: visible && !connected && !!readerPrefs?.enabled &&
+        !readerPrefs.paused && !!readerPrefs.options.action
+    onPluginAccountChanged: pluginFailed = false
     property bool pluginFailed: false
     property bool configuring: false
     onPluginPrefsChanged: configuring = false
     function configurePlugin(version, key, value) {
-        pluginFailed = !pluginPrefs || !backend.configure(JSON.stringify([version, key, value]))
+        pluginFailed = !pluginPrefs || !backend.configure(JSON.stringify([pluginAccount, version, key, value]))
         configuring = !pluginFailed
     }
     readonly property var agenda: visible && !locked && !backend.disconnected && backend.agenda ? JSON.parse(backend.agenda) : null

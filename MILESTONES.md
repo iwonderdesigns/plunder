@@ -397,6 +397,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - New account-aware IPC operations preserve Work compatibility. Clearing or disabling Personal now cancels only the Personal worker.
 - Subscribers receive time-ordered rows from enabled, unpaused account sidebars. Existing Work-only protocol fields remain available for older desktops.
 - Paged profiles can request bounded agenda previews across folders. The encrypted paging test verifies matching numeric IDs stay distinct across accounts and no bodies cross the window.
+- Preferences now selects Work or Personal and scopes permission review, retry, defaults, clearing and revocation to that account.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**

@@ -9,8 +9,7 @@ ScrollView {
     readonly property var prefs: app.pluginPrefs
     readonly property var options: prefs?.options ?? ({})
     readonly property bool granted: !!prefs?.enabled
-    readonly property var work: app.accounts.find(a => a.accountId === "work")
-    readonly property var personal: app.accounts.find(a => a.accountId === "personal")
+    readonly property var selected: app.accounts.find(a => a.accountId === app.pluginAccount)
     readonly property bool available: !!prefs && !app.configuring
     clip: true
     contentWidth: availableWidth
@@ -52,8 +51,8 @@ ScrollView {
             spacing: 12
             AccountMark {
                 visible: pane.granted
-                name: pane.work?.name ?? qsTr("Work")
-                hue: pane.work?.hue ?? "blue"
+                name: pane.selected?.name ?? qsTr("Work")
+                hue: pane.selected?.hue ?? "blue"
             }
             Ink { visible: !pane.granted; muted: true; text: qsTr("No access") }
             Item { Layout.fillWidth: true }
@@ -76,6 +75,15 @@ ScrollView {
                 Ink { styleName: "small"; muted: true; text: qsTr("Bundled · 1.0.0") }
             }
             Item { Layout.fillWidth: true }
+            Select {
+                objectName: "pluginAccount"
+                Layout.preferredWidth: 164
+                Accessible.name: qsTr("Follow-ups account")
+                enabled: !pane.app.configuring
+                model: pane.app.accounts.map(a => a.name)
+                currentIndex: pane.app.accounts.findIndex(a => a.accountId === pane.app.pluginAccount)
+                onActivated: index => pane.app.pluginAccount = pane.app.accounts[index].accountId
+            }
             Ink { text: qsTr("Enabled") }
             SettingSwitch {
                 id: master
@@ -100,7 +108,7 @@ ScrollView {
             text: !pane.prefs ? qsTr("Reconnect or restart Plunder to manage Follow-ups.")
                 : pane.app.pluginFailed ? qsTr("Couldn’t save this change. Check the current settings and try again.")
                 : pane.prefs.paused ? qsTr("Follow-ups paused after repeated failures.")
-                : qsTr("Enable Follow-ups to configure reminders for the Work sample.")
+                : qsTr("Enable Follow-ups to configure reminders for %1.").arg(pane.selected?.name ?? "")
         }
         Tool {
             visible: !!pane.prefs?.paused
@@ -202,15 +210,15 @@ ScrollView {
             Ink {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: review.clearing ? qsTr("Delete all queued and saved Follow-ups reminders for %1? Access and settings will stay in place.").arg(pane.work?.name ?? "")
-                    : pane.granted ? qsTr("Revoke access to %1 and delete all queued and saved reminders? You can hide the sidebar instead to keep them.").arg(pane.work?.name ?? "")
-                    : qsTr("Allow Follow-ups to read message headers, receive new mail events and store reminders on this computer for %1. The plugin can’t read message bodies.").arg(pane.work?.name ?? "")
+                text: review.clearing ? qsTr("Delete all queued and saved Follow-ups reminders for %1? Access and settings will stay in place.").arg(pane.selected?.name ?? "")
+                    : pane.granted ? qsTr("Revoke access to %1 and delete all queued and saved reminders? You can hide the sidebar instead to keep them.").arg(pane.selected?.name ?? "")
+                    : qsTr("Allow Follow-ups to read message headers, receive new mail events and store reminders on this computer for %1. The plugin can’t read message bodies.").arg(pane.selected?.name ?? "")
             }
             Ink {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
                 muted: true
-                text: pane.granted ? qsTr("Deletion can’t be undone.") : qsTr("Follow-ups won’t have access to %1.").arg(pane.personal?.name ?? qsTr("Personal"))
+                text: pane.granted ? qsTr("Deletion can’t be undone.") : qsTr("Other accounts keep their current settings.")
             }
             RowLayout {
                 Item { Layout.fillWidth: true }
