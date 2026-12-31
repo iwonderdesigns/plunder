@@ -16,10 +16,16 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 ## macOS build environment
 
-Build and verify on separate GitHub-hosted Apple Silicon runners pinned
-to macOS 26. Only the disk image job receives signing secrets. Install
-Homebrew Qt and Qt WebEngine on macOS 26 so Homebrew selects compatible
-bottles. Setting the app deployment target alone cannot change a prebuilt
+Trusted pushes and manual releases on main build first on the Apple
+Silicon Mac mini (runner labels `self-hosted`, `macOS`, `ARM64`). Keep
+stable Rust, CMake, Qt and Qt WebEngine installed there with the macOS
+26 SDK. The mini receives no signing secrets. If the staged dependencies
+fail the target check, the workflow skips that upload and rebuilds on
+GitHub-hosted macOS 26. Other build or test failures still stop the release.
+Pull requests and other refs always build on GitHub-hosted macOS 26.
+
+Only the separate GitHub-hosted macOS 26 disk image job receives signing
+secrets. Homebrew selects bottles based on the running OS. Setting the app deployment target alone cannot change a prebuilt
 dependency. The v0.3.0 bundle contained a macOS 27 GLib that required
 `_pipe2`, preventing launch on macOS 26.
 

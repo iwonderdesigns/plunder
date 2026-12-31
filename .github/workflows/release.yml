@@ -92,14 +92,18 @@ jobs:
   macos:
     name: macOS app (Apple Silicon)
     needs: plan
-    # Homebrew selects bottles for the running OS. SDKROOT alone cannot
-    # lower the target of a prebuilt library copied by macdeployqt.
-    runs-on: macos-26
-    env:
+    # Only trusted main builds may use the persistent Mac mini.
+    runs-on: >-
+      ${{ fromJSON(github.repository == 'iwonderdesigns/plunder' &&
+                   github.ref == 'refs/heads/main' &&
+                   (github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
+                   '["self-hosted","macOS","ARM64"]' || '["macos-26"]') }}
+    env: &mac-env
       RUSTUP_TOOLCHAIN: stable
     outputs:
       minimum: ${{ steps.minimum.outputs.version }}
-    steps:
+      rebuild: ${{ steps.compatibility.outputs.rebuild }}
+    steps: &mac-build
       - run: test "$(uname -m)" = arm64
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -111,7 +115,12 @@ jobs:
       - id: minimum
         name: Select the macOS 26 toolchain and deployment target
         run: |
-          test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+          else
+            test "$(sw_vers -productVersion | cut -d. -f1)" = 26
+          fi
           # SDK 27 terminates the service's named sandbox workers.
           sdk="$(xcrun --sdk macosx --show-sdk-path)"
           if [[ "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" != 26 ]]; then
@@ -121,8 +130,10 @@ jobs:
           echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
           echo "MACOSX_DEPLOYMENT_TARGET=26.0" >> "$GITHUB_ENV"
           echo "version=26.0" >> "$GITHUB_OUTPUT"
-      - run: rustup default stable
-      - run: brew install qt qtwebengine
+      - if: runner.environment == 'github-hosted'
+        run: |
+          rustup default stable
+          brew install qt qtwebengine
       - name: Record macOS build environment
         run: |
           uname -sm
@@ -140,17 +151,38 @@ jobs:
         # Homebrew links Qt Quick and QML alongside Qt Base, outside its formula prefix.
         run: CMAKE_PREFIX_PATH="$(brew --prefix):$(brew --prefix qtwebengine)" bin/test
       - run: packaging/macos/stage dist
+      - id: compatibility
+        name: Check Mac mini dependencies before upload
+        if: runner.environment == 'self-hosted'
+        run: |
+          if ! python3 packaging/macos/check_target.py dist/Plunder.app "${{ steps.minimum.outputs.version }}"; then
+            echo "::warning::Rebuilding with macOS 26 Homebrew dependencies"
+            echo "rebuild=true" >> "$GITHUB_OUTPUT"
+          fi
       # An archive keeps the symlinks and modes that artifacts drop.
-      - run: tar -C dist -cf Plunder.app.tar Plunder.app
+      - if: steps.compatibility.outputs.rebuild != 'true'
+        run: tar -C dist -cf Plunder.app.tar Plunder.app
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.compatibility.outputs.rebuild != 'true'
         with:
           name: macos-unsigned
           path: Plunder.app.tar
           if-no-files-found: error
 
+  rebuild:
+    name: Rebuild with macOS 26 dependencies
+    needs: macos
+    if: needs.macos.outputs.rebuild == 'true'
+    runs-on: macos-26
+    env: *mac-env
+    steps: *mac-build
+
   dmg:
     name: macOS disk image
-    needs: [plan, macos]
+    needs: [plan, macos, rebuild]
+    if: >-
+      !cancelled() && needs.macos.result == 'success' &&
+      (needs.rebuild.result == 'success' || needs.rebuild.result == 'skipped')
     runs-on: macos-26
     # The only job that can read signing secrets. It runs no build tools or
     # third-party packages.
@@ -195,7 +227,9 @@ jobs:
   publish:
     # Runs only after every package has been built, installed and checked.
     needs: [plan, linux-verify, macos, dmg]
-    if: needs.plan.outputs.publish == 'true'
+    if: >-
+      !cancelled() && needs.plan.outputs.publish == 'true' &&
+      needs.linux-verify.result == 'success' && needs.dmg.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
