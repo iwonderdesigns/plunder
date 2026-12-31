@@ -48,3 +48,22 @@ fn deadlines_coalesce_and_rearm_only_for_a_new_due_time() {
     assert!(p.claim_due_reminders(600).unwrap());
     assert!(!p.claim_due_reminders(601).unwrap());
 }
+
+#[test]
+fn service_restart_does_not_repeat_missed_deadlines() {
+    let dir = tempfile::tempdir().unwrap();
+    let open = || {
+        Profile::open_keyed(&dir.path().join("readonly.sqlite"), String::new(), &[9; 32]).unwrap()
+    };
+    {
+        let p = open();
+        p.db.execute_batch(
+            "INSERT INTO accounts VALUES('a','{}','lab','connected');
+            INSERT INTO headers VALUES('a','one',10,'Alex','Synthetic',0,'[]');
+            INSERT INTO follow_up_reminders VALUES('a','one',20);",
+        )
+        .unwrap();
+        assert!(p.claim_due_reminders(100).unwrap());
+    }
+    assert!(!open().claim_due_reminders(200).unwrap());
+}

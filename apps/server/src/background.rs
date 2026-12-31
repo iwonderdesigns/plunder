@@ -183,6 +183,50 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reminders_are_generic_and_independent_of_mail_progress() {
+        let tmp = tempfile::tempdir().unwrap();
+        let jobs = Background::new(true, true).unwrap();
+        let captured = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let notices = captured.clone();
+        let notify: notifications::Notifier =
+            Box::new(move |notice| notices.lock().unwrap().push(notice));
+        for enabled in [false, true] {
+            fs::write(
+                tmp.path().join("notifications.json"),
+                json!({"enabled":enabled,"quiet":false,"details":false}).to_string(),
+            )
+            .unwrap();
+            let mut command = Command::new("/bin/sh");
+            command.args([
+                "-c",
+                r#"echo '{"remindersDue":true,"account":"hidden"}'
+                echo '{"headers":2,"alerts":1}'
+                echo '{"remindersDue":true}'"#,
+            ]);
+            assert!(jobs.execute(tmp.path(), 1, command, &notify).await.unwrap());
+            assert_eq!(
+                *jobs.state.borrow(),
+                json!({"run":1,"running":true,"headers":2,"page":1})
+            );
+            if !enabled {
+                assert!(captured.lock().unwrap().is_empty());
+            }
+        }
+        let notices = captured.lock().unwrap();
+        assert_eq!(
+            *notices,
+            [
+                notifications::Notice::Reminder,
+                notifications::Notice::NewMail
+            ]
+        );
+        assert_eq!(
+            notices[0].lines(),
+            ("Plunder", "Follow-ups due. Open Follow-ups to review them.")
+        );
+    }
+
+    #[tokio::test]
     async fn progress_without_a_window_is_private_and_cancel_is_scoped() {
         let tmp = tempfile::tempdir().unwrap();
         let jobs = Background::new(true, true).unwrap();
