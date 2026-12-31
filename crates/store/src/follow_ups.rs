@@ -310,7 +310,7 @@ impl Store {
             let Some(id) = thread
                 .strip_prefix("sent:")
                 .unwrap_or(thread)
-                .parse::<u64>()
+                .parse::<u32>()
                 .ok()
             else {
                 continue;

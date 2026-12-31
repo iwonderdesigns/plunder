@@ -395,6 +395,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Agenda snapshots now expose every mapped sample thread with an account-specific version, without exposing private plugin contact IDs. Older clients retain their original Work row.
 - Edits use the selected journal snapshot and row instead of always targeting Work thread 1. Legacy queued edits remain readable. All 21 focused service tests passed.
 - New account-aware IPC operations preserve Work compatibility. Clearing or disabling Personal now cancels only the Personal worker.
+- Subscribers receive time-ordered rows from enabled, unpaused account sidebars. Existing Work-only protocol fields remain available for older desktops.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**

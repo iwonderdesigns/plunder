@@ -38,16 +38,35 @@ impl Service {
         let store = self.mailbox()?;
         let mut update = store.latest().clone();
         update["draftChecksEnabled"] = json!(!safe_mode());
-        let mut prefs = store.follow_up_preferences()?;
-        let paused = safe_mode() || store.follow_ups_paused()?;
-        prefs["paused"] = json!(paused);
-        if !paused && prefs["enabled"] == true {
-            update["followUpsEnabled"] = prefs["options"]["action"].clone();
-            if prefs["options"]["sidebar"] == true {
-                update["agenda"] = json!(store.agenda()?);
+        let mut accounts = json!({});
+        let mut rows = vec![];
+        let mut sidebar = false;
+        for account in [AccountId::Work, AccountId::Personal] {
+            let mut prefs = store.follow_up_preferences_for(account)?;
+            let paused = safe_mode() || store.follow_ups_paused_for(account)?;
+            prefs["paused"] = json!(paused);
+            if !paused && prefs["enabled"] == true {
+                if account == AccountId::Work {
+                    update["followUpsEnabled"] = prefs["options"]["action"].clone();
+                }
+                if prefs["options"]["sidebar"] == true {
+                    sidebar = true;
+                    if let Some(mut agenda) = store.agenda_for(account)? {
+                        rows.append(agenda["rows"].as_array_mut().unwrap());
+                    }
+                    if account == AccountId::Work {
+                        update["agenda"] = json!(store.agenda()?);
+                    }
+                }
             }
+            accounts[account.as_str()] = prefs;
         }
-        update["followUpPreferences"] = prefs;
+        if sidebar {
+            rows.sort_by_key(|r| r["time"].as_i64());
+            update["followUpAgenda"] = json!({"rows":rows});
+        }
+        update["followUpPreferences"] = accounts["work"].clone();
+        update["followUpAccounts"] = accounts;
         Ok(update)
     }
 
