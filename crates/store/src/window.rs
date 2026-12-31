@@ -165,6 +165,23 @@ impl Store {
             .map(read)
             .transpose()?
             .unwrap_or_default();
+        // Agenda messages can fall outside the visible page or active filter.
+        // Pin only the short fields used by the workspace, never a full body.
+        if !request.reminders.is_empty() {
+            let keys: HashSet<_> = request.reminders.into_iter().collect();
+            let mut pins = vec![];
+            let mut bytes = 0;
+            for m in messages.iter().filter(|m| keys.contains(&m.key)) {
+                let pin = json!({"accountId":m.key.account_id,"id":m.key.id,"account":m.account,
+                    "sender":m.sender,"subject":m.subject,"preview":m.preview,"folder":m.folder});
+                bytes += pin.to_string().len() + 1;
+                if bytes > self.max_bytes / 8 {
+                    break;
+                }
+                pins.push(pin);
+            }
+            page["reminderMails"] = Value::Array(pins);
+        }
         if let Some(query) = request.preview {
             let count = if query == nav.query {
                 total

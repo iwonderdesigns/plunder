@@ -180,6 +180,13 @@ fn window_bounds_scoped_selection_filters_and_counts() {
     let mut store = seeded(dir.path(), fixture(180, 180));
     let key = MessageKey { id: 3, ..TARGET };
     let mut request = HeaderWindow {
+        reminders: vec![
+            key,
+            MessageKey {
+                account_id: AccountId::Work,
+                ..key
+            },
+        ],
         view: "inbox".into(),
         unread: false,
         query: String::new(),
@@ -189,6 +196,10 @@ fn window_bounds_scoped_selection_filters_and_counts() {
         preview: Some("body 180".into()),
     };
     let page = store.window(request.clone()).unwrap();
+    let pins = page["reminderMails"].as_array().unwrap();
+    assert_eq!(pins.len(), 2);
+    assert_ne!(pins[0]["accountId"], pins[1]["accountId"]);
+    assert!(pins.iter().all(|r| r["id"] == 3 && r.get("body").is_none()));
     assert_eq!(page["total"], 360);
     assert_eq!(page["counts"]["inbox"], 120);
     assert_eq!(page["counts"]["account:work"], 60);
@@ -233,6 +244,7 @@ fn encrypted_window_baseline() {
     let dir = tempfile::tempdir().unwrap();
     let mut store = seeded(dir.path(), fixture(100_000, 32));
     let mut request = HeaderWindow {
+        reminders: vec![],
         view: "inbox".into(),
         unread: false,
         query: String::new(),

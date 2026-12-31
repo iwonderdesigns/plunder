@@ -125,6 +125,8 @@ pub enum Command {
 /// A desktop viewport in a filtered list. The selection can be offscreen.
 #[derive(Clone, Serialize, Deserialize)]
 pub struct HeaderWindow {
+    #[serde(default)]
+    pub reminders: Vec<MessageKey>,
     pub view: String,
     pub unread: bool,
     pub query: String,

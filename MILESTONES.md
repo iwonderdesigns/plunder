@@ -396,6 +396,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Edits use the selected journal snapshot and row instead of always targeting Work thread 1. Legacy queued edits remain readable. All 21 focused service tests passed.
 - New account-aware IPC operations preserve Work compatibility. Clearing or disabling Personal now cancels only the Personal worker.
 - Subscribers receive time-ordered rows from enabled, unpaused account sidebars. Existing Work-only protocol fields remain available for older desktops.
+- Paged profiles can request bounded agenda previews across folders. The encrypted paging test verifies matching numeric IDs stay distinct across accounts and no bodies cross the window.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**

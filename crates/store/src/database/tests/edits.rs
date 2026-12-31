@@ -218,6 +218,7 @@ fn favorites_window_and_local_query_agree_across_accounts_and_restart() {
     let check = |store: &mut Store, expected: usize| {
         let page = store
             .window(HeaderWindow {
+                reminders: vec![],
                 view: "stars".into(),
                 query: String::new(),
                 unread: false,
