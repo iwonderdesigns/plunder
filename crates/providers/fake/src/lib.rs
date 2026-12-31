@@ -24,21 +24,24 @@ pub fn detail_delay(key: MessageKey) -> Duration {
 /// 28 December 2026, 10:42 and 10:45 UTC respectively, in SDK milliseconds.
 pub fn follow_up_headers(row: &serde_json::Value) -> Option<serde_json::Value> {
     const ORIGINAL_MS: i64 = 1_798_454_520_000;
-    let id = row["id"].as_str()?;
+    let id = row["id"].as_str().filter(|id| !id.is_empty())?;
+    let account = row["account"].as_str()?;
+    if !matches!(account, "work" | "personal") {
+        return None;
+    }
     if let Some(operation) = row["sent"].as_str() {
         return Some(serde_json::json!({
-            "account": "work", "thread": format!("sent:{id}"), "id": operation,
-            "from": "work@example.invalid", "to": [row["to"].as_str()?],
+            "account": account, "thread": format!("sent:{id}"), "id": operation,
+            "from": format!("{account}@example.invalid"), "to": [row["to"].as_str()?],
             "subject": row["subject"].as_str()?, "timestamp": 1_798_454_700_000_i64
         }));
     }
-    let timestamp = match (id, row["providerId"].as_str()) {
-        ("1", None) => ORIGINAL_MS,
-        (_, Some("sample-winter-proofs-reply")) => ORIGINAL_MS + 180_000,
-        _ => return None,
+    let (thread, timestamp) = match (account, row["providerId"].as_str()) {
+        ("work", Some("sample-winter-proofs-reply")) => ("1", ORIGINAL_MS + 180_000),
+        _ => (id, ORIGINAL_MS),
     };
     Some(serde_json::json!({
-        "account": row["account"].as_str()?, "thread": "1", "id": id,
+        "account": account, "thread": thread, "id": id,
         "from": row["from"].as_str()?, "to": [], "subject": row["subject"].as_str()?,
         "timestamp": timestamp
     }))
