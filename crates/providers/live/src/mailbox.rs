@@ -616,6 +616,9 @@ impl Profile {
             "all" if query.is_empty() => "NOT inbox OR trash OR wake=0",
             "all" => "1",
             "inbox" => "inbox AND NOT trash AND wake=0",
+            "notes" => "(owner,id) IN (SELECT a,id FROM private_notes)",
+            "tasks" => "(owner,id) IN (SELECT a,id FROM note_tasks WHERE state='open')",
+            "tasks-done" => "(owner,id) IN (SELECT a,id FROM note_tasks WHERE state='done')",
             "follow-ups" => "reminder>0",
             "waiting-for" => "reminder>0 AND waiting",
             "follow-ups-completed" => "1",
@@ -1201,11 +1204,21 @@ fn private_notes_never_enter_mail_search_or_reply_context() {
     assert_eq!(p.private_note("a", &save), Err(Error::Stale));
     assert_eq!(read("b")["note"], "");
     assert_eq!(read("b")["task"], "");
+    let count = |folder| p.browse("*", 0, folder, "", false).unwrap()["total"].clone();
     assert_eq!(read("a")["task"], "open");
+    assert_eq!(count("notes"), 1);
+    assert_eq!(count("tasks"), 1);
+    assert_eq!(count("tasks-done"), 0);
     save["revision"] = read("a")["revision"].clone();
     save["task"] = json!("done");
     p.private_note("a", &save).unwrap();
     assert_eq!(read("a")["task"], "done");
+    assert_eq!(count("tasks"), 0);
+    assert_eq!(count("tasks-done"), 1);
+    assert_eq!(
+        p.browse("*", 0, "notes", "Private", false).unwrap()["total"],
+        0
+    );
     assert_eq!(read("a")["note"], "**Private**");
     assert_eq!(before, p.reply_context("a", "same").unwrap());
     assert_eq!(
@@ -1223,6 +1236,8 @@ fn private_notes_never_enter_mail_search_or_reply_context() {
     p.private_note("a", &save).unwrap();
     assert_eq!(read("a")["note"], "");
     assert_eq!(read("a")["task"], "");
+    assert_eq!(count("notes"), 0);
+    assert_eq!(count("tasks-done"), 0);
 }
 
 #[test]
