@@ -365,6 +365,21 @@ impl Profile {
                 println!("{note}");
                 Ok(())
             }
+            "pause-focus" => {
+                let tx = self.db.unchecked_transaction()?;
+                self.check_generation(a, v)?;
+                let slot: i64 = tx
+                    .query_row("SELECT slot FROM saved_focus WHERE a=?", [a], |r| r.get(0))
+                    .optional()?
+                    .ok_or(Error::Stale)?;
+                if v["paused"].as_bool().ok_or(Error::Invalid)? {
+                    tx.execute("INSERT OR IGNORE INTO focus_paused VALUES(?)", [slot])?;
+                } else {
+                    tx.execute("DELETE FROM focus_paused WHERE slot=?", [slot])?;
+                }
+                tx.commit()?;
+                Ok(())
+            }
             "focus" => {
                 let tx = self.db.unchecked_transaction()?;
                 self.check_generation(a, v)?;

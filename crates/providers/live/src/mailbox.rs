@@ -44,8 +44,12 @@ impl Profile {
             CREATE TABLE IF NOT EXISTS focus_filter(
                 slot INTEGER PRIMARY KEY REFERENCES focus_account ON DELETE CASCADE,
                 address TEXT NOT NULL, label TEXT NOT NULL);
-            CREATE TEMP VIEW focused AS SELECT a,address,label FROM focus_account
+            CREATE TABLE IF NOT EXISTS focus_paused(
+                slot INTEGER PRIMARY KEY REFERENCES focus_account ON DELETE CASCADE);
+            CREATE TEMP VIEW saved_focus AS SELECT a,address,label,slot FROM focus_account
                 JOIN connections USING(a,generation) LEFT JOIN focus_filter USING(slot);
+            CREATE TEMP VIEW focused AS SELECT a,address,label FROM saved_focus
+                WHERE slot NOT IN (SELECT slot FROM focus_paused);
             CREATE TEMP VIEW focus_matches AS SELECT h.a,h.id FROM headers h
                 JOIN focused f ON h.a=f.a LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id
                 WHERE (coalesce(f.address,'')='' OR sender_matches(h.sender,f.address))
@@ -527,6 +531,14 @@ impl Profile {
 
     pub fn status(&self, desktop: bool) -> Result<()> {
         let focus = self.focus()?;
+        let saved: Option<(String, String, String)> = self
+            .db
+            .query_row(
+                "SELECT a,coalesce(address,''),coalesce(label,'') FROM saved_focus",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
         for mut row in self.counts()? {
             if desktop && let Some(a) = row["account"].as_str() {
                 let archive_help = if row["provider"] == "imap" && row["writable"] == true {
@@ -537,7 +549,10 @@ impl Profile {
                 let snippets = self.snippets(a)?;
                 let writing = self.writing(a)?;
                 let focused = focus.as_deref() == Some(a);
-                let (address, label) = self.focus_filter(a)?.unwrap_or_default();
+                let preset = saved.as_ref().filter(|r| r.0 == a);
+                let (address, label) = preset
+                    .map(|r| (r.1.as_str(), r.2.as_str()))
+                    .unwrap_or_default();
                 let privacy = self.privacy_report(a)?;
                 let automation = self.automation_settings(a)?;
                 let muted = self.muted_sender(a)?;
@@ -556,6 +571,7 @@ impl Profile {
                 row["mutedSender"] = json!(muted);
                 row["alerts"] = json!(mode);
                 row["focused"] = json!(focused);
+                row["focusPaused"] = json!(preset.is_some() && !focused);
                 row["focusSender"] = json!(address);
                 row["focusLabel"] = json!(label);
                 row["privacyReport"] = privacy;
@@ -1285,6 +1301,14 @@ fn focus_combines_sender_and_label_for_unified_mail_and_reminders() {
     rule["label"] = json!("");
     rule["address"] = json!("other@example.invalid");
     p.manage("a", &rule).unwrap();
+    assert_eq!(inbox("*")["headers"][0]["id"], "other");
+    let mut pause = json!({"action":"pause-focus","generation":rule["generation"],"paused":true});
+    p.manage("a", &pause).unwrap();
+    assert_eq!(inbox("*")["total"], 2);
+    assert_eq!(p.focus_filter("a").unwrap(), None);
+    assert_eq!(p.effective_alert_mode("b").unwrap(), "all");
+    pause["paused"] = json!(false);
+    p.manage("a", &pause).unwrap();
     assert_eq!(inbox("*")["headers"][0]["id"], "other");
     rule["enabled"] = json!(false);
     p.manage("a", &rule).unwrap();
