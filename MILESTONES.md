@@ -323,6 +323,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The Work reminder action uses the window command registry, shortcut help and conflict editor. Removing its grant unregisters the shortcut.
 - Check draft opens a read-only review of the current revision through Ctrl+Shift+D or the draft header. Both commands support shortcut reassignment.
 - Plugin upgrade compares the installed and proposed archives. A newer compatible package requires both digests and explicit approval for expanded access.
+- The installed CLI suite verifies reviewed upgrades, removed grants, rejection of a stale installation digest and preservation of the working package on host incompatibility.
 <!-- m54-concurrent -->
 
 **M5.2 Linux worker isolation**

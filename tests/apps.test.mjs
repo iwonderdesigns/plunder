@@ -910,3 +910,41 @@ test('concurrent draft checks isolate Work and Personal worker results', async t
   execFileSync(cli, ['shutdown'], options)
   await done
 })
+
+test('upgrade an installed plugin only after compatible access review', t => {
+  const options = profile(t)
+  setupPluginWorkspace(options)
+  const run = (...args) => JSON.parse(execFileSync(dev, ['plugin', ...args], options))
+  const id = 'example.revisions'
+  const dir = 'plugins/revisions'
+  execFileSync(dev, ['plugin', 'create', id], options)
+  const first = run('package', dir, '--executable')
+  run('install', first.path, '--sha256', first.sha256)
+  const archive = JSON.parse(readFileSync(join(options.cwd, first.path)))
+  function release(version, permissions, events, minimumHost = '0.1.0') {
+    const manifest = { ...archive.manifest, version, permissions, events, minimumHost }
+    const bundle = archive.bundle.replace('0.1.0', version)
+      .replace('permissions: []', 'permissions: ' + JSON.stringify(permissions))
+      .replace('events: []', 'events: ' + JSON.stringify(events))
+    writeFileSync(join(options.cwd, 'next.plunder-plugin'), JSON.stringify({ ...archive, manifest, bundle }))
+  }
+  const upgrade = (...args) => run('upgrade', 'next.plunder-plugin', ...args)
+  release('0.2.0', ['mail.headers'], ['afterReceive'])
+  const review = upgrade()
+  assert.equal(review.upgraded, false)
+  assert.deepEqual(review.changes.permissions.added, ['mail.headers'])
+  assert.deepEqual(review.changes.events.added, ['afterReceive'])
+  const pins = ['--sha256', review.sha256, '--from', first.sha256]
+  assert.throws(() => upgrade(...pins), /approve-access/)
+  assert.equal(run('list')[0].sha256, first.sha256)
+  assert.equal(upgrade(...pins, '--approve-access').upgraded, true)
+  release('0.3.0', [], [], '99.0.0')
+  assert.throws(() => upgrade(), /minimumHost/)
+  assert.deepEqual(run('preview', '--installed', id).permissions, ['mail.headers'])
+  release('0.3.0', [], [])
+  const reduced = upgrade()
+  assert.deepEqual(reduced.changes.permissions.removed, ['mail.headers'])
+  assert.throws(() => upgrade('--sha256', reduced.sha256, '--from', first.sha256), /SHA-256/)
+  assert.equal(upgrade('--sha256', reduced.sha256, '--from', review.sha256).upgraded, true)
+  assert.deepEqual(run('preview', '--installed', id).permissions, [])
+})
