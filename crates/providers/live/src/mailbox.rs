@@ -14,7 +14,11 @@ impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
         Self::install_automation(db)?;
         Self::install_reminders(db)?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS privacy_reports(
+        db.execute_batch("CREATE TABLE IF NOT EXISTS focus_account(
+                slot INTEGER PRIMARY KEY CHECK(slot=1),a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+                generation TEXT NOT NULL);
+            CREATE TEMP VIEW focused AS SELECT a FROM focus_account JOIN connections USING(a,generation);
+            CREATE TABLE IF NOT EXISTS privacy_reports(
                 a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, generation TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
             PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
@@ -375,6 +379,13 @@ impl Profile {
         }))
     }
 
+    pub(super) fn focus(&self) -> Result<Option<String>> {
+        Ok(self
+            .db
+            .query_row("SELECT a FROM focused", [], |r| r.get(0))
+            .optional()?)
+    }
+
     pub(super) fn configure_privacy_report(&self, a: &str, v: &Value) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
         self.check_generation(a, v)?;
@@ -409,6 +420,7 @@ impl Profile {
     }
 
     pub fn status(&self, desktop: bool) -> Result<()> {
+        let focus = self.focus()?;
         for mut row in self.counts()? {
             if desktop && let Some(a) = row["account"].as_str() {
                 let archive_help = if row["provider"] == "imap" && row["writable"] == true {
@@ -417,6 +429,7 @@ impl Profile {
                     None
                 };
                 let writing = self.writing(a)?;
+                let focused = focus.as_deref() == Some(a);
                 let privacy = self.privacy_report(a)?;
                 let automation = self.automation_settings(a)?;
                 let muted = self.muted_sender(a)?;
@@ -434,6 +447,7 @@ impl Profile {
                 row["identities"] = json!(identities);
                 row["mutedSender"] = json!(muted);
                 row["alerts"] = json!(mode);
+                row["focused"] = json!(focused);
                 row["privacyReport"] = privacy;
                 row["automation"] = automation;
                 row["writing"] = writing;
@@ -514,7 +528,8 @@ impl Profile {
         } else {
             "SELECT * FROM mail_view h"
         };
-        let source = format!("{projection} WHERE (?1='*' OR h.owner=?1) AND (NOT ?2 OR unread)
+        let source = format!("{projection} WHERE h.owner = CASE WHEN ?1='*' THEN coalesce((SELECT a FROM focused),h.owner) ELSE ?1 END
+             AND (NOT ?2 OR unread)
              AND (?3='' OR instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0
              OR EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0))");
         // Keep the count and target IDs on one SQLite snapshot. Large

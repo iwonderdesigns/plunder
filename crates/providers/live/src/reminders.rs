@@ -33,7 +33,7 @@ impl Profile {
         )?;
         let changed = tx.execute(
             "INSERT OR IGNORE INTO reminder_alerts(a,id,due)
-            SELECT a,id,due FROM reminder_list WHERE due<=?",
+            SELECT a,id,due FROM reminder_list WHERE due<=? AND a=coalesce((SELECT a FROM focused),a)",
             [now],
         )?;
         tx.commit()?;

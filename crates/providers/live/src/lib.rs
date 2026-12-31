@@ -358,6 +358,20 @@ impl Profile {
             "automatic-follow-ups" => self.configure_automation(a, v),
             "follow-up" => self.follow_up(a, v),
             "smart-folder" => self.smart_folder(a, v),
+            "focus" => {
+                if v["enabled"].as_bool().ok_or(Error::Invalid)? {
+                    self.db.execute(
+                        "INSERT OR REPLACE INTO focus_account VALUES(1,?,?)",
+                        params![a, field(v, "generation")?],
+                    )?;
+                } else {
+                    self.db.execute(
+                        "DELETE FROM focus_account WHERE a=? AND generation=?",
+                        params![a, field(v, "generation")?],
+                    )?;
+                }
+                Ok(())
+            }
             "mute-sender" => {
                 let address = v["address"].as_str().ok_or(Error::Invalid)?.trim();
                 if address.is_empty() {

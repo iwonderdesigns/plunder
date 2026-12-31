@@ -69,6 +69,10 @@
 - Notifications accepts a sender address per connected account. Press Enter or Save to change the rule. Clear and save to resume alerts.
 - Rust verifies a newer muted message cannot replace another preview, including starred mail. Qt saves the address by keyboard on the selected account.
 - Compared Linux Qt Profiles in Light and Notifications in Tokyo Night against the 1100 × 800 references. Daily switch settings appear inline and sender mutes sit alongside the account rules. Plugin integration remains open.
+
+**M5.9 · Focus, private notes and Waiting for**
+
+- Account Focus limits unified views, new mail alerts and reminder claims to the chosen connection. Direct account access stays available. Disabling it restores the original filters and pending deadlines.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
