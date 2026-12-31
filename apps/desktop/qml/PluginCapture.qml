@@ -73,4 +73,93 @@ Rectangle {
             color: theme.colors[frame.report.decision?.cancel ? "status-danger" : "text-muted"]
         }
     }
+
+    RowLayout {
+        anchors.fill: parent
+        visible: frame.kind === "view"
+        spacing: 0
+        Rectangle {
+            visible: frame.width >= 1120
+            Layout.preferredWidth: 232
+            Layout.fillHeight: true
+            color: theme.colors["surface-sidebar"]
+            ColumnLayout {
+                anchors.fill: parent
+                anchors.margins: 12
+                spacing: 4
+                Ink { Layout.preferredHeight: 42; text: qsTr("Plunder"); styleName: "heading" }
+                Tool { glyph: "inbox"; text: qsTr("Inbox"); inert: true }
+                Divider {}
+                Ink { Layout.fillWidth: true; Layout.preferredHeight: 36; text: frame.report.sidebar?.title ?? ""; muted: true }
+                Repeater {
+                    model: frame.report.views
+                    Tool {
+                        required property var modelData
+                        required property int index
+                        Layout.fillWidth: true
+                        text: modelData.title
+                        current: index === frame.slotIndex
+                        inert: true
+                        badge: String(modelData.rows.length)
+                    }
+                }
+                Item { Layout.fillHeight: true }
+            }
+        }
+        ColumnLayout {
+            id: workspace
+            readonly property var view: frame.report.views[frame.slotIndex]
+            Layout.fillHeight: true
+            Layout.fillWidth: true
+            spacing: 0
+            RowLayout {
+                Layout.leftMargin: 16
+                Layout.preferredHeight: 55
+                Glyph { visible: frame.width < 1120; name: "menu" }
+                Glyph { name: frame.report.sidebar?.icon ?? "" }
+                Ink { Layout.fillWidth: true; text: frame.report.name; styleName: "heading" }
+            }
+            Divider {}
+            Ink {
+                Layout.leftMargin: 24
+                Layout.preferredHeight: 72
+                Layout.fillWidth: true
+                styleName: "heading"
+                text: workspace.view?.title ?? ""
+            }
+            RowLayout {
+                Layout.leftMargin: 24
+                Layout.rightMargin: 24
+                Layout.preferredHeight: 36
+                Ink { Layout.preferredWidth: 112; text: qsTr("Time"); muted: true }
+                Ink { Layout.fillWidth: true; text: qsTr("Conversation"); muted: true }
+                Ink { Layout.preferredWidth: 144; text: qsTr("Account"); muted: true }
+            }
+            Divider {}
+            Repeater {
+                model: workspace.view?.rows ?? []
+                RowLayout {
+                    required property var modelData
+                    Layout.leftMargin: 24
+                    Layout.rightMargin: 24
+                    Layout.preferredHeight: 64
+                    Ink { Layout.preferredWidth: 112; text: Qt.formatTime(new Date(parent.modelData.time), "hh:mm") }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Ink { Layout.fillWidth: true; text: parent.parent.modelData.title }
+                        Ink { Layout.fillWidth: true; muted: true; text: parent.parent.modelData.subtitle }
+                    }
+                    Ink { Layout.preferredWidth: 144; text: parent.modelData.account }
+                }
+            }
+            Ink {
+                Layout.alignment: Qt.AlignHCenter
+                Layout.topMargin: 64
+                visible: !workspace.view?.rows.length
+                text: qsTr("No items in this view")
+                muted: true
+            }
+            Item { Layout.fillHeight: true }
+        }
+    }
 }
