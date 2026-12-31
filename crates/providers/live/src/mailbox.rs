@@ -18,6 +18,8 @@ impl Profile {
                 a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
                 name TEXT NOT NULL COLLATE NOCASE,query TEXT NOT NULL,unread INTEGER NOT NULL,
                 PRIMARY KEY(a,name));
+            CREATE TABLE IF NOT EXISTS follow_up_reminders(a TEXT,id TEXT,due INTEGER NOT NULL,PRIMARY KEY(a,id),
+                FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS snoozes(a TEXT,id TEXT,due INTEGER NOT NULL,PRIMARY KEY(a,id),
                 FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS local_sent(a TEXT,id TEXT,PRIMARY KEY(a,id),
@@ -47,7 +49,8 @@ impl Profile {
              EXISTS(SELECT 1 FROM json_each(h.labels) WHERE value=coalesce(json_extract(m.roles,'$.sent'),json_extract(d.roles,'$.sent'),'SENT')) AS sent,
              coalesce(l.name,'') AS local_label,
              EXISTS(SELECT 1 FROM manifests f WHERE f.a=h.a AND f.id=h.id AND json_array_length(f.files)>0) AS has_file,
-             coalesce((SELECT due FROM snoozes z WHERE z.a=h.a AND z.id=h.id AND due>unixepoch()),0) AS wake
+             coalesce((SELECT due FROM snoozes z WHERE z.a=h.a AND z.id=h.id AND due>unixepoch()),0) AS wake,
+             coalesce((SELECT due FROM follow_up_reminders z WHERE z.a=h.a AND z.id=h.id),0) AS reminder
              FROM visible_headers h LEFT JOIN local_sent ls ON ls.a=h.a AND ls.id=h.id LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
         Ok(())
     }
@@ -87,6 +90,65 @@ impl Profile {
         }
         tx.commit()?;
         Ok(json!({"id":v["id"],"updated":ids.len(),"generation":v["generation"]}))
+    }
+    pub(super) fn follow_up(&self, a: &str, v: &Value) -> Result<()> {
+        use plunder_plugin_host::{Grant, Operation, Plugin};
+        let id = field(v, "id")?;
+        let due = v["due"].as_i64().ok_or(Error::Invalid)?;
+        let now = chrono::Utc::now().timestamp();
+        if due != 0 && !(now + 1..=now + 366 * 86400).contains(&due) {
+            return Err(Error::Invalid);
+        }
+        let tx = self.db.unchecked_transaction()?;
+        self.check_generation(a, v)?;
+        let (previous, sender, subject, received): (i64, String, String, i64) = tx
+            .query_row(
+                "SELECT reminder,sender,subject,received FROM mail_view WHERE owner=? AND id=?",
+                params![a, id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)),
+            )
+            .optional()?
+            .ok_or(Error::Stale)?;
+        if Some(previous) != v["previous"].as_i64() {
+            return Err(Error::Stale);
+        }
+        if due == 0 {
+            tx.execute(
+                "DELETE FROM follow_up_reminders WHERE a=? AND id=?",
+                params![a, id],
+            )?;
+        } else {
+            let generation = self.generation(a)?;
+            Grant {
+                account: a,
+                generation: Some(field(v, "generation")?),
+                scope: field(v, "scope")?,
+            }
+            .authorize(Plugin::FollowUps, a, Some(&generation), Operation::Remind)
+            .ok_or(Error::Stale)?;
+            // The host keeps the real account and message IDs. Only this
+            // approved action can write a time back to the selected row.
+            let input = json!({"account":"connected","items":[],"mail":{"account":"connected","thread":"selected","id":"selected",
+                "from":sender,"subject":subject,"timestamp":received.checked_mul(1000).ok_or(Error::Invalid)?,"to":[]},
+                "reminder":{"time":due*1000,"checked":false}});
+            let reply =
+                self.reminder.ok_or(Error::Invalid)?(&input.to_string()).ok_or(Error::Invalid)?;
+            let rows: Value = serde_json::from_str(&reply).map_err(|_| Error::Invalid)?;
+            if !rows.as_array().is_some_and(|rows| rows.len() == 1)
+                || rows[0]["account"] != "connected"
+                || rows[0]["thread"] != "selected"
+                || rows[0]["time"] != due * 1000
+                || rows[0]["done"] != false
+            {
+                return Err(Error::Invalid);
+            }
+            tx.execute(
+                "INSERT OR REPLACE INTO follow_up_reminders VALUES(?,?,?)",
+                params![a, id, due],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
     }
     pub(super) fn snooze(&self, a: &str, v: &Value) -> Result<()> {
         let id = field(v, "id")?;
@@ -165,11 +227,12 @@ impl Profile {
             count(*) FILTER(WHERE NOT trash AND (archived OR (gmail AND NOT inbox AND NOT special))),
             count(*) FILTER(WHERE trash), count(*) FILTER(WHERE NOT trash AND local_label='Studio'),
             count(*) FILTER(WHERE NOT trash AND local_label='Travel'),
-            count(*) FILTER(WHERE NOT trash AND local_label='Receipts'),count(*) FILTER(WHERE inbox AND NOT trash AND wake>0)
-            FROM mail_view WHERE owner=? AND unread", [account], |r| {
+            count(*) FILTER(WHERE NOT trash AND local_label='Receipts'),count(*) FILTER(WHERE inbox AND NOT trash AND wake>0),
+            (SELECT count(*) FROM follow_up_reminders WHERE a=?1)
+            FROM mail_view WHERE owner=?1 AND unread", [account], |r| {
             Ok(json!({"inbox":r.get::<_,i64>(0)?,"stars":r.get::<_,i64>(1)?,
                 "sent":r.get::<_,i64>(2)?,"archive":r.get::<_,i64>(3)?,"trash":r.get::<_,i64>(4)?,
-                "label:Studio":r.get::<_,i64>(5)?,"label:Travel":r.get::<_,i64>(6)?,"label:Receipts":r.get::<_,i64>(7)?,"snoozed":r.get::<_,i64>(8)?}))
+                "label:Studio":r.get::<_,i64>(5)?,"label:Travel":r.get::<_,i64>(6)?,"label:Receipts":r.get::<_,i64>(7)?,"snoozed":r.get::<_,i64>(8)?,"follow-ups":r.get::<_,i64>(9)?}))
         })?)
     }
 
@@ -212,8 +275,13 @@ impl Profile {
                 )?;
             let (policy, next_sync) = self.schedule_state(&account)?;
             let (subject_check, approval) = self.subject_status(&account)?;
+            let next_reminder: Option<i64> = self.db.query_row(
+                "SELECT min(due) FROM follow_up_reminders WHERE a=?",
+                [&account],
+                |r| r.get(0),
+            )?;
             rows.push(
-                json!({"sendGuards":self.guard_summary(&account)?,"imapFiling":self.filing_status(&account)?,"subjectCheck":subject_check,"subjectApproval":approval,"nextSync":next_sync,"nextWake":next_wake,"scheduled":scheduled,"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":policy,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
+                json!({"reminderScope":plunder_plugin_host::Plugin::connected_reminder_scope(),"nextReminder":next_reminder,"sendGuards":self.guard_summary(&account)?,"imapFiling":self.filing_status(&account)?,"subjectCheck":subject_check,"subjectApproval":approval,"nextSync":next_sync,"nextWake":next_wake,"scheduled":scheduled,"pendingCount":self.pending_count(&account)?,"sendSetup":submission::enabled(),"sender":self.sender(&account)?,"inboxUnread":badges["inbox"],"badges":badges,"drafts":self.draft_count(&account)?,"writable":self.writable(&account)?,"policy":policy,"generation":self.generation(&account)?,"provider":provider,"account":account,"status":status,"total":n,"unread":u,"oldest":oldest}),
             );
         }
         rows.push(json!({"unified":true,"total":total,"unread":unread}));
@@ -353,6 +421,7 @@ impl Profile {
             "all" if query.is_empty() => "NOT inbox OR trash OR wake=0",
             "all" => "1",
             "inbox" => "inbox AND NOT trash AND wake=0",
+            "follow-ups" => "reminder>0",
             "snoozed" => "inbox AND NOT trash AND wake>0",
             "sent" => "sent AND NOT trash",
             "label:Studio" => "local_label='Studio' AND NOT trash",
@@ -372,6 +441,11 @@ impl Profile {
         // Follow an open message only on background refresh. Resolve it
         // inside the filtered view, including its connection generation.
         let view = format!("({source}) WHERE ({filter})");
+        let sort = if folder == "follow-ups" {
+            "-reminder"
+        } else {
+            "received"
+        };
         let anchor = if let BrowsePage::Around {
             owner,
             generation,
@@ -380,9 +454,7 @@ impl Profile {
         {
             self.db
                 .query_row(
-                    &format!(
-                        "SELECT received FROM {view} AND owner=?4 AND generation=?5 AND id=?6"
-                    ),
+                    &format!("SELECT {sort} FROM {view} AND owner=?4 AND generation=?5 AND id=?6"),
                     params![account, unread_only, query, owner, generation, id],
                     |r| Ok((r.get::<_, i64>(0)?, owner, id)),
                 )
@@ -397,8 +469,8 @@ impl Profile {
             // the descending date and ascending account/ID tie breakers below.
             self.db.query_row(
                 &format!(
-                    "SELECT {counts},count(*) FILTER (WHERE received>?4 OR
-                    (received=?4 AND (owner,id)<(?5,?6))) FROM {view}"
+                    "SELECT {counts},count(*) FILTER (WHERE {sort}>?4 OR
+                    ({sort}=?4 AND (owner,id)<(?5,?6))) FROM {view}"
                 ),
                 params![account, unread_only, query, received, owner, id],
                 |r| {
@@ -422,7 +494,7 @@ impl Profile {
         let size = if selection { 5001 } else { PAGE_SIZE };
         let offset = offset.min((total - 1).max(0) / size * size);
         let mut statement = self.db.prepare(&format!(
-            "SELECT * FROM {view} ORDER BY received DESC,owner,id LIMIT ?4 OFFSET ?5"
+            "SELECT * FROM {view} ORDER BY {sort} DESC,owner,id LIMIT ?4 OFFSET ?5"
         ))?;
         let rows = statement
             .query_map(params![account, unread_only, query, size, offset], |r| {
@@ -438,6 +510,7 @@ impl Profile {
                     row["sender"]=json!(r.get::<_,String>(2)?.chars().take(512).collect::<String>());
                     row["subject"]=json!(r.get::<_,String>(3)?.chars().take(1024).collect::<String>());
                     row["received"]=json!(r.get::<_,i64>(1)?);
+                    row["reminder"]=json!(r.get::<_,i64>(22)?);
                     row["wake"]=json!(r.get::<_,i64>(21)?);
                     row["attachment"]=json!(r.get::<_,bool>(20)?);
                     row["cached"]=json!(r.get::<_,bool>(5)?);
@@ -789,4 +862,33 @@ fn smart_folders_are_private_live_queries_with_guarded_removal() {
     v["unread"] = json!(false);
     p.manage("a", &v).unwrap();
     assert!(p.smart_folders("a").unwrap().is_empty());
+}
+
+#[test]
+fn connected_reminders_follow_the_selected_account_and_sort_by_due_time() {
+    let mut p = sync::fixtures::profile();
+    p.reminder = Some(|input| {
+        let request: Value = serde_json::from_str(input).unwrap();
+        assert_eq!(request["mail"]["id"], "selected");
+        Some(json!([{"account":"connected","thread":"selected","time":request["reminder"]["time"],"done":false}]).to_string())
+    });
+    let due = chrono::Utc::now().timestamp() + 3600;
+    for (a, time) in [("a", due + 10), ("b", due)] {
+        p.pull(a, &mut sync::fixtures::complete("Follow up"))
+            .unwrap();
+        let mut v = json!({"action":"follow-up","scope":"old","generation":p.generation(a).unwrap(),"id":"same","due":time,"previous":0});
+        assert_eq!(p.manage(a, &v), Err(Error::Stale));
+        v["scope"] = json!(plunder_plugin_host::Plugin::connected_reminder_scope());
+        p.manage(a, &v).unwrap();
+        assert_eq!(p.manage(a, &v), Err(Error::Stale));
+        assert_eq!(p.badges(a).unwrap()["follow-ups"], 1);
+    }
+    let page = p.browse("*", 0, "follow-ups", "", false).unwrap();
+    assert_eq!(page["headers"][0]["account"], "b");
+    assert_eq!(page["headers"][0]["reminder"], due);
+    p.manage("b",&json!({"action":"follow-up","generation":p.generation("b").unwrap(),"id":"same","previous":due,"due":0})).unwrap();
+    assert_eq!(
+        p.browse("*", 0, "follow-ups", "", false).unwrap()["total"],
+        1
+    );
 }

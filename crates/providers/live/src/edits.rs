@@ -573,6 +573,10 @@ impl Profile {
                     params![a, id, new],
                 )?;
                 tx.execute(
+                    "UPDATE follow_up_reminders SET id=?3 WHERE a=?1 AND id=?2",
+                    params![a, id, new],
+                )?;
+                tx.execute(
                     "UPDATE local_seen SET id=?3 WHERE a=?1 AND id=?2",
                     params![a, id, new],
                 )?;
