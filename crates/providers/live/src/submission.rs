@@ -1098,6 +1098,61 @@ mod tests {
         assert_eq!(count(), 0);
     }
 
+    #[test]
+    fn connected_auto_retries_and_waits_for_each_matching_reply() {
+        let (mut p, draft) = setup();
+        let rule = json!({"action":"automatic-follow-ups","generation":draft["generation"],"enabled":true,"time":"13:30","cancel":true,"scope":Plugin::connected_automation_scope()});
+        p.manage("a", &rule).unwrap();
+        p.draft("a", &draft).unwrap();
+        p.dispatch_once("a", "draft", 1, || Ok("sent".into()))
+            .unwrap();
+        let (mid, accepted): (String, i64) =
+            p.db.query_row("SELECT mid,accepted FROM receipts", [], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        let mut first = sync::fixtures::complete("Résumé");
+        first.0[0].as_mut().unwrap().rows[0].id = "sent".into();
+        p.pull("a", &mut first).unwrap();
+        let list = |p: &Profile| p.browse("*", 0, "follow-ups", "", false).unwrap();
+        p.reminder = Some(|_| None);
+        p.deliver_follow_ups().unwrap();
+        assert_eq!(list(&p)["total"], 0);
+        p.reminder = Some(|input| {
+            assert!(!input.contains("blind@") && !input.contains("Hello"));
+            let input: Value = serde_json::from_str(input).unwrap();
+            let mail = &input["mail"];
+            let sent = input["sent"] == true;
+            let contact = if sent { &mail["to"][0] } else { &mail["from"] };
+            Some(json!([{"contact":contact,"account":mail["account"],"thread":mail["thread"],"done":!sent,"cancel":true}]).to_string())
+        });
+        p.deliver_follow_ups().unwrap();
+        let page = list(&p);
+        assert_eq!(page["total"], 1);
+        let due =
+            chrono::DateTime::from_timestamp(page["headers"][0]["reminder"].as_i64().unwrap(), 0)
+                .unwrap()
+                .with_timezone(&chrono::Local);
+        assert_eq!(due.format("%H:%M").to_string(), "13:30");
+        for (id, from, reference, count) in [
+            ("wrong", "other", &mid, 1),
+            ("other", "cc", &"unrelated".to_string(), 1),
+            ("one", "cc", &mid, 1),
+            ("two", "to", &mid, 0),
+        ] {
+            let mut page = sync::fixtures::complete("Re: Résumé");
+            let h = &mut page.0[0].as_mut().unwrap().rows[0];
+            h.id = id.into();
+            h.sender = format!("Reply <{from}@example.invalid>");
+            h.references = reference.clone();
+            h.received = accepted + 60;
+            h.unread = false;
+            p.pull("a", &mut page).unwrap();
+            p.deliver_follow_ups().unwrap();
+            assert_eq!(list(&p)["total"], count, "{id}");
+        }
+    }
+
     fn approve_both(p: &Profile, draft: &Value) {
         for plugin in Plugin::SEND_GUARDS {
             p.manage(

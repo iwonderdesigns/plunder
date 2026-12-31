@@ -32,6 +32,14 @@ impl Profile {
             CREATE TEMP VIEW visible_headers AS SELECT h.a,h.id,h.received,h.sender,h.subject,
                 h.unread AND NOT EXISTS(SELECT 1 FROM local_seen s JOIN connections USING(a,generation)
                     WHERE s.a=h.a AND s.id=h.id) AS unread,h.labels FROM headers h;
+            CREATE TEMP VIEW reminder_list AS
+              SELECT a,id,due FROM follow_up_reminders
+              UNION ALL
+              SELECT f.a,f.anchor,min(f.due) FROM follow_up_contacts f
+              JOIN headers h ON h.a=f.a AND h.id=f.anchor
+              WHERE f.due IS NOT NULL AND NOT EXISTS(
+                SELECT 1 FROM follow_up_reminders m WHERE m.a=f.a AND m.id=f.anchor)
+              GROUP BY f.a,f.anchor;
             CREATE TEMP VIEW mail_view AS SELECT h.id,received,sender,subject,unread,
              EXISTS(SELECT 1 FROM parts p WHERE p.a=h.a AND p.id=h.id AND p.part=0),h.a AS owner,c.generation,
              EXISTS(SELECT 1 FROM stars s WHERE s.a=h.a AND s.id=h.id) OR
@@ -51,7 +59,8 @@ impl Profile {
              coalesce(l.name,'') AS local_label,
              EXISTS(SELECT 1 FROM manifests f WHERE f.a=h.a AND f.id=h.id AND json_array_length(f.files)>0) AS has_file,
              coalesce((SELECT due FROM snoozes z WHERE z.a=h.a AND z.id=h.id AND due>unixepoch()),0) AS wake,
-             coalesce((SELECT due FROM follow_up_reminders z WHERE z.a=h.a AND z.id=h.id),0) AS reminder
+             coalesce((SELECT due FROM follow_up_reminders z WHERE z.a=h.a AND z.id=h.id),
+               (SELECT min(due) FROM follow_up_contacts f WHERE f.a=h.a AND f.anchor=h.id),0) AS reminder
              FROM visible_headers h LEFT JOIN local_sent ls ON ls.a=h.a AND ls.id=h.id LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
         Ok(())
     }
@@ -113,6 +122,11 @@ impl Profile {
         if Some(previous) != v["previous"].as_i64() {
             return Err(Error::Stale);
         }
+        // Explicit completion or replacement applies to the whole message.
+        tx.execute(
+            "DELETE FROM follow_up_contacts WHERE a=? AND anchor=?",
+            params![a, id],
+        )?;
         if due == 0 {
             tx.execute(
                 "DELETE FROM follow_up_reminders WHERE a=? AND id=?",
@@ -229,7 +243,7 @@ impl Profile {
             count(*) FILTER(WHERE trash), count(*) FILTER(WHERE NOT trash AND local_label='Studio'),
             count(*) FILTER(WHERE NOT trash AND local_label='Travel'),
             count(*) FILTER(WHERE NOT trash AND local_label='Receipts'),count(*) FILTER(WHERE inbox AND NOT trash AND wake>0),
-            (SELECT count(*) FROM follow_up_reminders WHERE a=?1)
+            (SELECT count(*) FROM reminder_list WHERE a=?1)
             FROM mail_view WHERE owner=?1 AND unread", [account], |r| {
             Ok(json!({"inbox":r.get::<_,i64>(0)?,"stars":r.get::<_,i64>(1)?,
                 "sent":r.get::<_,i64>(2)?,"archive":r.get::<_,i64>(3)?,"trash":r.get::<_,i64>(4)?,
@@ -277,7 +291,7 @@ impl Profile {
             let (policy, next_sync) = self.schedule_state(&account)?;
             let (subject_check, approval) = self.subject_status(&account)?;
             let next_reminder: Option<i64> = self.db.query_row(
-                "SELECT min(due) FROM follow_up_reminders WHERE a=?",
+                "SELECT min(due) FROM reminder_list WHERE a=?",
                 [&account],
                 |r| r.get(0),
             )?;
