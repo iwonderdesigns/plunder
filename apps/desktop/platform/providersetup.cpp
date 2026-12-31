@@ -26,6 +26,7 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
     failedSave = !data["enabled"].isBool() || !data["quiet"].isBool();
     options["enabled"] = !failedSave && data["enabled"].toBool();
     options["quiet"] = data["quiet"].toBool();
+    options["details"] = !data.contains("details") || data["details"].toBool();
   }
   if (program.isEmpty())
     program = QCoreApplication::applicationDirPath() + "/plunderd";
@@ -125,9 +126,9 @@ bool ProviderSetup::notifyAt(int hour) const {
       && (!options.value("quiet").toBool() || (hour >= 7 && hour < 22));
 }
 
-void ProviderSetup::setAlerts(bool enabled, bool quiet) {
+void ProviderSetup::setAlerts(bool enabled, bool quiet, bool details) {
   QSaveFile file(directory + "/notifications.json");
-  const QJsonObject next{{"enabled", enabled}, {"quiet", quiet}};
+  const QJsonObject next{{"enabled", enabled}, {"quiet", quiet}, {"details", details}};
   const auto data = QJsonDocument(next).toJson(QJsonDocument::Compact);
   failedSave = !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit();
   if (!failedSave)

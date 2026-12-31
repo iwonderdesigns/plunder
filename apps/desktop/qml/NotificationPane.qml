@@ -22,18 +22,34 @@ ScrollView {
         x: 24
         width: pane.availableWidth - 48
         spacing: 0
-        Ink { Layout.topMargin: 16; styleName: "heading"; text: qsTr("Connected accounts") }
+        Ink { Layout.topMargin: 16; styleName: "heading"; text: qsTr("New mail") }
         SettingRow {
             label: qsTr("New mail notifications")
-            help: qsTr("Show a generic alert after sync when the system tray is active. Message details stay hidden.")
+            help: qsTr("Notify me when new unread mail arrives.")
             SettingSwitch {
                 id: master
                 objectName: "mailAlerts"
-                KeyNavigation.tab: quiet.enabled && !accounts.count ? quiet : null
+                KeyNavigation.tab: details.enabled ? details : null
                 Accessible.name: parent.label
                 Accessible.description: parent.help
                 checked: pane.alerts.enabled
-                onToggled: pane.provider.setAlerts(checked, pane.alerts.quiet)
+                onToggled: pane.provider.setAlerts(checked, pane.alerts.quiet, pane.alerts.details)
+            }
+        }
+        Divider {}
+        SettingRow {
+            label: qsTr("Show sender and subject")
+            help: qsTr("Your desktop may keep these details in notification history. Turn off for generic alerts.")
+            SettingSwitch {
+                id: details
+                objectName: "notificationDetails"
+                KeyNavigation.backtab: master
+                KeyNavigation.tab: accounts.count ? null : quiet
+                Accessible.name: parent.label
+                Accessible.description: parent.help
+                checked: !!pane.alerts.details
+                enabled: pane.alerts.enabled
+                onToggled: pane.provider.setAlerts(pane.alerts.enabled, pane.alerts.quiet, checked)
             }
         }
         Repeater {
@@ -70,12 +86,12 @@ ScrollView {
             SettingSwitch {
                 id: quiet
                 objectName: "quietHours"
-                KeyNavigation.backtab: accounts.count ? null : master
+                KeyNavigation.backtab: accounts.count ? null : details
                 Accessible.name: parent.label
                 Accessible.description: parent.help
                 checked: pane.alerts.quiet
                 enabled: pane.alerts.enabled
-                onToggled: pane.provider.setAlerts(pane.alerts.enabled, checked)
+                onToggled: pane.provider.setAlerts(pane.alerts.enabled, checked, pane.alerts.details)
             }
         }
         Ink {

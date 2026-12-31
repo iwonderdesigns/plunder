@@ -40,7 +40,7 @@ public:
   QVariantMap alerts() const { return options; }
   bool alertError() const { return failedSave; }
   bool notifyAt(int hour) const;
-  Q_INVOKABLE void setAlerts(bool enabled, bool quiet);
+  Q_INVOKABLE void setAlerts(bool enabled, bool quiet, bool details);
   bool awaitingAccounts() const { return unresolved; }
   bool syncing() const { return syncPending || serviceSync; }
   int checkedHeaders() const { return processed; }
@@ -116,7 +116,7 @@ private:
   int processed = 0;
   QVariantList rows;
   QProcess process;
-  QVariantMap options{{"enabled", true}, {"quiet", false}};
+  QVariantMap options{{"enabled", true}, {"quiet", false}, {"details", true}};
   bool unresolved = false;
   bool failedSave = false;
   bool notified = false;
