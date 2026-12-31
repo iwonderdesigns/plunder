@@ -701,6 +701,22 @@ Open a message and choose **More → Follow up**. Set a reminder for one hour, 2
 
 The local encrypted mailbox saves the deadline with the downloaded header. The message stays in its folder and no provider write permission is required. Removing the local header or account removes the reminder. While the connected mailbox is visible and unlocked, a toast flags the earliest due reminder for each account. Check **Follow-ups** in the sidebar for the full list. Open a message there and use **More → Change follow-up** to reschedule or **Mark complete** to remove its reminder.
 
+### Automatic reminders for connected accounts
+
+In **Preferences → Follow-ups**, pick the account and turn on **Remind me after sending**. Review the access request. The default deadline is 9 AM local time on the day after acceptance. Pick another time in half-hour increments. **Cancel when recipients reply** is on by default. Both choices apply to future sends.
+
+- Only confirmed Plunder submissions create reminders. Sending still needs a sending-enabled test build, edit access and a configured sender. A scheduled draft starts tracking when accepted. A send confirmed through Check Sent also qualifies. Importing Sent mail from another client does not start tracking.
+- Plunder tracks To and Cc separately, excluding configured sending identities. The plugin gets one recipient at a time, the sent subject and timing information. It never receives Bcc or the body. The list groups outstanding recipients under one message. SMTP uses the local Sent copy. Gmail and JMAP need their Sent header downloaded and included by sync policy.
+- A new reply must come from a tracked address in the same account, arrive after acceptance and reference the original Message-ID in In-Reply-To or References. A message already read on another device can qualify. The first import is ignored. A missing or rewritten Message-ID can prevent matching.
+- A manual reschedule replaces automatic tracking for that message. Marking complete closes it for all recipients. Turning off automation or changing the connection generation clears automatic tracking for the account. Manual reminders remain separate.
+- The encrypted mailbox records work before calling the plugin. Later sends and sync checks can retry pending work. The connected mailbox shows due reminders while visible. Background deadline alerts and completed history are still pending.
+
+For a synthetic check with the built service, run the following from the repository root.
+
+```sh
+PLUNDER_TEST_GUARD_BIN="$PWD/build/plunderd" cargo test --locked -p plunder-live smtp_connected_follow_ups_built_worker -- --ignored
+```
+
 ## Privacy review
 
 Provider access requires an explicit profile directory. Disposable fixtures

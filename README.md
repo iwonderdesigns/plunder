@@ -306,6 +306,8 @@ Open a downloaded message and choose **More → Follow up**. Choose one hour, 24
 
 This works on read-only accounts. Each approval lets the bundled plugin use the selected sender, subject and message date once. The reminder stays with your [local copy](docs/read-only-alpha.md#connected-follow-ups).
 
+For future messages sent from Plunder, open **Preferences → Follow-ups**, select the connected account and turn on **Remind me after sending**. Connected sending still requires a sending-enabled test build and a configured sender. Choose a local time for the next day. By default the reminder stays open until all tracked recipients reply. You can turn off reply cancellation for future messages.
+
 ### Follow-ups while locked
 
 Start the stopped service with `PLUNDER_SAFE_MODE=1 build/plunderd` to pause plugin execution while preserving pending work. Restart without the variable to resume. Follow-ups and Subject check callbacks run in [bounded child processes](crates/plugin-worker/README.md). Linux workers require seccomp filter installation before receiving mail data. Third-party packages cannot run in the service.
@@ -391,7 +393,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - The full-width connected Pending table with inline actions. Connected failures and plugin holds reopen in the draft editor. Inline plugin review and retry remain open.
 - Automatic updates, package repositories and beta or nightly channels. [Releases](docs/releasing.md) are direct downloads
 - Automatic two-way provider draft synchronization, importing Sent mail from other IMAP clients, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
-- Desktop Follow-ups for additional conversations, automatic scheduling after live sends and timed alerts (section 10)
+- Connected Follow-ups for messages sent by other clients, completed history and background deadline notifications (section 10)
 - Server-side search, automatic discovery, and push sync
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)
 - Full sender styling, clickable links, trusted sender and domain controls, and inline attachment previews (section 8, Mail content and trust)
