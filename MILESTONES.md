@@ -61,6 +61,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - The Stalwart test now checks both destinations before sync and confirms the star and local label survive. An absent or ambiguous mapping leaves discovery to sync.
 - The local Stalwart guide and seed helper cover missing Archive roles. Four offline script tests passed. The archive setup command never appends messages.
 - The Qt provider fixture passed Archive by click and Move to inbox with E. Stalwart also passed read-only discovery of an external move and restore after enabling edits.
+- The connected account guide covers role discovery, filter behavior, immediate moves and sync fallback. Native Stalwart 1.x verification remains open.
 <!-- imap-archive -->
 
 - M4.1 offers edit access at setup and a direct permission control for existing connections. It adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Cross-page selection uses an account-scoped snapshot of up to 5,000 matches and lets users stop after a group. Test against controlled accounts before relying on provider behavior. Desktop bulk edits group selections by account and report partial confirmation. Grouped Undo records confirmed read, star and reversible archive changes in encrypted storage and verifies provider state before reversing. Trash, local labels and IMAP moves remain outside grouped Undo.
@@ -151,7 +152,7 @@ The sample service never submits to a network provider. The table combines earli
 
 | Section | Working sample path and evidence | Remaining work |
 | --- | --- | --- |
-| M4.1 | 17a4b76 and f9512d4 add atomic account-scoped bulk actions, stale selection rejection and grouped Undo. [Store tests](crates/store/src/database/tests/edits.rs). ccd15a8 refreshes cached flags when provider changes prevent Undo. | Controlled grant and provider conflict verification |
+| M4.1 | 17a4b76 and f9512d4 add atomic account-scoped bulk actions, stale selection rejection and grouped Undo. [Store tests](crates/store/src/database/tests/edits.rs). ccd15a8 refreshes cached flags when provider changes prevent Undo. [IMAP Archive and Restore](docs/local-stalwart.md#imap-archive-and-restore) passed on disposable Stalwart 0.15.5. | Native Stalwart 1.x verification, IMAP bulk Undo and provider conflict verification |
 | M4.2 | 3abeeda adds CLI composition with Cc, quoted replies, forwards, signatures and bounded file copies in encrypted drafts. 57ac22e excludes the receiving account’s own aliases from Reply All. | Remaining attachment actions, compact inline replies and full recipient controls |
 | M4.3 | [Send checks and verification](#m43--completion-checklist) | [Controlled delivery and reconciliation](docs/read-only-alpha.md#m43-verification) for Gmail, SMTP/IMAP and JMAP |
 | M4.4 | 4ef904c and 93e20a1 add profile notification controls and keyboard navigation. 63c72f2 announces draft failures to assistive technology and suppresses announcements while masked or locked. | Remaining account rules and Preferences pages, screen reader and recovery review |

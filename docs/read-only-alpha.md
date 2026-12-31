@@ -152,8 +152,8 @@ Changing them selects a separate directory and leaves the old data intact.
 
 Run `sync ALIAS` to import recent headers, then repeat to refresh. Interrupt
 and rerun to recover committed pages. Gmail replays history after listing,
-JMAP uses Email/changes, and IMAP compares INBOX UID membership and unread
-flags. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
+JMAP uses Email/changes, and IMAP compares UID membership, unread flags and stars
+separately for Inbox and the discovered Archive mailbox. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
 recheck previously cached IDs missing from the fresh scan. A message
 falling outside a date range alone never authorizes deletion. The unlocked desktop checks
 for due mail at startup and keeps checking while hidden in the tray.
@@ -196,9 +196,24 @@ without the explicit edit request restores read-only mode.
 After opening a message you can mark it unread again or change its star. Gmail supports archive, return to Inbox, trash
 and restore. The account view lists cached mail across labels, so a moved
 message can remain visible. JMAP moves require writable inbox and destination
-roles and a matching Email state. IMAP requires MOVE and an unambiguous
-special-use folder. Its view tracks INBOX only, so a moved message leaves
-that view and must be restored with another client.
+roles and a matching Email state. IMAP moves require MOVE and an unambiguous
+special-use destination.
+
+For IMAP, sync the account once after upgrading. Open a message in
+**Unified inbox** and click **Archive** or press **E**. Open it in
+**Archive** and choose **Move to inbox** or press **E** again. An account
+view includes both folders, so use Unified inbox to check that the message
+left Inbox. Moving back is a separate operation. IMAP bulk Undo and
+restoring from Trash remain unavailable.
+
+When the server advertises CREATE-SPECIAL-USE and has neither an Archive
+role nor a conflicting folder name, the first explicit Archive action
+creates the special-use mailbox. Sync alone never creates it. See the
+[Stalwart setup guide](local-stalwart.md#imap-archive-and-restore) for
+role checks. If the server supplies a matching COPYUID receipt, Plunder
+shows the destination immediately and carries over the local label.
+Otherwise sync to discover the new ID. Open the message again to download
+the body or attachments on demand.
 
 In the message list, use Space or Command-click (Ctrl-click on Linux) to
 toggle a message and Shift with an arrow or click to select a range.
@@ -333,7 +348,7 @@ Links remain inert. Use **Save as…** on
 an attachment to export to a new file outside encrypted storage. Plunder
 will not overwrite a file. For older cached messages, check for attachments
 to retrieve the file list. Sidebar labels are local to Plunder. Sent depends
-on cached provider folders. IMAP currently imports only Inbox.
+on cached provider folders. IMAP imports Inbox and the special-use Archive on MOVE-capable servers.
 
 ### External body editor
 
@@ -682,7 +697,8 @@ Set `days` to JSON null for all header history. Set `bodyDays` separately for
 inclusion does not purge existing headers. Use provider label or mailbox IDs in
 `include` and `exclude`. A message qualifies through any included membership
 that is not excluded. These policies are applied locally during import.
-The IMAP adapter supports INBOX only.
+For IMAP use `INBOX` and the actual server name of the Archive mailbox.
+An Inbox-only inclusion filter prevents archived headers from appearing.
 
 The desktop checks saved deadlines after wake. Polling skips manual accounts,
 paused grants and accounts in backoff. A small random delay spreads out checks.
@@ -698,7 +714,7 @@ The command reports how many bodies are missing locally, then reports partial
 coverage for failed or truncated searches. A separate result channel per
 invocation isolates late responses. Matches deduplicate on account and remote
 ID. Remote search uses native text matching, with up to 200 hits per account.
-IMAP currently accepts ASCII search terms. Remote-only IDs require importing
+Remote IMAP search covers Inbox using ASCII terms. Local search includes cached Archive mail. Remote-only IDs require importing
 the corresponding header before `read` can fetch the body.
 
 ## Controlled acceptance run

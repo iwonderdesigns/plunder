@@ -368,7 +368,7 @@ This briefly opens the staged desktop in your compositor. A private session bus 
 
 The [optional IMAP Sent setting](docs/read-only-alpha.md#optional-imap-sent-copies) files newly accepted SMTP messages for test accounts whose providers do not save them. It defaults to off.
 
-To [set up local Stalwart on macOS or Linux](docs/local-stalwart.md), follow the installation, TLS and verification steps. You can [seed the local inbox and verify both adapters](docs/local-stalwart.md#4-seed-and-verify-synthetic-mail) with `scripts/seed-stalwart.py apply`. For opt-in Gmail and Stalwart checks, see [local live test profiles](docs/read-only-alpha.md#local-live-test-profiles). Run `python3 tests/live_profiles.py` to check the runner offline.
+To [set up local Stalwart on macOS or Linux](docs/local-stalwart.md), follow the installation, TLS and verification steps. You can [seed the local inbox and verify both adapters](docs/local-stalwart.md#4-seed-and-verify-synthetic-mail) with `scripts/seed-stalwart.py apply`. For [IMAP Archive and Restore](docs/local-stalwart.md#imap-archive-and-restore), sync the account and use **Unified inbox** and **Archive** to check both moves. For opt-in Gmail and Stalwart checks, see [local live test profiles](docs/read-only-alpha.md#local-live-test-profiles). Run `python3 tests/live_profiles.py` to check the runner offline.
 
 The [loopback SMTP test](docs/read-only-alpha.md#loopback-smtp-verification) uses Python 3 and OpenSSL to exercise encrypted submission, rejection and restart without real accounts. CI runs it separately from `bin/check`.
 
