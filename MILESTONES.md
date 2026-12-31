@@ -306,6 +306,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Qt draws synthetic access reviews offscreen before any profile, tray or service initialization.
 - Preference captures show active toggles, time fields and cancellation text in the host theme.
 - Each active view gets a header-only workspace pair, with the 232 px navigation rail collapsed at tiled width.
+- Action previews use the authored icon, label and checkbox in a 320 px host popover over synthetic headers.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**

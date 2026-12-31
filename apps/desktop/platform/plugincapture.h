@@ -47,6 +47,9 @@ inline int capturePlugin(const QString &destination) {
   for (int i = 0; i < report["views"].toArray().size(); ++i)
     if (!capture("view", i, {1440, 1024}))
       return 1;
+  for (int i = 0; i < report["actions"].toArray().size(); ++i)
+    if (!capture("action", i, {1440, 1024}))
+      return 1;
   std::puts(QJsonDocument(files).toJson(QJsonDocument::Compact).constData());
   return 0;
 }

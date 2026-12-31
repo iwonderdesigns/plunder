@@ -162,4 +162,64 @@ Rectangle {
             Item { Layout.fillHeight: true }
         }
     }
+
+    ColumnLayout {
+        id: reader
+        readonly property var action: frame.report.actions[frame.slotIndex]
+        visible: frame.kind === "action"
+        anchors.fill: parent
+        anchors.margins: 24
+        spacing: 12
+        Ink { text: frame.report.name; muted: true }
+        Divider {}
+        Ink { Layout.fillWidth: true; styleName: "heading"; text: frame.report.subject }
+        RowLayout {
+            Layout.fillWidth: true
+            Ink { Layout.fillWidth: true; text: frame.report.sender }
+            Tool {
+                glyph: reader.action?.icon ?? ""
+                text: reader.action?.label ?? ""
+                current: true
+                inert: true
+                Item {
+                    anchors.top: parent.bottom
+                    anchors.topMargin: 4
+                    anchors.right: parent.right
+                    width: 320
+                    height: choices.implicitHeight
+                    Raised { anchors.fill: parent }
+                    ColumnLayout {
+                        id: choices
+                        width: parent.width
+                        spacing: 0
+                        Ink {
+                            Layout.margins: 16
+                            Layout.fillWidth: true
+                            text: reader.action?.popover.title ?? ""
+                            styleName: "heading"
+                        }
+                        Repeater {
+                            model: [qsTr("Later today"), qsTr("Tomorrow"), qsTr("Next Monday"), qsTr("Choose date and time…")]
+                            Tool {
+                                required property string modelData
+                                Layout.fillWidth: true
+                                Layout.leftMargin: 8
+                                Layout.rightMargin: 8
+                                Layout.preferredHeight: 36
+                                text: modelData
+                                inert: true
+                            }
+                        }
+                        Divider {}
+                        RowLayout {
+                            Layout.margins: 16
+                            CheckMark { on: reader.action?.popover.checked ?? false }
+                            Ink { Layout.fillWidth: true; text: reader.action?.popover.checkbox ?? "" }
+                        }
+                    }
+                }
+            }
+        }
+        Item { Layout.fillHeight: true }
+    }
 }
