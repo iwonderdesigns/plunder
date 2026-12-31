@@ -449,6 +449,11 @@ Pane {
     background: Rectangle { color: theme.colors["surface-window"] }
 
     property string folder: "all"
+    DraftReviewSheet {
+        id: draftReview
+        mailbox: live
+        onFinished: (message, failed) => feedback.post(message, failed)
+    }
     SmartFoldersSheet {
         id: smart
         mailbox: live
@@ -551,7 +556,7 @@ Pane {
             }
         }
     }
-    readonly property bool popupOpen: followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
+    readonly property bool popupOpen: draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
     Timer {
         interval: 30000
         running: live.visible && live.app.visible && !live.app.locked
@@ -812,6 +817,7 @@ Pane {
         } else clear()
     }
     function clear(keepSyncView = false) {
+        draftReview.close()
         followUp.close()
         if (!keepSyncView) syncViewKey = ""
         pendingNotice = ""
@@ -1290,6 +1296,15 @@ Pane {
                         width: 304
                         ActionItem { action: live.app.commands.compose; glyph: "square-pen" }
                         ActionItem { action: live.app.commands.undo; glyph: "undo-2" }
+                        ActionItem {
+                            objectName: "liveDraftTools"
+                            text: qsTr("Review with Draft Tools…")
+                            glyph: "file"
+                            visible: live.drafts && live.folder !== "pending"
+                            enabled: visible && !!live.current && !live.current.submission && !live.current.recovered
+                                && !live.busy && !live.service.busy
+                            onTriggered: Qt.callLater(draftReview.begin)
+                        }
                         ActionItem {
                             objectName: "liveFollowUp"
                             text: live.current?.reminder ? qsTr("Change follow-up…") : qsTr("Follow up…")
