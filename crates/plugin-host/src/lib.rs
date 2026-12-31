@@ -94,6 +94,14 @@ impl Plugin {
         }
     }
 
+    pub fn connected_reminder_scope() -> &'static str {
+        static SCOPE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+        SCOPE.get_or_init(|| {
+            let hash = Self::FollowUps.scope().rsplit(':').next().unwrap();
+            format!("plunder.follow-ups:connected:remind:mail.headers:storage:{hash}")
+        })
+    }
+
     /// Preserve the existing connected Subject approval format.
     pub fn scope(self) -> &'static str {
         use sha2::{Digest, Sha256};
@@ -133,13 +141,17 @@ impl Grant<'_> {
         generation: Option<&str>,
         operation: Operation,
     ) -> Option<Permit> {
+        let manual = plugin == Plugin::FollowUps
+            && generation.is_some()
+            && matches!(operation, Operation::Remind);
         if account.is_empty()
             || generation.is_some_and(str::is_empty)
-            || Plugin::SEND_GUARDS.contains(&plugin) != generation.is_some()
+            || (manual || Plugin::SEND_GUARDS.contains(&plugin)) != generation.is_some()
             || self.account != account
             || self.generation != generation
             || Some(self.scope)
                 != match plugin {
+                    Plugin::FollowUps if manual => Some(Plugin::connected_reminder_scope()),
                     Plugin::FollowUps => Plugin::follow_up_scope(account),
                     _ => Some(plugin.scope()),
                 }

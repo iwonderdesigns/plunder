@@ -306,7 +306,7 @@ fn request(job: FollowUpJob) -> Option<String> {
         None,
         operation,
     )?;
-    if !permit.allows(Capability::Storage) || !valid_storage(job.account, &job.items) {
+    if !permit.allows(Capability::Storage) || !valid_storage(job.account.as_str(), &job.items) {
         return None;
     }
     // Validate the captured options before any persisted data crosses the pipe.
@@ -378,16 +378,31 @@ fn request(job: FollowUpJob) -> Option<String> {
 }
 
 // The standalone worker can also be invoked without the service broker.
-pub(super) fn worker_account(input: &str) -> Option<AccountId> {
-    let request: Value = serde_json::from_str(input).ok()?;
-    let account = match request.get("account") {
-        None => AccountId::Work,
-        Some(value) => serde_json::from_value(value.clone()).ok()?,
-    };
-    valid_storage(account, &request["items"]).then_some(account)
+pub fn connected(input: &str) -> Option<String> {
+    if safe_mode() {
+        return None;
+    }
+    tokio::runtime::Handle::current().block_on(crate::plugin_worker::invoke(
+        crate::plugin_worker::Worker::FollowUps,
+        input.to_owned(),
+    ))
 }
 
-fn valid_storage(account: AccountId, items: &Value) -> bool {
+pub(super) fn worker_account(input: &str) -> Option<String> {
+    let request: Value = serde_json::from_str(input).ok()?;
+    let account = request.get("account").map_or(Some("work"), Value::as_str)?;
+    // Connected actions receive a fresh, single-message workspace.
+    if account == "connected" {
+        if !request["reminder"].is_object() || request["items"] != json!([]) {
+            return None;
+        }
+    } else {
+        serde_json::from_value::<AccountId>(json!(account)).ok()?;
+    }
+    valid_storage(account, &request["items"]).then(|| account.to_owned())
+}
+
+fn valid_storage(account: &str, items: &Value) -> bool {
     // A no-op must be able to return unchanged state.
     valid_items(account, items)
         && serde_json::to_vec(items)
@@ -395,6 +410,10 @@ fn valid_storage(account: AccountId, items: &Value) -> bool {
 }
 
 pub(super) fn validate(account: AccountId, output: &str) -> Option<Value> {
+    validate_for(account.as_str(), output)
+}
+
+pub(super) fn validate_for(account: &str, output: &str) -> Option<Value> {
     if output.len() > crate::plugin_worker::Worker::FollowUps.reply_limit() {
         return None;
     }
@@ -404,8 +423,7 @@ pub(super) fn validate(account: AccountId, output: &str) -> Option<Value> {
 
 // Apply the same account boundary before and after the callback. Corrupt
 // persisted state must never be projected into another account's worker.
-fn valid_items(account: AccountId, items: &Value) -> bool {
-    let account = account.as_str();
+fn valid_items(account: &str, items: &Value) -> bool {
     // Older reminders may be past due. Their timestamps must still
     // round-trip exactly through JS Date and the four-digit calendar.
     let timestamp = |v: &Value| {
@@ -1082,4 +1100,17 @@ mod tests {
         job.header["account"] = json!("personal");
         assert!(execute(job).is_none());
     }
+}
+
+#[test]
+fn connected_action_runs_with_only_one_header() {
+    let mut request = json!({"account":"connected","items":[],"mail":{"account":"connected","thread":"selected","id":"selected","from":"Alex","subject":"Notes","to":[],"timestamp":1000},"reminder":{"time":2000000000000_i64,"checked":false}});
+    let reply = crate::plugin_worker::Worker::FollowUps
+        .run(request.to_string())
+        .unwrap();
+    let rows = validate_for("connected", &reply).unwrap();
+    assert_eq!(rows[0]["time"], 2000000000000_i64);
+    assert_eq!(rows[0]["title"], "Notes");
+    request["items"] = rows;
+    assert!(worker_account(&request.to_string()).is_none());
 }

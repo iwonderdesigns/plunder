@@ -71,7 +71,7 @@ impl Worker {
         let reply = evaluate(self, source, input)?;
         match self {
             Self::FollowUps => {
-                crate::follow_ups::validate(account?, &reply)?;
+                crate::follow_ups::validate_for(&account?, &reply)?;
             }
             Self::Subject | Self::Placeholders if !self.accepts_reply(&reply) => return None,
             Self::Subject | Self::Placeholders | Self::DraftTools => {}

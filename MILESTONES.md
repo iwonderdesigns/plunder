@@ -9,6 +9,7 @@
 - Qt routes notification previews separately from streamed mailbox pages and checks the profile lock and active session before displaying mail.
 - Sender and subject default to visible for unlocked profiles, including existing settings files. Preferences can switch back to generic notifications independently of quiet hours.
 - Qt checks that preview settings survive a restart and two pages of new mail produce one sender and subject alert.
+- Connected manual actions use a distinct bundle approval and a fresh single-message plugin workspace. The worker test runs the reviewed bundle without granting automatic hooks.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

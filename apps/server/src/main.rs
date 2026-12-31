@@ -523,9 +523,9 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
     if provider {
         if !matches!(
             args[1].to_str(),
-            Some("draft" | "tick" | "check-send-setup")
+            Some("draft" | "tick" | "check-send-setup" | "manage")
         ) {
-            return plunder_live::run(dir, &args[1..], &[]);
+            return plunder_live::run(dir, &args[1..], None, &[]);
         }
         let dir = dir.to_owned();
         return tokio::task::spawn_blocking(move || {
@@ -533,6 +533,7 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
             plunder_live::run(
                 &dir,
                 &args[1..],
+                Some(follow_ups::connected),
                 &[
                     (Plugin::Subject, subject_check::check),
                     (Plugin::Placeholders, subject_check::placeholders),

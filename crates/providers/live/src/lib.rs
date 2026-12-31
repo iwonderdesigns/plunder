@@ -74,6 +74,7 @@ pub type GuardCallback = fn(&str) -> Option<bool>;
 struct Profile {
     db: Connection,
     namespace: String,
+    reminder: Option<fn(&str) -> Option<String>>,
     guards: std::collections::HashMap<plunder_plugin_host::Plugin, GuardCallback>,
     #[cfg(test)]
     test_imap: Option<fn() -> Session<std::net::TcpStream>>,
@@ -211,6 +212,7 @@ impl Profile {
         Ok(Self {
             db,
             namespace,
+            reminder: None,
             guards: Default::default(),
             #[cfg(test)]
             test_imap: None,
@@ -542,6 +544,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
 pub fn run(
     dir: &Path,
     args: &[std::path::PathBuf],
+    reminder: Option<fn(&str) -> Option<String>>,
     guards: &[(plunder_plugin_host::Plugin, GuardCallback)],
 ) -> io::Result<()> {
     if std::env::var_os("PLUNDER_RUNTIME_DIR").is_none()
@@ -575,7 +578,7 @@ pub fn run(
             {
                 return Ok(());
             }
-            p.guards.extend(guards.iter().copied());
+            p.reminder=reminder; p.guards.extend(guards.iter().copied());
             p.command(&args)
         })
         .map_err(|e| io::Error::other(format!("read-only provider: {e:?}")))
