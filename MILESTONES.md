@@ -60,6 +60,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - The disposable Stalwart test passed Archive, sync, encrypted reopen, body read, star and Move to Inbox. A separate IMAP connection verified folder counts.
 - The Stalwart test now checks both destinations before sync and confirms the star and local label survive. An absent or ambiguous mapping leaves discovery to sync.
 - The local Stalwart guide and seed helper cover missing Archive roles. Four offline script tests passed. The archive setup command never appends messages.
+- The Qt provider fixture passed Archive by click and Move to inbox with E. Stalwart also passed read-only discovery of an external move and restore after enabling edits.
 <!-- imap-archive -->
 
 - M4.1 offers edit access at setup and a direct permission control for existing connections. It adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Cross-page selection uses an account-scoped snapshot of up to 5,000 matches and lets users stop after a group. Test against controlled accounts before relying on provider behavior. Desktop bulk edits group selections by account and report partial confirmation. Grouped Undo records confirmed read, star and reversible archive changes in encrypted storage and verifies provider state before reversing. Trash, local labels and IMAP moves remain outside grouped Undo.

@@ -78,4 +78,20 @@ fn controlled_archive() {
     assert_eq!(p.browse("*", 0, "archive", "", false).unwrap()["total"], 0);
     assert_eq!(client.examine("INBOX").unwrap().exists, 1);
     assert_eq!(client.examine("Archive").unwrap().exists, 0);
+    // A different client moves the message while Plunder has read-only access.
+    // Sync must also discover moves that have no local COPYUID receipt.
+    p.access("lab", false).unwrap();
+    client.select("INBOX").unwrap();
+    client.uid_mv("1:*", "Archive").unwrap();
+    p.sync("lab", None).unwrap();
+    let page = p.browse("*", 0, "archive", "", false).unwrap();
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["headers"][0]["writable"], false);
+    assert_eq!(p.browse("*", 0, "inbox", "", false).unwrap()["total"], 0);
+    p.access("lab", true).unwrap();
+    p.sync("lab", None).unwrap();
+    let rediscovered = row(&p, "archive");
+    change(&p, &rediscovered, "inbox");
+    assert_eq!(client.examine("INBOX").unwrap().exists, 1);
+    assert_eq!(client.examine("Archive").unwrap().exists, 0);
 }

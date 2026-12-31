@@ -3434,6 +3434,65 @@ else if (command === 'draft') {
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void liveImapArchive() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+ status) echo '{"account":"lab","provider":"imap","status":"connected","writable":true,"generation":"v1"}'
+         echo '{"account":"two","provider":"imap","status":"connected","generation":"v2"}' ;;
+ headers|browse)
+ data=$(cat)
+ if test -e archived; then id=arc123_42-7; inbox=false; folder=archive
+ else id=42-7; inbox=true; folder=inbox; fi
+ case "$data" in
+  *'"folder":"'"$folder"'"'*) echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"'"$id"'","sender":"Maya Chen","subject":"Archive proof","received":1,"writable":true,"inbox":'"$inbox"',"canArchive":true}]}' ;;
+  *) echo '{"account":"*","status":"local","offset":0,"total":0,"headers":[]}' ;;
+ esac ;;
+ desktop-read) cat >/dev/null; echo '{"text":"Synthetic archive body"}' ;;
+ edit)
+ test "$3" = lab
+ case "$(cat)" in
+  '{"action":"archive","generation":"v1","ids":["42-7"]}') touch archived ;;
+  '{"action":"inbox","generation":"v1","ids":["arc123_42-7"]}') mv archived restored ;;
+  *) exit 1 ;;
+ esac
+ echo '{"updated":1,"generation":"v1"}' ;;
+ *) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open());
+    app.win->resize(1440,1024);
+    auto *list = app.item("liveList");
+    auto openMessage = [&] {
+      QTRY_COMPARE(list->property("count").toInt(), 1);
+      list->forceActiveFocus();
+      QTest::keyClick(app.win, Qt::Key_Return);
+      QTRY_COMPARE(app.item("liveBody")->property("text").toString(), "Synthetic archive body");
+      QTRY_VERIFY(app.item("liveArchive")->isEnabled() && app.item("liveArchive")->isVisible());
+    };
+    openMessage();
+    app.click("liveArchive");
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("archived")));
+    QTRY_COMPARE(list->property("count").toInt(), 0);
+    app.call("navigate", "live:archive");
+    openMessage();
+    QCOMPARE(app.item("liveArchive")->property("text").toString(), "Move to inbox");
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("restored")));
+    QTRY_COMPARE(list->property("count").toInt(), 0);
+    app.call("navigate", "provider:*");
+    openMessage();
+  }
+
   void liveBulk() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
