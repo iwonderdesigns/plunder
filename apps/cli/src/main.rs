@@ -29,7 +29,7 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   attachment status|fetch|evict work:1  Manage the sample attachment cache
   compose auto|work|personal [FILE ...]    Save a sample draft from JSON on stdin
   favorites | snooze ID MINUTES | wake ID | thread ID NAME | category ID NAME
-  draft-review ACCOUNT:ID [--file NAME] [--apply TOKEN|--queue TOKEN]    Preview or apply Draft Tools substitutions on a saved sample draft
+  draft-review ACCOUNT:ID [--file NAME] [--check|--apply TOKEN|--queue TOKEN]    Preview or apply Draft Tools substitutions on a saved sample draft
   draft-export ACCOUNT:ID | draft-import    Exchange a draft as JSON via stdout and stdin
   show ID                Read one sample message
   archive ID | trash ID | restore ID
@@ -387,6 +387,7 @@ async fn run() -> io::Result<()> {
                 file,
                 action: match rest {
                     [] => ipc::DraftAction::Preview,
+                    ["--check"] => ipc::DraftAction::Check,
                     ["--queue", token] => ipc::DraftAction::Queue(token.to_string()),
                     ["--apply", token] => ipc::DraftAction::Apply(token.to_string()),
                     _ => return Err(io::Error::other(USAGE)),
@@ -507,6 +508,9 @@ async fn run() -> io::Result<()> {
         ] => println!("{reply}"),
         _ if json => println!("{reply}"),
         ["draft-review", ..] => {
+            if let Some(decision) = reply["subjectCheck"].as_str() {
+                println!("Subject check: {decision}");
+            }
             println!(
                 "To: {}  Cc: {}\nSubject: {}\nAttachments: {}\n",
                 reply["to"].as_str().unwrap_or_default(),
