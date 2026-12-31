@@ -205,7 +205,8 @@ ApplicationWindow {
         }
     }
     function reviseReminder(version, time) {
-        if (!reminder || reminder.version !== version || !backend.revise(JSON.stringify([reminder.account, version, time])))
+        const target = agendaMatches.find(r => r.version === version)
+        if (!target || target.pending || !backend.revise(JSON.stringify([target.account, version, time])))
             toast.show(qsTr("Couldn’t update reminder. Try again."), false)
     }
     function openReminderMail() {

@@ -616,6 +616,78 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn agenda_edits_only_the_selected_account_and_thread() {
+        let messages = plunder_fake::messages();
+        let keys: Vec<_> = messages
+            .iter()
+            .filter(|m| m.key.id == 3 || m.key.id == 1)
+            .map(|m| m.key)
+            .collect();
+        assert_eq!(keys.len(), 3);
+        let store =
+            plunder_store::Store::disposable(messages, plunder_fake::NOW, plunder_ipc::MAX_PAYLOAD)
+                .unwrap();
+        let service = Service {
+            mailbox: std::sync::Mutex::new(store),
+            changes: tokio::sync::watch::channel(()).0,
+            stop: Notify::new(),
+            new_mail: Box::new(|| {}),
+            worker: Worker::default(),
+        };
+        let run = |op| service.follow_ups(op).unwrap();
+        let rows = || {
+            service.watch_update().unwrap()["followUpAgenda"]["rows"]
+                .as_array()
+                .unwrap()
+                .clone()
+        };
+        for account in [AccountId::Work, AccountId::Personal] {
+            run(FollowUps::Enable(account)).unwrap();
+        }
+        for key in keys {
+            run(FollowUps::Remind(key)).unwrap();
+            assert!(service.next_follow_up().await.unwrap());
+        }
+        let initial = rows();
+        assert_eq!(initial.len(), 3);
+        assert!(!serde_json::to_string(&initial).unwrap().contains('@'));
+        let personal = initial.iter().find(|r| r["account"] == "personal").unwrap();
+        let change = |account| {
+            run(FollowUps::EditAccount {
+                account,
+                version: personal["version"].as_str().unwrap().into(),
+                time: Some(1_798_470_000_000),
+            })
+        };
+        assert!(change(AccountId::Work).is_err());
+        change(AccountId::Personal).unwrap();
+        assert!(change(AccountId::Personal).is_err());
+        assert!(service.next_follow_up().await.unwrap());
+        assert!(change(AccountId::Personal).is_err());
+        let after = rows();
+        assert_eq!(after[0]["account"], "personal");
+        assert_eq!(after[0]["time"], 1_798_470_000_000_i64);
+        let work = after
+            .iter()
+            .find(|r| r["account"] == "work" && r["thread"] == "3")
+            .unwrap();
+        run(FollowUps::EditAccount {
+            account: AccountId::Work,
+            version: work["version"].as_str().unwrap().into(),
+            time: None,
+        })
+        .unwrap();
+        assert!(service.next_follow_up().await.unwrap());
+        run(FollowUps::Disable(AccountId::Personal)).unwrap();
+        let remaining = rows();
+        assert_eq!(remaining.len(), 2);
+        for row in remaining {
+            assert_eq!(row["account"], "work");
+            assert_eq!(row["done"], row["thread"] == "3");
+        }
+    }
+
+    #[tokio::test]
     async fn agenda_rejects_stale_and_revoked_actions() {
         let messages = plunder_fake::messages();
         let key = messages
@@ -723,7 +795,12 @@ mod tests {
         };
         drained().await;
         assert_eq!(plugin(FollowUps::Status)["active"], 1);
-        assert!(service.watch_update().unwrap()["agenda"]["row"].is_null());
+        let update = service.watch_update().unwrap();
+        assert!(update["agenda"]["row"].is_null());
+        let sent = &update["followUpAgenda"]["rows"][0];
+        assert_eq!(sent["thread"], "sent:12");
+        assert_eq!(sent["messageId"], target.id);
+        assert_eq!(sent["account"], "work");
         plugin(FollowUps::Remind(original));
         drained().await;
         assert_eq!(plugin(FollowUps::Status)["active"], 2);

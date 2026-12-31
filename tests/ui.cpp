@@ -935,6 +935,70 @@ private slots:
     QVERIFY2(other.errors.isEmpty(), qPrintable(other.errors.join('\n')));
   }
 
+  void personalFollowUps() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.theme.setChoice("tokyo-night");
+    app.win->resize(1100, 800);
+    app.call("followUpPreferences");
+    auto *account = app.item("pluginAccount");
+    QTRY_VERIFY(account && account->isVisible());
+    account->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(app.win->property("pluginAccount").toString(), QString("personal"));
+    app.click("pluginEnabled");
+    QTRY_VERIFY(app.popupVisible("pluginReview"));
+    app.click("pluginConfirm");
+    QTRY_VERIFY(app.item("pluginEnabled")->property("checked").toBool());
+    QVERIFY(!reminders()["enabled"].toBool());
+    app.click("plugin-cancel");
+    QTRY_VERIFY(!app.win->property("configuring").toBool());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("preferencesSheet"));
+    QVERIFY(!app.item("followUp")->isVisible());
+    app.call("navigate", "account:personal");
+    QTRY_COMPARE(app.current("id").toInt(), 3);
+    QTRY_VERIFY(app.item("followUp")->isVisible());
+    app.click("followUp");
+    QTRY_VERIFY(app.popupVisible("reminderPopover"));
+    QVERIFY(!app.item("cancelOnReply")->property("checked").toBool());
+    QTRY_VERIFY(app.item("remindTomorrow")->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(app.win->property("reminderView").toString(), QString("upcoming"));
+    QVERIFY(plunder({"follow-ups", "enable", "work"}));
+    QVERIFY(plunder({"follow-ups", "remind", "work:3"}));
+    QTRY_COMPARE(reminders()["active"].toInt(), 1);
+    app.win->resize(1440, 1024);
+    app.call("navigate", "upcoming");
+    auto *additional = app.item("agendaAdditionalRows");
+    QTRY_VERIFY(additional->isVisible() && additional->height() > 0);
+    QTRY_COMPARE(additional->property("count").toInt(), 2);
+    app.click("agendaAdditionalRows");
+    QTRY_VERIFY(app.win->property("reminderToken").toString().startsWith("personal:"));
+    if (const auto path = qEnvironmentVariable("PLUNDER_MULTI_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(250);
+      QVERIFY(app.win->grabWindow().save(path));
+    }
+    app.item("agendaSearch")->setProperty("text", "Nora Ellis");
+    QTRY_VERIFY(!additional->isVisible());
+    QTRY_VERIFY(app.item("agendaOpen")->isVisible());
+    app.click("agendaOpen");
+    QTRY_VERIFY(!app.win->property("inAgenda").toBool());
+    QCOMPARE(app.current("accountId").toString(), QString("personal"));
+    QCOMPARE(app.current("id").toInt(), 3);
+    app.call("navigate", "upcoming");
+    app.item("agendaSearch")->setProperty("text", "Nora Ellis");
+    QTRY_VERIFY(app.item("agendaComplete")->isVisible());
+    app.click("agendaComplete");
+    QTRY_VERIFY(!app.item("agendaOpen")->isVisible());
+    QCOMPARE(reminders()["active"].toInt(), 1);
+    app.call("navigate", "completed");
+    QTRY_VERIFY(app.item("agendaOpen")->isVisible());
+    app.click("agendaOpen");
+    QTRY_COMPARE(app.current("accountId").toString(), QString("personal"));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void agendaWindows() {
     QVERIFY(plunder({"follow-ups", "enable", "work"}));
     QVERIFY(plunder({"follow-ups", "remind", "work:1"}));

@@ -18,11 +18,95 @@ FocusScope {
     readonly property int accountWidth: Math.round((width - 48) * 0.262)
     readonly property int checkWidth: Math.round((width - 48) * 0.122)
     // Use the sample wall clock even when the desktop has a different timezone.
-    readonly property string due: {
+    function due(row) {
         if (!row) return ""
         const d = new Date(row.time)
         const time = Qt.formatTime(new Date(2026, 0, 1, d.getUTCHours(), d.getUTCMinutes()), "h:mm AP")
         return today ? time : Qt.formatDate(new Date(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()), "MMM d, yyyy") + " · " + time
+    }
+
+    component ReminderRow: Rectangle {
+        id: entry
+        required property var item
+        readonly property var header: pane.app.reminderHeader(item)
+        readonly property bool selected: !!item && pane.version === item.version
+        activeFocusOnTab: true
+        Accessible.role: Accessible.ListItem
+        Accessible.name: [header?.account, header?.sender, header?.subject, pane.due(item)].join(" ")
+        Accessible.selected: selected
+        Accessible.onPressAction: choose()
+        function choose() {
+            if (item) pane.app.reminderToken = item.version
+        }
+        Keys.onSpacePressed: choose()
+        Keys.onReturnPressed: choose()
+        border.width: activeFocus ? 2 : 0
+        border.color: theme.colors["focus"]
+        MouseArea {
+            anchors.fill: parent
+            onClicked: { entry.choose(); entry.forceActiveFocus(Qt.MouseFocusReason) }
+        }
+        Layout.fillWidth: true
+        implicitHeight: Math.max(58, cells.implicitHeight + 20)
+        color: selected ? theme.colors["selection-quiet"] : "transparent"
+        RowLayout {
+            id: cells
+            width: parent.width
+            anchors.verticalCenter: parent.verticalCenter
+            spacing: 0
+            Item {
+                Layout.preferredWidth: pane.checkWidth
+                implicitHeight: 36
+                Tool {
+                    objectName: "agendaCheck"
+                    anchors.left: parent.left
+                    anchors.leftMargin: 3
+                    width: 36
+                    enabled: !entry.item?.done && !entry.item?.pending
+                    iconOnly: true
+                    Accessible.role: Accessible.CheckBox
+                    Accessible.checked: !!entry.item?.done
+                    text: entry.item?.done ? qsTr("Completed") : qsTr("Mark complete: %1").arg(entry.header?.subject ?? "")
+                    onClicked: pane.app.reviseReminder(entry.item.version, null)
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: 18
+                        height: 18
+                        radius: theme.assets.sizes["radius-sm"]
+                        color: theme.colors["surface-window"]
+                        border.color: theme.colors["control-border"]
+                        Glyph { visible: !!entry.item?.done; anchors.centerIn: parent; name: "check"; size: 14 }
+                    }
+                }
+            }
+            Ink {
+                objectName: "agendaTime"
+                Layout.preferredWidth: pane.timeWidth
+                leftPadding: 12
+                rightPadding: 8
+                text: pane.due(entry.item)
+                styleName: "key"
+                font.weight: Font.Normal
+                wrapMode: Text.WordWrap
+                muted: true
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.leftMargin: 12
+                spacing: 0
+                Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: entry.header?.sender ?? "" }
+                Ink { Layout.fillWidth: true; muted: true; styleName: "small"; text: entry.header?.subject ?? "" }
+            }
+            AccountMark {
+                Layout.fillWidth: false
+                Layout.preferredWidth: pane.accountWidth - 12
+                Layout.maximumWidth: pane.accountWidth - 12
+                Layout.leftMargin: 12
+                name: entry.header?.account ?? ""
+                hue: pane.app.accounts.find(a => a.accountId === entry.item?.account)?.hue ?? "gray"
+            }
+        }
     }
 
     function search() { field.forceActiveFocus(); field.selectAll() }
@@ -106,19 +190,6 @@ FocusScope {
                     muted: true
                     text: Qt.formatDate(new Date(2026, 11, 28), "dddd, MMMM d")
                 }
-                Select {
-                    objectName: "agendaReminder"
-                    visible: pane.app.agendaMatches.length > 1
-                    Layout.fillWidth: true
-                    Layout.topMargin: 12
-                    Accessible.name: qsTr("Choose reminder")
-                    model: pane.app.agendaMatches.map(r => {
-                        const message = pane.app.reminderHeader(r)
-                        return qsTr("%1 · %2 · %3").arg(message.account).arg(message.sender).arg(message.subject)
-                    })
-                    currentIndex: pane.app.agendaMatches.findIndex(r => r.version === pane.version)
-                    onActivated: index => pane.app.reminderToken = pane.app.agendaMatches[index].version
-                }
                 EmptyState {
                     id: empty
                     visible: !pane.shown
@@ -144,66 +215,18 @@ FocusScope {
                         Ink { leftPadding: 12; Layout.preferredWidth: pane.accountWidth; muted: true; styleName: "small"; text: qsTr("Account") }
                     }
                     Divider {}
-                    Rectangle {
+                    ReminderRow { item: pane.app.agendaMatches[0] ?? null }
+                    ColumnLayout {
+                        objectName: "agendaAdditionalRows"
+                        readonly property int count: pane.app.agendaMatches.length
+                        visible: count > 1
                         Layout.fillWidth: true
-                        implicitHeight: Math.max(58, cells.implicitHeight + 20)
-                        color: theme.colors["selection-quiet"]
-                        RowLayout {
-                            id: cells
-                            width: parent.width
-                            anchors.verticalCenter: parent.verticalCenter
-                            spacing: 0
-                            Item {
-                                Layout.preferredWidth: pane.checkWidth
-                                implicitHeight: 36
-                                Tool {
-                                    objectName: "agendaCheck"
-                                    anchors.left: parent.left
-                                    anchors.leftMargin: 3
-                                    width: 36
-                                    enabled: !pane.row?.done && !pane.row?.pending
-                                    iconOnly: true
-                                    Accessible.role: Accessible.CheckBox
-                                    Accessible.checked: !!pane.row?.done
-                                    text: pane.row?.done ? qsTr("Completed") : qsTr("Mark complete: %1").arg(pane.mail?.subject ?? "")
-                                    onClicked: pane.complete()
-                                    Rectangle {
-                                        anchors.centerIn: parent
-                                        width: 18
-                                        height: 18
-                                        radius: theme.assets.sizes["radius-sm"]
-                                        color: theme.colors["surface-window"]
-                                        border.color: theme.colors["control-border"]
-                                        Glyph { visible: !!pane.row?.done; anchors.centerIn: parent; name: "check"; size: 14 }
-                                    }
-                                }
-                            }
-                            Ink {
-                                objectName: "agendaTime"
-                                Layout.preferredWidth: pane.timeWidth
-                                leftPadding: 12
-                                rightPadding: 8
-                                text: pane.due
-                                styleName: "key"
-                                font.weight: Font.Normal
-                                wrapMode: Text.WordWrap
-                                muted: true
-                            }
-                            ColumnLayout {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                Layout.leftMargin: 12
-                                spacing: 0
-                                Ink { Layout.fillWidth: true; styleName: "ui-strong"; text: pane.mail?.sender ?? "" }
-                                Ink { Layout.fillWidth: true; muted: true; styleName: "small"; text: pane.mail?.subject ?? "" }
-                            }
-                            AccountMark {
-                                Layout.fillWidth: false
-                                Layout.preferredWidth: pane.accountWidth - 12
-                                Layout.maximumWidth: pane.accountWidth - 12
-                                Layout.leftMargin: 12
-                                name: pane.mail?.account ?? ""
-                                hue: pane.app.accounts.find(a => a.accountId === pane.row?.account)?.hue ?? "gray"
+                        spacing: 0
+                        Repeater {
+                            model: pane.app.agendaMatches.slice(1)
+                            ReminderRow {
+                                required property var modelData
+                                item: modelData
                             }
                         }
                     }

@@ -400,6 +400,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Preferences now selects Work or Personal and scopes permission review, retry, defaults, clearing and revocation to that account.
 - Reader actions and shortcuts use the selected message’s own account grant and defaults, independently of the account selected in Preferences.
 - The combined agenda counts reminders by due date, filters by account, subject or sender, and opens the selected message in its own mailbox. Completion and rescheduling use the selected row.
+- The workspace shows each conversation with its time and account. Tests cover Personal approval, scheduling, opening and completing matching numeric IDs, stale edits and simulated sent reminders.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**
