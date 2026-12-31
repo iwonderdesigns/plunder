@@ -48,6 +48,20 @@ ApplicationWindow {
         ? JSON.stringify(providers.accounts.filter(a => a.nextSync != null && a.nextSync <= Date.now()/1000)
                          .map(a => [a.account, a.generation, a.nextSync])) : "[]"
     onDueMailChanged: if (dueMail !== "[]" && !mailJob?.running) backend.check_mail()
+    Timer {
+        interval: 30000
+        repeat: true
+        triggeredOnStart: true
+        running: !!win.profiles && win.initialized && win.visible && !win.locked && !win.masked &&
+            !prefs.visible && !editor.visible && !live.popupOpen
+        onTriggered: win.profiles.checkSchedule()
+    }
+    Connections {
+        target: win.profiles
+        function onScheduledLaunch(target, opened) {
+            if (!opened) toast.show(qsTr("Couldn’t open scheduled profile %1. Check Profiles.").arg(target), false)
+        }
+    }
     // Compatibility for a disposable profile or an older, shared service.
     Timer {
         running: win.initialized && !win.locked && win.hasConnections &&
