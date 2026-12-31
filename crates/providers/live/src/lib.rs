@@ -141,6 +141,8 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS reply_headers(a TEXT,id TEXT,reply_to TEXT,recipients TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS deleted_drafts(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,PRIMARY KEY(a,id));
  CREATE TABLE IF NOT EXISTS local_drafts(a TEXT REFERENCES accounts ON DELETE RESTRICT,id TEXT,revision INTEGER NOT NULL,saved TEXT,recovery TEXT,modified INTEGER NOT NULL,PRIMARY KEY(a,id));
+ CREATE TABLE IF NOT EXISTS snippets(a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
+    name TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY(a,name));
  CREATE TABLE IF NOT EXISTS writing(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,settings TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS subject_checks(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,generation TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS subject_approvals(
@@ -406,6 +408,7 @@ impl Profile {
                 )?;
                 Ok(())
             }
+            "snippet" => self.change_snippet(a, v),
             "writing" => self.set_writing(a, v),
             "imap-filing" => self.configure_filing(a, v),
             "subject-check" | "send-guard" => self.configure_send_guard(a, v),

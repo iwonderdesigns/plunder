@@ -479,6 +479,7 @@ impl Profile {
                 } else {
                     None
                 };
+                let snippets = self.snippets(a)?;
                 let writing = self.writing(a)?;
                 let focused = focus.as_deref() == Some(a);
                 let privacy = self.privacy_report(a)?;
@@ -501,6 +502,7 @@ impl Profile {
                 row["focused"] = json!(focused);
                 row["privacyReport"] = privacy;
                 row["automation"] = automation;
+                row["snippets"] = json!(snippets);
                 row["writing"] = writing;
             }
             println!("{row}")

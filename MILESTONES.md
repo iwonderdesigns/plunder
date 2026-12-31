@@ -82,6 +82,10 @@
 - The reader keeps dirty note text in the hidden window and blocks accidental close. Tracked reminders carry a Waiting for reply label. Focus selection follows refreshed account state.
 - Qt checks keyboard Focus selection, switching tabs, opening and editing a private note, keeping the reader body clean and sending the manual tracking flag.
 - Linux Qt compared with the Tokyo Night Notifications and Plugin Workspace references at 1100 × 800 and 1440 × 1024. Connected Follow-ups retains its split reader with three tabs. The compact 640 × 480 list fits all three.
+
+**M5.10 · Connected snippets**
+
+- Each account has up to 32 named snippets. Saving rejects duplicate names and removal checks the displayed text and connection generation.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

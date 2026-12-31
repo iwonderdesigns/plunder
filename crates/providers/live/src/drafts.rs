@@ -83,6 +83,48 @@ fn validate_files(
 }
 
 impl Profile {
+    pub(super) fn snippets(&self, a: &str) -> Result<Vec<Value>> {
+        let mut query = self
+            .db
+            .prepare("SELECT name,body FROM snippets WHERE a=? ORDER BY name")?;
+        Ok(query
+            .query_map([a], |r| {
+                Ok(json!({
+                    "name":r.get::<_,String>(0)?, "body":r.get::<_,String>(1)?
+                }))
+            })?
+            .collect::<rusqlite::Result<_>>()?)
+    }
+
+    pub(super) fn change_snippet(&self, a: &str, v: &Value) -> Result<()> {
+        let name = field(v, "name")?;
+        let body = field(v, "body")?;
+        if name.is_empty()
+            || name.len() > 32
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'-')
+            || body.len() > 4096
+            || body.trim().is_empty()
+            || body.contains('\0')
+        {
+            return Err(Error::Invalid);
+        }
+        let tx = self.db.unchecked_transaction()?;
+        self.check_generation(a, v)?;
+        let sql = if v["remove"].as_bool().ok_or(Error::Invalid)? {
+            "DELETE FROM snippets WHERE a=?1 AND name=?2 AND body=?3"
+        } else {
+            "INSERT OR IGNORE INTO snippets SELECT ?1,?2,?3 WHERE
+             (SELECT count(*) FROM snippets WHERE a=?1)<32"
+        };
+        if tx.execute(sql, params![a, name, body])? != 1 {
+            return Err(Error::Stale);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
     pub(super) fn writing(&self, a: &str) -> Result<Value> {
         let data: Option<String> = self
             .db
