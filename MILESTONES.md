@@ -45,6 +45,7 @@
 
 - The host checks the bundled worker fingerprint and exact read, attachment and edit approvals. Cross-account, network and command requests remain denied.
 - Saved connected drafts can request Draft Tools review for one account and revision. The worker receives only the subject, To field and body. Recovery copies and pending sends stay out.
+- A review may include one selected saved UTF-8 attachment up to 32 KiB. Saving requires an exact proposal token and an expand-template grant. The normal draft transaction preserves recipients and files.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
