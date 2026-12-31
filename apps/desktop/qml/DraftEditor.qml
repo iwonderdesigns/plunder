@@ -772,6 +772,15 @@ Sheet {
                     persistentSelection: true
                     readOnly: editor.frozen || editor.externalEditing
                     objectName: "draftBody"
+                    Keys.onPressed: event => {
+                        if (event.key !== Qt.Key_Space || !(event.modifiers & Qt.ControlModifier)
+                            || readOnly || !editor.sourceAccount || editor.conflict) return
+                        event.accepted = true
+                        const match = text.slice(0, cursorPosition).match(/(?:^|\s)\/([a-z0-9-]+)$/)
+                        const snippet = match && editor.sourceAccount.snippets?.find(s => s.name === match[1])
+                        if (snippet) editor.insertSnippet(snippet.body, cursorPosition - match[1].length - 1, cursorPosition)
+                        else if (!editor.app.providers.busy) snippets.begin(selectedText)
+                    }
                     // Qt can emit textChanged when select() only changes the selection.
                     readonly property string spellingText: text
                     onSpellingTextChanged: editor.clearSpelling()
