@@ -256,6 +256,16 @@ pub(super) fn imap_uid(id: &str, folder: &str, epoch: u32) -> Result<u32> {
     Ok(uid)
 }
 
+// Gmail All Mail includes the Inbox. Use the same membership predicate
+// for import and eviction so an external restore removes the archive row.
+fn imap_membership(query: &str, gmail_archive: bool) -> String {
+    if gmail_archive {
+        format!(r#"{query} X-GM-RAW "-in:inbox -in:drafts -in:sent -in:spam -in:trash""#)
+    } else {
+        query.to_string()
+    }
+}
+
 fn imap_page<T: io::Read + io::Write>(
     client: &mut imap::Session<T>,
     epoch: u32,
@@ -271,10 +281,16 @@ fn imap_page<T: io::Read + io::Write>(
             DateTime::from_timestamp(s.since.saturating_sub(86400), 0).ok_or(Error::Invalid)?;
         format!("SINCE {}", date.format("%d-%b-%Y"))
     };
-    let ids = client.uid_search(query).map_err(offline)?;
+    let ids = client
+        .uid_search(imap_membership(&query, s.gmail_archive))
+        .map_err(offline)?;
     // Absence from a narrower import window is never a tombstone.
     let all = if s.since != i64::MIN && !known.is_empty() {
-        Some(client.uid_search("ALL").map_err(offline)?)
+        Some(
+            client
+                .uid_search(imap_membership("ALL", s.gmail_archive))
+                .map_err(offline)?,
+        )
     } else {
         None
     };
@@ -429,6 +445,17 @@ mod tests {
         assert_eq!(changes.deleted, ["abc"]);
         assert_eq!(s.cursor, "end");
     }
+    #[test]
+    fn gmail_archive_filters_both_import_and_reconciliation() {
+        for query in ["ALL", "SINCE 01-Jan-2026"] {
+            assert_eq!(imap_membership(query, false), query);
+            let membership = imap_membership(query, true);
+            assert!(membership.starts_with(query));
+            assert!(membership.contains("X-GM-RAW"));
+            assert!(membership.contains("-in:inbox"));
+        }
+    }
+
     #[test]
     fn imap_uids_are_scoped_to_folder_and_validity() {
         let id = format!("{}-7", imap_prefix("Archive", 42));

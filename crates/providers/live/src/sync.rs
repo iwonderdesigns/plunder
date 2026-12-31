@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize, Deserialize, Default, Debug, Clone)]
 #[serde(default)]
 pub struct State {
+    // Only for the current All Mail scan. Never persist it in Inbox progress.
+    #[serde(skip)]
+    pub gmail_archive: bool,
     pub since: i64,
     pub cursor: String,
     pub page: String,
@@ -190,18 +193,21 @@ impl Profile {
             }
             let archive = if matches!(s, Session::Imap(..)) {
                 let roles = self.refresh_imap_roles(a, s)?;
-                roles.archive.filter(|_| !roles.create_archive)
+                roles
+                    .archive
+                    .filter(|_| !roles.create_archive)
+                    .map(|name| (name, roles.gmail_labels))
             } else {
                 None
             };
-            self.pull_pages(a, s, || {
+            self.pull_pages(a, s, false, || {
                 if let Some(page) = view.and_then(|v| v.snapshot(self, a)) {
                     println!("{page}");
                 }
             })?;
-            if let Some(name) = archive {
+            if let Some((name, gmail_labels)) = archive {
                 s.select_folder(&name, false)?;
-                self.pull_pages(a, s, || {})?;
+                self.pull_pages(a, s, gmail_labels, || {})?;
                 s.select_folder("INBOX", false)?;
             }
             self.reconcile_edits(a, s)?;
@@ -228,14 +234,21 @@ impl Profile {
     }
     #[cfg(test)]
     pub fn pull(&self, a: &str, s: &mut impl Source) -> Result<()> {
-        self.pull_pages(a, s, || {})
+        self.pull_pages(a, s, false, || {})
     }
 
-    fn pull_pages(&self, a: &str, s: &mut impl Source, mut committed: impl FnMut()) -> Result<()> {
+    fn pull_pages(
+        &self,
+        a: &str,
+        s: &mut impl Source,
+        gmail_archive: bool,
+        mut committed: impl FnMut(),
+    ) -> Result<()> {
         let raw: String = self
             .db
             .query_row("SELECT state FROM progress WHERE a=?", [a], |r| r.get(0))?;
         let mut state: State = serde_json::from_str(&raw).map_err(storage)?;
+        state.gmail_archive = gmail_archive;
         let rules = self.policy(a)?;
         if state.since == 0 {
             state.since = rules.since(Utc::now().timestamp());
@@ -527,7 +540,7 @@ pub(crate) mod fixtures {
             .into(),
         );
         let mut snapshots = vec![];
-        let result = p.pull_pages("a", &mut source, || {
+        let result = p.pull_pages("a", &mut source, false, || {
             assert!(p.db.is_autocommit());
             snapshots.push(view.snapshot(&p, "a").unwrap());
         });
