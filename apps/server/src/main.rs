@@ -156,7 +156,7 @@ impl Service {
 
     fn receive_sample(&self) -> Reply {
         let reply = plunder_fake::reply();
-        let notice = notifications::Notice {
+        let notice = notifications::Notice::Mail {
             sender: reply.sender.clone(),
             subject: reply.subject.clone(),
         };
@@ -795,8 +795,7 @@ mod tests {
             stop: Notify::new(),
             worker: follow_ups::Worker::default(),
             new_mail: Box::new(move |notice| {
-                assert_eq!(notice.sender, "Maya Chen");
-                assert_eq!(notice.subject, "Re: Winter field notes");
+                assert_eq!(notice.lines(), ("Maya Chen", "Re: Winter field notes"));
                 captured.fetch_add(1, Ordering::Relaxed);
             }),
         };

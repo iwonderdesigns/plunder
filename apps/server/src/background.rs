@@ -105,6 +105,7 @@ impl Background {
         let mut headers = 0u64;
         let mut page = 0u64;
         let mut notified = false;
+        let mut reminded = false;
         let mut check = tokio::time::interval(Duration::from_millis(500));
         loop {
             tokio::select! {
@@ -113,6 +114,13 @@ impl Background {
                 line = lines.next_line() => {
                     let Some(line)=line? else {return Ok(child.wait().await?.success())};
                     let Ok(row)=serde_json::from_str::<Value>(&line) else {continue};
+                    if row["remindersDue"]==true {
+                        if !reminded && alert_policy(dir,chrono::Local::now().hour()).is_some(){
+                            notify(notifications::Notice::Reminder);
+                            reminded=true;
+                        }
+                        continue;
+                    }
                     if let Some(count)=row["headers"].as_u64() {
                         headers += count;
                         page += 1;
@@ -173,8 +181,7 @@ mod tests {
         let count = Arc::new(AtomicUsize::new(0));
         let captured = count.clone();
         let notify: notifications::Notifier = Box::new(move |notice| {
-            assert_eq!(notice.sender, "Maya");
-            assert_eq!(notice.subject, "Field notes");
+            assert_eq!(notice.lines(), ("Maya", "Field notes"));
             captured.fetch_add(1, Ordering::SeqCst);
         });
         for run in [1, 2] {

@@ -3,34 +3,41 @@ use chrono::Timelike;
 use std::{path::Path, time::Duration};
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Notice {
-    pub sender: String,
-    pub subject: String,
+pub enum Notice {
+    #[default]
+    NewMail,
+    Mail {
+        sender: String,
+        subject: String,
+    },
+    Reminder,
 }
 
 impl Notice {
     pub fn from_progress(row: &serde_json::Value) -> Self {
         let info = &row["notification"];
-        Self {
+        Self::Mail {
             sender: info["sender"].as_str().unwrap_or_default().to_owned(),
             subject: info["subject"].as_str().unwrap_or_default().to_owned(),
         }
     }
 
-    fn lines(&self) -> (&str, &str) {
-        let title = if self.sender.is_empty() {
-            "Plunder"
-        } else {
-            &self.sender
-        };
-        let body = if !self.subject.is_empty() {
-            &self.subject
-        } else if self.sender.is_empty() {
-            "New mail"
-        } else {
-            "(No subject)"
-        };
-        (title, body)
+    pub(super) fn lines(&self) -> (&str, &str) {
+        match self {
+            Self::Reminder => ("Plunder", "Follow-ups due. Open Follow-ups to review them."),
+            Self::NewMail => ("Plunder", "New mail"),
+            Self::Mail { sender, subject } => {
+                let title = if sender.is_empty() { "Plunder" } else { sender };
+                let body = if !subject.is_empty() {
+                    subject
+                } else if sender.is_empty() {
+                    "New mail"
+                } else {
+                    "(No subject)"
+                };
+                (title, body)
+            }
+        }
     }
 }
 
@@ -48,9 +55,13 @@ pub fn for_profile(dir: &Path, isolated: bool) -> Notifier {
             else {
                 return;
             };
-            let notice = if details { notice } else { Notice::default() };
+            let notice = if details || notice == Notice::Reminder {
+                notice
+            } else {
+                Notice::default()
+            };
             if !deliver(notice).await {
-                eprintln!("Plunder could not submit the new mail notification");
+                eprintln!("Plunder could not submit the desktop notification");
             }
         });
     })
@@ -131,7 +142,7 @@ mod tests {
         assert_eq!(Notice::from_progress(&row).lines(), ("Maya", "Field notes"));
         assert_eq!(Notice::default().lines(), ("Plunder", "New mail"));
         assert_eq!(
-            Notice {
+            Notice::Mail {
                 sender: "Maya".into(),
                 subject: String::new()
             }
