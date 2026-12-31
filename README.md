@@ -4,6 +4,7 @@ Plunder is an open-source desktop email client in development for macOS and Linu
 
 This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. Without connections, the desktop opens sample mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Read and edit** or **Read-only** before sign-in. Connected accounts replace the samples in the main window. While Plunder is unlocked, the local service imports recent headers automatically and checks for mail about every five minutes, even after the last window closes. It caches new inbox bodies for up to seven days from receipt, clearing automatic copies on archive or deletion. Choose **More → Sync settings** to adjust offline days, change the interval or switch an account to manual sync. Existing read-only connections need [explicit authorization](docs/read-only-alpha.md#editing-a-connected-mailbox) for edits. Encrypted local drafts work with either permission. The standard build saves drafts locally. [Controlled sending](docs/read-only-alpha.md#controlled-sending) requires a separate debug build and account setup.
 
+- [User guide](#run-the-website) · Explore the sample inbox, shortcuts and test account setup.
 - [Implementation milestones](MILESTONES.md) · [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release review](REVIEW.md) · [Design guide](DESIGN.md)
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
 - [Mac inbox](mockups/macos.png) · [Omarchy inbox](mockups/omarchy.png) · [Tiled reader](mockups/omarchy-tiled.png)
@@ -18,10 +19,11 @@ The original mockups show the earlier working name, KMail.
 
 ## Monorepo layout
 
-Run commands from the repository root. Cargo manages the Rust crates, CMake assembles the native application, and npm manages the TypeScript and design tools. The desktop preview and simulator can still run without installing npm packages.
+Run commands from the repository root. Cargo manages the Rust crates, CMake assembles the native application, and npm manages the website, TypeScript SDK and design tools. The desktop preview and simulator can still run without installing npm packages.
 
 | Path | Responsibility | Focused check |
 | --- | --- | --- |
+| [apps/site](apps/site/) | Next.js homepage and user guide | `npm test --workspace @plunder/site` |
 | [apps/desktop](apps/desktop/) | `plunder-desktop` and its CXX-Qt bridge | `bin/test -R '^(desktop\|qml)$'` |
 | [apps/cli](apps/cli/) | `plunder` for interactive and JSON access to mail | `bin/test -R apps` |
 | [apps/server](apps/server/) | `plunderd` owns the shared sample mailbox | `bin/test -R apps` |
@@ -36,6 +38,19 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [fixtures](fixtures/) | Fictional data compiled into the preview | `cargo test --locked` |
 
 The root [Cargo workspace](Cargo.toml) builds the three command-line programs and shared Rust crates with `cargo build --locked` in `target/debug/` without Qt. Use the `desktop` [CMake preset](CMakePresets.json) through the scripts below to build the bridge and GUI together. The [npm workspace list](package.json) explicitly names trusted packages. Adding a directory under `plugins/` does not enroll it in the test runner.
+
+## Run the website
+
+With Node.js 24 or later and npm, run these commands from the repository root.
+
+```sh
+npm ci --ignore-scripts
+npm run dev --workspace @plunder/site
+```
+
+Open the [homepage](http://localhost:3000) or [user guide](http://localhost:3000/docs). Edit the [homepage](apps/site/app/page.tsx), [interactive demo](apps/site/app/preview.tsx) or [guide](apps/site/app/docs/page.tsx). The site uses the Next.js App Router and serves its artwork and fonts from [public/assets](apps/site/public/assets/).
+
+For a production preview, run `npm run build --workspace @plunder/site`, then `npm start --workspace @plunder/site`.
 
 ## Run the desktop preview
 
@@ -453,7 +468,7 @@ npm ci --ignore-scripts
 bin/check
 ```
 
-This checks Rust formatting, lints the default Rust workspace members, type-checks the SDK and plugin sources, tests each npm workspace and runs the remaining native and core checks. For Node-only work use `npm run typecheck` and `npm test`. Keep the root `Cargo.lock` and `package-lock.json` in version control. Build output and local npm dependencies are ignored.
+This checks Rust formatting, lints the default Rust workspace members, type-checks the site, SDK and plugin sources, tests each npm workspace and runs the remaining native and core checks. For Node-only work use `npm run typecheck` and `npm test`. Keep the root `Cargo.lock` and `package-lock.json` in version control. Build output and local npm dependencies are ignored.
 
 ## Run the plugin tests
 

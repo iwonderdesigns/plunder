@@ -1,0 +1,10 @@
+@font-face { font-family: DM; src: url(/assets/sans.ttf); font-display: swap }
+@font-face { font-family: DM; src: url(/assets/semibold.ttf); font-weight: 600; font-display: swap }
+@font-face { font-family: Book; src: url(/assets/serif.ttf); font-display: swap }
+@font-face { font-family: Book; src: url(/assets/italic.ttf); font-style: italic; font-display: swap }
+
+@font-face { font-family: DM; src: url(/assets/medium.ttf); font-weight: 500; font-display: swap }
+@font-face { font-family: DM; src: url(/assets/bold.ttf); font-weight: 700; font-display: swap }
+
+* { box-sizing: border-box }
+body { margin: 0; background: #faf6ed; color: #11233b; font: 16px DM, sans-serif }

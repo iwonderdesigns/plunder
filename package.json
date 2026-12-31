@@ -9,11 +9,12 @@
     "plugins/follow-ups",
     "plugins/blank-subject",
     "plugins/subject-placeholders",
-    "design"
+    "design",
+    "apps/site"
   ],
   "scripts": {
     "test": "npm run test --workspaces",
-    "typecheck": "tsc --project tsconfig.json"
+    "typecheck": "tsc --project tsconfig.json && npm run typecheck --workspace @plunder/site"
   },
   "devDependencies": {
     "typescript": "5.9.3"
