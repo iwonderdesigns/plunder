@@ -22,7 +22,13 @@ if(TARGET Qt6::WebEngineQuick)
 endif()
 add_subdirectory(qml)
 
+set(brand_dir "${PROJECT_SOURCE_DIR}/packaging/brand")
 function(setup_client target)
+    qt_add_resources(${target} ${target}_ship
+        PREFIX "/brand"
+        BASE "${brand_dir}/Brand"
+        FILES "${brand_dir}/Brand/ship.svg" "${brand_dir}/Brand/ship-reverse.svg"
+    )
     if(TARGET Qt6::WebEngineQuick)
         qt_add_resources(${target} mail_reader PREFIX "/" FILES web/MailWebView.qml)
     endif()
@@ -37,7 +43,6 @@ endfunction()
 
 qt_add_executable(plunder-desktop MACOSX_BUNDLE platform/main.cpp)
 setup_client(plunder-desktop)
-set(brand_dir "${PROJECT_SOURCE_DIR}/packaging/brand")
 target_compile_definitions(plunder-desktop PRIVATE PLUNDER_VERSION="${PROJECT_VERSION}")
 if(APPLE)
     set(app_icon "${brand_dir}/macOS/Plunder.icns")

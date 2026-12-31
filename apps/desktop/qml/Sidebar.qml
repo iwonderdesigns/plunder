@@ -21,7 +21,7 @@ Rectangle {
             Layout.leftMargin: 4
             Layout.rightMargin: 4
             spacing: 10
-            Glyph { name: "mail" }
+            BrandMark {}
             Ink { Layout.fillWidth: true; text: "Plunder"; styleName: "ui-strong" }
             Ink { visible: !side.app.connected; text: qsTr("Sample"); styleName: "small"; muted: true }
         }

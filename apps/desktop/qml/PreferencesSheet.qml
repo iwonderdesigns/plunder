@@ -49,7 +49,7 @@ Sheet {
                     Layout.preferredHeight: 56
                     Layout.leftMargin: 4
                     spacing: 10
-                    Glyph { name: "mail" }
+                    BrandMark {}
                     Ink { visible: !sheet.compact; text: "Plunder"; styleName: "ui-strong" }
                 }
                 Ink {
