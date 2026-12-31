@@ -90,4 +90,5 @@ jobs:
       - name: Test build tree and installed app bundle
         env:
           PLUNDER_REQUIRE_WEBENGINE: "1"
-        run: CMAKE_PREFIX_PATH="$(brew --prefix qtbase):$(brew --prefix qtwebengine)" bin/test -V
+        # Homebrew links Qt Quick and QML alongside Qt Base, outside its formula prefix.
+        run: CMAKE_PREFIX_PATH="$(brew --prefix):$(brew --prefix qtwebengine)" bin/test -V

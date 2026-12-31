@@ -112,7 +112,8 @@ jobs:
       - name: Test build tree and installed app bundle
         env:
           PLUNDER_REQUIRE_WEBENGINE: "1"
-        run: CMAKE_PREFIX_PATH="$(brew --prefix qt):$(brew --prefix qtwebengine)" bin/test
+        # Homebrew links Qt Quick and QML alongside Qt Base, outside its formula prefix.
+        run: CMAKE_PREFIX_PATH="$(brew --prefix):$(brew --prefix qtwebengine)" bin/test
       - run: packaging/macos/stage dist
       # An archive keeps the symlinks and modes that artifacts drop.
       - run: tar -C dist -cf Plunder.app.tar Plunder.app

@@ -27,7 +27,12 @@ and the labels. GitHub waits for a matching runner.
 
 Use an isolated runner account with Xcode command line tools, Homebrew in
 `/opt/homebrew`, CMake, Rust stable via rustup and Homebrew Qt including
-Qt WebEngine. The job selects Node 24 and the Command Line Tools SDK at
+Qt WebEngine. Both Mac builds search Homebrew’s shared prefix first so
+CMake finds Qt Quick and QML from `qtdeclarative` alongside `qtbase`.
+After changing the prefix, use a fresh CMake build directory to avoid a
+cached `Qt6_DIR` pointing into the old formula.
+
+The preview job selects Node 24 and the Command Line Tools SDK at
 `/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk`. The plugin worker
 uses a named sandbox profile that macOS kills when built with SDK 27.
 For local checks on a Mac with both SDKs, export `SDKROOT` with the same
