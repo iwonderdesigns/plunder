@@ -69,6 +69,29 @@ struct Alerts<'a> {
     latest: Option<&'a Header>,
 }
 impl<'a> Alerts<'a> {
+    // Only previously unseen unread messages reach this filter. A folder whose
+    // only condition is unread therefore matches every eligible arrival.
+    fn record_arrival(
+        &mut self,
+        mode: &str,
+        folders: &[String],
+        muted: Option<&str>,
+        h: &'a Header,
+    ) {
+        if mode != "smart" {
+            self.record(mode, muted, h);
+            return;
+        }
+        let sender = h.sender.to_ascii_lowercase();
+        let subject = h.subject.to_ascii_lowercase();
+        if folders
+            .iter()
+            .any(|q| sender.contains(q) || subject.contains(q))
+        {
+            self.record("all", muted, h)
+        }
+    }
+
     fn record(&mut self, mode: &str, muted: Option<&str>, h: &'a Header) {
         if let Some(address) = muted
             && h.sender
@@ -433,6 +456,13 @@ impl Profile {
                 |r| r.get(0),
             )?;
             let mode = self.effective_alert_mode(a)?;
+            let folders = if mode == "smart" {
+                let mut q = tx.prepare("SELECT lower(query) FROM smart_folders WHERE a=?")?;
+                q.query_map([a], |row| row.get::<_, String>(0))?
+                    .collect::<rusqlite::Result<Vec<_>>>()?
+            } else {
+                Vec::new()
+            };
             let muted = self.muted_sender(a)?;
             let now = Utc::now().timestamp();
             let mut arrivals = 0;
@@ -480,7 +510,7 @@ impl Profile {
                     )?;
                     arrivals += added;
                     if added > 0 {
-                        alerts.record(&mode, muted.as_deref(), h);
+                        alerts.record_arrival(&mode, &folders, muted.as_deref(), h);
                     }
                 }
                 if !h.unread {

@@ -399,7 +399,7 @@ impl Profile {
             }
             "alerts" => {
                 let mode = field(v, "mode")?;
-                if !matches!(mode, "all" | "starred" | "off") {
+                if !matches!(mode, "all" | "starred" | "smart" | "off") {
                     return Err(Error::Invalid);
                 }
                 self.db.execute(

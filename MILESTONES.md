@@ -89,6 +89,10 @@
 - The composer can save selected text, insert a snippet at the caret and remove an existing entry. Recipient, subject and account placeholders resolve before insertion.
 - Type /name and press Ctrl+Space to replace that command. The shortcut opens the picker if there is no matching command.
 - Storage tests exercise account isolation, duplicate creation and removal after a conflicting edit.
+
+**M5.11 · Smart folder notifications**
+
+- New unread arrivals can match any saved sender or subject query on the account. The existing arrival ledger prevents replay and simultaneous matches produce one alert.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
