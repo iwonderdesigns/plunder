@@ -99,6 +99,7 @@
 **M5.12 · External editor review**
 
 - Review edit compares the latest external result with its original in plain text. Restore uses the normal draft checkpoint and is available only while the result still matches.
+- The desktop fixture checks picker contents, slash expansion with two fields, restoring the original, another editor round trip and preserving the body after failure.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

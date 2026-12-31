@@ -3057,6 +3057,7 @@ const emit = v => console.log(JSON.stringify(v))
 if (command === 'status') {
   emit({account:'another',generation:'v2',status:'connected'})
   emit({account:'lab',generation:'v1',status:'connected',sender:'lab@example.invalid',
+    snippets:[{name:'review',body:'{{subject}} for {{recipient}}'}],
     copySender:'lab@example.invalid',identities:fs.existsSync('no-sender') ? ['alias@example.invalid'] : ['lab@example.invalid','alias@example.invalid'],
     alerts:fs.existsSync('muted') ? 'starred' : 'all',
     writing:fs.existsSync('writing') ? JSON.parse(fs.readFileSync('writing','utf8')) : undefined})
@@ -3198,9 +3199,40 @@ else if (command === 'draft') {
     app.item("draftSubject")->setProperty("text","Review notes");
     QVERIFY(!app.item("draftCopy")->isVisible());
     body->forceActiveFocus();
+    app.item("draftSnippets")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.item("snippetText")->isVisible());
+    QTRY_COMPARE(app.item("snippetText")->property("text").toString(), QString("{{subject}} for {{recipient}}"));
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(dir + "/Snippets.png"));
+    }
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.item("snippetText")->isVisible());
+    body->forceActiveFocus();
+    body->setProperty("text", "/review");
+    body->setProperty("cursorPosition", 7);
+    QTest::keyClick(app.win, Qt::Key_Space, Qt::ControlModifier);
+    QTRY_COMPARE(body->property("text").toString(), QString("Review notes for reader@example.invalid"));
+    body->setProperty("text", "");
+    body->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_J);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checkpoint")));
     QVERIFY(!from->isEnabled());
+    QTRY_VERIFY(app.item("externalEdit")->isEnabled());
+    app.click("externalEdit");
+    QTRY_COMPARE(body->property("text").toString(),QString("Edited offline"));
+    QTRY_VERIFY(app.item("reviewPreviousEdit")->isVisible() && app.item("externalEdit")->isEnabled());
+    app.item("reviewPreviousEdit")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.popupVisible("externalComparison"));
+    if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(150);
+      QVERIFY(app.win->grabWindow().save(dir + "/EditorComparison.png"));
+    }
+    app.item("restoreExternalEdit")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_COMPARE(body->property("text").toString(), QString("j"));
     QTRY_VERIFY(app.item("externalEdit")->isEnabled());
     app.click("externalEdit");
     QTRY_COMPARE(body->property("text").toString(),QString("Edited offline"));
