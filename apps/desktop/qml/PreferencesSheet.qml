@@ -154,9 +154,15 @@ Sheet {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
             }
+            ConnectedFollowUps {
+                service: sheet.app.providers
+                visible: sheet.page === 5 && sheet.app.connected
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+            }
             FollowUpPane {
                 app: sheet.app
-                visible: sheet.page === 5
+                visible: sheet.page === 5 && !sheet.app.connected
                 Layout.fillWidth: true
                 Layout.fillHeight: true
             }
