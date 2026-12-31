@@ -877,3 +877,36 @@ test('Qt plugin capture exports each active surface for desktop and tiled previe
   assert.notDeepEqual(readFileSync(join(options.cwd, 'shots/view-1-desktop.png')),
     readFileSync(join(options.cwd, 'shots/view-2-desktop.png')))
 })
+
+test('concurrent draft checks isolate Work and Personal worker results', async t => {
+  const options = profile(t)
+  const service = spawn(server, [], options)
+  t.after(() => service.kill())
+  await once(service.stdout, 'data')
+  const compose = (account, subject) => {
+    const input = JSON.stringify({ to: account + '@example.invalid', subject, body: 'To {{recipient}}' })
+    const draft = JSON.parse(execFileSync(cli, ['--json', 'compose', account], { ...options, input }))
+    return account + ':' + draft.id
+  }
+  const check = async key => {
+    const child = spawn(cli, ['--json', 'draft-review', key, '--check'], options)
+    let output = ''
+    child.stdout.on('data', part => { output += part })
+    const [code] = await once(child, 'close')
+    assert.equal(code, 0)
+    return JSON.parse(output)
+  }
+  const work = compose('work', 'Agenda')
+  const personal = compose('personal', '')
+  const [first, second] = await Promise.all([check(work), check(personal)])
+  assert.equal(first.subjectCheck, 'allow')
+  assert.equal(first.body, 'To work@example.invalid')
+  assert.equal(second.subjectCheck, 'cancel')
+  assert.equal(second.body, 'To personal@example.invalid')
+  assert.notEqual(first.token, second.token)
+  assert.throws(() => execFileSync(cli, ['draft-review', personal, '--apply', first.token], options), /Draft changed/)
+  assert.equal((await check(personal)).token, second.token)
+  const done = once(service, 'exit')
+  execFileSync(cli, ['shutdown'], options)
+  await done
+})

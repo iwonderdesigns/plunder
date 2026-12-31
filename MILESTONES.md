@@ -318,6 +318,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 
 - The explicit Check operation runs two supervised workers against one sample revision. Only the subject goes to the guard.
 - Draft-review --check reports the guard decision and Draft Tools result without changing the draft or sending mail.
+- Two CLI clients check Work and Personal drafts together. Opposite decisions stay with their drafts and approval tokens cannot cross accounts.
 <!-- m54-concurrent -->
 
 **M5.2 Linux worker isolation**
