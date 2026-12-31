@@ -919,8 +919,27 @@ mod tests {
             &mut commands,
         );
         let roles = session.destinations().unwrap();
+        assert!(roles.gmail_labels);
         assert_eq!(roles.archive.as_deref(), Some("[Gmail]/Alle Nachrichten"));
         assert!(!roles.create_archive);
+    }
+
+    #[test]
+    fn gmail_imap_never_infers_archive_from_an_ordinary_all_folder() {
+        for (caps, role) in [
+            ("MOVE", r"\All"),
+            ("X-GM-EXT-1 CREATE-SPECIAL-USE", r"\Noselect \All"),
+        ] {
+            let mut commands = vec![];
+            let mut session = imap_fixture(
+                &format!(
+                    "* CAPABILITY IMAP4rev1 {caps}\r\na4 OK caps\r\n* LIST ({role}) \"/\" \"All Mail\"\r\na5 OK list\r\n"
+                ),
+                &mut commands,
+            );
+            let roles = session.destinations().unwrap();
+            assert!(roles.archive.is_none() && !roles.create_archive);
+        }
     }
 
     #[test]
