@@ -855,3 +855,25 @@ test('native authored preview renders action results with fresh storage', t => {
   assert.equal(today(run('--fixture', 'remind.json'))[0].title, 'Planning')
   assert.deepEqual(today(run()), [])
 })
+
+test('Qt plugin capture exports each active surface for desktop and tiled previews', t => {
+  const options = profile(t)
+  const dir = fileURLToPath(new URL('../plugins/follow-ups/', import.meta.url))
+  writeFileSync(join(options.cwd, 'action.json'), JSON.stringify({ action: 'remind' }))
+  const { captures } = JSON.parse(execFileSync(dev, ['plugin', 'preview', '--native', dir,
+    '--fixture', 'action.json', '--capture', 'shots'], options))
+  const surfaces = ['access-1', 'preferences-1', 'view-1', 'view-2', 'view-3', 'action-1']
+  assert.equal(captures.length, 2 * surfaces.length)
+  for (const surface of surfaces) {
+    for (const layout of ['desktop', 'tiled']) {
+      const path = join('shots', surface + '-' + layout + '.png')
+      assert.ok(captures.includes(path), path)
+      const png = readFileSync(join(options.cwd, path))
+      assert.equal(png.toString('ascii', 1, 4), 'PNG')
+      const desktopSize = { 'access-1': [800, 720], 'preferences-1': [1100, 800] }[surface] ?? [1440, 1024]
+      assert.deepEqual([png.readUInt32BE(16), png.readUInt32BE(20)], layout === 'tiled' ? [800, 1000] : desktopSize)
+    }
+  }
+  assert.notDeepEqual(readFileSync(join(options.cwd, 'shots/view-1-desktop.png')),
+    readFileSync(join(options.cwd, 'shots/view-2-desktop.png')))
+})

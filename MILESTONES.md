@@ -308,6 +308,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Each active view gets a header-only workspace pair, with the 232 px navigation rail collapsed at tiled width.
 - Action previews use the authored icon, label and checkbox in a 320 px host popover over synthetic headers.
 - Use --capture DIR before --watch to refresh PNGs and list output paths in the native report.
+- Process tests check 12 Follow-ups images, PNG geometry and distinct populated and empty workspaces.
 <!-- m53-author -->
 
 **M5.2 Linux worker isolation**
