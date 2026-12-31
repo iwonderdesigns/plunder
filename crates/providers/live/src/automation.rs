@@ -150,3 +150,117 @@ impl Profile {
         Ok(())
     }
 }
+
+struct Delivery {
+    account: String,
+    generation: String,
+    scope: String,
+    mid: String,
+    contact: String,
+    title: String,
+    accepted: i64,
+    due: Option<i64>,
+    reply: Option<i64>,
+    clock: String,
+    cancel: bool,
+}
+
+impl Delivery {
+    fn invoke(&self, worker: fn(&str) -> Option<String>) -> Option<i64> {
+        let sent = self.due.is_none();
+        let operation = if sent {
+            Operation::AfterSend
+        } else {
+            Operation::AfterReceive
+        };
+        Grant {
+            account: &self.account,
+            generation: Some(&self.generation),
+            scope: &self.scope,
+        }
+        .authorize(
+            Plugin::FollowUps,
+            &self.account,
+            Some(&self.generation),
+            operation,
+        )?;
+        // One private workspace per receipt and recipient. Neither provider
+        // IDs nor other recipients are needed for that worker invocation.
+        let account = "connected-event";
+        let thread = "selected";
+        let kind = if sent { "afterSend" } else { "afterReceive" };
+        let contact = &self.contact;
+        let items = if let Some(due) = self.due {
+            json!([{"account":account,"thread":thread,"id":json!([account,thread,contact]).to_string(),
+                "contact":contact,"subtitle":contact,"title":self.title,"time":due*1000,
+                "since":self.accepted*1000,"done":false,"cancel":self.cancel}])
+        } else {
+            json!([])
+        };
+        let at = if sent { self.accepted } else { self.reply? };
+        let input = json!({"account":account,"sent":sent,"received":!sent,"items":items,
+            "settings":{"time":self.clock,"automatic":true,"cancel":self.cancel},
+            "event":{"apiVersion":1,"kind":kind,"account":account,"id":json!([kind,account,kind]).to_string()},
+            "mail":{"account":account,"thread":thread,"id":kind,"subject":self.title,
+                "from":if sent{"self"}else{contact.as_str()},"to":if sent{vec![contact]}else{vec![]},
+                "timestamp":at.checked_mul(1000)?}});
+        let rows: Value = serde_json::from_str(&worker(&input.to_string())?).ok()?;
+        let [row] = rows.as_array()?.as_slice() else {
+            return None;
+        };
+        if row["account"] != account
+            || row["thread"] != thread
+            || row["contact"] != *contact
+            || row["done"] != !sent
+            || row["cancel"] != self.cancel
+        {
+            return None;
+        }
+        if !sent {
+            return Some(0);
+        }
+        // The sandbox has no profile timezone. Resolve the next day's
+        // wall clock in the host, including a skipped hour in spring.
+        use chrono::{Local, TimeZone};
+        let accepted = Local.timestamp_opt(self.accepted, 0).single()?;
+        let clock = chrono::NaiveTime::parse_from_str(&self.clock, "%H:%M").ok()?;
+        let target = accepted.date_naive().succ_opt()?.and_time(clock);
+        (0..=120)
+            .find_map(|minute| {
+                Local
+                    .from_local_datetime(&(target + chrono::Duration::minutes(minute)))
+                    .earliest()
+            })
+            .map(|t| t.timestamp())
+    }
+}
+
+impl Profile {
+    pub(super) fn deliver_follow_ups(&self) -> Result<()> {
+        let Some(worker) = self.reminder else {
+            return Ok(());
+        };
+        // Keep pending work durable across a stopped or unavailable worker.
+        // Release the read statement before crossing the process boundary.
+        for _ in 0..32 {
+            let job=self.db.query_row("SELECT f.a,g.generation,g.scope,f.mid,f.contact,f.title,r.accepted,f.due,f.reply,f.clock,f.cancel
+                FROM follow_up_contacts f JOIN receipts r USING(a,mid)
+                JOIN follow_up_rules g USING(a) JOIN connections USING(a,generation) JOIN accounts ON alias=f.a
+                WHERE (f.due IS NULL OR f.reply IS NOT NULL) AND status='connected' AND g.scope=?
+                ORDER BY f.rowid LIMIT 1",[Plugin::connected_automation_scope()],|r|Ok(Delivery{
+                    account:r.get(0)?,generation:r.get(1)?,scope:r.get(2)?,mid:r.get(3)?,contact:r.get(4)?,title:r.get(5)?,
+                    accepted:r.get(6)?,due:r.get(7)?,reply:r.get(8)?,clock:r.get(9)?,cancel:r.get(10)?
+                })).optional()?;
+            let Some(job) = job else { break };
+            let Some(due) = job.invoke(worker) else { break };
+            if due == 0 {
+                self.db.execute("DELETE FROM follow_up_contacts WHERE a=? AND mid=? AND contact=? AND reply=? AND due=?",
+                    params![job.account,job.mid,job.contact,job.reply,job.due])?;
+            } else {
+                self.db.execute("UPDATE follow_up_contacts SET due=? WHERE a=? AND mid=? AND contact=? AND due IS NULL",
+                    params![due,job.account,job.mid,job.contact])?;
+            }
+        }
+        Ok(())
+    }
+}

@@ -582,7 +582,13 @@ pub fn run(
                 return Ok(());
             }
             p.reminder=reminder; p.guards.extend(guards.iter().copied());
-            p.command(&args)
+            let result=p.command(&args);
+            // Delivery is separate from the committed provider result. Never
+            // turn a worker failure into a request to resend a message.
+            if matches!(args.as_slice(),["tick"|"sync"|"poll",..]|["draft",_]) {
+                let _=p.deliver_follow_ups();
+            }
+            result
         })
         .map_err(|e| io::Error::other(format!("read-only provider: {e:?}")))
 }

@@ -523,7 +523,7 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
     if provider {
         if !matches!(
             args[1].to_str(),
-            Some("draft" | "tick" | "check-send-setup" | "manage")
+            Some("draft" | "tick" | "check-send-setup" | "manage" | "sync" | "poll")
         ) {
             return plunder_live::run(dir, &args[1..], None, &[]);
         }
