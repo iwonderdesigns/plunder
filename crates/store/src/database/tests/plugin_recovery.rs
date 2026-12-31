@@ -294,3 +294,49 @@ fn older_settings_cannot_release_dormant_work_and_removal_discards_it() {
     arrival(&mut store, "fresh");
     assert!(store.follow_up_job().unwrap().unwrap().id > id);
 }
+
+#[test]
+fn paused_work_does_not_block_personal_or_consume_its_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path(), 7).unwrap();
+    let personal = AccountId::Personal;
+    store.enable_follow_ups(true).unwrap();
+    store.enable_follow_ups_for(personal, true).unwrap();
+    arrival(&mut store, "work-event");
+    let work = store.follow_up_job().unwrap().unwrap();
+    for _ in 0..3 {
+        store.fail_follow_up(work.id).unwrap();
+    }
+    assert!(
+        store
+            .receive(Message {
+                key: TARGET,
+                provider_id: Some("personal-event".into()),
+                ..Default::default()
+            })
+            .unwrap()
+    );
+    let next = store.follow_up_job().unwrap().unwrap();
+    assert_eq!(next.account, personal);
+    assert_eq!(next.header["account"], "personal");
+    assert!(
+        store
+            .finish_follow_up(next.id, &json!([{"done":false}]))
+            .unwrap()
+    );
+    drop(store);
+
+    let mut store = open(dir.path(), 7).unwrap();
+    assert!(store.follow_ups_paused().unwrap());
+    assert!(!store.follow_ups_paused_for(personal).unwrap());
+    assert_eq!(store.follow_up_status().unwrap()["pending"], 1);
+    assert_eq!(
+        store.follow_up_status_for(personal).unwrap()["delivered"],
+        1
+    );
+    store.enable_follow_ups(true).unwrap();
+    assert_eq!(store.follow_up_job().unwrap().unwrap().id, work.id);
+    store.enable_follow_ups(false).unwrap();
+    assert!(!store.finish_follow_up(work.id, &json!([])).unwrap());
+    assert_eq!(store.follow_up_status_for(personal).unwrap()["active"], 1);
+}

@@ -219,3 +219,44 @@ fn scheduled_selection_preserves_pending_drafts_and_excludes_mail() {
     other.enable_follow_ups(true).unwrap();
     assert!(other.follow_up_job().unwrap().is_some());
 }
+
+#[test]
+fn restore_requires_separate_choices_for_each_reminder_queue() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("backup");
+    let target = dir.path().join("restored");
+    let mut store = open(dir.path(), 7).unwrap();
+    for account_id in [AccountId::Work, AccountId::Personal] {
+        store.enable_follow_ups_for(account_id, true).unwrap();
+        assert!(
+            store
+                .receive(Message {
+                    key: MessageKey { account_id, id: 1 },
+                    provider_id: Some("same".into()),
+                    ..Default::default()
+                })
+                .unwrap()
+        );
+    }
+    drop(store);
+    snapshot(dir.path(), &file).unwrap();
+    restore(&file, &target, KEY).unwrap();
+    let mut restored = open(&target, 7).unwrap();
+    assert!(restored.follow_up_job().unwrap().is_none());
+    restored
+        .enable_follow_ups_for(AccountId::Personal, true)
+        .unwrap();
+    let personal = restored.follow_up_job().unwrap().unwrap();
+    assert_eq!(personal.account, AccountId::Personal);
+    assert!(
+        restored
+            .finish_follow_up(personal.id, &serde_json::json!([]))
+            .unwrap()
+    );
+    assert!(restored.follow_up_job().unwrap().is_none());
+    restored.enable_follow_ups(true).unwrap();
+    assert_eq!(
+        restored.follow_up_job().unwrap().unwrap().account,
+        AccountId::Work
+    );
+}
