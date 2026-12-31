@@ -70,6 +70,7 @@ mail. M3 controlled acceptance and the M4 release demonstration remain open.
 - Discovery requires X-GM-EXT-1 and one selectable All Mail role. Localized names work. Ordinary IMAP accounts keep the existing Archive path.
 - The Gmail Archive scan excludes Inbox, drafts, sent mail, spam and trash. Membership checks use the same filter so an external restore removes the cached archive row.
 - A scripted round trip located the same Gmail message under different UIDs, changed only the Inbox label and verified the result without MOVE or EXPUNGE.
+- The reader retains the Archive control for Inbox messages while permissions or missing mailbox roles block dispatch. Trash and read-state controls retain their access checks.
 <!-- gmail-imap -->
 
 - M4.1 offers edit access at setup and a direct permission control for existing connections. It adds explicit grants and generation checks, read status, stars, provider-dependent archive and trash, Gmail label IDs, and readback after ambiguous failures. Cross-page selection uses an account-scoped snapshot of up to 5,000 matches and lets users stop after a group. Test against controlled accounts before relying on provider behavior. Desktop bulk edits group selections by account and report partial confirmation. Grouped Undo records confirmed read, star and reversible archive changes in encrypted storage and verifies provider state before reversing. Trash, local labels and IMAP moves remain outside grouped Undo.

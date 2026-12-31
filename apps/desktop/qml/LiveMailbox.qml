@@ -1025,21 +1025,20 @@ Pane {
                         onClicked: live.bulk(current ? "unstar" : "star")
                     }
                 }
-                // Keep the actions in place, but inert, while the service is
-                // busy. A read-only account has none of them.
+                // Keep Archive discoverable when permission or role discovery blocks it.
                 RowLayout {
-                    visible: live.messageOpen && !!live.current?.writable
+                    visible: live.messageOpen
                     spacing: 4
                     Tool {
                         objectName: "liveArchive"
-                        visible: (!!live.current?.gmail || !!live.current?.canArchive) && !live.current?.trash
+                        visible: !!live.current && (live.current.inbox || live.current.gmail || live.current.canArchive || live.folder === "archive") && !live.current.trash
                         iconOnly: true
                         glyph: live.current?.inbox ? "archive" : "inbox"
                         action: live.app.commands.archive
                     }
                     Tool {
                         objectName: "liveTrash"
-                        visible: !!live.current?.gmail || !!live.current?.canTrash
+                        visible: !!live.current?.writable && (!!live.current.gmail || !!live.current.canTrash)
                         enabled: live.canEdit
                         iconOnly: true
                         glyph: live.current?.trash ? "undo-2" : "trash-2"
@@ -1048,6 +1047,7 @@ Pane {
                     }
                     Tool {
                         objectName: "liveReadState"
+                        visible: !!live.current?.writable
                         iconOnly: true
                         glyph: live.current?.unread ? "mail-open" : "mail"
                         action: live.app.commands.read
