@@ -13,7 +13,15 @@ git init --quiet --bare "$work/remote"
 git init --quiet -b main "$work/repo"
 cd "$work/repo"
 git remote add origin "$work/remote"
-mkdir -p bin .githooks docs
+mkdir -p bin .githooks docs apps/site tests "$work/tools"
+export PATH="$work/tools:$PATH"
+cat >"$work/tools/npm" <<'NPM'
+#!/bin/bash
+echo "$*" >>"$RUNS.npm"
+[[ -z ${FAIL_NPM:-} ]] || exit 1
+NPM
+chmod +x "$work/tools/npm"
+echo 'echo hooks >>"$RUNS.hooks"' >tests/pre-push.sh
 cp "$hook" .githooks/pre-push
 cat >bin/check <<'CHECK'
 #!/bin/bash
@@ -58,4 +66,37 @@ runs 5 "deleting a branch is not checked"
 echo 1 >code; commit dirty; echo 2 >code; push other
 runs 6 "uncommitted changes are reported"
 grep -q "uncommitted" "$work/out"
+git restore code
+echo page >apps/site/page.tsx; commit site
+FAIL_NPM=1 rejects other
+runs 6 "a failed site check stops the push without running the client"
+[[ $(cat "$RUNS.npm") == "run typecheck --workspace @plunder/site" ]]
+: >"$RUNS.npm"
+push other
+[[ $(cat "$RUNS.npm") == $'run typecheck --workspace @plunder/site\ntest --workspace @plunder/site' ]]
+runs 6 "site-only pushes run site checks"
+
+: >"$RUNS.npm"
+echo lock >package-lock.json; echo manifest >package.json; echo ignored >.gitignore
+echo new >>apps/site/page.tsx; commit workspaces
+echo '# update' >>.githooks/pre-push; commit hook
+push other
+[[ $(cat "$RUNS.npm") == $'run typecheck\ntest' ]]
+[[ $(cat "$RUNS.hooks") == hooks ]]
+runs 6 "shared npm and hook changes run both focused suites"
+
+echo update >>bin/setup-hooks; commit setup; push other
+[[ $(wc -l <"$RUNS.hooks") -eq 2 ]]
+runs 6 "hook-only changes run the hook tests"
+
+mkdir -p apps/desktop
+echo native >apps/desktop/file; commit native
+echo more >>apps/site/page.tsx; commit mixed; push other
+runs 7 "a site commit cannot hide native changes earlier in the push"
+
+git mv apps/desktop/file apps/site/moved; commit moved; push other
+runs 8 "moving a native file into the site still checks the client"
+
+mkdir -p design; echo data >design/tokens.json; commit shared; push other
+runs 9 "desktop design inputs still require full checks"
 echo "pre-push hook: ok"

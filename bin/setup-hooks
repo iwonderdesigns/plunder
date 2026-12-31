@@ -8,4 +8,4 @@ if [[ -n $current && $current != .githooks ]]; then
     exit 1
 fi
 git config --local core.hooksPath .githooks
-echo "Pushes now run bin/check first. Skip one with git push --no-verify."
+echo "Pushes now run checks based on the files changed. See CONTRIBUTING.md for details."

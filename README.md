@@ -461,7 +461,7 @@ mail provider.
 
 ## Check the whole repository
 
-With the desktop prerequisites and npm installed, run the same checks as Linux CI. Run `bin/setup-hooks` once to run them before each push. If you manage Rust with rustup, install the check tools with `rustup component add rustfmt clippy`.
+With the desktop prerequisites and npm installed, run the same checks as Linux CI. Run `bin/setup-hooks` once to enable [pre-push checks](CONTRIBUTING.md#pre-push-checks) based on the files you change. If you manage Rust with rustup, install the check tools with `rustup component add rustfmt clippy`.
 
 ```sh
 npm ci --ignore-scripts

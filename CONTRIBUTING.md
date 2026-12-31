@@ -22,7 +22,19 @@ bin/setup-hooks
 bin/check
 ```
 
-`bin/setup-hooks` makes `git push` run `bin/check` first for this clone and its worktrees. It skips pushes that only change documentation and code that has already passed. If the connection times out during a long check, push again. `git push --no-verify` skips it once.
+### Pre-push checks
+
+Run `bin/setup-hooks` once per clone. The hook checks all outgoing commits, including both paths of a rename. It combines the relevant checks across the push.
+
+| Changed paths | Checks |
+| --- | --- |
+| Root Markdown, `docs/`, GitHub Markdown and issue templates, root `.gitignore` | None |
+| `apps/site/` | Site type check and production build |
+| Root `package.json`, `package-lock.json` or `tsconfig.json` | Root type check and all npm workspace tests, including the site build |
+| `.githooks/pre-push`, `bin/setup-hooks` or `tests/pre-push.sh` | Hook regression tests against a temporary Git remote |
+| Anything else, including `design/`, `sdk/` and plugins | Full `bin/check`, which covers all the checks above |
+
+If a connection times out, push again. The hook remembers a clean successful tree for the same set of checks. See `.git/plunder-check.log` for the latest run. `git push --no-verify` skips the hook once.
 
 The Release workflow checks Arch Linux and macOS on release pushes and packaging pull requests. For a full build, test and packaging dry run without publishing, use `gh workflow run release.yml --ref BRANCH`.
 

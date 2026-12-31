@@ -1,5 +1,5 @@
 #!/bin/bash
-# Run bin/check before new commits leave this machine. Turn it on once per
+# Check the workspaces affected by outgoing commits. Turn this on once per
 # clone with bin/setup-hooks. Skip a single push with git push --no-verify.
 set -euo pipefail
 remote=$1
@@ -12,27 +12,51 @@ unset PLUNDER_CODESIGN_IDENTITY
 cd "$root"
 
 head=$(git rev-parse HEAD)
-check=
+full=
+hooks=
+web=
 while read -r _ sha ref _; do
     [[ $sha =~ ^0+$ ]] && continue # A deleted branch.
-    files=$(git log --format= --name-only "$sha" --not "--remotes=$remote" | sort -u)
+    # Include both sides of moves and conflict resolutions made in merges.
+    files=$(git log --format= --name-only --no-renames --diff-merges=first-parent \
+        "$sha" --not "--remotes=$remote" | sort -u)
     [[ -n $files ]] || continue
-    # Nothing reads these files, unlike the ones under design and sdk.
-    if ! grep -qvE '^([^/]+\.md|docs/.*|\.github/(ISSUE_TEMPLATE/.*|.*\.md))$' <<<"$files"; then
-        echo "pre-push: only documentation changed, skipping checks" >&2
+    check=
+    while IFS= read -r file; do
+        [[ -z $file || $file =~ ^[^/]+\.md$ ]] && continue
+        case "$file" in
+            docs/*|.github/ISSUE_TEMPLATE/*|.github/*.md|.gitignore) continue ;;
+            apps/site/*) web=${web:-site} ;;
+            package.json|package-lock.json|tsconfig.json) web=npm ;;
+            .githooks/pre-push|bin/setup-hooks|tests/pre-push.sh) hooks=1 ;;
+            # The native build consumes files in design, sdk and plugins.
+            # New and unrecognized paths also get the full suite.
+            *) full=1 ;;
+        esac
+        check=1
+    done <<<"$files"
+    if [[ -z $check ]]; then
+        echo "pre-push: only documentation or ignore rules changed, skipping checks" >&2
         continue
     fi
     if [[ $(git rev-parse "$sha^{commit}") != "$head" ]]; then
         echo "pre-push: check out the commit for ${ref#refs/heads/} first, so the checks test what you push" >&2
         exit 1
     fi
-    check=1
 done
-[[ -n $check ]] || exit 0
+[[ -n $full$hooks$web ]] || exit 0
+
+if [[ -n $full ]]; then
+    scope=bin/check
+else
+    scope="${web}${hooks:+ hooks}"
+    scope=${scope# }
+fi
 
 tree=$(git rev-parse 'HEAD^{tree}')
+cache_key="$tree $scope"
 passed=$(git rev-parse --git-path plunder-checked-tree)
-if [[ -f $passed && $(<"$passed") == "$tree" ]]; then
+if [[ -f $passed && $(<"$passed") == "$cache_key" ]]; then
     echo "pre-push: this code has already passed, skipping checks" >&2
     exit 0
 fi
@@ -40,19 +64,33 @@ dirty=$(git status --porcelain)
 if [[ -n $dirty ]]; then
     echo "pre-push: the checks include your uncommitted changes" >&2
 fi
-if ! command -v node >/dev/null; then
+if [[ -n $full$web ]] && ! command -v node >/dev/null; then
     echo "pre-push: node is not on PATH. Add Node.js 24 or later and push again." >&2
     exit 1
 fi
 
+run_checks() {
+    if [[ -n $full ]]; then
+        bin/check
+        return $?
+    fi
+    if [[ -n $hooks ]]; then
+        bash tests/pre-push.sh || return 1
+    fi
+    case "$web" in
+        site) npm run typecheck --workspace @plunder/site && npm test --workspace @plunder/site ;;
+        npm) npm run typecheck && npm test ;;
+    esac
+}
+
 log=$(git rev-parse --git-path plunder-check.log)
-echo "pre-push: running bin/check. Follow it in $log" >&2
-if ! bin/check </dev/null >"$log" 2>&1; then
+echo "pre-push: running $scope. Follow it in $log" >&2
+if ! run_checks </dev/null >"$log" 2>&1; then
     grep -aE '^(FAIL!|error)|\*\*\*Failed|^not ok|^✖|^Diff in|   Loc:' "$log" | head -20 >&2 || tail -20 "$log" >&2
     echo "pre-push: checks failed, nothing was pushed. Full output: $log" >&2
     exit 1
 fi
 # The connection to the remote is open while this runs and can time out.
 # Pushing the same code again then skips straight to the upload.
-if [[ -z $dirty ]]; then echo "$tree" >"$passed"; fi
+if [[ -z $dirty ]]; then echo "$cache_key" >"$passed"; fi
 echo "pre-push: checks passed. If the connection timed out, push again." >&2
