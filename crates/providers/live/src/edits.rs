@@ -1071,7 +1071,37 @@ mod tests {
              * LIST (\\All \\HasNoChildren) \"/\" \"[Gmail]/Alle Nachrichten\"\r\na5 OK list\r\n",
             &mut commands,
         );
-        let roles = session.destinations().unwrap();
+        let p = profile();
+        let config = Config::Imap {
+            host: "imap.gmail.com".into(),
+            port: 993,
+            user: "fixture@example.invalid".into(),
+        };
+        p.db.execute(
+            "UPDATE accounts SET config=? WHERE alias='a'",
+            [json!(config).to_string()],
+        )
+        .unwrap();
+        p.access("a", true).unwrap();
+        p.db.execute_batch(
+            r#"INSERT INTO destinations VALUES('a','{"inbox":"INBOX","archive":null,"trash":null}');
+            INSERT INTO headers VALUES ('a','42-7',10,'Lab','One',1,'["INBOX"]');"#,
+        )
+        .unwrap();
+        assert_eq!(p.archive_help("a").unwrap(), Some("show-all-mail"));
+        let can_archive =
+            || p.browse("*", 0, "inbox", "", false).unwrap()["headers"][0]["canArchive"].clone();
+        assert_eq!(can_archive(), false);
+        assert!(matches!(p.discover_archive("a", "old"), Err(Error::Stale)));
+        let roles = p.refresh_imap_roles("a", &mut session).unwrap();
+        assert_eq!(p.archive_help("a").unwrap(), None);
+        assert_eq!(can_archive(), true);
+        // A second window sees the resolved destination without another login.
+        p.discover_archive("a", &p.generation("a").unwrap())
+            .unwrap();
+        drop(session);
+        let wire = String::from_utf8(commands).unwrap();
+        assert!(!wire.contains("FETCH") && !wire.contains("STORE") && !wire.contains("CREATE"));
         assert!(roles.gmail_labels);
         assert_eq!(roles.archive.as_deref(), Some("[Gmail]/Alle Nachrichten"));
         assert!(!roles.create_archive);
