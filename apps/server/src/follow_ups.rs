@@ -1,7 +1,7 @@
-//! One serial consumer for the reviewed Work example. Outstanding work lives
+//! One serial consumer for the reviewed sample accounts. Outstanding work lives
 //! in the encrypted journal across worker and service restarts.
 use super::Service;
-use plunder_ipc::{FollowUps, Reply};
+use plunder_ipc::{AccountId, FollowUps, Reply};
 use plunder_plugin_host::{Capability, Grant, Operation, Plugin};
 use plunder_store::FollowUpJob;
 use serde_json::{Value, json};
@@ -185,6 +185,7 @@ pub(super) const SOURCE: &str = concat!(
 #[cfg(not(test))]
 async fn dispatch(job: FollowUpJob) -> Option<Value> {
     validate(
+        job.account,
         &crate::plugin_worker::invoke(crate::plugin_worker::Worker::FollowUps, request(job)?)
             .await?,
     )
@@ -192,7 +193,10 @@ async fn dispatch(job: FollowUpJob) -> Option<Value> {
 
 #[cfg(test)]
 fn execute(job: FollowUpJob) -> Option<Value> {
-    validate(&crate::plugin_worker::Worker::FollowUps.run(request(job)?)?)
+    validate(
+        job.account,
+        &crate::plugin_worker::Worker::FollowUps.run(request(job)?)?,
+    )
 }
 
 fn request(job: FollowUpJob) -> Option<String> {
@@ -205,9 +209,9 @@ fn request(job: FollowUpJob) -> Option<String> {
     } else {
         Operation::Remind
     };
-    // Work is a fixed sample account, with no connected provider generation.
+    let account = job.account.as_str();
     let grant = Grant {
-        account: "work",
+        account,
         generation: None,
         scope: &job.scope,
     };
@@ -217,7 +221,7 @@ fn request(job: FollowUpJob) -> Option<String> {
         None,
         operation,
     )?;
-    if !permit.allows(Capability::Storage) || !valid_storage(&job.items) {
+    if !permit.allows(Capability::Storage) || !valid_storage(job.account, &job.items) {
         return None;
     }
     // Validate the captured options before any persisted data crosses the pipe.
@@ -247,7 +251,8 @@ fn request(job: FollowUpJob) -> Option<String> {
         return None;
     }
     let input = if let Some(edit) = job.header.get("edit") {
-        if job.received
+        if job.account != AccountId::Work
+            || job.received
             || job.header.get("sent").is_some()
             || edit.as_object()?.len() != 1
             || !(edit.get("time")?.is_null() || valid_time(edit["time"].as_i64()?))
@@ -269,12 +274,12 @@ fn request(job: FollowUpJob) -> Option<String> {
         let event = if sent || job.received {
             let kind = if sent { "afterSend" } else { "afterReceive" };
             let occurrence = mail["id"].as_str().filter(|id| !id.is_empty())?;
-            let id = serde_json::to_string(&(kind, "work", occurrence)).ok()?;
-            json!({"apiVersion":1,"kind":kind,"account":"work","id":id})
+            let id = serde_json::to_string(&(kind, account, occurrence)).ok()?;
+            json!({"apiVersion":1,"kind":kind,"account":account,"id":id})
         } else {
             Value::Null
         };
-        json!({"mail":mail,"items":job.items,"received":job.received,"sent":sent,
+        json!({"account":account,"mail":mail,"items":job.items,"received":job.received,"sent":sent,
             "event":event,"reminder":job.header["reminder"],"settings":job.header["settings"]})
     }
     .to_string();
@@ -282,31 +287,34 @@ fn request(job: FollowUpJob) -> Option<String> {
 }
 
 // The standalone worker can also be invoked without the service broker.
-pub(super) fn valid_worker_storage(input: &str) -> bool {
-    let Ok(request) = serde_json::from_str::<Value>(input) else {
-        return false;
+pub(super) fn worker_account(input: &str) -> Option<AccountId> {
+    let request: Value = serde_json::from_str(input).ok()?;
+    let account = match request.get("account") {
+        None => AccountId::Work,
+        Some(value) => serde_json::from_value(value.clone()).ok()?,
     };
-    valid_storage(&request["items"])
+    valid_storage(account, &request["items"]).then_some(account)
 }
 
-fn valid_storage(items: &Value) -> bool {
+fn valid_storage(account: AccountId, items: &Value) -> bool {
     // A no-op must be able to return unchanged state.
-    valid_items(items)
+    valid_items(account, items)
         && serde_json::to_vec(items)
             .is_ok_and(|bytes| bytes.len() <= crate::plugin_worker::Worker::FollowUps.reply_limit())
 }
 
-pub(super) fn validate(output: &str) -> Option<Value> {
+pub(super) fn validate(account: AccountId, output: &str) -> Option<Value> {
     if output.len() > crate::plugin_worker::Worker::FollowUps.reply_limit() {
         return None;
     }
     let items: Value = serde_json::from_str(output).ok()?;
-    valid_items(&items).then_some(items)
+    valid_items(account, &items).then_some(items)
 }
 
 // Apply the same account boundary before and after the callback. Corrupt
 // persisted state must never be projected into another account's worker.
-fn valid_items(items: &Value) -> bool {
+fn valid_items(account: AccountId, items: &Value) -> bool {
+    let account = account.as_str();
     // Older reminders may be past due. Their timestamps must still
     // round-trip exactly through JS Date and the four-digit calendar.
     let timestamp = |v: &Value| {
@@ -320,7 +328,7 @@ fn valid_items(items: &Value) -> bool {
                 return false;
             };
             row.as_object().is_some_and(|fields| fields.len() == 10)
-                && row["account"] == "work"
+                && row["account"] == account
                 && row["thread"].as_str().is_some_and(|s| !s.is_empty())
                 && row["contact"].is_string()
                 && row["subtitle"] == row["contact"]
@@ -329,7 +337,7 @@ fn valid_items(items: &Value) -> bool {
                 && timestamp(&row["time"])
                 && row["cancel"].is_boolean()
                 && row["done"].is_boolean()
-                && serde_json::to_string(&("work", &row["thread"], &row["contact"]))
+                && serde_json::to_string(&(account, &row["thread"], &row["contact"]))
                     .is_ok_and(|key| key == id)
                 && ids.insert(id)
         })
@@ -774,7 +782,7 @@ mod tests {
     fn worker_storage_requires_unique_consistent_reminders_in_both_directions() {
         let valid = execute(event(false)).unwrap();
         let row = &valid[0];
-        assert!(validate(&valid.to_string()).is_some());
+        assert!(validate(AccountId::Work, &valid.to_string()).is_some());
         let mut cases = vec![json!([row, row])];
         for (key, value) in [
             ("body", json!("private")),
@@ -801,7 +809,7 @@ mod tests {
             let mut job = event(true);
             job.items = items.clone();
             assert!(request(job).is_none());
-            assert!(validate(&items.to_string()).is_none());
+            assert!(validate(AccountId::Work, &items.to_string()).is_none());
         }
     }
 
@@ -816,7 +824,10 @@ mod tests {
             let mut job = event(true);
             job.items = items.clone();
             assert_eq!(request(job).is_some(), extra == 0);
-            assert_eq!(validate(&items.to_string()).is_some(), extra == 0);
+            assert_eq!(
+                validate(AccountId::Work, &items.to_string()).is_some(),
+                extra == 0
+            );
         }
     }
 
@@ -860,11 +871,41 @@ mod tests {
             let mut job = event(true);
             job.items = items.clone();
             assert!(request(job).is_none());
-            assert!(validate(&items.to_string()).is_none());
+            assert!(validate(AccountId::Work, &items.to_string()).is_none());
         }
         let mut mixed = event(true);
         mixed.header["edit"] = json!({"time":null});
         assert!(request(mixed).is_none());
+    }
+
+    #[test]
+    fn personal_actions_and_receipts_are_bound_to_the_grant() {
+        let mut job = event(false);
+        job.account = AccountId::Personal;
+        job.scope = Plugin::follow_up_scope("personal").unwrap().into();
+        job.header["account"] = json!("personal");
+        job.header["id"] = json!("3");
+        let items = execute(job).unwrap();
+        assert_eq!(items[0]["account"], "personal");
+        assert_eq!(items[0]["thread"], "3");
+        assert!(validate(AccountId::Work, &items.to_string()).is_none());
+        let mut wrong = event(false);
+        wrong.items = items;
+        assert!(request(wrong).is_none());
+        let mut sent = event(false);
+        sent.account = AccountId::Personal;
+        sent.scope = Plugin::follow_up_scope("personal").unwrap().into();
+        sent.header = json!({"account":"personal","sent":"op","id":"3","to":"reader@example.invalid","subject":"test","settings":{"automatic":true}});
+        let payload: Value = serde_json::from_str(&request(sent).unwrap()).unwrap();
+        assert_eq!(
+            payload["event"]["id"],
+            json!(["afterSend", "personal", "op"]).to_string()
+        );
+        assert!(
+            crate::plugin_worker::Worker::FollowUps
+                .run(payload.to_string())
+                .is_some()
+        );
     }
 
     #[test]

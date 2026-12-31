@@ -38,7 +38,8 @@ pub fn follow_up_headers(row: &serde_json::Value) -> Option<serde_json::Value> {
     }
     let (thread, timestamp) = match (account, row["providerId"].as_str()) {
         ("work", Some("sample-winter-proofs-reply")) => ("1", ORIGINAL_MS + 180_000),
-        _ => (id, ORIGINAL_MS),
+        (_, None) => (id, ORIGINAL_MS),
+        _ => return None,
     };
     Some(serde_json::json!({
         "account": account, "thread": thread, "id": id,

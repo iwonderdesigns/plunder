@@ -2,12 +2,12 @@
 // No loaders, native callbacks, Node globals or OS modules are installed.
 ;(input => {
   const request = JSON.parse(input)
-  const { mail, items, received, sent, reminder, edit, settings, event } = request
-  if (!Array.isArray(items) || items.some(row => row?.account !== 'work' || typeof row.done !== 'boolean'))
+  const { account = 'work', mail, items, received, sent, reminder, edit, settings, event } = request
+  if (!Array.isArray(items) || items.some(row => row?.account !== account || typeof row.done !== 'boolean'))
     throw Error('Invalid storage scope')
   const fields = ['account', 'thread', 'id', 'from', 'subject']
   if (edit ? mail !== undefined : (
-    mail?.account !== 'work' || Object.keys(mail).length !== fields.length + 2 ||
+    mail?.account !== account || Object.keys(mail).length !== fields.length + 2 ||
     fields.some(key => typeof mail[key] !== 'string') || !mail.id || !mail.thread ||
     !Number.isSafeInteger(mail.timestamp) || !Array.isArray(mail.to) ||
     mail.to.some(address => typeof address !== 'string')
@@ -15,7 +15,7 @@
   const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
   const allowed = edit ? ['items', 'edit', 'settings'] :
-    ['mail', 'items', 'received', 'sent', 'reminder', 'settings', 'event']
+    ['account', 'mail', 'items', 'received', 'sent', 'reminder', 'settings', 'event']
   if (Object.keys(request).some(key => !allowed.includes(key)) ||
       [sent, received].some(flag => flag !== undefined && typeof flag !== 'boolean'))
     throw Error('Unexpected callback fields')
@@ -32,7 +32,7 @@
   let committed
   if (sent || received) {
     const kind = sent ? 'afterSend' : 'afterReceive'
-    if (!exact(event, ['apiVersion', 'kind', 'account', 'id']) || edit || (sent && received) || mail?.account !== 'work' ||
+    if (!exact(event, ['apiVersion', 'kind', 'account', 'id']) || edit || (sent && received) || mail?.account !== account ||
         typeof mail.id !== 'string' || !mail.id || event?.apiVersion !== 1 ||
         event.kind !== kind || event.account !== mail.account ||
         event.id !== JSON.stringify([kind, mail.account, mail.id])) throw Error('Invalid receipt')

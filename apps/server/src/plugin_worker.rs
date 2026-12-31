@@ -54,11 +54,14 @@ impl Worker {
     }
 
     pub fn run(self, input: String) -> Option<String> {
-        if input.len() > LIMIT
-            || (self == Self::FollowUps && !crate::follow_ups::valid_worker_storage(&input))
-        {
+        if input.len() > LIMIT {
             return None;
         }
+        let account = if self == Self::FollowUps {
+            Some(crate::follow_ups::worker_account(&input)?)
+        } else {
+            None
+        };
         let source = match self {
             Self::FollowUps => crate::follow_ups::SOURCE,
             Self::DraftTools => include_str!("../../../plugins/draft-tools/bundle.js"),
@@ -68,7 +71,7 @@ impl Worker {
         let reply = evaluate(self, source, input)?;
         match self {
             Self::FollowUps => {
-                crate::follow_ups::validate(&reply)?;
+                crate::follow_ups::validate(account?, &reply)?;
             }
             Self::Subject | Self::Placeholders if !self.accepts_reply(&reply) => return None,
             Self::Subject | Self::Placeholders | Self::DraftTools => {}
