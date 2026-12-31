@@ -434,6 +434,7 @@ impl Profile {
                 }
                 self.sync(a, Some(&view))
             }
+            ["discover-archive", a, generation] if valid(a) => self.discover_archive(a, generation),
             ["sync", a] => self.sync(a, None),
             ["draft", a] if valid(a) || *a == "*" => {
                 println!("{}", self.draft(a, &Self::bounded_input(4 * 1024 * 1024)?)?);
@@ -506,6 +507,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
     let lock = open("readonly.lock")?;
     let worker = match args {
         ["viewed", _]
+        | ["discover-archive", _, _]
         | ["sync", _]
         | ["sync", _, "--desktop"]
         | ["tick" | "poll"]

@@ -139,7 +139,26 @@ impl<T: Read + io::Write> Session<T> {
     }
 }
 impl Profile {
-    pub(super) fn refresh_imap_roles(&self, a: &str, s: &mut Session) -> Result<Roles> {
+    // Upgrade a cached profile without waiting for a complete mailbox sync.
+    // Recheck the grant and account under the same worker lock as normal sync.
+    pub(super) fn discover_archive(&self, a: &str, generation: &str) -> Result<()> {
+        if self.generation(a)? != generation || !self.writable(a)? {
+            return Err(Error::Stale);
+        }
+        if !matches!(self.account(a)?, Some((Config::Imap { .. }, _, _))) {
+            return Err(Error::Invalid);
+        }
+        if self.destinations(a)?.archive.is_some() {
+            return Ok(());
+        }
+        self.online(a, |session| self.refresh_imap_roles(a, session).map(|_| ()))
+    }
+
+    pub(super) fn refresh_imap_roles<T: io::Read + io::Write>(
+        &self,
+        a: &str,
+        s: &mut Session<T>,
+    ) -> Result<Roles> {
         let roles = s.destinations()?;
         if self.writable(a)? {
             self.db.execute(
