@@ -1,0 +1,73 @@
+//! Only run against the disposable loopback server in scripts/test-delivery.py.
+use super::*;
+
+#[test]
+#[ignore = "requires disposable Stalwart via scripts/test-delivery.py --archive-only"]
+fn controlled_archive() {
+    let config = Config::Imap {
+        host: "127.0.0.1".into(),
+        port: std::env::var("PLUNDER_LAB_IMAP").unwrap().parse().unwrap(),
+        user: "sender@example.org".into(),
+    };
+    let password = Zeroizing::new(std::env::var("PLUNDER_LAB_PASSWORD").unwrap());
+    let (Session::Imap(mut client, _), identity) = Session::login(&config, &password).unwrap()
+    else {
+        unreachable!()
+    };
+    client.append("INBOX",b"From: sender@example.org\r\nTo: sender@example.org\r\nSubject: Archive proof\r\nContent-Type: text/plain\r\n\r\nSynthetic archive body\r\n").finish().unwrap();
+    let tmp = tempfile::tempdir().unwrap();
+    let open = || {
+        let mut p =
+            Profile::open_keyed(&tmp.path().join("test.sqlite"), String::new(), &[7; 32]).unwrap();
+        p.test_password = Some(password.clone());
+        p
+    };
+    let p = open();
+    p.db.execute(
+        "INSERT INTO accounts VALUES('lab',?,?,'connected')",
+        params![serde_json::to_string(&config).unwrap(), identity],
+    )
+    .unwrap();
+    p.access("lab", true).unwrap();
+    p.sync("lab", None).unwrap();
+    let row = |p: &Profile, folder: &str| {
+        let page = p.browse("*", 0, folder, "", false).unwrap();
+        assert_eq!(page["total"], 1);
+        let row = page["headers"][0].clone();
+        assert_eq!(row["subject"], "Archive proof");
+        assert_eq!(row["canArchive"], true);
+        row
+    };
+    let change = |p: &Profile, mail: &Value, action: &str| {
+        p.edit(
+            "lab",
+            &json!({"generation":p.generation("lab").unwrap(),"action":action,"ids":[mail["id"]]}),
+        )
+        .unwrap();
+    };
+    let inbox = row(&p, "inbox");
+    change(&p, &inbox, "archive");
+    let archived = row(&p, "archive");
+    assert_ne!(archived["id"], inbox["id"]);
+    assert_eq!(client.examine("INBOX").unwrap().exists, 0);
+    assert_eq!(client.examine("Archive").unwrap().exists, 1);
+    drop(p);
+    let p = open();
+    p.sync("lab", None).unwrap();
+    assert_eq!(row(&p, "archive")["id"], archived["id"]);
+    let body = p
+        .part_bytes("lab", archived["id"].as_str().unwrap(), 0, false)
+        .unwrap();
+    assert!(
+        String::from_utf8(body)
+            .unwrap()
+            .contains("Synthetic archive body")
+    );
+    change(&p, &archived, "inbox");
+    row(&p, "inbox");
+    p.sync("lab", None).unwrap();
+    row(&p, "inbox");
+    assert_eq!(p.browse("*", 0, "archive", "", false).unwrap()["total"], 0);
+    assert_eq!(client.examine("INBOX").unwrap().exists, 1);
+    assert_eq!(client.examine("Archive").unwrap().exists, 0);
+}

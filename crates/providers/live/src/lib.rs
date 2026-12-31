@@ -1,6 +1,8 @@
 //! Connected mail defaults to read-only. A separate profile namespace prevents sample commands,
 //! extensions and exports from acquiring access to controlled mail.
 mod activity;
+#[cfg(test)]
+mod archive_test;
 mod auth;
 mod body_cache;
 mod content;
