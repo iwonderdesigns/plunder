@@ -1,4 +1,7 @@
 #include "mailrenderer.h"
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+#include "mailwindow.h"
+#endif
 #include <QBuffer>
 #include <QtTest/qtestwheel.h>
 #include <QApplication>
@@ -83,6 +86,7 @@ struct Desktop {
   OfflineNetwork network;
   QQmlApplicationEngine engine;
   QQuickWindow *win = nullptr;
+  QObject *mailWindow = nullptr;
 
   bool open(bool cocoa = false, LoginStartup *login = nullptr,
             bool background = false, AppLock *lock = nullptr, AutoLock *policy = nullptr, Profiles *profiles = nullptr) {
@@ -97,6 +101,7 @@ struct Desktop {
                                {"profiles", QVariant::fromValue(profiles)},
                                {"formats", QVariant::fromValue<DraftFormats *>(&formats)},
                                {"providers", QVariant::fromValue(&providers)},
+                               {"mailWindow", QVariant::fromValue(mailWindow)},
                                {"cocoa", cocoa}, {"startHidden", background},
                                  {"appLock", QVariant::fromValue(lock)},
                                  {"autoLock", QVariant::fromValue(policy)},
@@ -498,6 +503,45 @@ private slots:
   }
 
 #ifdef Q_OS_MACOS
+#if QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+  void macUnifiedWindow() {
+    if (QGuiApplication::platformName() != "cocoa")
+      QSKIP("Requires AppKit and a window server");
+    MailWindow chrome;
+    Desktop app;
+    app.mailWindow = &chrome;
+    QVERIFY(app.open(true));
+    auto *win = app.win;
+    win->resize(1200, 760);
+    QTRY_VERIFY(win->property("unified").toBool());
+    QTRY_COMPARE(win->property("topPadding").toInt(), 0);
+    QTRY_VERIFY(win->property("buttonClearance").toInt() > 0);
+    const auto clearance = win->property("buttonClearance");
+    QVERIFY(win->title().contains("Sample inbox"));
+    auto *entry = win->findChild<QObject *>("native-window.sidebar");
+    QVERIFY(entry && entry->property("enabled").toBool());
+    QCOMPARE(entry->property("command").value<QObject *>(),
+             app.item("dockToggle")->property("action").value<QObject *>());
+    QVERIFY(invokeMacMenuItem("Hide Sidebar", {}));
+    QTRY_VERIFY(app.item("listToggle")->isVisible());
+    QTRY_VERIFY(app.item("listToggle")->mapToScene({}).x() >= clearance.toInt());
+    app.click("listToggle");
+    QTRY_VERIFY(app.item("dockToggle")->isVisible());
+    win->showMinimized();
+    QTRY_COMPARE(win->visibility(), QWindow::Minimized);
+    win->showNormal();
+    QTRY_VERIFY(win->isExposed());
+    win->showFullScreen();
+    QTRY_COMPARE(win->visibility(), QWindow::FullScreen);
+    QTest::qWait(800); // Allow the native Space transition to settle.
+    win->showNormal();
+    QTRY_COMPARE(win->visibility(), QWindow::Windowed);
+    QTRY_COMPARE(win->property("buttonClearance"), clearance);
+    QTRY_COMPARE(win->property("topPadding").toInt(), 0);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+#endif
+
   void macMenuBar() {
     if (QGuiApplication::platformName() != "cocoa")
       QSKIP("Run with the Cocoa platform plugin for native menus");
@@ -3720,6 +3764,8 @@ esac
       QTRY_COMPARE(app.item("liveBody")->property("text").toString(), "Synthetic archive body");
       QTRY_VERIFY(app.item("liveArchive")->isEnabled() && app.item("liveArchive")->isVisible());
     };
+    // The initial header request owns the provider until its reply arrives.
+    QTRY_VERIFY(list->property("count").toInt() == 1 && !app.providers.busy());
     QVERIFY(app.providers.sync("lab", {{"account","lab"}}));
     openMessage();
     QVERIFY(app.providers.syncing());
@@ -3837,6 +3883,12 @@ esac
     list->forceActiveFocus();
     QTest::keyClick(app.win,Qt::Key_Down,Qt::ShiftModifier);
     QTRY_VERIFY(app.item("bulkArchive")->isVisible());
+    app.win->setProperty("unified", true);
+    app.win->setProperty("buttonClearance", 79);
+    app.call("toggleSidebar");
+    QTRY_VERIFY(app.item("liveMenu")->isVisible() && app.item("bulkArchive")->isVisible());
+    app.call("toggleSidebar");
+    app.win->setProperty("unified", false);
     QTest::keyClick(app.win,Qt::Key_Escape);
     QTRY_VERIFY(!app.item("bulkArchive")->isVisible());
     QTest::mouseClick(app.win,Qt::LeftButton,Qt::ControlModifier,list->mapToScene(QPointF(60,22)).toPoint());
@@ -4167,6 +4219,19 @@ esac
         QVERIFY(app.win->grabWindow().save(dir + "/" + name + ".png"));
       }
     };
+    app.win->setProperty("unified", true);
+    app.win->setProperty("buttonClearance", 79);
+    app.win->resize(1120, 768);
+    QTRY_VERIFY(app.item("dockToggle")->isVisible());
+    app.click("dockToggle");
+    QTRY_VERIFY(app.item("liveMenu")->isVisible());
+    QTRY_VERIFY(app.item("liveMenu")->mapToScene({}).x() >= 79);
+    QVERIFY(app.item("liveStopSync")->isVisible());
+    QCOMPARE(list->property("currentIndex").toInt(), 0);
+    app.click("liveMenu");
+    QTRY_VERIFY(app.win->property("wide").toBool());
+    app.win->setProperty("unified", false);
+    app.win->resize(1440, 1024);
     capture("Sync-First");
     QVERIFY(!QFileInfo::exists(app.dir.filePath("fetched")));
     list->forceActiveFocus();
@@ -6149,6 +6214,90 @@ esac
     QCOMPARE(app.network.blocked.load(), 1);
     QCOMPARE(connections.count(), 0);
     reply->deleteLater();
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void unifiedSidebar() {
+    Desktop app;
+    QVERIFY(app.open());
+    auto *win = app.win;
+    auto *list = app.item("conversations");
+    auto *toggle = app.item("dockToggle");
+    auto *show = app.item("listToggle");
+    QVERIFY(list && toggle && show);
+    win->resize(1440, 768);
+    QVERIFY(!win->property("unified").toBool());
+    QVERIFY(!toggle->isVisible() && visualChild(win->contentItem(), "composeButton"));
+    app.call("toggleSidebar");
+    QVERIFY(win->property("wide").toBool());
+
+    // Supply the native measurements without requiring the Cocoa plugin.
+    win->setProperty("buttonClearance", 79);
+    win->setProperty("headerShift", 4);
+    win->setProperty("unified", true);
+    QTRY_VERIFY(toggle->isVisible() && !show->isVisible());
+    QTRY_COMPARE(toggle->mapToScene(toggle->boundingRect().center()).y(), 26);
+    QCOMPARE(toggle->property("text").toString(), "Hide Sidebar");
+    QTRY_COMPARE(app.item("mailboxTitle")->mapToScene({}).x(), 248);
+    const auto id = app.current("id");
+    list->setProperty("contentY", 120);
+    const auto scroll = list->property("contentY");
+    toggle->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(win, Qt::Key_Space);
+    QTRY_VERIFY(list->hasActiveFocus());
+    QTRY_COMPARE(list->mapToScene({}).x(), 4);
+    QCOMPARE(list->property("contentY"), scroll);
+    QCOMPARE(app.current("id"), id);
+    QVERIFY(show->isVisible() && !toggle->isVisible());
+    QVERIFY(show->mapToScene({}).x() >= 79);
+    QCOMPARE(show->property("text").toString(), "Show Sidebar");
+    QVERIFY(app.item("listCompose")->isVisible());
+
+    win->resize(1119, 768);
+    QTRY_VERIFY(!win->property("canDock").toBool());
+    app.click("listToggle");
+    QTRY_VERIFY(win->activeFocusItem() && win->activeFocusItem()->objectName() == "nav-inbox");
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(win->property("navigating").toBool());
+    win->resize(1120, 768);
+    QTRY_VERIFY(win->property("canDock").toBool());
+    QVERIFY(!win->property("wide").toBool());
+    app.click("listToggle");
+    QTRY_COMPARE(list->mapToScene({}).x(), 236);
+    win->setProperty("collapseSidebar", false);
+    win->resize(959, 768);
+    QTRY_VERIFY(!win->property("wide").toBool());
+    win->resize(960, 768);
+    QTRY_COMPARE(list->width(), 280);
+    QVERIFY(win->property("wide").toBool());
+    win->resize(900, 768);
+    QTRY_VERIFY(!win->property("narrow").toBool() && show->isVisible());
+    win->resize(899, 768);
+    QTRY_VERIFY(app.item("readerToggle")->isVisible());
+    win->resize(640, 480);
+    QTRY_VERIFY(app.item("readerToggle")->mapToScene({}).x() >= 79);
+    auto *search = app.item("readerSearch");
+    QTRY_COMPARE(search->mapToScene({search->width(), 0}).x(), 624);
+    QTest::keyClick(win, Qt::Key_Escape);
+    QTRY_VERIFY(show->isVisible());
+    QTest::keyClick(win, Qt::Key_T, Qt::ControlModifier);
+    QTRY_COMPARE(win->property("tabSpace").toInt(), 40);
+    QTRY_VERIFY(list->mapToScene({}).y() >= 96);
+    win->resize(1440, 768);
+    app.call("setQuery", "Winter");
+    QTRY_VERIFY(app.item("dockToggle")->isVisible());
+    app.call("toggleSidebar");
+    QCOMPARE(win->property("query").toString(), "Winter");
+    QTRY_VERIFY(show->isVisible());
+    app.call("compose", true);
+    QTRY_VERIFY(app.item("draftBody")->hasActiveFocus());
+    QTest::keyClick(win, Qt::Key_J);
+    QVERIFY(!show->isEnabled());
+    win->close();
+    QTRY_VERIFY(app.popupVisible("confirmDiscard"));
+    QTest::keyClick(win, Qt::Key_Space);
+    QTRY_VERIFY(!app.popupVisible("confirmDiscard"));
+    QCOMPARE(app.item("draftBody")->property("text").toString(), "j");
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 

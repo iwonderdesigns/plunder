@@ -6,7 +6,7 @@ Image {
     property color ink: theme.colors["text-primary"]
     property bool filled: false
     property int size: 20
-    readonly property bool directional: name.startsWith("chevron-") || name.startsWith("reply")
+    readonly property bool directional: name === "sidebar" || name.startsWith("chevron-") || name.startsWith("reply")
     width: size
     height: size
     sourceSize: Qt.size(size * Screen.devicePixelRatio, size * Screen.devicePixelRatio)

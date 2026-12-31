@@ -16,20 +16,20 @@ FocusScope {
         spacing: 0
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 55
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
+            Layout.preferredHeight: 55 - pane.app.headerShift
+            Layout.bottomMargin: pane.app.headerShift
+            Layout.leftMargin: 16 + pane.app.leadingInset
+            Layout.rightMargin: 16 + (pane.app.narrow || pane.app.bottom ? pane.app.trailingInset : 0)
             spacing: 4
-            Tool {
+            SidebarToggle {
+                app: pane.app
+                objectName: "listToggle"
                 visible: !pane.app.wide
-                iconOnly: true
-                text: qsTr("Open sidebar")
-                glyph: "menu"
-                onClicked: pane.app.openDrawer()
             }
             Ink {
                 Layout.fillWidth: true
                 styleName: "heading"
+                objectName: "mailboxTitle"
                 text: pane.app.viewTitle
             }
             Tool {
@@ -42,6 +42,12 @@ FocusScope {
                 Accessible.checked: current
                 onClicked: pane.app.filterUnread()
             }
+            Ink {
+                visible: pane.app.unified && pane.app.narrow && !pane.app.sidebarShown
+                text: qsTr("Sample")
+                styleName: "small"
+                muted: true
+            }
             Tool {
                 visible: pane.app.narrow
                 Layout.preferredWidth: 240
@@ -52,14 +58,15 @@ FocusScope {
                 glyphSize: 18
             }
             Tool {
-                visible: pane.app.narrow
+                visible: pane.app.narrow || pane.app.unified
+                objectName: "listCompose"
                 iconOnly: true
                 text: qsTr("Compose")
                 glyph: "square-pen"
                 action: pane.app.commands.compose
             }
         }
-        Divider {}
+        Divider { Layout.bottomMargin: pane.app.tabSpace }
         RowLayout {
             visible: !!pane.app.query
             Layout.leftMargin: 16

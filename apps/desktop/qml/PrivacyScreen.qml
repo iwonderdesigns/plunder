@@ -34,6 +34,7 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
+        Item { visible: screen.app.unified && tabs.visible; Layout.preferredHeight: 56 }
         Item {
             id: tabs
             objectName: "maskedTabs"
@@ -73,7 +74,7 @@ Item {
             }
             Rectangle {
                 visible: screen.app.wide
-                color: theme.colors["divider-sidebar"]
+                color: screen.app.sidebarDivider
                 Layout.fillHeight: true
                 implicitWidth: 1
             }
@@ -94,7 +95,7 @@ Item {
                     spacing: 0
                     RowLayout {
                         Layout.preferredHeight: 55
-                        Layout.leftMargin: 16
+                        Layout.leftMargin: 16 + screen.app.leadingInset
                         Layout.rightMargin: 16
                         spacing: 4
                         Tool { visible: !screen.app.wide; enabled: false; inert: true; iconOnly: true; glyph: "menu" }
@@ -124,8 +125,8 @@ Item {
                     RowLayout {
                         Layout.fillWidth: true
                         Layout.preferredHeight: 55
-                        Layout.leftMargin: 16
-                        Layout.rightMargin: 16
+                        Layout.leftMargin: 16 + (screen.app.narrow || !screen.listShown ? screen.app.leadingInset : 0)
+                        Layout.rightMargin: 16 + screen.app.trailingInset
                         spacing: 12
                         Glyph { name: "eye-off" }
                         Ink { styleName: "ui-strong"; text: qsTr("Privacy screen is on") }

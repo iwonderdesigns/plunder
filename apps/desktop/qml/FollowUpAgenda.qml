@@ -11,6 +11,7 @@ FocusScope {
     readonly property string version: row?.version ?? ""
     readonly property string filter: field.text.trim().toLowerCase()
     readonly property bool popupOpen: picker.visible || field.activeFocus
+    readonly property bool searching: field.activeFocus
     readonly property bool shown: app.agendaMatches.length > 0
     readonly property string title: app.agendaViews.find(v => v.key === app.agendaView)?.name ?? ""
     readonly property bool today: app.agendaView === "today"
@@ -129,17 +130,21 @@ FocusScope {
         spacing: 0
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 55
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
+            Layout.preferredHeight: 55 - pane.app.headerShift
+            Layout.bottomMargin: pane.app.headerShift
+            Layout.leftMargin: 16 + pane.app.leadingInset
+            Layout.rightMargin: 16 + pane.app.trailingInset
             spacing: 4
-            Tool {
-                visible: !pane.app.wide
+            SidebarToggle {
+                app: pane.app
                 objectName: "agendaDrawer"
+                visible: !pane.app.wide
+            }
+            Tool {
+                visible: pane.app.unified
                 iconOnly: true
-                text: qsTr("Open sidebar")
-                glyph: "menu"
-                onClicked: pane.app.openDrawer()
+                action: pane.app.commands.compose
+                glyph: "square-pen"
             }
             Glyph { name: "clock" }
             Ink {
@@ -147,6 +152,12 @@ FocusScope {
                 Layout.fillWidth: true
                 styleName: "heading"
                 text: qsTr("Follow-ups")
+            }
+            Ink {
+                visible: pane.app.unified && !pane.app.sidebarShown
+                text: qsTr("Sample")
+                styleName: "small"
+                muted: true
             }
             Field {
                 id: field
@@ -167,7 +178,7 @@ FocusScope {
                 onClicked: pane.app.followUpPreferences()
             }
         }
-        Divider {}
+        Divider { Layout.bottomMargin: pane.app.tabSpace }
         Flickable {
             id: scroll
             Layout.fillWidth: true

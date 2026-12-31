@@ -24,6 +24,7 @@ AbstractButton {
     property bool inert: false
     property bool filled: false
     property string badge: ""
+    property color selection: theme.colors["selection-quiet"]
     property color fill: "transparent"
     property color ink: theme.colors[primary ? "accent-on-fill" : plain ? "accent-text"
                                      : muted ? "text-muted" : "text-primary"]
@@ -44,7 +45,7 @@ AbstractButton {
     background: Rectangle {
         radius: theme.assets.sizes["radius-md"]
         color: control.primary ? theme.colors["accent-fill"]
-             : control.current || control.down || control.hovered ? theme.colors["selection-quiet"] : control.fill
+             : control.current || control.down || control.hovered ? control.selection : control.fill
         border.width: control.framed ? 1 : 0
         border.color: theme.colors["control-border"]
         Rectangle {

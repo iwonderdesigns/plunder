@@ -1,4 +1,7 @@
 #include "mailrenderer.h"
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+#include "mailwindow.h"
+#endif
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QDir>
@@ -96,6 +99,13 @@ int main(int argc, char *argv[]) {
   Theme theme;
 
   OfflineNetwork network;
+  const bool cocoa = app.platformName() == "cocoa";
+  QObject *mailWindow = nullptr;
+#if defined(Q_OS_MACOS) && QT_VERSION >= QT_VERSION_CHECK(6, 9, 0)
+  MailWindow nativeWindow;
+  if (cocoa && !qEnvironmentVariableIsSet("PLUNDER_CLASSIC_WINDOW"))
+    mailWindow = &nativeWindow;
+#endif
   QQmlApplicationEngine engine;
   engine.setNetworkAccessManagerFactory(&network);
   QObject::connect(&translator, &Translator::changed, &engine,
@@ -106,7 +116,8 @@ int main(int argc, char *argv[]) {
                                {"profiles", QVariant::fromValue(&profiles)},
                                {"formats", QVariant::fromValue(&formats)},
                                {"providers", QVariant::fromValue(&providers)},
-                               {"cocoa", app.platformName() == "cocoa"},
+                               {"cocoa", cocoa},
+                               {"mailWindow", QVariant::fromValue(mailWindow)},
                                {"login", QVariant::fromValue(&login)},
                                {"appLock", QVariant::fromValue(lock ? &*lock : nullptr)},
                                {"autoLock", QVariant::fromValue(automatic ? &*automatic : nullptr)},

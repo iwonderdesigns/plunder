@@ -31,6 +31,9 @@ const standalone = svg => svg.replace('<svg ', '<svg xmlns="http://www.w3.org/20
 for (const [, name, svg] of read('components/Icon.html').matchAll(/<span title="([^"]+)">(<svg.*?<\/svg>)/gs))
   assets.icons[name] = standalone(svg)
 
+// Window chrome has no equivalent in the mail icon sheet.
+assets.icons.sidebar = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="4" width="20" height="16" rx="3"/><path d="M9 4v16"/></svg>'
+
 const cover = read('wireframes/Omarchy-Inbox.html').match(/<svg class="pl-photo".*?<\/svg>/s)
 if (!cover || !assets.icons.inbox)
   throw Error('Design assets missing. Check Icon.html and Omarchy-Inbox.html.')

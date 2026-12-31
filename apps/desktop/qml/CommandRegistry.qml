@@ -169,6 +169,14 @@ Item {
         enabled: registry.app.connected ? !registry.app.awaitingAccounts && !registry.app.connectedMail.drafts && !registry.app.connectedMail.busy : registry.app.ready
         onTriggered: registry.app.openSearch()
     }
+    readonly property Command sidebar: Command {
+        commandId: "window.sidebar"
+        scope: "application"
+        text: !registry.app.unified ? qsTr("Open sidebar")
+            : registry.app.sidebarShown ? qsTr("Hide Sidebar") : qsTr("Show Sidebar")
+        enabled: registry.app.sidebarAvailable
+        onTriggered: registry.app.toggleSidebar()
+    }
     readonly property Command compose: Command {
         commandId: "draft.new"
         text: qsTr("New message")
@@ -264,7 +272,7 @@ Item {
     }
     readonly property var pluginCommands: [followUp, checkDraft].filter(command => command.registered)
     readonly property var entries: [next, previous, open, star, archive, trash, read, label,
-        removeLabel, undo, search, compose, reply, save, preferences, back, help, menu, lock, closeWindow, quit].concat(pluginCommands)
+        removeLabel, undo, search, compose, reply, save, preferences, back, help, menu, lock, closeWindow, quit].concat(app.unified ? [sidebar] : [], pluginCommands)
     readonly property var editable: [search, next, previous, compose, reply, archive, star].concat(pluginCommands)
     readonly property var shortcuts: entries.filter(command => command.sequence)
 }

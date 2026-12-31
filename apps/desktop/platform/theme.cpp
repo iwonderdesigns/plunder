@@ -152,5 +152,15 @@ void Theme::reload() {
     palette = live;
   else
     palette = palettes[systemPalette()].toMap();
+  // Keep the shared light palette intact for Linux and classic windows.
+  if (QGuiApplication::platformName() == "cocoa") {
+    const bool light = palette == palettes["light"].toMap();
+    if (light || palette == palettes["mac-dark"].toMap()) {
+      palette["mail-sidebar"] = light ? "#f3f3f5" : "#252528";
+      palette["mail-selection"] = light ? "#dfe5ed" : "#414751";
+      palette["mail-inactive"] = light ? "#e6e6e8" : "#363639";
+      palette["mail-divider"] = light ? "#d9d9dc" : "#39393d";
+    }
+  }
   emit changed();
 }

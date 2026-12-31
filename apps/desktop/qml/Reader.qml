@@ -34,12 +34,15 @@ FocusScope {
             id: toolbar
             app: reader.app
             mail: reader.mail
-            Layout.preferredHeight: 55
+            readonly property int shift: reader.app.bottom ? 0 : reader.app.headerShift
+            Layout.preferredHeight: 55 - shift
+            Layout.bottomMargin: shift
             Layout.fillWidth: true
-            Layout.leftMargin: 16
-            Layout.rightMargin: 16
+            Layout.leftMargin: 16 + (reader.app.narrow ? reader.app.leadingInset : 0)
+            Layout.rightMargin: 16 + (reader.app.bottom ? 0 : reader.app.trailingInset)
         }
         Divider {
+            Layout.bottomMargin: reader.app.bottom ? 0 : reader.app.tabSpace
             color: reader.mail.id && !reader.app.loaded && !reader.app.detailFailed
                 ? theme.colors["accent-fill"] : theme.colors.divider
         }

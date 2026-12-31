@@ -7,7 +7,9 @@ Rectangle {
     required property var app
     // Shown on the privacy screen, with the names of connected accounts hidden.
     property bool masked: false
-    color: theme.colors["surface-sidebar"]
+    property bool floating: false
+    color: app.unified && theme.colors["mail-sidebar"]
+        ? theme.colors["mail-sidebar"] : theme.colors["surface-sidebar"]
     // Put keyboard focus on the current mailbox.
     function reveal() { nav.focusRow(app.views.findIndex(item => item.key === app.activeView)) }
     ColumnLayout {
@@ -21,11 +23,32 @@ Rectangle {
             Layout.leftMargin: 4
             Layout.rightMargin: 4
             spacing: 10
+            visible: !side.app.unified
             BrandMark {}
             Ink { Layout.fillWidth: true; text: "Plunder"; styleName: "ui-strong" }
             Ink { visible: !side.app.connected; text: qsTr("Sample"); styleName: "small"; muted: true }
         }
+        RowLayout {
+            visible: side.app.unified
+            Layout.fillWidth: true
+            Layout.preferredHeight: 56 - side.app.headerShift
+            Layout.bottomMargin: side.app.headerShift + (side.floating || side.masked ? 0 : side.app.tabSpace)
+            Layout.leftMargin: side.app.mirroredButtons ? 0 : side.app.buttonClearance
+            spacing: 4
+            Ink {
+                Layout.fillWidth: true
+                styleName: "small"
+                muted: true
+                text: side.app.connected ? "" : qsTr("Sample")
+            }
+            SidebarToggle {
+                objectName: side.floating ? "drawerToggle" : "dockToggle"
+                app: side.app
+                visible: !side.masked
+            }
+        }
         Tool {
+            visible: !side.app.unified
             Layout.fillWidth: true
             Layout.bottomMargin: 8
             objectName: "composeButton"
@@ -58,9 +81,9 @@ Rectangle {
                 width: nav.width
                 Ink {
                     visible: !!entry.modelData.section
-                    height: 40
+                    height: side.app.unified ? 32 : 40
                     leftPadding: 12
-                    topPadding: 16
+                    topPadding: side.app.unified ? 8 : 16
                     bottomPadding: 6
                     styleName: "small"
                     muted: true
@@ -68,6 +91,10 @@ Rectangle {
                 }
                 Tool {
                     id: button
+                    implicitHeight: side.app.unified ? Math.max(30, implicitContentHeight + 6) : 36
+                    selection: side.app.unified && theme.colors["mail-selection"]
+                        ? theme.colors[side.app.active || !current ? "mail-selection" : "mail-inactive"]
+                        : theme.colors["selection-quiet"]
                     width: parent.width
                     objectName: "nav-" + entry.modelData.key
                     spacing: 12
@@ -86,7 +113,7 @@ Rectangle {
                 }
             }
         }
-        Divider { color: theme.colors["divider-sidebar"]; Layout.bottomMargin: 6 }
+        Divider { color: side.app.sidebarDivider; Layout.bottomMargin: 6 }
         RowLayout {
             visible: !side.app.connected
             Layout.preferredHeight: 36

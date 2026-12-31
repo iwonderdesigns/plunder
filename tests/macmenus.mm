@@ -13,7 +13,7 @@ bool invokeMacMenuItem(const QString &title, const QString &key) {
       if (!title.isEmpty() && ![item.title isEqualToString:title.toNSString()])
         continue;
       if (![item.keyEquivalent isEqualToString:key.toNSString()] ||
-          !(item.keyEquivalentModifierMask & NSEventModifierFlagCommand))
+          (!key.isEmpty() && !(item.keyEquivalentModifierMask & NSEventModifierFlagCommand)))
         continue;
       if (!item.enabled)
         return false;

@@ -18,8 +18,29 @@ ApplicationWindow {
     property var autoLock: null
     property bool startHidden: false
     readonly property bool locked: appLock?.locked ?? false
+    property var mailWindow: null
+    property bool unified: false
+    readonly property color sidebarDivider: unified && theme.colors["mail-divider"]
+        ? theme.colors["mail-divider"] : theme.colors["divider-sidebar"]
+    // The adapter measures native controls in content coordinates. AppKit
+    // and Qt can use different layout directions.
+    property int buttonClearance: 0
+    property bool buttonsRight: false
+    property int headerShift: 0
+    readonly property bool mirroredButtons: buttonsRight !== (Qt.locale().textDirection === Qt.RightToLeft)
+    readonly property int leadingInset: unified && !wide && !mirroredButtons ? buttonClearance : 0
+    readonly property int trailingInset: unified && mirroredButtons ? buttonClearance : 0
+    readonly property int tabSpace: unified && mailTabStrip.visible ? mailTabStrip.height : 0
     property bool initialized: false
     Component.onCompleted: {
+        if (mailWindow) {
+            unified = mailWindow.prepare(win)
+            // Qt 6.9+ automatically pads ApplicationWindow for the toolbar.
+            if (unified) {
+                win["topPadding"] = Qt.binding(() => 0)
+                drawer.topPadding = 0
+            }
+        }
         initialized = true
         if (!startHidden) {
             if (locked) shield.present()
@@ -150,7 +171,13 @@ ApplicationWindow {
     property int messageSize: theme.assets.type.reading.size
     property string readerPosition: "right"
     property bool collapseSidebar: true
-    readonly property bool wide: width >= 1120 || (!collapseSidebar && width >= 960)
+    readonly property bool canDock: width >= 1120 || (!collapseSidebar && width >= 960)
+    property bool sidebarRequested: true
+    readonly property bool wide: canDock && (!unified || sidebarRequested)
+    readonly property bool sidebarShown: wide || drawer.visible
+    readonly property bool sidebarAvailable: !masked && !locked &&
+        (navigating || drawer.visible || (inAgenda && workspace.searching))
+    readonly property int listWidth: Math.min(359, width - (wide ? sidebarWidth : 0) - 481)
     // Keep at least 288 for the list and 480 for the reader when pinned.
     readonly property int sidebarWidth: Math.min(232, Math.max(184, width - 769))
     readonly property bool narrow: width < 900 || readerPosition === "hidden"
@@ -497,7 +524,15 @@ ApplicationWindow {
         if (windowed && (pendingWindow || !selectedKey)) requestWindow()
         else scrollWindow(position)
     }
-    onWideChanged: if (wide) drawer.close()
+    onCanDockChanged: if (canDock && initialized) drawer.close()
+    onWideChanged: if (!wide && initialized && dock.activeFocus) Qt.callLater(focusContent)
+    function focusContent() {
+        if (!navigating) return
+        // Revealing the current row would move a scrolled list.
+        if (!connected && !inAgenda && (!narrow || !reading))
+            rowView.forceActiveFocus(Qt.TabFocusReason)
+        else restoreMailFocus()
+    }
     // The list and its focus go away when the window shrinks to the reader.
     onNarrowChanged: if (!connected && !inAgenda && narrow && reading && navigating) reader.read()
     Mailbox {
@@ -709,7 +744,13 @@ ApplicationWindow {
         if (narrow && reading) reader.read()
         else list.reveal()
     }
-    function openDrawer() { drawer.open() }
+    function openDrawer() { if (!canDock) drawer.open() }
+    function toggleSidebar() {
+        if (canDock) {
+            if (unified) sidebarRequested = !sidebarRequested
+        } else if (drawer.visible) drawer.close()
+        else openDrawer()
+    }
     function openSearch() { drawer.close(); if (connected) live.search(); else if (inAgenda) workspace.search(); else find.begin() }
     function shortcuts() { help.open() }
     function followUpPreferences() { if (reminder) pluginAccount = reminder.account; prefs.open(); prefs.page = prefs.panes.indexOf("clock") }
@@ -882,35 +923,47 @@ ApplicationWindow {
         }
         mailTabs.remember()
     }
+    TitleDrag { app: win }
+    SidebarToggle {
+        app: win
+        visible: win.unified && win.awaitingAccounts && !win.wide
+        anchors.left: parent.left
+        anchors.leftMargin: 16 + win.leadingInset
+        y: (56 - win.headerShift - height) / 2
+    }
     WindowTabs {
         id: mailTabs
         objectName: "connectedTabs"
         connectedTabs: true
         app: win
-        anchors.top: parent.top
+        y: win.unified ? 56 : 0
+        z: 1
         width: parent.width
     }
     WindowTabs {
         id: tabs
         app: win
-        anchors.top: parent.top
+        y: win.unified ? 56 : 0
+        z: 1
         width: parent.width
     }
 
     RowLayout {
         visible: !win.locked
         anchors.fill: parent
-        anchors.topMargin: tabs.visible ? tabs.height : mailTabs.visible ? mailTabs.height : 0
+        anchors.topMargin: !win.unified && win.mailTabStrip.visible ? win.mailTabStrip.height : 0
         spacing: 0
-        Sidebar {
-            app: win
+        FocusScope {
+            id: dock
+            objectName: "dockedSidebar"
+            Sidebar { anchors.fill: parent; app: win }
             visible: win.wide
             Layout.preferredWidth: win.sidebarWidth - 1
             Layout.fillHeight: true
         }
         Rectangle {
             visible: win.wide
-            color: theme.colors["divider-sidebar"]
+            color: win.sidebarDivider
             Layout.fillHeight: true
             implicitWidth: 1
         }
@@ -950,7 +1003,7 @@ ApplicationWindow {
                 id: list
                 app: win
                 visible: !win.narrow || !win.reading
-                Layout.preferredWidth: win.bottom ? -1 : Math.min(359, win.width - (win.wide ? win.sidebarWidth : 0) - 481)
+                Layout.preferredWidth: win.bottom ? -1 : win.listWidth
                 Layout.preferredHeight: win.bottom ? Math.round(win.height * 0.4) : -1
                 Layout.fillWidth: win.narrow || win.bottom
                 Layout.fillHeight: !win.bottom
@@ -978,19 +1031,20 @@ ApplicationWindow {
         width: 232
         height: win.height
         edge: Qt.locale().textDirection === Qt.RightToLeft ? Qt.RightEdge : Qt.LeftEdge
-        interactive: !win.wide
+        interactive: !win.canDock
         focus: true
         padding: 0
         background: null
         Overlay.modal: Rectangle { color: theme.colors.scrim }
         contentItem: Sidebar {
             id: drawerSidebar
+            floating: true
             app: win
             Rectangle {
                 anchors.right: parent.right
                 width: 1
                 height: parent.height
-                color: theme.colors["divider-sidebar"]
+                color: win.sidebarDivider
             }
         }
         onOpened: drawerSidebar.reveal()

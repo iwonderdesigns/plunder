@@ -446,7 +446,10 @@ Pane {
         return {account, folder, query, unread: onlyUnread, offset}
     }
     padding: 0
-    background: Rectangle { color: theme.colors["surface-window"] }
+    background: Rectangle {
+        color: theme.colors["surface-window"]
+        TitleDrag { app: live.app }
+    }
 
     property string folder: "all"
     DraftReviewSheet {
@@ -1076,25 +1079,26 @@ Pane {
         // whichever half belongs to the visible pane.
         RowLayout {
             Layout.fillWidth: true
-            Layout.preferredHeight: 55
-            Layout.maximumHeight: 55
+            Layout.preferredHeight: 55 - live.app.headerShift
+            Layout.maximumHeight: 55 - live.app.headerShift
+            Layout.bottomMargin: live.app.headerShift
             spacing: 0
             RowLayout {
                 visible: live.listShown
-                Layout.preferredWidth: 327
-                Layout.minimumWidth: live.narrow ? 0 : 327
-                Layout.maximumWidth: live.narrow ? Infinity : 327
+                // Include the native controls in the list half, never in
+                // addition to its width. Keep the split aligned when pinned.
+                readonly property int inner: (live.app.unified ? live.app.listWidth : 359) - 32 - live.app.leadingInset
+                Layout.preferredWidth: inner
+                Layout.minimumWidth: live.narrow ? 0 : inner
+                Layout.maximumWidth: live.narrow ? Infinity : inner
                 Layout.fillWidth: live.narrow
-                Layout.leftMargin: 16
+                Layout.leftMargin: 16 + live.app.leadingInset
                 Layout.rightMargin: live.narrow ? 4 : 16
                 spacing: 4
-                Tool {
+                SidebarToggle {
+                    app: live.app
                     objectName: "liveMenu"
-                    visible: !live.app.wide && !live.selecting
-                    glyph: "menu"
-                    iconOnly: true
-                    text: qsTr("Open sidebar")
-                    onClicked: live.app.openDrawer()
+                    visible: !live.app.wide && (!live.selecting || live.app.unified)
                 }
                 Tool {
                     id: pageBox
@@ -1116,7 +1120,10 @@ Pane {
                     Layout.fillWidth: true
                     Layout.maximumWidth: Math.ceil(implicitWidth) + 2
                     styleName: "heading"
-                    text: live.selecting ? qsTr("%1 selected").arg(live.picked.length) : live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account) : live.unified ? live.viewName : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+                    text: live.selecting ? qsTr("%1 selected").arg(live.picked.length)
+                        : live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account)
+                        : live.unified ? live.viewName
+                        : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
                 }
                 Item { Layout.fillWidth: true }
                 Item {
@@ -1155,6 +1162,13 @@ Pane {
                     onClicked: live.filter(!live.onlyUnread)
                 }
                 Tool {
+                    objectName: "liveListCompose"
+                    visible: live.app.unified && !live.narrow && !live.selecting
+                    glyph: "square-pen"
+                    iconOnly: true
+                    action: live.app.commands.compose
+                }
+                Tool {
                     objectName: "bulkDone"
                     visible: live.selecting && !live.busy
                     plain: true
@@ -1172,23 +1186,22 @@ Pane {
                 id: toolbar
                 objectName: "liveToolbar"
                 Layout.fillWidth: !live.narrow || !live.listShown
-                Layout.leftMargin: live.narrow && live.listShown ? 0 : 16
-                Layout.rightMargin: 16
+                Layout.leftMargin: live.narrow && live.listShown ? 0 : 16 + (live.listShown ? 0 : live.app.leadingInset)
+                Layout.rightMargin: 16 + live.app.trailingInset
+                readonly property bool compact: live.app.unified && !live.listShown && width < 800
                 spacing: 4
-                Tool {
+                SidebarToggle {
+                    app: live.app
                     objectName: "liveReaderMenu"
                     visible: !live.listShown && !live.app.wide
-                    glyph: "menu"
-                    iconOnly: true
-                    text: qsTr("Open sidebar")
-                    onClicked: live.app.openDrawer()
                 }
                 Tool {
                     objectName: "liveBack"
                     visible: !live.listShown
                     enabled: live.canNavigate
                     plain: true
-                    Layout.maximumWidth: 200
+                    Layout.minimumWidth: live.app.unified ? 64 : -1
+                    Layout.maximumWidth: toolbar.compact ? 96 : 200
                     glyph: "chevron-left"
                     glyphSize: 18
                     Accessible.name: qsTr("Back to %1").arg(text)
@@ -1278,7 +1291,7 @@ Pane {
                 }
                 Tool {
                     objectName: "liveToolbarReply"
-                    visible: live.messageOpen
+                    visible: live.messageOpen && !toolbar.compact
                     iconOnly: true
                     glyph: "reply"
                     action: live.app.commands.reply
@@ -1294,6 +1307,12 @@ Pane {
                         id: more
                         objectName: "liveMoreMenu"
                         width: 304
+                        ActionItem {
+                            visible: toolbar.compact && live.messageOpen
+                            height: visible ? implicitHeight : 0
+                            action: live.app.commands.reply
+                            glyph: "reply"
+                        }
                         ActionItem { action: live.app.commands.compose; glyph: "square-pen" }
                         ActionItem { action: live.app.commands.undo; glyph: "undo-2" }
                         ActionItem {
@@ -1400,7 +1419,7 @@ Pane {
                 // Searching from a narrow reader returns to the list.
                 Tool {
                     objectName: "liveFind"
-                    readonly property bool roomy: live.width >= 740
+                    readonly property bool roomy: live.app.unified ? !toolbar.compact : live.width >= 740
                     visible: !live.listShown && !live.drafts
                     Layout.preferredWidth: roomy ? 240 : 36
                     iconOnly: !roomy
@@ -1412,7 +1431,7 @@ Pane {
                 }
                 Tool {
                     objectName: "liveCompose"
-                    visible: live.narrow && live.listShown && !live.selecting
+                    visible: live.narrow && (live.listShown || live.app.unified) && !live.selecting
                     glyph: "square-pen"
                     iconOnly: true
                     action: live.app.commands.compose
@@ -1455,7 +1474,7 @@ Pane {
                       live.syncing ? (live.checkedHeaders === 1 ? qsTr("Checked 1 header") : live.checkedHeaders ? qsTr("Checked %1 headers").arg(live.checkedHeaders) : qsTr("Syncing…")) : qsTr("Loading…")
             }
         }
-        Divider {}
+        Divider { Layout.bottomMargin: live.app.tabSpace }
         // Mailbox notices belong in FeedbackToast. Keep this divider
         // adjacent to the content so feedback never shifts a message row.
         GridLayout {
@@ -1470,7 +1489,7 @@ Pane {
                 Layout.fillHeight: true
                 Layout.preferredHeight: splitPane.stacked ? Math.round(live.app.height * 0.36) : -1
                 Layout.maximumHeight: splitPane.stacked ? Math.round(live.app.height * 0.4) : Infinity
-                Layout.preferredWidth: 359
+                Layout.preferredWidth: live.app.unified ? live.app.listWidth : 359
                 Layout.fillWidth: live.narrow || splitPane.stacked
                 visible: live.listShown
                 spacing: 0

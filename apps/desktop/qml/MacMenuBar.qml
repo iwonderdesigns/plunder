@@ -34,6 +34,11 @@ Platform.MenuBar {
         Entry { command: bar.commands.search }
     }
     Platform.Menu {
+        title: qsTr("View")
+        visible: bar.commands.app.unified
+        Entry { command: bar.commands.sidebar }
+    }
+    Platform.Menu {
         title: qsTr("Go")
         Entry { command: bar.commands.next }
         Entry { command: bar.commands.previous }
