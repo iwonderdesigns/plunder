@@ -188,6 +188,9 @@ impl Profile {
             return Ok(json!({"headers":list,"total":total,"offset":offset}));
         }
         let id = pages::safe_id(field(v, "id")?)?;
+        if matches!(action, "review-info" | "review-draft") {
+            return self.review_draft(a, id, v);
+        }
         if matches!(action, "publish-copy" | "check-copy") {
             return self.provider_copy(a, id, v);
         }

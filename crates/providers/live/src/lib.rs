@@ -9,6 +9,7 @@ mod body_cache;
 mod content;
 mod destinations;
 mod draft_copy;
+mod draft_review;
 mod drafts;
 mod edits;
 mod images;
@@ -76,6 +77,7 @@ pub type GuardCallback = fn(&str) -> Option<bool>;
 struct Profile {
     db: Connection,
     namespace: String,
+    draft_worker: Option<fn(&str) -> Option<String>>,
     reminder: Option<fn(&str) -> Option<String>>,
     guards: std::collections::HashMap<plunder_plugin_host::Plugin, GuardCallback>,
     #[cfg(test)]
@@ -214,6 +216,7 @@ impl Profile {
         Ok(Self {
             db,
             namespace,
+            draft_worker: None,
             reminder: None,
             guards: Default::default(),
             #[cfg(test)]
@@ -548,6 +551,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
 pub fn run(
     dir: &Path,
     args: &[std::path::PathBuf],
+    draft_worker: Option<fn(&str) -> Option<String>>,
     reminder: Option<fn(&str) -> Option<String>>,
     guards: &[(plunder_plugin_host::Plugin, GuardCallback)],
 ) -> io::Result<()> {
@@ -582,7 +586,7 @@ pub fn run(
             {
                 return Ok(());
             }
-            p.reminder=reminder; p.guards.extend(guards.iter().copied());
+            p.draft_worker=draft_worker; p.reminder=reminder; p.guards.extend(guards.iter().copied());
             let result=p.command(&args);
             // Delivery is separate from the committed provider result. Never
             // turn a worker failure into a request to resend a message.

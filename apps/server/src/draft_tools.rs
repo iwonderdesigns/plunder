@@ -7,7 +7,10 @@ use plunder_plugin_host::policy::{Broker, Envelope, Permission, Principal};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
-const BUNDLE: &[u8] = include_bytes!("../../../plugins/draft-tools/bundle.js");
+pub(super) fn connected(input: &str) -> Option<String> {
+    tokio::runtime::Handle::current()
+        .block_on(plugin_worker::invoke(Worker::DraftTools, input.to_owned()))
+}
 
 impl Service {
     pub(super) async fn draft_review(
@@ -22,7 +25,7 @@ impl Service {
         // Approval lasts for this action on one sample draft.
         let owner = Principal {
             plugin: "plunder.draft-tools".into(),
-            artifact: format!("{:x}", Sha256::digest(BUNDLE)),
+            artifact: plunder_plugin_host::policy::draft_artifact().into(),
             account: target.account_id.as_str().into(),
             generation: format!("sample-{}", target.id),
         };
