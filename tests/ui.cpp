@@ -4508,6 +4508,69 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void connectedReminderHistory() {
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+status) echo '{"account":"lab","status":"connected","generation":"v1","reminderScope":"fixture","badges":{"follow-ups":1}}' ;;
+headers) echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":0,"headers":[]}' ;;
+browse)
+  data=$(cat)
+  case "$data" in
+    *follow-ups-completed*)
+      echo '{"account":"*","status":"local","offset":0,"total":2,"headers":[{"account":"lab","generation":"v1","id":"reply","subject":"Winter field notes","sender":"Maya Chen","received":1798362000,"completed":1798453200,"byReply":true,"previousDue":1798485600,"completionCount":1},{"account":"lab","generation":"v1","id":"done","subject":"Studio proofs","sender":"Alex Morgan","received":1798362000,"completed":1798448400,"byReply":false,"previousDue":1798452000,"completionCount":2}]}' ;;
+    *) echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"later","subject":"Review notes","sender":"Maya Chen","received":1798362000,"reminder":1798485600}]}' ;;
+  esac ;;
+desktop-read) cat >/dev/null; echo '{"text":"Thanks for the field notes.","files":[]}' ;;
+*) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("tokyo-night");
+    QVERIFY(app.open());
+    QTRY_COMPARE(app.providers.accounts().size(), 1);
+    QTRY_VERIFY(!app.providers.busy());
+    app.win->resize(1440, 1024);
+    app.call("navigate", "live:follow-ups");
+    auto *list = app.item("liveList");
+    auto *completed = app.item("completedReminders");
+    QTRY_VERIFY(completed->isVisible() && completed->isEnabled() && list->property("count").toInt() == 1);
+    completed->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_COMPARE(list->property("count").toInt(), 2);
+    QTRY_VERIFY(completed->property("current").toBool() && !app.providers.busy());
+    QTRY_VERIFY(visualChild(list, "providerRow-0"));
+    auto *first = visualChild(list, "providerRow-0");
+    QTRY_VERIFY(first && first->isVisible());
+    QVERIFY(first->property("message").value<QJSValue>().property("preview").toString().contains("Reply received"));
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(app.item("liveBody")->property("text").toString().contains("field notes"));
+    if (const auto path = qEnvironmentVariable("PLUNDER_HISTORY_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(250);
+      QVERIFY(app.win->grabWindow().save(path + ".png"));
+    }
+    app.win->resize(640, 480);
+    QTRY_VERIFY(!list->isVisible());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(list->isVisible() && app.item("activeReminders")->mapToScene({}).y() > 0);
+    if (const auto path = qEnvironmentVariable("PLUNDER_HISTORY_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(250);
+      QVERIFY(app.win->grabWindow().save(path + "-compact.png"));
+    }
+    app.click("activeReminders");
+    QTRY_COMPARE(list->property("count").toInt(), 1);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
+  }
+
   void connectedFollowUps() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
