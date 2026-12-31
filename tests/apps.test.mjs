@@ -168,7 +168,7 @@ test('the bundled Work action and receive hook run once without a desktop', asyn
   assert.equal(plugin().enabled, false)
   assert.throws(() => plugin('remind', 'work:1'), /enable Follow-ups/)
   assert.equal(plugin('enable', 'work').enabled, true)
-  assert.throws(() => plugin('remind', 'personal:1'), /requires work:1/)
+  assert.throws(() => plugin('remind', 'personal:3'), /enable Follow-ups for Personal/)
   const before = call('status')
   assert.equal(before.subscribers, 0)
   plugin('remind', 'work:1')

@@ -350,6 +350,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The journal freezes the originating account and settings. Paused queues and acknowledgements are independent. All 63 active store tests passed.
 - Sample headers use the originating mailbox and selected thread. The Winter field notes reply still maps to Work thread 1.
 - Worker checks cover Personal scheduling, outgoing receipts, mismatched storage and unmapped provider events. All 38 server tests passed.
+- The CLI enables, configures, schedules, lists and revokes reminders separately for Work and Personal. Status exposes times and thread keys without contact details.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**

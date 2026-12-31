@@ -22,9 +22,12 @@ const USAGE: &str = "Usage: plunder [--json] COMMAND
   outbox requeue OPERATION --accept-duplicate-risk
                          Simulate again after checking. Two copies are possible.
   follow-ups             Show Work reminder and delivery counts
-  follow-ups enable work Grant headers and storage to bundled Follow-ups
-  follow-ups remind work:1  Schedule a reminder for the sample conversation
-  follow-ups disable work   Revoke access and erase Work reminders
+  follow-ups status ACCOUNT  Show settings and reminder times for work or personal
+  follow-ups enable ACCOUNT  Grant headers and storage to bundled Follow-ups
+  follow-ups remind ACCOUNT:ID  Schedule a reminder for tomorrow
+  follow-ups set ACCOUNT time HH:MM  Set the default time in half-hour steps
+  follow-ups set ACCOUNT automatic|cancel true|false  Change reminder defaults
+  follow-ups disable ACCOUNT   Revoke access and erase this account’s reminders
   receive-sample         Deliver the fictional reply once per profile
   attachment status|fetch|evict work:1  Manage the sample attachment cache
   compose auto|work|personal [FILE ...]    Save a sample draft from JSON on stdin
@@ -269,14 +272,31 @@ async fn run() -> io::Result<()> {
             }
         }
         ["follow-ups", rest @ ..] => {
+            let account = |name: &str| match name {
+                "work" => Ok(AccountId::Work),
+                "personal" => Ok(AccountId::Personal),
+                _ => Err(io::Error::other("choose work or personal")),
+            };
             let action = match rest {
                 [] => FollowUps::Status,
-                ["enable", "work"] => FollowUps::EnableWork,
-                ["disable", "work"] => FollowUps::DisableWork,
+                ["status", name] => FollowUps::AccountStatus(account(name)?),
+                ["enable", name] => FollowUps::Enable(account(name)?),
+                ["disable", name] => FollowUps::Disable(account(name)?),
+                ["set", name, key, value] => FollowUps::Set {
+                    account: account(name)?,
+                    key: key.to_string(),
+                    value: match *key {
+                        "time" => serde_json::json!(value),
+                        "automatic" | "cancel" => serde_json::json!(
+                            value.parse::<bool>().map_err(|_| io::Error::other(USAGE))?
+                        ),
+                        _ => return Err(io::Error::other(USAGE)),
+                    },
+                },
                 ["remind", target] => {
                     let (account, id) = parse_target(target)?;
                     FollowUps::Remind(MessageKey {
-                        account_id: account.ok_or_else(|| io::Error::other("use work:1"))?,
+                        account_id: account.ok_or_else(|| io::Error::other("use ACCOUNT:ID"))?,
                         id,
                     })
                 }
@@ -588,18 +608,37 @@ async fn run() -> io::Result<()> {
         }
         ["attachment", ..] => println!("Not cached"),
         ["follow-ups", ..] if reply["enabled"] == false => println!("Follow-ups disabled"),
-        ["follow-ups", ..] => println!(
-            "Work · {} active · {} completed · {} queued · {} deliveries{}",
-            reply["active"],
-            reply["completed"],
-            reply["pending"],
-            reply["delivered"],
+        ["follow-ups", ..] => {
+            let account = reply["account"].as_str().unwrap_or("work");
+            println!(
+                "{} · {} active · {} completed · {} queued · {} deliveries",
+                account, reply["active"], reply["completed"], reply["pending"], reply["delivered"]
+            );
             if reply["paused"] == true {
-                " · paused, run follow-ups enable work to retry"
-            } else {
-                ""
+                println!("Paused, run follow-ups enable {account} to retry");
             }
-        ),
+            if let Some(rows) = reply["reminders"].as_array() {
+                let options = &reply["options"];
+                println!(
+                    "Tomorrow at {} · automatic {} · cancel on reply {}",
+                    options["time"].as_str().unwrap_or_default(),
+                    options["automatic"],
+                    options["cancel"]
+                );
+                for row in rows {
+                    println!(
+                        "{account}:{} · {} ms UTC · {}",
+                        row["thread"].as_str().unwrap_or_default(),
+                        row["time"],
+                        if row["done"] == true {
+                            "completed"
+                        } else {
+                            "active"
+                        }
+                    );
+                }
+            }
+        }
         ["status"] => println!(
             "Plunder sample service {} running (protocol {})",
             // An older service can outlive an upgrade.

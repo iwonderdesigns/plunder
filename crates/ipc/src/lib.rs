@@ -30,6 +30,14 @@ pub struct Request {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FollowUps {
+    AccountStatus(AccountId),
+    Enable(AccountId),
+    Disable(AccountId),
+    Set {
+        account: AccountId,
+        key: String,
+        value: Value,
+    },
     Status,
     EnableWork,
     DisableWork,

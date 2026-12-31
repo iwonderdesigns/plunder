@@ -438,6 +438,10 @@ impl Store {
         self.follow_up_status_for(AccountId::Work)
     }
     pub fn follow_up_status_for(&self, account: AccountId) -> io::Result<Value> {
+        self.reminder_summary(account, false)
+    }
+
+    pub fn reminder_summary(&self, account: AccountId, details: bool) -> io::Result<Value> {
         let row = self.database.connection.query_row(
             "SELECT items, delivered, (SELECT count(*) FROM follow_up_events WHERE account=?2) FROM follow_up_work WHERE scope=?1 AND id=?2",
             (scope(account),slot(account)), |r| Ok((r.get::<_,Vec<u8>>(0)?,r.get::<_,u64>(1)?,r.get::<_,u64>(2)?)),
@@ -447,10 +451,19 @@ impl Store {
         };
         let items: Vec<Value> = serde_json::from_slice(&bytes)?;
         let completed = items.iter().filter(|r| r["done"] == true).count();
-        Ok(
-            json!({"enabled":true,"account":account,"delivered":delivered,"pending":pending,
-            "active":items.len()-completed,"completed":completed}),
-        )
+        let mut summary = json!({"enabled":true,"account":account,"delivered":delivered,"pending":pending,
+            "active":items.len()-completed,"completed":completed});
+        if details {
+            summary["options"] = self.follow_up_preferences_for(account)?["options"].take();
+            summary["reminders"] = Value::Array(
+                items
+                    .iter()
+                    .filter(|r| r["account"] == account.as_str())
+                    .map(|r| json!({"thread":r["thread"],"time":r["time"],"done":r["done"]}))
+                    .collect(),
+            );
+        }
+        Ok(summary)
     }
 }
 

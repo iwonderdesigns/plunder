@@ -12,6 +12,16 @@ use tokio::sync::Notify;
 pub struct Worker {
     pub wake: Notify,
     cancel: Notify,
+    cancel_personal: Notify,
+}
+
+impl Worker {
+    fn cancellation(&self, account: AccountId) -> &Notify {
+        match account {
+            AccountId::Work => &self.cancel,
+            AccountId::Personal => &self.cancel_personal,
+        }
+    }
 }
 
 fn valid_time(time: i64) -> bool {
@@ -43,11 +53,42 @@ impl Service {
 
     pub fn follow_ups(&self, action: FollowUps) -> io::Result<Reply> {
         let mut store = self.mailbox()?;
-        if safe_mode() && !matches!(action, FollowUps::Status | FollowUps::DisableWork) {
+        if safe_mode()
+            && !matches!(
+                action,
+                FollowUps::Status
+                    | FollowUps::AccountStatus(_)
+                    | FollowUps::DisableWork
+                    | FollowUps::Disable(_)
+            )
+        {
             return Ok(Err("Plugins disabled in safe mode".into()));
         }
+        let account = match &action {
+            FollowUps::AccountStatus(a)
+            | FollowUps::Enable(a)
+            | FollowUps::Disable(a)
+            | FollowUps::Set { account: a, .. } => *a,
+            FollowUps::Remind(key) | FollowUps::Schedule { key, .. } => key.account_id,
+            _ => AccountId::Work,
+        };
+        let details = matches!(action, FollowUps::AccountStatus(_) | FollowUps::Set { .. });
         match action {
-            FollowUps::Status => (),
+            FollowUps::Status | FollowUps::AccountStatus(_) => (),
+            FollowUps::Set { key, value, .. } => {
+                let prefs = store.follow_up_preferences_for(account)?;
+                if !matches!(key.as_str(), "automatic" | "time" | "cancel")
+                    || !store.configure_follow_ups_for(
+                        account,
+                        prefs["version"].as_u64().unwrap(),
+                        &key,
+                        value,
+                    )?
+                {
+                    return Ok(Err("Enable Follow-ups first and choose a half-hour time or a true/false switch".into()));
+                }
+                self.changes.send_replace(());
+            }
             FollowUps::Configure {
                 version,
                 key,
@@ -74,10 +115,14 @@ impl Service {
                 }
                 self.worker.wake.notify_one();
             }
-            FollowUps::EnableWork | FollowUps::DisableWork => {
-                store.enable_follow_ups(matches!(action, FollowUps::EnableWork))?;
-                if matches!(action, FollowUps::DisableWork) {
-                    self.worker.cancel.notify_waiters();
+            FollowUps::EnableWork
+            | FollowUps::DisableWork
+            | FollowUps::Enable(_)
+            | FollowUps::Disable(_) => {
+                let enable = matches!(action, FollowUps::EnableWork | FollowUps::Enable(_));
+                store.enable_follow_ups_for(account, enable)?;
+                if !enable {
+                    self.worker.cancellation(account).notify_waiters();
                 }
                 self.changes.send_replace(());
                 self.worker.wake.notify_one();
@@ -92,26 +137,28 @@ impl Service {
                     }
                     _ => None,
                 };
-                if store.follow_ups_paused()? {
-                    return Ok(Err(
-                        "Follow-ups paused. Run follow-ups enable work to retry".into(),
-                    ));
+                if store.follow_ups_paused_for(account)? {
+                    return Ok(Err(format!(
+                        "Follow-ups paused. Run follow-ups enable {} to retry",
+                        account.as_str()
+                    )));
                 }
-                if key.account_id.as_str() != "work" || key.id != 1 {
-                    return Ok(Err("the sample reminder requires work:1".into()));
-                }
-                if reminder.is_some() && store.follow_up_preferences()?["options"]["action"] != true
+                if reminder.is_some()
+                    && store.follow_up_preferences_for(account)?["options"]["action"] != true
                 {
                     return Ok(Err("Follow-ups message action hidden".into()));
                 }
                 if !store.remind(key, reminder)? {
-                    return Ok(Err("enable Follow-ups for Work first".into()));
+                    return Ok(Err(format!(
+                        "enable Follow-ups for {} first and select an existing message",
+                        account.name()
+                    )));
                 }
                 self.worker.wake.notify_one();
             }
         }
-        let mut status = store.follow_up_status()?;
-        status["paused"] = json!(safe_mode() || store.follow_ups_paused()?);
+        let mut status = store.reminder_summary(account, details)?;
+        status["paused"] = json!(safe_mode() || store.follow_ups_paused_for(account)?);
         Ok(Ok(status))
     }
 
@@ -147,7 +194,8 @@ impl Service {
             let Some(job) = store.follow_up_job()? else {
                 return Ok(false);
             };
-            (job, self.worker.cancel.notified())
+            let cancelled = self.worker.cancellation(job.account).notified();
+            (job, cancelled)
         };
         let id = job.id;
         let result = tokio::select! {
