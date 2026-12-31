@@ -4841,14 +4841,16 @@ cd "$PLUNDER_RUNTIME_DIR"
 case "$2" in
 status)
   focus=false
+  paused=false
+  if test -f paused; then paused=true; fi
   address=""
   label=""
-  if test -f focused; then focus=true; fi
+  if test -f focused && test "$paused" = false; then focus=true; fi
   if test -f focus-address; then address=maya@example.invalid; fi
   if test -f focus-label; then label=Studio; fi
   report=null
   if test -f report; then report='{"remote":4,"tracker":2}'; fi
-  echo '{"account":"lab","status":"connected","generation":"v1","sender":"alex@example.invalid","identities":["alex@example.invalid","studio@example.invalid"],"focused":'"$focus"',"focusSender":"'"$address"'","focusLabel":"'"$label"'","privacyReport":'"$report"'}' ;;
+  echo '{"account":"lab","status":"connected","generation":"v1","sender":"alex@example.invalid","identities":["alex@example.invalid","studio@example.invalid"],"focusPaused":'"$paused"',"focused":'"$focus"',"focusSender":"'"$address"'","focusLabel":"'"$label"'","privacyReport":'"$report"'}' ;;
 headers|browse) echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":0,"headers":[]}' ;;
 draft)
   data=$(cat)
@@ -4870,6 +4872,8 @@ draft)
 manage)
   case "$(cat)" in
     *privacy-report*) touch report ;;
+    *pause-focus*true*) touch paused ;;
+    *pause-focus*false*) mv paused resumed ;;
     *maya@example.invalid*Studio*) touch focus-label ;;
     *maya@example.invalid*) touch focus-address ;;
     *focus*) test "$3" = lab; touch focused ;;
@@ -4939,6 +4943,16 @@ esac
     QTest::keyClick(app.win, Qt::Key_Down);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("focus-label")) && !app.providers.busy());
     QTRY_COMPARE(label->property("currentText").toString(), QString("Studio"));
+    auto *pause = app.item("pauseFocus");
+    QTRY_VERIFY(pause && pause->isEnabled());
+    pause->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(!label->isVisible() && !app.providers.busy());
+    QTRY_COMPARE(pause->property("text").toString(), QString("Resume Focus"));
+    pause->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(label->isVisible() && !app.providers.busy());
+    QTRY_COMPARE(sender->property("text").toString(), QString("maya@example.invalid"));
     QTRY_VERIFY(visualChild(app.win->contentItem(), "mutedSender-lab"));
     auto *muted = visualChild(app.win->contentItem(), "mutedSender-lab");
     muted->setProperty("text", "robot@example.invalid");

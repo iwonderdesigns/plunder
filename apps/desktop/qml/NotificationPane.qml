@@ -19,9 +19,9 @@ ScrollView {
     Connections {
         target: pane.provider
         function onMailReady(action, account, arg, result, error) {
-            if (!pane.visible || action !== "manage" || !["alerts", "mute-sender", "focus"].includes(arg)) return
+            if (!pane.visible || action !== "manage" || !["alerts", "mute-sender", "focus", "pause-focus"].includes(arg)) return
             if (error) feedback.post(qsTr("Couldn’t save alerts for %1. Check the account and address.").arg(account), true)
-            else if (arg === "focus") feedback.post(qsTr("Focus updated"), false)
+            else if (arg === "focus" || arg === "pause-focus") feedback.post(qsTr("Focus updated"), false)
             else if (arg === "mute-sender") feedback.post(qsTr("Notification rule updated"), false)
         }
     }
@@ -70,7 +70,7 @@ ScrollView {
                 id: focusAccount
                 objectName: "focusAccount"
                 readonly property var rows: pane.provider?.accounts ?? []
-                readonly property int activeIndex: rows.findIndex(a => a.focused)
+                readonly property int activeIndex: rows.findIndex(a => a.focused || a.focusPaused)
                 readonly property var activeRow: rows[activeIndex]
                 Accessible.name: parent.label
                 model: [qsTr("All accounts")].concat(rows.map(a => a.account))
@@ -86,6 +86,22 @@ ScrollView {
         }
         SettingRow {
             visible: !!focusAccount.activeRow
+            label: focusAccount.activeRow?.focusPaused ? qsTr("Focus paused") : qsTr("Focus active")
+            help: qsTr("Pause to see all accounts without clearing your filters.")
+            Tool {
+                objectName: "pauseFocus"
+                text: focusAccount.activeRow?.focusPaused ? qsTr("Resume Focus") : qsTr("Pause Focus")
+                enabled: !!focusAccount.activeRow && !pane.provider?.busy
+                framed: true
+                onClicked: {
+                    const target = focusAccount.activeRow
+                    pane.provider.manage(target.account, {action: "pause-focus", generation: target.generation,
+                        paused: !target.focusPaused})
+                }
+            }
+        }
+        SettingRow {
+            visible: !!focusAccount.activeRow?.focused
             label: qsTr("Focus label")
             help: qsTr("New mail arrives without local labels. Choosing a label silences new mail alerts.")
             Select {
@@ -107,7 +123,7 @@ ScrollView {
         }
         SettingRow {
             id: senderRow
-            visible: !!focusAccount.activeRow
+            visible: !!focusAccount.activeRow?.focused
             label: qsTr("Focus sender")
             help: qsTr("Limit Focus to one email address. Clear and save to include all senders.")
             RowLayout {

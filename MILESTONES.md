@@ -89,6 +89,7 @@
 - More → Private note offers No task, Open task and Completed task. A task-only change uses the same save and unsaved-edit protection as the note.
 - The connected Notes sidebar opens All notes, Tasks and Completed tabs. Open the linked message to edit the task or schedule a follow-up.
 - Pausing Focus restores all accounts, alerts and reminder eligibility. The encrypted profile keeps the saved account, address and label for resume.
+- Pause Focus and Resume Focus keep the saved account selected. Choose All accounts to clear the rule.
 
 **M5.10 · Connected snippets**
 
