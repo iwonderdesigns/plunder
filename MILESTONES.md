@@ -322,6 +322,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The bridge exposes service availability and queues both checks off the UI thread. Safe mode suppresses registration.
 - The Work reminder action uses the window command registry, shortcut help and conflict editor. Removing its grant unregisters the shortcut.
 - Check draft opens a read-only review of the current revision through Ctrl+Shift+D or the draft header. Both commands support shortcut reassignment.
+- Plugin upgrade compares the installed and proposed archives. A newer compatible package requires both digests and explicit approval for expanded access.
 <!-- m54-concurrent -->
 
 **M5.2 Linux worker isolation**

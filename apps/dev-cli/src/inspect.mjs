@@ -5,7 +5,7 @@ import { isUtf8 } from 'node:buffer'
 import { openSync, closeSync, readSync, writeFileSync, fstatSync, constants } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
-import { mkdirSync, existsSync, readdirSync, unlinkSync } from 'node:fs'
+import { mkdtempSync, renameSync, rmSync, mkdirSync, existsSync, readdirSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 
@@ -138,6 +138,39 @@ function installedPath(id) {
   return join(library, id + '.plunder-plugin')
 }
 
+function delta(next, old) {
+  return {
+    added: next.filter(name => !old.includes(name)).sort(),
+    removed: old.filter(name => !next.includes(name)).sort()
+  }
+}
+
+// Review by default. Bind replacement to both reviewed artifacts.
+function upgrade(target, pin, from, approve) {
+  const { result, payload } = executableArchive(target, pin)
+  const path = installedPath(result.id)
+  const previous = executableArchive(path, from).result
+  if (previous.id !== result.id || versionChange(result.version, previous.version) !== 'upgrade')
+    throw Error('Expected a newer version of the installed plugin')
+  const permissions = delta(result.permissions, previous.permissions)
+  const events = delta(result.events, previous.events)
+  const review = { ...result, fromSha256: previous.sha256, fromVersion: previous.version,
+    changes: { permissions, events }, requiresApproval: !!(permissions.added.length || events.added.length),
+    upgraded: false }
+  if (!pin && !from && !approve) return review
+  if (!pin || !from) throw Error('Upgrade requires --sha256 NEW --from INSTALLED')
+  if (review.requiresApproval && !approve) throw Error('Review new access before using --approve-access')
+  const staging = mkdtempSync(join(library, '.upgrade-'))
+  try {
+    const next = join(staging, 'next')
+    writeFileSync(next, payload, { flag: 'wx', mode: 0o600 })
+    renameSync(next, path)
+  } finally {
+    rmSync(staging, { recursive: true, force: true })
+  }
+  return { ...review, upgraded: true }
+}
+
 function run() {
   if (command === "native") {
     const { files, manifest } = inspect(target, undefined, false)
@@ -169,6 +202,13 @@ function run() {
   const preview = command === 'inspect' && options[0] === '--preview'
   if (preview) options.shift()
   const pin = take('--sha256')
+  if (command === 'upgrade') {
+    const from = take('--from')
+    const approve = options[0] === '--approve-access'
+    if (approve) options.shift()
+    if (options.length) throw Error('Unexpected upgrade option')
+    return upgrade(target, pin, from, approve)
+  }
   const baselinePath = take('--compare-to')
   const baselinePin = baselinePath === undefined ? undefined : take('--baseline-sha256')
   if (options.length) throw Error('Unexpected inspection option')
@@ -193,10 +233,6 @@ function run() {
   if (baselinePath !== undefined) {
     const { result: baseline, files: previous, manifest: prior } = inspect(baselinePath, baselinePin, true)
     if (result.id !== baseline.id) throw Error('Cannot compare different plugin IDs')
-    const delta = (next, old) => ({
-      added: next.filter(name => !old.includes(name)).sort(),
-      removed: old.filter(name => !next.includes(name)).sort()
-    })
     const fields = (next, old) => ({
       ...delta(Object.keys(next), Object.keys(old)),
       changed: Object.keys(next).filter(key => Object.hasOwn(old, key) &&

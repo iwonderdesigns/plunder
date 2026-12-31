@@ -19,6 +19,7 @@ const USAGE: &str = "Usage: plunder-dev plugin create example.my-tool
        plunder-dev plugin preview --native DIRECTORY [--fixture FILE.json] [--capture DIR] [--watch]
        plunder-dev plugin list
        plunder-dev plugin remove ID
+       plunder-dev plugin upgrade FILE.plunder-plugin [--sha256 NEW --from INSTALLED [--approve-access]]
        plunder-dev plugin install FILE.plunder-plugin --sha256 DIGEST
        plunder-dev plugin inspect FILE.plunder-plugin [--sha256 DIGEST]
        plunder-dev plugin inspect FILE.plunder-source [--preview] [--sha256 DIGEST] [--compare-to BASELINE [--baseline-sha256 DIGEST]]
@@ -63,7 +64,8 @@ fn run() -> io::Result<ExitCode> {
         }
         [
             "plugin",
-            command @ ("list" | "remove" | "install" | "check" | "preview" | "package" | "inspect"),
+            command @ ("list" | "remove" | "upgrade" | "install" | "check" | "preview" | "package"
+            | "inspect"),
             tail @ ..,
         ] => {
             let (path, rest) = match (*command, tail) {
