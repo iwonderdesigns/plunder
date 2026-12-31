@@ -398,6 +398,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - Subscribers receive time-ordered rows from enabled, unpaused account sidebars. Existing Work-only protocol fields remain available for older desktops.
 - Paged profiles can request bounded agenda previews across folders. The encrypted paging test verifies matching numeric IDs stay distinct across accounts and no bodies cross the window.
 - Preferences now selects Work or Personal and scopes permission review, retry, defaults, clearing and revocation to that account.
+- Reader actions and shortcuts use the selected message’s own account grant and defaults, independently of the account selected in Preferences.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**

@@ -139,7 +139,7 @@ FocusScope {
                     Tool {
                         id: followUp
                         objectName: "followUp"
-                        visible: reader.app.followUpsEnabled && reader.displayedKey === "work:1"
+                        visible: reader.app.followUpsEnabled && !reader.draft
                         iconOnly: reader.width < 560
                         framed: true
                         action: reader.app.commands.followUp
@@ -150,7 +150,7 @@ FocusScope {
                         ReminderPopover {
                             id: reminder
                             contact: reader.replyName
-                            options: reader.app.pluginPrefs?.options ?? ({})
+                            options: reader.app.readerPrefs?.options ?? ({})
                             onSchedule: (time, cancel) => {
                                 if (followUp.visible && reader.app.scheduleReminder(time, cancel)) close()
                             }

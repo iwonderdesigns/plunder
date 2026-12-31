@@ -250,7 +250,7 @@ Item {
         description: qsTr("Follow-ups · Set reminder")
         defaultSequence: "Ctrl+Shift+F"
         registered: !registry.app.connected && registry.app.followUpsEnabled
-        enabled: registered && registry.selected && registry.app.messageKey(registry.mail) === "work:1"
+        enabled: registered && registry.selected && !registry.draft
         onTriggered: registry.app.openFollowUp()
     }
     readonly property Command checkDraft: Command {
