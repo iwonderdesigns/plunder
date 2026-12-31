@@ -36,6 +36,7 @@ install(IMPORTED_RUNTIME_ARTIFACTS plunder plunderd plunder-dev
 )
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     install(FILES packaging/linux/plunder.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
+    install(FILES packaging/linux/plunder.svg DESTINATION ${CMAKE_INSTALL_DATADIR}/icons/hicolor/scalable/apps)
 endif()
 install(FILES LICENSE design/LUCIDE-LICENSE apps/desktop/OMARCHY-LICENSE
     DESTINATION ${CMAKE_INSTALL_DATADIR}/licenses/plunder)

@@ -37,6 +37,13 @@ endfunction()
 
 qt_add_executable(plunder-desktop MACOSX_BUNDLE platform/main.cpp)
 setup_client(plunder-desktop)
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    qt_add_resources(plunder-desktop launcher_icon
+        PREFIX "/"
+        BASE "${PROJECT_SOURCE_DIR}/packaging/linux"
+        FILES "${PROJECT_SOURCE_DIR}/packaging/linux/plunder.svg"
+    )
+endif()
 target_compile_definitions(plunder-desktop PRIVATE PLUNDER_VERSION="${PROJECT_VERSION}")
 if(APPLE)
     set_target_properties(plunder-desktop PROPERTIES

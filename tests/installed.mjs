@@ -43,6 +43,9 @@ try {
   } else {
     const entry = readFileSync(join(prefix, datadir, 'applications', 'plunder.desktop'), 'utf8')
     assert.match(entry, /^Exec=plunder-desktop$/m)
+    assert.match(entry, /^Icon=plunder$/m)
+    const icon = join(prefix, datadir, 'icons', 'hicolor', 'scalable', 'apps', 'plunder.svg')
+    assert.deepEqual(readFileSync(icon), readFileSync(new URL('../packaging/linux/plunder.svg', import.meta.url)))
   }
 
   const tests = fileURLToPath(new URL('apps.test.mjs', import.meta.url))

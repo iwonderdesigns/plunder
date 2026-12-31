@@ -79,4 +79,4 @@ Pull requests that change the packaging run the whole workflow without secrets, 
 ## Not covered yet
 
 - Arch packages have checksums and no pacman signature. There is no package repository, so `pacman -Syu` does not update Plunder.
-- Automatic updates on macOS, beta and nightly channels, a software bill of materials and an app icon are still open. See [PLAN.md](../PLAN.md#12-distribution-and-maintenance).
+- Automatic updates on macOS, beta and nightly channels, a software bill of materials and a macOS app icon are still open. See [PLAN.md](../PLAN.md#12-distribution-and-maintenance).

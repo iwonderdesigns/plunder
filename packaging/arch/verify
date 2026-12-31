@@ -9,7 +9,9 @@ for name in plunder plunderd plunder-dev plunder-desktop; do
   [[ $("$name" --version) == "$name $version" ]]
   if ldd "/usr/bin/$name" | grep 'not found'; then exit 1; fi
 done
-test -f /usr/share/applications/plunder.desktop
+test -s /usr/share/icons/hicolor/index.theme
+grep -qx 'Icon=plunder' /usr/share/applications/plunder.desktop
+test -s /usr/share/icons/hicolor/scalable/apps/plunder.svg
 test -f /usr/share/licenses/plunder/LICENSE
 home=$(mktemp -d)
 # Chromium refuses to start as root with its sandbox. Only this check runs so.
