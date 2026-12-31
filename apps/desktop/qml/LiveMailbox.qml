@@ -382,6 +382,11 @@ Pane {
         })
     }
     readonly property alias rowView: list
+    function completionText(message) {
+        const when = Qt.formatDateTime(new Date(message.completed * 1000), "MMM d, h:mm AP")
+        const label = message.byReply ? qsTr("Reply received · %1").arg(when) : qsTr("Completed · %1").arg(when)
+        return message.completionCount > 1 ? qsTr("%1 · %2 times").arg(label).arg(message.completionCount) : label
+    }
     // What a list row shows for a stored header.
     function rowMessage(modelData) {
         if (!modelData) return null
@@ -389,8 +394,10 @@ Pane {
             unread: !!modelData.unread && !live.viewed(modelData),
             attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
                 modelData.id === live.openedId && live.files.length > 0),
-            time: live.day(modelData.received) || live.clock(modelData.received),
-            preview: modelData.reminder ? qsTr("Follow up · %1").arg(Qt.formatDateTime(new Date(modelData.reminder*1000),"MMM d, h:mm AP")) :
+            time: modelData.completed ? live.day(modelData.completed) || live.clock(modelData.completed) :
+                  live.day(modelData.received) || live.clock(modelData.received),
+            preview: modelData.completed ? live.completionText(modelData) :
+                     modelData.reminder ? qsTr("Follow up · %1").arg(Qt.formatDateTime(new Date(modelData.reminder*1000),"MMM d, h:mm AP")) :
                      modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, h:mm AP")) :
                      modelData.submission === "scheduled" ? qsTr("Scheduled · %1").arg(modelData.account) :
                      modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
@@ -453,7 +460,8 @@ Pane {
     property string query: ""
     property bool onlyUnread: false
     readonly property bool searchFocused: field.activeFocus
-    readonly property string route: unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
+    readonly property bool completedView: folder === "follow-ups-completed"
+    readonly property string route: completedView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
     readonly property bool canEdit: !service?.editBusy && !!openedId && !!current?.writable && !current.pending && !busy &&
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     readonly property bool canArchive: canEdit && (!!current.gmail || !!current.canArchive) && !current.trash
@@ -506,6 +514,13 @@ Pane {
                 muted: true
                 wrapMode: Text.WordWrap
                 text: qsTr("Allow Follow-ups to use this message’s sender, subject and date once to save a local reminder for %1. The message stays in place.").arg(followUp.message?.account ?? "")
+            }
+            Ink {
+                Layout.fillWidth: true
+                visible: !!followUp.message?.completed
+                wrapMode: Text.Wrap
+                text: visible && followUp.message ? qsTr("%1. Previously due %2.").arg(live.completionText(followUp.message))
+                    .arg(Qt.formatDateTime(new Date(followUp.message.previousDue * 1000), "MMM d, yyyy, h:mm AP")) : ""
             }
             Ink {
                 visible: !!followUp.message?.reminder
@@ -1445,6 +1460,30 @@ Pane {
                 visible: live.listShown
                 spacing: 0
                 RowLayout {
+                    id: reminderViews
+                    visible: live.folder === "follow-ups" || live.completedView
+                    enabled: !live.selecting && !live.busy && !live.localEditor
+                    Layout.fillWidth: true
+                    Layout.margins: 8
+                    spacing: 4
+                    Tool {
+                        objectName: "activeReminders"
+                        text: qsTr("Active")
+                        current: !live.completedView
+                        Accessible.selected: current
+                        onClicked: if (!current) live.begin("*", "follow-ups")
+                    }
+                    Tool {
+                        objectName: "completedReminders"
+                        text: qsTr("Completed")
+                        current: live.completedView
+                        Accessible.selected: current
+                        onClicked: if (!current) live.begin("*", "follow-ups-completed")
+                    }
+                    Item { Layout.fillWidth: true }
+                }
+                Divider { visible: reminderViews.visible }
+                RowLayout {
                     visible: live.selecting && live.total > live.headers.length && !live.busy
                     Layout.leftMargin: 12
                     Layout.rightMargin: 12
@@ -1507,7 +1546,9 @@ Pane {
                         width: parent.width - 32
                         visible: !list.count && !live.busy && (!live.syncing || live.syncViewKey !== JSON.stringify(live.syncView()))
                         glyph: "inbox"
-                        title: live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") : qsTr("No downloaded messages.")
+                        title: live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") :
+                            live.completedView ? qsTr("No completed reminders.") : live.folder === "follow-ups" ?
+                            qsTr("No active reminders.") : qsTr("No downloaded messages.")
                         actionText: !live.syncing && !live.drafts && !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
                         onAction: live.request("sync", "")
                     }

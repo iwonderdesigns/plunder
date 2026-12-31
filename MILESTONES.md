@@ -37,6 +37,7 @@
 - Completing a reminder stores the deadline and completion time atomically. Rescheduling, disabling and stale duplicate actions create no history. Filing moves preserve records with the local message.
 - The final matching reply records one completion in the same transaction as removing the last outstanding recipient. A delayed Sent copy can reconnect by Message-ID.
 - Completed history groups by message, newest completion first, with the last deadline, reason and count. A new reminder on the same message keeps the previous history.
+- Active and Completed share the connected reader and search. Completed rows show the time and reason, and More → Follow up shows the prior deadline and can set another reminder.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

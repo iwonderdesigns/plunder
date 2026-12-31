@@ -39,6 +39,7 @@ Rectangle {
     Accessible.role: Accessible.ListItem
     Accessible.ignored: masked
     Accessible.name: masked ? "" : [message.sender, message.subject, message.time,
+                      message.completed ? message.preview : "",
                       message.unread ? qsTr("Unread") : "", message.starred ? qsTr("Starred") : "",
                       message.attachment ? qsTr("Attachment") : ""].filter(Boolean).join(", ")
     Accessible.selected: selected
