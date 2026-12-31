@@ -474,7 +474,8 @@ Pane {
     property bool onlyUnread: false
     readonly property bool searchFocused: field.activeFocus
     readonly property bool completedView: folder === "follow-ups-completed"
-    readonly property string route: completedView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
+    readonly property bool waitingView: folder === "waiting-for"
+    readonly property string route: completedView || waitingView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
     readonly property bool canEdit: !service?.editBusy && !!openedId && !!current?.writable && !current.pending && !busy &&
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     readonly property bool canArchive: canEdit && (!!current.gmail || !!current.canArchive) && !current.trash
@@ -501,13 +502,14 @@ Pane {
             if (!live.canLabel || !live.reminderScope) return
             message = live.current
             scope = live.reminderScope
+            waiting.checked = !!message.waiting
             delay.currentIndex = 0
             open()
         }
         function save(seconds) {
             if (!ready) return
             const request = {action:"follow-up", generation:message.generation, id:message.id,
-                scope, previous:message.reminder ?? 0, due:seconds ? Math.floor(Date.now()/1000)+seconds : 0}
+                scope, waiting:waiting.checked, previous:message.reminder ?? 0, due:seconds ? Math.floor(Date.now()/1000)+seconds : 0}
             close()
             live.operation = "manage"
             live.service.manage(live.openedAccount, request)
@@ -544,6 +546,14 @@ Pane {
                 Accessible.name: qsTr("Remind me")
                 Layout.fillWidth: true
                 model: [qsTr("In one hour"), qsTr("In 24 hours"), qsTr("In one week")]
+            }
+            RowLayout {
+                Ink { Layout.fillWidth: true; text: qsTr("Show in Waiting for") }
+                SettingSwitch {
+                    id: waiting
+                    objectName: "trackWaiting"
+                    Accessible.name: qsTr("Show in Waiting for")
+                }
             }
             RowLayout {
                 Tool {
@@ -1508,7 +1518,7 @@ Pane {
                 spacing: 0
                 RowLayout {
                     id: reminderViews
-                    visible: live.folder === "follow-ups" || live.completedView
+                    visible: live.folder === "follow-ups" || live.completedView || live.waitingView
                     enabled: !live.selecting && !live.busy && !live.localEditor
                     Layout.fillWidth: true
                     Layout.margins: 8
@@ -1516,9 +1526,16 @@ Pane {
                     Tool {
                         objectName: "activeReminders"
                         text: qsTr("Active")
-                        current: !live.completedView
+                        current: live.folder === "follow-ups"
                         Accessible.selected: current
                         onClicked: if (!current) live.begin("*", "follow-ups")
+                    }
+                    Tool {
+                        objectName: "waitingReminders"
+                        text: qsTr("Waiting for")
+                        current: live.waitingView
+                        Accessible.selected: current
+                        onClicked: if (!current) live.begin("*", "waiting-for")
                     }
                     Tool {
                         objectName: "completedReminders"
@@ -1594,6 +1611,7 @@ Pane {
                         visible: !list.count && !live.busy && (!live.syncing || live.syncViewKey !== JSON.stringify(live.syncView()))
                         glyph: "inbox"
                         title: live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") :
+                            live.waitingView ? qsTr("No messages waiting for a reply.") :
                             live.completedView ? qsTr("No completed reminders.") : live.folder === "follow-ups" ?
                             qsTr("No active reminders.") : qsTr("No downloaded messages.")
                         actionText: !live.syncing && !live.drafts && !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
