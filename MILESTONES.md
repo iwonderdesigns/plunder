@@ -394,6 +394,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The sample guide covers Personal setup, scheduling, receipt handling and revocation. Desktop account selection and additional agenda threads remain open.
 - Agenda snapshots now expose every mapped sample thread with an account-specific version, without exposing private plugin contact IDs. Older clients retain their original Work row.
 - Edits use the selected journal snapshot and row instead of always targeting Work thread 1. Legacy queued edits remain readable. All 21 focused service tests passed.
+- New account-aware IPC operations preserve Work compatibility. Clearing or disabling Personal now cancels only the Personal worker.
 <!-- m55-accounts -->
 
 **M5.2 Linux worker isolation**

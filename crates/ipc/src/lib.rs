@@ -44,6 +44,17 @@ pub enum FollowUps {
     EnableWork,
     DisableWork,
     Remind(MessageKey),
+    ConfigureAccount {
+        account: AccountId,
+        version: u64,
+        key: String,
+        value: Value,
+    },
+    EditAccount {
+        account: AccountId,
+        version: String,
+        time: Option<i64>,
+    },
     Configure {
         version: u64,
         key: String,

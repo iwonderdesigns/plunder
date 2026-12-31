@@ -68,6 +68,8 @@ impl Service {
             FollowUps::AccountStatus(a)
             | FollowUps::Enable(a)
             | FollowUps::Disable(a)
+            | FollowUps::ConfigureAccount { account: a, .. }
+            | FollowUps::EditAccount { account: a, .. }
             | FollowUps::Set { account: a, .. } => *a,
             FollowUps::Remind(key) | FollowUps::Schedule { key, .. } => key.account_id,
             _ => AccountId::Work,
@@ -89,22 +91,38 @@ impl Service {
                 }
                 self.changes.send_replace(());
             }
-            FollowUps::Configure {
+            FollowUps::ConfigureAccount {
+                version,
+                key,
+                value,
+                ..
+            }
+            | FollowUps::Configure {
                 version,
                 key,
                 value,
             } => {
                 let cancel = key == "clear" || (key == "enabled" && value == false);
-                if !store.configure_follow_ups(version, &key, value)? {
+                if !store.configure_follow_ups_for(account, version, &key, value)? {
                     return Ok(Err("Follow-ups settings changed or unavailable".into()));
                 }
                 if cancel {
-                    self.worker.cancel.notify_waiters();
+                    self.worker.cancellation(account).notify_waiters();
                 }
                 if key == "enabled" || key == "clear" {
                     self.worker.wake.notify_one();
                 }
                 self.changes.send_replace(());
+            }
+            FollowUps::EditAccount { version, time, .. } => {
+                if store.follow_ups_paused_for(account)?
+                    || time.is_some_and(|t| !valid_time(t))
+                    || !store.edit_reminder_for(account, &version, time)?
+                {
+                    return Ok(Err("Reminder unavailable or changed".into()));
+                }
+                self.changes.send_replace(());
+                self.worker.wake.notify_one();
             }
             FollowUps::Edit { version, time } => {
                 if store.follow_ups_paused()?
