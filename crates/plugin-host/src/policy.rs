@@ -14,6 +14,8 @@ pub struct Principal {
 #[derive(Clone, PartialEq, Eq, PartialOrd, Ord, serde::Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum Permission {
+    #[serde(rename = "identity.use")]
+    IdentityUse { address: String },
     #[serde(rename = "mail.send")]
     MailSend { recipient: String },
     #[serde(rename = "command.run")]
@@ -40,7 +42,7 @@ fn valid(value: &str) -> bool {
 impl Permission {
     fn valid(&self) -> bool {
         match self {
-            Self::MailSend { recipient } => {
+            Self::MailSend { recipient } | Self::IdentityUse { address: recipient } => {
                 valid(recipient)
                     && recipient
                         .parse::<email_address::EmailAddress>()
@@ -113,6 +115,16 @@ impl Broker {
         self.active
             .as_ref()
             .is_some_and(|(owner, rules)| owner == caller && rules.contains(rule))
+    }
+
+    /// The host supplies the enabled addresses for this account at use time.
+    pub fn select_identity(&self, caller: &Principal, address: &str, enabled: &[String]) -> bool {
+        self.permits(
+            caller,
+            &Permission::IdentityUse {
+                address: address.into(),
+            },
+        ) && enabled.iter().any(|item| item == address)
     }
 
     pub fn read_draft(&self, caller: &Principal) -> bool {

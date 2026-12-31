@@ -17,6 +17,7 @@ ScrollView {
     function select(index) {
         row = service?.accounts[index] ?? null
         const prefs = row?.writing
+        from.currentIndex = Math.max(0, (row?.identities ?? []).indexOf(prefs?.defaultFrom))
         format.currentIndex = formats.indexOf(prefs?.format ?? "plain")
         delay.currentIndex = delays.indexOf(prefs?.undo ?? 10)
         warning.checked = prefs?.warn ?? true
@@ -67,6 +68,16 @@ ScrollView {
         }
         Divider {}
         Ink { styleName: "heading"; text: pane.signatures ? qsTr("New message signature") : qsTr("Writing") }
+        SettingRow {
+            visible: !pane.signatures && from.count > 1
+            label: qsTr("Default From address")
+            Select {
+                id: from
+                objectName: "writingFrom"
+                model: pane.row?.identities ?? []
+                Accessible.name: parent.label
+            }
+        }
         SettingRow {
             visible: !pane.signatures
             label: qsTr("Default format")
@@ -129,6 +140,7 @@ ScrollView {
                     const settings = {action: "writing", generation: pane.row.generation, revision: pane.row.writing?.revision ?? 0}
                     if (pane.signatures) settings.signature = signature.text
                     else {
+                        settings.defaultFrom = from.currentIndex > 0 ? from.currentText : null
                         settings.template = signature.text
                         settings.format = pane.formats[format.currentIndex]
                         settings.undo = pane.delays[delay.currentIndex]

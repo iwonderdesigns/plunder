@@ -48,6 +48,10 @@
 - A review may include one selected saved UTF-8 attachment up to 32 KiB. Saving requires an exact proposal token and an expand-template grant. The normal draft transaction preserves recipients and files.
 - Synthetic and built-worker checks verify that a review excludes Bcc, preserves saved files and rejects a changed token, account and replay. No send is queued.
 - Drafts → More offers one review with optional attachment selection and a separate save decision. The sheet closes on lock and feedback uses a toast.
+
+**M5.7 · Connected identities and privacy**
+
+- Writing can default new drafts to a currently authorized alias for this connection. Reply hints and explicit saved choices take priority. The host also supports exact identity.use checks.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

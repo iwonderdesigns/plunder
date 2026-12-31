@@ -89,7 +89,17 @@ impl Profile {
             .query_row("SELECT settings FROM writing WHERE a=?", [a], |r| r.get(0))
             .optional()?;
         match data {
-            Some(v) => serde_json::from_str(&v).map_err(storage),
+            Some(v) => {
+                let mut settings: Value = serde_json::from_str(&v).map_err(storage)?;
+                if let Some(address) = settings["defaultFrom"].as_str()
+                    && (settings["fromGeneration"] != self.generation(a)?
+                        || !self.identities(a)?.iter().any(|item| item == address))
+                {
+                    settings["defaultFrom"] = Value::Null;
+                    settings["fromGeneration"] = Value::Null;
+                }
+                Ok(settings)
+            }
             None => Ok(json!({"format":"plain","signature":"","undo":10,"warn":true,"revision":0})),
         }
     }
@@ -114,6 +124,13 @@ impl Profile {
                 || !v["warn"].is_boolean()
             {
                 return Err(Error::Invalid);
+            }
+            if let Some(address) = v.get("defaultFrom") {
+                if !address.is_null() && !self.identities(a)?.iter().any(|item| address == item) {
+                    return Err(Error::Stale);
+                }
+                current["defaultFrom"] = address.clone();
+                current["fromGeneration"] = v["generation"].clone();
             }
             if let Some(value) = v.get("template") {
                 let template = value.as_str().ok_or(Error::Invalid)?;
