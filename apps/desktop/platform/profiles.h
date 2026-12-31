@@ -92,6 +92,26 @@ public:
     emit changed();
     return true;
   }
+  // Advance before launch so another window or a restart cannot replay the opening.
+  bool runDue(const QDateTime &now) {
+    if (!now.isValid() || qEnvironmentVariableIsSet("PLUNDER_SAFE_MODE") ||
+        !QFile::exists(scheduleFile())) return false;
+    QLockFile lock(scheduleFile() + ".lock");
+    if (!lock.tryLock()) return false;
+    auto rule = QJsonObject::fromVariantMap(schedule());
+    const auto day = QDate::fromString(rule["next"].toString(), Qt::ISODate);
+    const auto time = QTime::fromString(rule["time"].toString(), "HH:mm");
+    if (!day.isValid() || !time.isValid() || now.date() < day || now.time() < time) return false;
+    rule["next"] = now.date().addDays(1).toString(Qt::ISODate);
+    if (!writeSchedule(rule)) return false;
+    lock.unlock();
+    emit changed();
+    const auto target = rule["target"].toString();
+    const bool opened = openProfile(target);
+    emit scheduledLaunch(target, opened);
+    return opened;
+  }
+  Q_INVOKABLE void checkSchedule() { runDue(QDateTime::currentDateTime()); }
   Q_INVOKABLE void refresh() { emit changed(); }
   Q_INVOKABLE bool create(const QString &key) {
     if (!valid(key) || !QDir::isAbsolutePath(root) || !safe(root)) return false;
@@ -108,5 +128,6 @@ public:
     return launch(path(key),root);
   }
 signals:
+  void scheduledLaunch(const QString &target, bool opened);
   void changed();
 };
