@@ -390,7 +390,8 @@ Pane {
             attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
                 modelData.id === live.openedId && live.files.length > 0),
             time: live.day(modelData.received) || live.clock(modelData.received),
-            preview: modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, h:mm AP")) :
+            preview: modelData.reminder ? qsTr("Follow up · %1").arg(Qt.formatDateTime(new Date(modelData.reminder*1000),"MMM d, h:mm AP")) :
+                     modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, h:mm AP")) :
                      modelData.submission === "scheduled" ? qsTr("Scheduled · %1").arg(modelData.account) :
                      modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
                      modelData.submission === "held" ? qsTr("Held for review · %1").arg(modelData.account) :
@@ -464,7 +465,78 @@ Pane {
         localEditor = true
         composer.local(sender.account, sender.generation, null)
     }
-    readonly property bool popupOpen: smart.visible || labels.visible || more.visible || later.visible || picking
+    readonly property string reminderScope: service?.accounts.find(a =>
+        a.account === openedAccount && a.generation === openedGeneration)?.reminderScope ?? ""
+    property var announcedReminders: []
+    Sheet {
+        id: followUp
+        objectName: "liveFollowUpSheet"
+        property var message: null
+        property string scope: ""
+        readonly property bool ready: !!message && live.canLabel && !live.service.busy &&
+            live.matches(live.current, message) && live.reminderScope === scope &&
+            live.current.reminder === message.reminder && !live.app.locked && live.visible
+        function begin() {
+            if (!live.canLabel || !live.reminderScope) return
+            message = live.current
+            scope = live.reminderScope
+            delay.currentIndex = 0
+            open()
+        }
+        function save(seconds) {
+            if (!ready) return
+            const request = {action:"follow-up", generation:message.generation, id:message.id,
+                scope, previous:message.reminder ?? 0, due:seconds ? Math.floor(Date.now()/1000)+seconds : 0}
+            close()
+            live.operation = "manage"
+            live.service.manage(live.openedAccount, request)
+        }
+        onOpened: delay.forceActiveFocus(Qt.TabFocusReason)
+        onClosed: message = null
+        Connections {
+            target: live.app
+            function onLockedChanged() { if (live.app.locked) followUp.close() }
+        }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Ink { styleName: "heading"; text: qsTr("Follow up") }
+            Ink { Layout.fillWidth: true; text: followUp.message?.subject || qsTr("(No subject)") }
+            Ink {
+                Layout.fillWidth: true
+                muted: true
+                wrapMode: Text.WordWrap
+                text: qsTr("Allow Follow-ups to use this message’s sender, subject and date once to save a local reminder for %1. The message stays in place.").arg(followUp.message?.account ?? "")
+            }
+            Ink {
+                visible: !!followUp.message?.reminder
+                text: qsTr("Current reminder · %1").arg(Qt.formatDateTime(new Date((followUp.message?.reminder ?? 0)*1000),"MMM d, h:mm AP"))
+            }
+            Select {
+                id: delay
+                Accessible.name: qsTr("Remind me")
+                Layout.fillWidth: true
+                model: [qsTr("In one hour"), qsTr("In 24 hours"), qsTr("In one week")]
+            }
+            RowLayout {
+                Tool {
+                    visible: !!followUp.message?.reminder
+                    enabled: followUp.ready
+                    text: qsTr("Mark complete")
+                    onClicked: followUp.save(0)
+                }
+                Item { Layout.fillWidth: true }
+                Tool { text: qsTr("Cancel"); onClicked: followUp.close() }
+                Tool {
+                    objectName: "liveSetReminder"
+                    primary: true
+                    enabled: followUp.ready
+                    text: qsTr("Set reminder")
+                    onClicked: followUp.save([3600,86400,604800][delay.currentIndex])
+                }
+            }
+        }
+    }
+    readonly property bool popupOpen: followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
     Timer {
         interval: 30000
         running: live.visible && live.app.visible && !live.app.locked
@@ -472,6 +544,11 @@ Pane {
         onTriggered: {
             live.today = live.midnight()
             if (live.busy || live.service.busy || live.localEditor || live.selecting || live.popupOpen) return
+            const due = live.service.accounts.filter(a => a.nextReminder && a.nextReminder <= Date.now()/1000)
+                .map(a => JSON.stringify([a.account, a.generation, a.nextReminder]))
+            if (due.some(key => !live.announcedReminders.includes(key)))
+                feedback.post(qsTr("A reminder is due. Open Follow-ups to review it."), false)
+            live.announcedReminders = due
             if (live.service.accounts.some(a => a.nextWake && a.nextWake <= Date.now()/1000))
                 live.service.refresh()
         }
@@ -720,6 +797,7 @@ Pane {
         } else clear()
     }
     function clear(keepSyncView = false) {
+        followUp.close()
         if (!keepSyncView) syncViewKey = ""
         pendingNotice = ""
         bulkToast.hide()
@@ -872,9 +950,10 @@ Pane {
                 else live.finishBatch(false)
                 return
             }
-            if (action === "manage" && arg === "snooze" && live.operation === "manage" && name === live.openedAccount) {
+            if (action === "manage" && (arg === "snooze" || arg === "follow-up") && live.operation === "manage" && name === live.openedAccount) {
                 live.operation = ""
                 if (error) live.problem = live.describe(error)
+                else if (arg === "follow-up") feedback.post(qsTr("Follow-ups updated"), false)
                 return
             }
             const specific = action === "save-part" || action === "read" || action === "edit" || action === "local-label" || (action === "draft" && arg === "open")
@@ -1196,6 +1275,13 @@ Pane {
                         width: 304
                         ActionItem { action: live.app.commands.compose; glyph: "square-pen" }
                         ActionItem { action: live.app.commands.undo; glyph: "undo-2" }
+                        ActionItem {
+                            objectName: "liveFollowUp"
+                            text: live.current?.reminder ? qsTr("Change follow-up…") : qsTr("Follow up…")
+                            glyph: "clock"
+                            enabled: !!live.reminderScope && live.messageOpen && live.canLabel && !live.service.busy
+                            onTriggered: Qt.callLater(followUp.begin)
+                        }
                         ActionItem {
                             objectName: "liveSnooze"
                             text: live.current?.wake ? qsTr("Change snooze…") : qsTr("Snooze locally…")
