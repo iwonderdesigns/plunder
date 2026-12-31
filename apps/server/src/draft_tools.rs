@@ -67,9 +67,17 @@ impl Service {
             None
         };
         let input = json!({"subject":draft["subject"],"recipient":draft["address"],"body":draft["body"],"file":text});
-        let result = plugin_worker::invoke(Worker::DraftTools, input.to_string())
-            .await
-            .ok_or("Draft Tools unavailable or draft too large")?;
+        let tools = plugin_worker::invoke(Worker::DraftTools, input.to_string());
+        // A check requests both reviews for this one account and revision.
+        // Only the subject crosses the second worker boundary.
+        let (result, decision) = if matches!(action, ipc::DraftAction::Check) {
+            let subject = draft["subject"].as_str().ok_or("Missing subject")?;
+            let (proposal, allowed) = tokio::join!(tools, super::subject_check::decision(subject));
+            (proposal, Some(allowed.ok_or("Subject check unavailable")?))
+        } else {
+            (tools.await, None)
+        };
+        let result = result.ok_or("Draft Tools unavailable or draft too large")?;
         let proposal: Value =
             serde_json::from_str(&result).map_err(|_| "Invalid draft proposal")?;
         let body = proposal["body"].as_str().ok_or("Missing proposed text")?;
@@ -87,6 +95,9 @@ impl Service {
             .collect();
         let mut report = json!({"to":draft["address"],"subject":draft["subject"],"cc":recipients.cc,"files":files,"body":body,"issues":proposal["issues"],"changed":changed,
             "revision":draft["contentRevision"],"target":target,"token":token,"applied":false});
+        if let Some(allowed) = decision {
+            report["subjectCheck"] = json!(if allowed { "allow" } else { "cancel" });
+        }
         if let ipc::DraftAction::Queue(expected) = action {
             // A one-shot user approval covers the exact previewed envelope.
             if expected != token || changed || proposal["issues"] != json!([]) {

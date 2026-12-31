@@ -27,9 +27,13 @@ pub(super) const SOURCE: &str = concat!(
 // Provider commands run on a blocking thread. The runtime owns the timer and
 // child process so timeout also terminates a stuck worker.
 pub fn check(subject: &str) -> Option<bool> {
+    tokio::runtime::Handle::current().block_on(decision(subject))
+}
+
+// The same supervised worker can participate in async sample draft checks.
+pub async fn decision(subject: &str) -> Option<bool> {
     let input = serde_json::to_string(subject).ok()?;
-    let output = tokio::runtime::Handle::current()
-        .block_on(plugin_worker::invoke(plugin_worker::Worker::Subject, input))?;
+    let output = plugin_worker::invoke(plugin_worker::Worker::Subject, input).await?;
     match output.as_str() {
         "allow" => Some(true),
         "cancel" => Some(false),
