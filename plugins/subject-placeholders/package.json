@@ -1,0 +1,7 @@
+{
+  "name": "@plunder/subject-placeholders",
+  "version": "1.0.0",
+  "private": true,
+  "dependencies": { "@plunder/sdk": "file:../../sdk" },
+  "scripts": { "test": "node ../follow-ups/bundle.mjs --placeholders --check && node --test test.mjs" }
+}

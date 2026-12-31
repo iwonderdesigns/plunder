@@ -8,6 +8,7 @@
     "sdk",
     "plugins/follow-ups",
     "plugins/blank-subject",
+    "plugins/subject-placeholders",
     "design"
   ],
   "scripts": {

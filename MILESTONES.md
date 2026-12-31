@@ -328,6 +328,11 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - The mail guide covers plugin shortcuts and the SDK guide covers upgrade review. Live-provider concurrency remains unverified.
 <!-- m54-concurrent -->
 
+**M5.5 SDK service integration and send guards**
+
+- Subject placeholders cancels double-brace templates independently of blank-subject policy. Its SDK tests cover enabled, disabled and transport behavior.
+<!-- m55-guards -->
+
 **M5.2 Linux worker isolation**
 
 - Both worker modes bypass the service runtime and its reactor descriptors. The worker flag test passed.
