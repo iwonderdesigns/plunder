@@ -9,17 +9,30 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 | File | Target |
 | --- | --- |
-| `Plunder-X.Y.Z-arm64.dmg` | The macOS version of the build runner or later, currently 26, on Apple Silicon, signed and notarized |
+| `Plunder-X.Y.Z-arm64.dmg` | macOS 26 or later, on Apple Silicon, signed and notarized |
 | `plunder-X.Y.Z-1-x86_64.pkg.tar.zst` | Arch Linux and Omarchy |
 | `plunder-X.Y.Z-1-aarch64.pkg.tar.zst` | Arch Linux ARM and Omarchy |
 | `SHA256SUMS` | Checksums for the files above |
 
-The Mac app needs at least the macOS it was built on, because it bundles Homebrew's Qt. The workflow uses `macos-latest`, so the minimum rises when GitHub moves that label to a newer version. The app and the release notes pick it up automatically.
-
 ## macOS build environment
 
-The release workflow uses a GitHub-hosted Apple Silicon runner. CMake
-searches Homebrew’s shared prefix so it can find Qt Quick and QML alongside
+Release pushes and manual runs on `iwonderdesigns/plunder`’s `main` branch
+build and test the unsigned app on the self-hosted Mac. Pull requests and
+other refs use GitHub-hosted Macs. Signing, notarization and DMG verification
+stay on GitHub-hosted Macs. Keep signing keys off the build runner.
+
+The `plunder` runner group needs access to the repository. If the group
+restricts workflows, allow
+`iwonderdesigns/plunder/.github/workflows/release.yml@refs/heads/main`.
+Check the labels `self-hosted`, `macOS` and `ARM64` if the job stays queued.
+
+Use an isolated runner account with Command Line Tools, CMake, Rust stable
+via rustup and Homebrew Qt including WebEngine under `/opt/homebrew`.
+The self-hosted build targets macOS 26 with the matching SDK even if the
+host runs macOS 27. The hosted verification step opens the packaged app
+before publication to catch incompatible bundled libraries.
+
+CMake searches Homebrew’s shared prefix so it can find Qt Quick and QML alongside
 Qt Base. Use a fresh CMake build directory after changing the prefix.
 
 For local checks on a Mac with both SDKs, set

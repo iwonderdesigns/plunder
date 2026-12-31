@@ -92,25 +92,57 @@ jobs:
   macos:
     name: macOS app (Apple Silicon)
     needs: plan
-    runs-on: macos-latest
+    # Keep branch and tag dispatches off the persistent Mac.
+    runs-on: >-
+      ${{ fromJSON(github.repository == 'iwonderdesigns/plunder' &&
+                   github.ref == 'refs/heads/main' &&
+                   (github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
+                   '["self-hosted","macOS","ARM64"]' || '["macos-latest"]') }}
+    env:
+      RUSTUP_TOOLCHAIN: stable
     outputs:
       minimum: ${{ steps.minimum.outputs.version }}
     steps:
       - run: test "$(uname -m)" = arm64
-      - id: minimum
-        name: Set the oldest macOS the app supports
-        # Homebrew's Qt needs at least the macOS it was built for, which is the
-        # runner's. This moves up when GitHub updates macos-latest.
-        run: |
-          version="$(sw_vers -productVersion | cut -d. -f1).0"
-          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
-          echo "MACOSX_DEPLOYMENT_TARGET=$version" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: rustup default stable
-      - run: brew install qt qtwebengine
+          package-manager-cache: false
+      - name: Use preinstalled tools on the self-hosted Mac
+        if: runner.environment == 'self-hosted'
+        run: |
+          # SDK 27 kills processes that install the worker's named sandbox.
+          sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
+          test -d "$sdk" || { echo "::error::Install the macOS 26 SDK for the plugin worker"; exit 1; }
+          echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+      - if: runner.environment == 'github-hosted'
+        run: brew install qt qtwebengine
+      - name: Record macOS build environment
+        run: |
+          uname -sm
+          sw_vers
+          xcrun --show-sdk-version
+          rustc --version
+          cmake --version
+          node --version
+          brew list --versions | grep '^qt'
+      - id: minimum
+        name: Set the oldest macOS the app supports
+        # Use the selected SDK on the persistent Mac, even on a newer OS.
+        # The hosted DMG check must launch the bundled Qt build before publishing.
+        run: |
+          version="$(sw_vers -productVersion | cut -d. -f1).0"
+          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
+            version="$(xcrun --show-sdk-version | cut -d. -f1).0"
+            test "$version" = 26.0
+          fi
+          echo "version=$version" | tee -a "$GITHUB_OUTPUT"
+          echo "MACOSX_DEPLOYMENT_TARGET=$version" >> "$GITHUB_ENV"
       - name: Exercise SMTP delivery and recovery on loopback
         run: cargo test --locked -p plunder-live --lib submission::smtp_tests::implicit_tls_delivery_and_restart -- --ignored --exact
       - name: Test build tree and installed app bundle
