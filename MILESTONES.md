@@ -331,6 +331,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 **M5.5 SDK service integration and send guards**
 
 - Subject placeholders cancels double-brace templates independently of blank-subject policy. Its SDK tests cover enabled, disabled and transport behavior.
+- The host registry preserves Subject check scope keys and tests that identical permissions cannot share approvals.
 <!-- m55-guards -->
 
 **M5.2 Linux worker isolation**

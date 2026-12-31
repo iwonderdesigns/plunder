@@ -3,6 +3,7 @@ pub mod policy;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Plugin {
     Subject,
+    Placeholders,
     FollowUps,
 }
 
@@ -24,9 +25,19 @@ pub enum Capability {
 }
 
 impl Plugin {
+    pub const SEND_GUARDS: [Self; 2] = [Self::Subject, Self::Placeholders];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Subject => "plunder.blank-subject",
+            Self::Placeholders => "plunder.subject-placeholders",
+            Self::FollowUps => "plunder.follow-ups",
+        }
+    }
+
     pub fn permissions(self) -> &'static [&'static str] {
         match self {
-            Self::Subject => &["mail.headers", "send.cancel"],
+            Self::Subject | Self::Placeholders => &["mail.headers", "send.cancel"],
             Self::FollowUps => &["mail.headers", "storage"],
         }
     }
@@ -36,7 +47,7 @@ impl Plugin {
         use Capability::*;
         use Operation::*;
         match (self, operation) {
-            (Self::Subject, BeforeSend) => Some(&[Subject, CancelSend]),
+            (Self::Subject | Self::Placeholders, BeforeSend) => Some(&[Subject, CancelSend]),
             (Self::FollowUps, AfterSend | AfterReceive | Remind) => Some(&[Headers, Storage]),
             (Self::FollowUps, EditReminder) => Some(&[Storage]),
             _ => None,
@@ -76,11 +87,16 @@ impl Plugin {
         use sha2::{Digest, Sha256};
         use std::sync::OnceLock;
         static SUBJECT: OnceLock<String> = OnceLock::new();
+        static PLACEHOLDERS: OnceLock<String> = OnceLock::new();
         static FOLLOW_UPS: OnceLock<String> = OnceLock::new();
         match self {
             Self::Subject => SUBJECT.get_or_init(|| {
                 let hash=Sha256::digest(include_bytes!("../../../plugins/blank-subject/bundle.js"));
                 format!("plunder.blank-subject:beforeSend:mail.headers.subject:send.cancel:{hash:x}")
+            }),
+            Self::Placeholders => PLACEHOLDERS.get_or_init(|| {
+                let hash = Sha256::digest(include_bytes!("../../../plugins/subject-placeholders/bundle.js"));
+                format!("{}:beforeSend:mail.headers.subject:send.cancel:{hash:x}",self.id())
             }),
             Self::FollowUps => FOLLOW_UPS.get_or_init(|| {
                 let hash=Sha256::digest(include_bytes!("../../../plugins/follow-ups/bundle.js"));
@@ -107,7 +123,7 @@ impl Grant<'_> {
     ) -> Option<Permit> {
         if account.is_empty()
             || generation.is_some_and(str::is_empty)
-            || (plugin == Plugin::Subject) != generation.is_some()
+            || Plugin::SEND_GUARDS.contains(&plugin) != generation.is_some()
             || self.account != account
             || self.generation != generation
             || self.scope != plugin.scope()
@@ -163,4 +179,23 @@ fn approvals_cannot_transfer_between_connections_or_bundles() {
             .authorize(Plugin::Subject, "work", Some("one"), Operation::BeforeSend)
             .is_none()
     );
+}
+
+#[test]
+fn matching_permissions_do_not_share_guard_approval() {
+    for approved in Plugin::SEND_GUARDS {
+        let grant = Grant {
+            account: "work",
+            generation: Some("connection"),
+            scope: approved.scope(),
+        };
+        for candidate in Plugin::SEND_GUARDS {
+            assert_eq!(
+                grant
+                    .authorize(candidate, "work", Some("connection"), Operation::BeforeSend)
+                    .is_some(),
+                candidate == approved
+            );
+        }
+    }
 }
