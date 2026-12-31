@@ -35,7 +35,9 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
   readerIdle.setInterval(60000);
   connect(&readerIdle, &QTimer::timeout, this, &ProviderSetup::closeReader);
   process.setProcessEnvironment(env);
-  syncProcess.setProcessEnvironment(env);
+  auto syncEnv = env;
+  syncEnv.insert("PLUNDER_DESKTOP_PROGRESS", "1");
+  syncProcess.setProcessEnvironment(syncEnv);
   viewProcess.setProcessEnvironment(env);
   connect(&viewProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
     finishView(status == QProcess::NormalExit && code == 0);
@@ -48,6 +50,7 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
     // QProcess may split a line or deliver multiple committed pages together.
     while (syncProcess.canReadLine()) {
       const auto page = QJsonDocument::fromJson(syncProcess.readLine()).object();
+      if (page["headers"].isDouble()) { syncReport(page); continue; }
       if (!syncCanceled && page["headers"].isArray() && page["headers"].toArray().size() <= 50)
         emit syncPage(page.toVariantMap());
     }
@@ -59,14 +62,8 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
     syncProcess.setReadChannel(QProcess::StandardError);
     while (syncProcess.canReadLine()) {
       const auto row = QJsonDocument::fromJson(syncProcess.readLine()).object();
-      if (syncCanceled || !row.contains("headers")) continue;
-      if (!notified && row["alerts"].toInt(row["arrivals"].toInt()) > 0) {
-        notified = true;
-        if (notifyAt(QTime::currentTime().hour()))
-          emit newMail();
-      }
-      processed += row["headers"].toInt();
-      emit syncProgress();
+      // Older helpers send counts only on stderr.
+      if (row["headers"].isDouble()) syncReport(row);
     }
     syncProcess.setReadChannel(QProcess::StandardOutput);
   });
@@ -107,6 +104,20 @@ ProviderSetup::~ProviderSetup() {
   }
   process.disconnect(this);
   if (!reading) cancel();
+}
+
+void ProviderSetup::syncReport(const QJsonObject &row) {
+  if (syncCanceled) return;
+  if (!notified && row["alerts"].toInt(row["arrivals"].toInt()) > 0) {
+    notified = true;
+    if (notifyAt(QTime::currentTime().hour()) && !QFileInfo::exists(directory + "/desktop.locked")) {
+      const auto preview = options.value("details", true).toBool()
+          ? row["notification"].toObject() : QJsonObject{};
+      emit newMail(preview["sender"].toString(), preview["subject"].toString());
+    }
+  }
+  processed += row["headers"].toInt();
+  emit syncProgress();
 }
 
 bool ProviderSetup::notifyAt(int hour) const {

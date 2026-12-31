@@ -32,7 +32,10 @@ public:
   StatusTray(QQuickWindow *window, const Theme &theme);
   bool publish();
   void open();
-  void newMail() { icon.showMessage(tr("Plunder"), tr("New mail received")); }
+  void newMail(const QString &sender, const QString &subject) {
+    icon.showMessage(sender.isEmpty() ? tr("Plunder") : sender,
+                     !subject.isEmpty() ? subject : sender.isEmpty() ? tr("New mail") : tr("(No subject)"));
+  }
   QMenu &menu() { return actions; }
 
 private slots:

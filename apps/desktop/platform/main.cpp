@@ -119,7 +119,10 @@ int main(int argc, char *argv[]) {
   if (launch) {
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     if (window && tray.emplace(window, theme).publish()) {
-      QObject::connect(&providers, &ProviderSetup::newMail, &*tray, &StatusTray::newMail);
+      QObject::connect(&providers, &ProviderSetup::newMail, &*tray,
+                       [&](const QString &sender, const QString &subject) {
+        if (!lock || !lock->locked()) tray->newMail(sender, subject);
+      });
       QObject::connect(&*launch, &TrayLaunch::requested, &*tray, &StatusTray::open);
       app.setQuitOnLastWindowClosed(false);
     } else {

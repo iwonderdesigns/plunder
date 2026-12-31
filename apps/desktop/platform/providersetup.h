@@ -81,7 +81,7 @@ signals:
   void syncProgress();
   void syncPage(const QVariantMap &page);
   void syncStopped(bool failed);
-  void newMail();
+  void newMail(const QString &sender, const QString &subject);
   void mailReady(const QString &operation, const QString &account,
                  const QString &argument, const QVariantMap &result, const QString &error);
 
@@ -100,6 +100,7 @@ private:
   QByteArray reply;
   void startSync(const QStringList &args, const QVariantMap &view);
   void finishSync(bool success);
+  void syncReport(const QJsonObject &row);
   QProcess viewProcess;
   bool marking = false;
   QString viewAccount, viewGeneration;
