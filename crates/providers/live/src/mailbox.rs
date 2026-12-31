@@ -14,7 +14,10 @@ impl Profile {
     pub(super) fn install_views(db: &Connection) -> Result<()> {
         Self::install_automation(db)?;
         Self::install_reminders(db)?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS focus_account(
+        db.execute_batch("CREATE TABLE IF NOT EXISTS private_notes(
+                a TEXT,id TEXT,revision TEXT NOT NULL,body TEXT NOT NULL,PRIMARY KEY(a,id),
+                FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS focus_account(
                 slot INTEGER PRIMARY KEY CHECK(slot=1),a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,
                 generation TEXT NOT NULL);
             CREATE TEMP VIEW focused AS SELECT a FROM focus_account JOIN connections USING(a,generation);
@@ -71,6 +74,45 @@ impl Profile {
              FROM visible_headers h LEFT JOIN local_sent ls ON ls.a=h.a AND ls.id=h.id LEFT JOIN local_labels l ON l.a=h.a AND l.id=h.id JOIN connections c ON c.a=h.a LEFT JOIN destinations d ON d.a=h.a LEFT JOIN mailbox_roles m ON m.a=h.a;")?;
         Ok(())
     }
+    // Only the explicit note operation returns private text. It never joins mail_view.
+    pub(super) fn private_note(&self, a: &str, v: &Value) -> Result<Value> {
+        let id = field(v, "id")?;
+        let tx = self.db.unchecked_transaction()?;
+        self.check_generation(a, v)?;
+        let (revision, body): (String, String) = tx
+            .query_row(
+                "SELECT coalesce(n.revision,''),coalesce(n.body,'') FROM headers h
+             LEFT JOIN private_notes n USING(a,id) WHERE h.a=? AND h.id=?",
+                params![a, id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(Error::Stale)?;
+        if v["action"] == "open-note" {
+            return Ok(json!({"id":id,"revision":revision,"note":body}));
+        }
+        if v["revision"] != revision {
+            return Err(Error::Stale);
+        }
+        let note = v["note"].as_str().ok_or(Error::Invalid)?;
+        if note.len() > 8192 || note.contains('\0') {
+            return Err(Error::Invalid);
+        }
+        if note.trim().is_empty() {
+            tx.execute(
+                "DELETE FROM private_notes WHERE a=? AND id=?",
+                params![a, id],
+            )?;
+        } else {
+            tx.execute(
+                "INSERT OR REPLACE INTO private_notes VALUES(?,?,?,?)",
+                params![a, id, auth::random()?, note],
+            )?;
+        }
+        tx.commit()?;
+        Ok(json!({"id":id}))
+    }
+
     pub(super) fn local_label(&self, account: &str, v: &Value) -> Result<Value> {
         self.check_generation(account, v)?;
         let ids = match v.get("ids") {

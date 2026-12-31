@@ -569,6 +569,10 @@ impl Profile {
                 tx.execute("INSERT INTO headers SELECT a,?3,received,sender,subject,?4,json_array(?5) FROM headers WHERE a=?1 AND id=?2",params![a,id,new,before.unread,to])?;
                 tx.execute("INSERT INTO reply_headers SELECT a,?3,reply_to,recipients FROM reply_headers WHERE a=?1 AND id=?2",params![a,id,new])?;
                 tx.execute(
+                    "UPDATE private_notes SET id=?3 WHERE a=?1 AND id=?2",
+                    params![a, id, new],
+                )?;
+                tx.execute(
                     "UPDATE local_labels SET id=?3 WHERE a=?1 AND id=?2",
                     params![a, id, new],
                 )?;

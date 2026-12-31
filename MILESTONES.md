@@ -74,6 +74,7 @@
 
 - Account Focus limits unified views, new mail alerts and reminder claims to the chosen connection. Direct account access stays available. Disabling it restores the original filters and pending deadlines.
 - Preferences → Notifications selects Focus independently of alert settings. The unified inbox shows the focused name, badges follow the filter and drafts and pending sends remain visible.
+- Private notes use an explicit read and revision-checked write inside the encrypted profile. They move with supported IMAP archive and restore operations. Removing the cached header deletes its note.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

@@ -358,6 +358,11 @@ impl Profile {
             "automatic-follow-ups" => self.configure_automation(a, v),
             "follow-up" => self.follow_up(a, v),
             "smart-folder" => self.smart_folder(a, v),
+            "open-note" | "save-note" => {
+                let note = self.private_note(a, v)?;
+                println!("{note}");
+                Ok(())
+            }
             "focus" => {
                 if v["enabled"].as_bool().ok_or(Error::Invalid)? {
                     self.db.execute(
