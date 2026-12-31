@@ -337,7 +337,7 @@ void ProviderSetup::finishView(bool success) {
 }
 
 bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
-  if (busy() || account.isEmpty() || account == "*")
+  if (editBusy() || account.isEmpty() || account == "*")
     return false;
   const QString operation = change.contains("label") ? "local-label" : "edit";
   const int count = change.contains("ids") ? change.value("ids").toList().size() : 1;

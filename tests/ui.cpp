@@ -3558,6 +3558,9 @@ esac
       QTRY_VERIFY(!app.providers.busy());
       QVERIFY(!notice->isVisible());
     } else {
+      app.providers.serviceProgress(true, 40, false, false);
+      QVERIFY(app.providers.syncing());
+      QTRY_VERIFY(archive->isEnabled());
       capture("archive-enabled");
       app.click("liveBack");
       QTRY_VERIFY(list->isVisible());
@@ -3565,7 +3568,9 @@ esac
       QTest::keyClick(app.win, Qt::Key_Space);
       QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
       QTRY_VERIFY(mail->property("batchArchive").toBool());
+      QTRY_VERIFY(app.item("bulkArchive")->isEnabled());
       capture("archive-bulk-enabled");
+      app.providers.serviceProgress(false, 0, false, false);
     }
     QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
@@ -3593,6 +3598,7 @@ case "$2" in
   *) echo '{"account":"*","status":"local","offset":0,"total":0,"headers":[]}' ;;
  esac ;;
  desktop-read) cat >/dev/null; echo '{"text":"Synthetic archive body"}' ;;
+ sync) cat >/dev/null; exec sleep 60 ;;
  edit)
  test "$3" = lab
  case "$(cat)" in
@@ -3616,7 +3622,9 @@ esac
       QTRY_COMPARE(app.item("liveBody")->property("text").toString(), "Synthetic archive body");
       QTRY_VERIFY(app.item("liveArchive")->isEnabled() && app.item("liveArchive")->isVisible());
     };
+    QVERIFY(app.providers.sync("lab", {{"account","lab"}}));
     openMessage();
+    QVERIFY(app.providers.syncing());
     app.click("liveArchive");
     QTRY_VERIFY(QFile::exists(app.dir.filePath("archived")));
     QTRY_COMPARE(list->property("count").toInt(), 0);
@@ -3626,6 +3634,9 @@ esac
     QTest::keyClick(app.win, Qt::Key_E);
     QTRY_VERIFY(QFile::exists(app.dir.filePath("restored")));
     QTRY_COMPARE(list->property("count").toInt(), 0);
+    QVERIFY(app.providers.syncing());
+    app.providers.stopSync();
+    QTRY_VERIFY(!app.providers.busy());
     app.call("navigate", "provider:*");
     openMessage();
   }

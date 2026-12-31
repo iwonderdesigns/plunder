@@ -7,6 +7,9 @@ pub struct State {
     // Only for the current All Mail scan. Never persist it in Inbox progress.
     #[serde(skip)]
     pub gmail_archive: bool,
+    // Search the selected IMAP folder once per pass, never once per page.
+    #[serde(skip)]
+    pub imap_pending: Option<Vec<u32>>,
     pub since: i64,
     pub cursor: String,
     pub page: String,
@@ -182,6 +185,32 @@ impl Profile {
         )?;
         Ok(())
     }
+    // A foreground edit can complete while the provider is fetching a page.
+    // Keep a random generation in the lock file, including across process
+    // failures. A changed generation invalidates any in-flight provider data.
+    pub(super) fn edit_barrier(&self, advance: bool) -> Result<(Option<std::fs::File>, [u8; 16])> {
+        use std::io::{Read, Write};
+        let mut generation = [0; 16];
+        let Some(path) = self.db.path().filter(|p| !p.is_empty()) else {
+            return Ok((None, generation));
+        };
+        let mut file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(Path::new(path).with_extension("edit.lock"))
+            .map_err(storage)?;
+        file.lock().map_err(storage)?;
+        if advance {
+            getrandom::fill(&mut generation).map_err(storage)?;
+            file.write_all(&generation).map_err(storage)?;
+        } else if file.metadata().map_err(storage)?.len() != 0 {
+            file.read_exact(&mut generation).map_err(storage)?;
+        }
+        Ok((Some(file), generation))
+    }
+
     pub fn sync(&self, a: &str, view: Option<&View>) -> Result<()> {
         self.defer_poll(a, Utc::now().timestamp())?;
         self.online(a, |s| {
@@ -210,8 +239,10 @@ impl Profile {
                 self.pull_pages(a, s, gmail_labels, || {})?;
                 s.select_folder("INBOX", false)?;
             }
+            let guard = self.edit_barrier(false)?;
             self.reconcile_edits(a, s)?;
             self.flush_views(a, s)?;
+            drop(guard);
             // A queued read or edit may have selected Archive.
             if s.archive_scan() {
                 s.select_folder("INBOX", false)?;
@@ -244,13 +275,25 @@ impl Profile {
         gmail_archive: bool,
         mut committed: impl FnMut(),
     ) -> Result<()> {
+        while !self.pull_pass(a, s, gmail_archive, &mut committed)? {}
+        Ok(())
+    }
+
+    fn pull_pass(
+        &self,
+        a: &str,
+        s: &mut impl Source,
+        gmail_archive: bool,
+        committed: &mut impl FnMut(),
+    ) -> Result<bool> {
+        let (_, generation) = self.edit_barrier(false)?;
         let raw: String = self
             .db
             .query_row("SELECT state FROM progress WHERE a=?", [a], |r| r.get(0))?;
         let mut state: State = serde_json::from_str(&raw).map_err(storage)?;
         state.gmail_archive = gmail_archive;
         let rules = self.policy(a)?;
-        if state.since == 0 {
+        if state.since == 0 || s.needs_known_flags() {
             state.since = rules.since(Utc::now().timestamp());
         }
         if state.started == 0 {
@@ -272,7 +315,14 @@ impl Profile {
         let archive = s.archive_scan();
         let mut reset = false;
         loop {
-            let page = match s.page(&mut state, &mut known) {
+            let result = s.page(&mut state, &mut known);
+            let (guard, current) = self.edit_barrier(false)?;
+            if generation != current {
+                // Reload committed progress and mailbox membership. Never
+                // overwrite an acknowledged edit with an older network reply.
+                return Ok(false);
+            }
+            let page = match result {
                 Err(Error::Stale) if !reset => {
                     reset = true;
                     self.db.execute(
@@ -360,6 +410,7 @@ impl Profile {
                 )?;
             }
             tx.commit()?;
+            drop(guard);
             committed();
             // A vanished row in a bounded scan is not a deletion. Check the
             // provider explicitly and preserve outstanding checks on failure.
@@ -374,6 +425,10 @@ impl Profile {
                         break;
                     }
                     let missing = s.missing(&ids)?;
+                    let (_guard, current) = self.edit_barrier(false)?;
+                    if generation != current {
+                        return Ok(false);
+                    }
                     let tx = self.db.unchecked_transaction()?;
                     for id in ids {
                         if missing.contains(&id) {
@@ -389,7 +444,7 @@ impl Profile {
                 json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"alerts":alerts,"complete":page.done})
             );
             if page.done {
-                return Ok(());
+                return Ok(true);
             }
         }
     }
@@ -482,6 +537,58 @@ pub(crate) mod fixtures {
         Profile::set_star(&p.db, "a", "same", true).unwrap();
         p.pull("a", &mut Probe(false)).unwrap();
         p.pull("a", &mut Probe(true)).unwrap();
+    }
+
+    #[test]
+    fn page_in_flight_cannot_resurrect_an_archived_message() {
+        struct Interrupted<'a>(&'a Profile, usize);
+        impl Source for Interrupted<'_> {
+            fn needs_known_flags(&self) -> bool {
+                false
+            }
+            fn missing(&mut self, _: &[String]) -> Result<Vec<String>> {
+                unreachable!()
+            }
+            fn page(
+                &mut self,
+                _: &mut State,
+                _: &mut HashMap<String, (bool, bool)>,
+            ) -> Result<Page> {
+                self.1 += 1;
+                if self.1 == 1 {
+                    let _edit = self.0.edit_barrier(true)?;
+                    self.0
+                        .db
+                        .execute("DELETE FROM headers WHERE a='a' AND id='same'", [])?;
+                    return Ok(Page {
+                        rows: vec![row("Stale inbox row")],
+                        done: true,
+                        ..Default::default()
+                    });
+                }
+                assert_eq!(self.1, 2);
+                Ok(Page {
+                    done: true,
+                    ..Default::default()
+                })
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("readonly.sqlite");
+        let open = || Profile::open_keyed(&path, String::new(), &[3; 32]).unwrap();
+        let sync = open();
+        sync.db
+            .execute_batch(
+                r#"INSERT INTO accounts VALUES('a','"Gmail"','a','connected');
+            INSERT INTO progress(a,state) VALUES('a','{"since":10}');"#,
+            )
+            .unwrap();
+        sync.pull("a", &mut complete("Original")).unwrap();
+        let editor = open();
+        let mut source = Interrupted(&editor, 0);
+        sync.pull("a", &mut source).unwrap();
+        assert_eq!(source.1, 2);
+        assert_eq!(sync.headers("a", 0).unwrap()["total"], 0);
     }
 
     #[test]

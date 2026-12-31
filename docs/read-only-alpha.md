@@ -31,7 +31,7 @@ or how many headers sync has checked. The first page appears as soon as it is sa
 switch accounts or folders, search and page through saved mail while sync
 continues. The starting view receives new batches as they arrive. Other
 views load from the cache and refresh when sync ends. An open message stays
-readable while it remains on that page. Choose **Keep offline (days)** in Sync settings to set how long new inbox messages stay available offline. Enter 0 for on-demand reading. Attachments download on request. Edits, drafts and account changes wait until sync ends.
+readable while it remains on that page. Choose **Keep offline (days)** in Sync settings to set how long new inbox messages stay available offline. Enter 0 for on-demand reading. Attachments download on request. With edit access, you can archive, restore, trash, star or change read status during sync, including for a selection. Local labels work with either permission. Drafts, snoozing and account changes still wait for sync to finish.
 
 Displaying the message body marks the message as read. Selecting a row or
 canceling the download before the body appears leaves it unread. Plunder
@@ -52,8 +52,9 @@ ordinary desktop profile, run
 `PLUNDER_RUNTIME_DIR="$HOME/.plunder/preview" build/plunderd provider status`
 to see the same account list. For other profiles use their absolute private
 directory. Sync and automatic read updates take turns while one desktop
-reader can continue browsing. Setup and other changes to mail or accounts
-require exclusive access. Provider commands can run alongside the desktop mailbox service.
+reader can continue browsing. An interactive edit can run while sync downloads headers.
+If an edit overlaps a page fetch, sync discards the stale response and resumes
+from committed progress. Setup and account changes require exclusive access. Provider commands can run alongside the desktop mailbox service.
 
 The desktop reuses an encrypted database connection for listing, filtering and
 opening messages. It releases the operation lock after each request. The reader
@@ -152,7 +153,10 @@ Changing them selects a separate directory and leaves the old data intact.
 Run `sync ALIAS` to import recent headers, then repeat to refresh. Interrupt
 and rerun to recover committed pages. Gmail replays history after listing,
 JMAP uses Email/changes, and IMAP compares UID membership, unread flags and stars
-separately for Inbox and the discovered Archive mailbox. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
+separately for Inbox and the discovered Archive mailbox. Each IMAP pass
+uses the configured history window and fetches changed headers in batches
+of 40. Older cached IDs missing from the window get targeted membership
+checks before removal. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
 recheck previously cached IDs missing from the fresh scan. A message
 falling outside a date range alone never authorizes deletion. While the profile is unlocked, `plunderd` checks for due mail at startup and
 keeps checking after the last desktop window closes. **Quit Plunder** stops

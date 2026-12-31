@@ -610,6 +610,7 @@ impl Profile {
         Ok(())
     }
     pub fn edit(&self, a: &str, v: &Value) -> Result<Value> {
+        let _guard = self.edit_barrier(true)?;
         self.edit_as(a, v, Source::User)
     }
     pub(super) fn edit_as(&self, a: &str, v: &Value, source: Source) -> Result<Value> {

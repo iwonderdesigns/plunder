@@ -16,6 +16,7 @@ class ProviderSetup final : public QObject {
   Q_PROPERTY(bool alertError READ alertError NOTIFY alertsChanged)
   Q_PROPERTY(bool awaitingAccounts READ awaitingAccounts NOTIFY changed)
   Q_PROPERTY(bool syncing READ syncing NOTIFY changed)
+  Q_PROPERTY(bool editBusy READ editBusy NOTIFY changed)
   Q_PROPERTY(bool foregroundBusy READ foregroundBusy NOTIFY changed)
   Q_PROPERTY(int checkedHeaders READ checkedHeaders NOTIFY syncProgress)
   Q_PROPERTY(bool busy READ busy NOTIFY changed)
@@ -44,7 +45,8 @@ public:
   bool syncing() const { return syncPending || serviceSync; }
   int checkedHeaders() const { return processed; }
   bool foregroundBusy() const { return pending; }
-  bool busy() const { return pending || syncing() || marking; }
+  bool editBusy() const { return pending || marking; }
+  bool busy() const { return editBusy() || syncing(); }
   QStringList staleAccounts() const { return stale; }
   QVariantList accounts() const { return rows; }
   QString error() const { return failure; }

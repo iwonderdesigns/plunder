@@ -65,7 +65,10 @@ Pane {
     property string pendingNotice: ""
     readonly property string latestBatch: reversible[0]?.undo?.batch ?? ""
     onLatestBatchChanged: if (bulkToast.visible && bulkToast.batch !== latestBatch) bulkToast.hide()
-    onSelectingChanged: if (selecting) bulkToast.hide()
+    onSelectingChanged: {
+        if (selecting) bulkToast.hide()
+        else if (refreshDue) Qt.callLater(ensure)
+    }
     Toast {
         id: bulkToast
         parent: live
@@ -103,7 +106,7 @@ Pane {
         default: return ""
         }
     }
-    readonly property bool canUndoBulk: visible && !busy && !service?.busy && !syncing &&
+    readonly property bool canUndoBulk: visible && !busy && !service?.editBusy &&
         !selecting && !drafts && !localEditor && !!latestBatch && !!undoLabel &&
         reversible.every(r => (unified || r.account === account) &&
             r.undo.batch === latestBatch && r.undo.action === reversible[0].undo.action)
@@ -147,9 +150,9 @@ Pane {
             return qsTr("Check the Archive folder and IMAP MOVE support for %1.").arg(blocked.account)
         return qsTr("No archive destination for %1. Sync to refresh folders.").arg(blocked.account)
     }
-    readonly property bool canRequestArchive: !busy && !service?.busy &&
+    readonly property bool canRequestArchive: !busy && !service?.editBusy &&
         (canArchive || (messageOpen && !!archiveBlock))
-    readonly property bool canRequestBatchArchive: !busy && !service?.busy && selecting &&
+    readonly property bool canRequestBatchArchive: !busy && !service?.editBusy && selecting &&
         (batchArchive || !!archiveBlock)
     readonly property bool batchTrash: batchWritable && picked.every(m => !m.trash && (m.gmail || m.canTrash))
     function matches(a, b) {
@@ -157,7 +160,7 @@ Pane {
     }
     function isPicked(row) { return picked.some(m => matches(m, row)) }
     function selectRow(index, modifiers) {
-        if (busy || syncing || drafts || !headers[index]) return
+        if (busy || drafts || !headers[index]) return
         const target = headers[index]
         const range = modifiers & Qt.ShiftModifier
         const origin = anchorIndex < 0 ? Math.max(0, list.currentIndex) : anchorIndex
@@ -174,13 +177,13 @@ Pane {
         reveal()
     }
     function selectMatches() {
-        if (busy || service.busy || drafts || !selecting || total > 5000) return
+        if (busy || service.editBusy || drafts || !selecting || total > 5000) return
         problem = ""
         if (service.browse(account, {folder, query, unread: onlyUnread, offset: 0, selection: true}))
             operation = "selection"
     }
     function selectPage() {
-        if (busy || syncing || drafts) return
+        if (busy || drafts) return
         openedId = ""
         body = ""
         problem = ""
@@ -193,7 +196,7 @@ Pane {
             feedback.post(archiveBlock, true)
             return
         }
-        if (busy || !selecting || service.busy || (action !== "label" && !batchWritable)) return
+        if (busy || !selecting || service.editBusy || (action !== "label" && !batchWritable)) return
         if ((action === "archive" && !batchArchive) || (action === "trash" && !batchTrash)) return
         const groups = []
         const token = service.draftId()
@@ -230,7 +233,7 @@ Pane {
         const group = batches[0]
         processed = 0
         operation = group.change.label === undefined ? "edit" : "local-label"
-        if (!service.edit(group.account,group.change)) finishBatch(true)
+        if (!submitEdit(group.account, group.change)) finishBatch(true)
     }
     function finishBatch(failed) {
         editError = failed ? qsTr("Confirmed %1 of %2. Sync to check the remaining messages before retrying.").arg(confirmed + processed).arg(batchSize) : ""
@@ -450,7 +453,8 @@ Pane {
     property bool onlyUnread: false
     readonly property bool searchFocused: field.activeFocus
     readonly property string route: unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
-    readonly property bool canEdit: !service?.busy && !!openedId && !!current?.writable && !current.pending && !busy
+    readonly property bool canEdit: !service?.editBusy && !!openedId && !!current?.writable && !current.pending && !busy &&
+        openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     readonly property bool canArchive: canEdit && (!!current.gmail || !!current.canArchive) && !current.trash
     readonly property bool canTrash: canEdit && (!!current.gmail || !!current.canTrash) && !current.trash
     readonly property var sender: unified ? (current ?? service?.accounts[0]) : {account, generation}
@@ -473,12 +477,12 @@ Pane {
         }
     }
     function snooze(seconds) {
-        if (!canLabel || !current.inbox || current.trash) return
+        if (syncing || !canLabel || !current.inbox || current.trash) return
         operation = "manage"
         service.manage(openedAccount,{action:"snooze",generation:openedGeneration,id:openedId,
             previous:current.wake ?? 0, due: seconds ? Math.floor(Date.now()/1000)+seconds : 0})
     }
-    readonly property bool canLabel: !!openedId && !busy && !service?.busy && !!current &&
+    readonly property bool canLabel: !!openedId && !busy && !service?.editBusy && !!current &&
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     function label(name) {
         if (selecting) { bulk("label", name); return }
@@ -536,7 +540,7 @@ Pane {
         if (!account && service.accounts.length && app.restoreConnectedTabs()) return
         if (!account || (!unified && !service.accounts.some(a => a.account === account))) {
             if (service.accounts.length) begin(service.accounts.length === 1 ? service.accounts[0].account : "*")
-        } else if (refreshDue) {
+        } else if (refreshDue && !selecting) {
             refreshDue = false
             request("headers", String(offset), true)
         }
@@ -584,12 +588,20 @@ Pane {
             problem = qsTr("Another account operation is running. Try again shortly.")
         }
     }
+    // A completed move can invalidate the source UID. Explicit read state
+    // also takes precedence over any automatic read queued during sync.
+    property var pendingReadOverride: null
+    function submitEdit(owner, change) {
+        if (!service.edit(owner, change)) return false
+        pendingReadOverride = change.action && !["star", "unstar"].includes(change.action)
+            ? {owner, generation: change.generation, ids: change.ids} : null
+        return true
+    }
     function edit(action) {
-        if (busy || syncing || !current?.writable || current.pending || !openedId ||
-                current.account !== openedAccount || current.id !== openedId || current.generation !== openedGeneration) return
+        if (!canEdit) return
         problem = ""
         operation = "edit"
-        if (!service.edit(openedAccount, {action, ids: [openedId], generation: openedGeneration})) {
+        if (!submitEdit(openedAccount, {action, ids: [openedId], generation: openedGeneration})) {
             operation = ""
             problem = qsTr("Another account operation is running. Try again shortly.")
         }
@@ -790,7 +802,8 @@ Pane {
             if (index >= 0) live.read(index, true)
         }
         function onSyncPage(page) {
-            if (!live.visible || live.app.locked || live.operation === "headers" || page.account !== live.account) return
+            if (!live.visible || live.app.locked || live.selecting || live.editingBatch ||
+                    live.operation === "edit" || live.operation === "headers" || page.account !== live.account) return
             if (live.syncViewKey === JSON.stringify(live.syncView())) live.applyHeaders(page, true)
         }
         function onSyncStopped(failed) {
@@ -801,6 +814,11 @@ Pane {
                 live.processed = count
         }
         function onAccountsLoaded() {
+            // Preserve a selection through ordinary sync refreshes, but never
+            // carry it over to a replacement connection or permission grant.
+            if (live.selecting && live.picked.some(row => !live.service.accounts.some(
+                    owner => owner.account === row.account && owner.generation === row.generation)))
+                live.picked = []
             live.refreshDue = live.visible
             if (live.pendingNotice && !live.editingBatch) Qt.callLater(live.announceBatch)
             Qt.callLater(live.ensure)
@@ -833,6 +851,14 @@ Pane {
                     live.reveal()
                 }
                 return
+            }
+            if (action === "edit" && live.pendingReadOverride) {
+                const edit = live.pendingReadOverride
+                live.pendingReadOverride = null
+                if (!error && edit.owner === name && edit.generation === arg) {
+                    live.viewQueue = live.viewQueue.filter(row => row.account !== name ||
+                        row.generation !== arg || !edit.ids.includes(row.id))
+                }
             }
             if (live.editingBatch && action === live.operation) {
                 const group = live.batches[0]
@@ -974,7 +1000,7 @@ Pane {
                     id: pageBox
                     objectName: "liveSelectPage"
                     visible: live.selecting
-                    enabled: !live.busy && !live.syncing
+                    enabled: !live.busy
                     iconOnly: true
                     // Line the box up with the ones on the rows.
                     Layout.leftMargin: -8
@@ -1174,7 +1200,7 @@ Pane {
                             objectName: "liveSnooze"
                             text: live.current?.wake ? qsTr("Change snooze…") : qsTr("Snooze locally…")
                             glyph: "clock"
-                            enabled: live.messageOpen && live.canLabel && !!live.current?.inbox && !live.current?.trash
+                            enabled: !live.syncing && live.messageOpen && live.canLabel && !!live.current?.inbox && !live.current?.trash
                             onTriggered: Qt.callLater(later.open)
                         }
                         MenuSeparator { padding: 8; contentItem: Divider {} }
@@ -1182,7 +1208,7 @@ Pane {
                             objectName: "liveSelect"
                             text: qsTr("Select all on this page")
                             glyph: "check"
-                            enabled: list.count > 0 && !live.drafts && !live.busy && !live.syncing
+                            enabled: list.count > 0 && !live.drafts && !live.busy
                             onTriggered: Qt.callLater(live.selectPage)
                         }
                         ActionItem {

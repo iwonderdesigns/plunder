@@ -449,11 +449,15 @@ impl Profile {
                 Ok(())
             }
             ["viewed", a] if valid(a) => {
-                println!("{}", self.viewed(a, &Self::input()?)?);
+                let input = Self::input()?;
+                let _guard = self.edit_barrier(false)?;
+                println!("{}", self.viewed(a, &input)?);
                 Ok(())
             }
             ["local-label", a] if valid(a) => {
-                println!("{}", self.local_label(a, &Self::input()?)?);
+                let input = Self::input()?;
+                let _guard = self.edit_barrier(false)?;
+                println!("{}", self.local_label(a, &input)?);
                 Ok(())
             }
             ["save-part", a] if valid(a) => {
@@ -491,9 +495,8 @@ impl Profile {
     }
 }
 
-// A foreground reader and a sync can share an existing encrypted database.
-// Hold the original lock exclusively for setup, edits, drafts and other
-// mutations. Separate locks still serialize readers and serialize syncs.
+// One reader, sync and interactive mailbox edit can share a profile.
+// Setup, drafts and account changes still require exclusive access.
 fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<std::fs::File>)> {
     let open = |name: &str| {
         std::fs::File::options()
@@ -506,6 +509,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
     let busy = |_| io::Error::other("Plunder service already running");
     let lock = open("readonly.lock")?;
     let worker = match args {
+        ["edit" | "local-label", _] => Some("readonly-writer.lock"),
         ["viewed", _]
         | ["discover-archive", _, _]
         | ["sync", _]
@@ -613,7 +617,7 @@ fn provider_commands_reject_mutations() {
 }
 
 #[test]
-fn sync_allows_one_reader_but_excludes_writes_and_duplicate_syncs() {
+fn sync_allows_one_reader_and_one_mailbox_edit_but_excludes_setup() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let create = lock_profile(dir, &["sync", "a"]).unwrap();
@@ -637,6 +641,10 @@ fn sync_allows_one_reader_but_excludes_writes_and_duplicate_syncs() {
         .unwrap();
     let sync = lock_profile(dir, &["sync", "a", "--desktop"]).unwrap();
     let read = lock_profile(dir, &["desktop-read", "a"]).unwrap();
+    let edit = lock_profile(dir, &["edit", "a"]).unwrap();
+    assert!(lock_profile(dir, &["local-label", "a"]).is_err());
+    assert!(lock_profile(dir, &["remove", "a"]).is_err());
+    drop(edit);
     assert!(lock_profile(dir, &["poll", "--desktop"]).is_err());
     assert!(lock_profile(dir, &["tick", "--desktop"]).is_err());
     assert!(lock_profile(dir, &["browse", "*"]).is_err());
