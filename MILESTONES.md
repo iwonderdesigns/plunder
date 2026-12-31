@@ -65,6 +65,7 @@
 - Preferences → Profiles exposes the destination, local clock, next date and removal action. Profile feedback uses toasts.
 - The profile fixture saves and removes a schedule by keyboard and checks invalid clocks, early runs, a second window, missed days and independent profile preferences.
 - A local notification rule stores one exact sender address per account generation. Clearing it leaves the existing All, Starred or Off setting intact.
+- Sync applies the sender rule before counting eligible notifications or choosing a preview. It parses display names and leaves downloaded messages, badges and reminders intact.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

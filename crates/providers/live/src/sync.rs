@@ -69,7 +69,14 @@ struct Alerts<'a> {
     latest: Option<&'a Header>,
 }
 impl<'a> Alerts<'a> {
-    fn record(&mut self, mode: &str, h: &'a Header) {
+    fn record(&mut self, mode: &str, muted: Option<&str>, h: &'a Header) {
+        if let Some(address) = muted
+            && h.sender
+                .parse::<lettre::message::Mailbox>()
+                .is_ok_and(|sender| sender.email.to_string().eq_ignore_ascii_case(address))
+        {
+            return;
+        }
         if mode == "all"
             || (mode == "starred" && (h.starred || h.labels.iter().any(|l| l == "STARRED")))
         {
@@ -419,6 +426,7 @@ impl Profile {
                 |r| r.get(0),
             )?;
             let mode = self.alert_mode(a)?;
+            let muted = self.muted_sender(a)?;
             let now = Utc::now().timestamp();
             let mut arrivals = 0;
             let mut alerts = Alerts::default();
@@ -465,7 +473,7 @@ impl Profile {
                     )?;
                     arrivals += added;
                     if added > 0 {
-                        alerts.record(&mode, h);
+                        alerts.record(&mode, muted.as_deref(), h);
                     }
                 }
                 if !h.unread {
@@ -843,11 +851,11 @@ fn preview_only_uses_the_latest_eligible_arrival() {
         ..Default::default()
     };
     let mut alerts = Alerts::default();
-    alerts.record("off", &newer);
-    alerts.record("starred", &muted);
+    alerts.record("off", None, &newer);
+    alerts.record("starred", None, &muted);
     assert!(alerts.latest.is_none());
-    alerts.record("starred", &newer);
-    alerts.record("starred", &older);
+    alerts.record("starred", None, &newer);
+    alerts.record("starred", None, &older);
     assert_eq!(alerts.count, 2);
     assert_eq!(
         notification_text(&alerts.latest.unwrap().subject, 180),
