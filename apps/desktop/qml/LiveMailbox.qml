@@ -126,6 +126,28 @@ Pane {
     readonly property bool editingBatch: batches.length > 0
     readonly property bool batchWritable: selecting && picked.every(m => m.writable && !m.pending)
     readonly property bool batchArchive: batchWritable && picked.every(m => m.inbox && !m.trash && (m.gmail || m.canArchive))
+    // Explain a blocked selection without silently dropping any targets.
+    readonly property var archiveBlock: {
+        const rows = selecting ? picked : messageOpen && current ? [current] : []
+        const blocked = rows.find(m => !m.writable || m.pending ||
+            (!m.gmail && !m.canArchive) || m.trash || (selecting && !m.inbox))
+        if (!blocked || drafts || editingBatch) return null
+        const owner = service?.accounts.find(a => a.account === blocked.account)
+        if (blocked.pending) return {text: qsTr("A change is pending. Sync the account before archiving.")}
+        if (owner?.status === "revoked" || owner?.status === "disconnected")
+            return {text: qsTr("Sign in to %1 to archive messages.").arg(blocked.account), accounts: true}
+        if (selecting && (!blocked.inbox || blocked.trash))
+            return {text: qsTr("Select only Inbox messages to archive them together.")}
+        if (!blocked.inbox && folder !== "archive" && !blocked.gmail && !blocked.canArchive) return null
+        if (!blocked.writable)
+            return {text: qsTr("%1 is read-only. Choose Allow edits in Accounts to move messages.").arg(blocked.account), accounts: true}
+        if (blocked.trash) return null
+        if (owner?.archiveHelp === "show-all-mail")
+            return {text: qsTr("In Gmail settings, show All Mail in IMAP, then sync %1.").arg(blocked.account)}
+        if (owner?.archiveHelp === "check-archive")
+            return {text: qsTr("Sync %1. If Archive stays unavailable, check the IMAP Archive folder and MOVE support.").arg(blocked.account)}
+        return {text: qsTr("No archive destination for %1. Sync to refresh folders.").arg(blocked.account)}
+    }
     readonly property bool batchTrash: batchWritable && picked.every(m => !m.trash && (m.gmail || m.canTrash))
     function matches(a, b) {
         return a.account === b.account && a.id === b.id && a.generation === b.generation
@@ -1254,6 +1276,31 @@ Pane {
                   qsTr("Sign in again to sync. Downloaded mail is still available.") : ""
             color: theme.colors["status-danger"]
             wrapMode: Text.Wrap
+        }
+        RowLayout {
+            visible: !!live.archiveBlock
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.topMargin: 4
+            Layout.bottomMargin: 4
+            spacing: 8
+            Ink {
+                objectName: "archiveReason"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                muted: true
+                wrapMode: Text.Wrap
+                elide: Text.ElideNone
+                text: live.archiveBlock?.text ?? ""
+            }
+            Tool {
+                objectName: "archiveAccounts"
+                visible: !!live.archiveBlock?.accounts
+                text: qsTr("Accounts…")
+                plain: true
+                onClicked: live.app.preferences()
+            }
         }
         GridLayout {
             id: splitPane
