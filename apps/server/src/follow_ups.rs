@@ -299,15 +299,21 @@ fn request(job: FollowUpJob) -> Option<String> {
         return None;
     }
     let input = if let Some(edit) = job.header.get("edit") {
-        if job.account != AccountId::Work
-            || job.received
+        let indexed = edit.get("index").is_some();
+        if job.received
             || job.header.get("sent").is_some()
-            || edit.as_object()?.len() != 1
+            || edit.as_object()?.len() != if indexed { 2 } else { 1 }
+            || (!indexed && job.account != AccountId::Work)
+            || (indexed && edit["index"].as_u64()? >= job.items.as_array()?.len() as u64)
             || !(edit.get("time")?.is_null() || valid_time(edit["time"].as_i64()?))
         {
             return None;
         }
-        json!({"items":job.items,"edit":edit,"settings":job.header["settings"]})
+        let mut input = json!({"items":job.items,"edit":edit,"settings":job.header["settings"]});
+        if indexed {
+            input["account"] = json!(account);
+        }
+        input
     } else {
         if !permit.allows(Capability::Headers) {
             return None;

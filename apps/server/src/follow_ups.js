@@ -14,12 +14,13 @@
   )) throw Error('Invalid header projection')
   const exact = (value, keys) => value && typeof value === 'object' && !Array.isArray(value) &&
     Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key))
-  const allowed = edit ? ['items', 'edit', 'settings'] :
+  const allowed = edit ? ['account', 'items', 'edit', 'settings'] :
     ['account', 'mail', 'items', 'received', 'sent', 'reminder', 'settings', 'event']
   if (Object.keys(request).some(key => !allowed.includes(key)) ||
       [sent, received].some(flag => flag !== undefined && typeof flag !== 'boolean'))
     throw Error('Unexpected callback fields')
-  if ((edit != null && (!exact(edit, ['time']) ||
+  if ((edit != null && (!(exact(edit, ['time']) && account === 'work' ||
+        exact(edit, ['time', 'index']) && Number.isSafeInteger(edit.index) && !!items[edit.index]) ||
         (edit.time !== null && !Number.isSafeInteger(edit.time)))) ||
       (reminder != null && (sent || received || edit || !exact(reminder, ['time', 'checked']) ||
         !Number.isSafeInteger(reminder.time) || typeof reminder.checked !== 'boolean')))
@@ -55,7 +56,7 @@
     // Locate the public row in its actual view without inspecting private storage.
     const now = Date.now()
     const match = Object.values(ui.sidebar.views).flatMap(view =>
-      view.rows(now).filter(r => r.account === 'work' && r.thread === '1')
+      view.rows(now).filter(r => r.account === account && (edit.index === undefined ? r.thread === '1' : r.id === items[edit.index].id))
         .map(row => ({ row, actions: view.actions })))
     if (match.length !== 1) throw Error('Ambiguous or missing reminder')
     const { row, actions } = match[0]

@@ -315,9 +315,11 @@ impl Store {
             else {
                 continue;
             };
-            rows.push(json!({"account":account,"thread":thread,"messageId":id,
+            rows.push(
+                json!({"account":account,"thread":thread,"messageId":id,"index":index,
                 "time":item["time"],"done":item["done"],"pending":pending,
-                "version":format!("{}:{version}:{index}",account.as_str())}));
+                "version":format!("{}:{version}:{index}",account.as_str())}),
+            );
         }
         Ok(Some(
             json!({"pending":pending,"rows":rows,"revision":version.to_string()}),
@@ -343,22 +345,51 @@ impl Store {
         let Some(agenda) = self.agenda()? else {
             return Ok(false);
         };
+        if agenda["row"]["version"] != version {
+            return Ok(false);
+        }
+        self.queue_reminder_edit(AccountId::Work, None, time)
+    }
+
+    pub fn edit_reminder_for(
+        &self,
+        account: AccountId,
+        version: &str,
+        time: Option<i64>,
+    ) -> io::Result<bool> {
+        self.queue_reminder_edit(account, Some(version), time)
+    }
+
+    fn queue_reminder_edit(
+        &self,
+        account: AccountId,
+        version: Option<&str>,
+        time: Option<i64>,
+    ) -> io::Result<bool> {
+        let Some(agenda) = self.agenda_for(account)? else {
+            return Ok(false);
+        };
+        let rows = agenda["rows"].as_array().unwrap();
+        let Some(row) = rows.iter().find(|r| match version {
+            Some(token) => r["version"] == token,
+            None => r["thread"] == "1",
+        }) else {
+            return Ok(false);
+        };
+        let settings = self.follow_up_preferences_for(account)?;
         if agenda["pending"] == true
-            || agenda["row"]["version"] != version
-            || (time.is_none() && agenda["row"]["done"] == true)
+            || (time.is_none() && row["done"] == true)
+            || settings["options"]["sidebar"] != true
         {
             return Ok(false);
         }
-        let settings = self.follow_up_preferences()?;
-        if settings["options"]["sidebar"] != true {
-            return Ok(false);
-        }
-        let action = json!({"account":"work","edit":{"time":time},"settings":settings["options"]});
+        let index = &row["index"];
+        let action = json!({"account":account,"edit":{"time":time,"index":index},"settings":settings["options"]});
         self.database
             .connection
             .execute(
-                "INSERT INTO follow_up_events(received,header) VALUES(0,?1)",
-                [serde_json::to_vec(&action)?],
+                "INSERT INTO follow_up_events(received,header,account) VALUES(0,?1,?2)",
+                (serde_json::to_vec(&action)?, slot(account)),
             )
             .map_err(unavailable)?;
         Ok(true)
