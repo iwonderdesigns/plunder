@@ -100,6 +100,7 @@
 
 - Review edit compares the latest external result with its original in plain text. Restore uses the normal draft checkpoint and is available only while the result still matches.
 - The desktop fixture checks picker contents, slash expansion with two fields, restoring the original, another editor round trip and preserving the body after failure.
+- Linux Qt compared with Light Compose at 800 × 680, including the connected account selector, snippet picker and comparison sheets. The connected toolbar also includes attachment, spell and editor controls.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
@@ -535,9 +536,9 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 | M5.7 | Connected default aliases and opt-in remote image and tracker reports in Preferences. [Policy fixtures](sdk/privacy.mts) cover optional security findings. | Bundled plugin integration for optional security findings and approved aliases |
 | M5.8 | Native daily profile launch with a durable once-per-day claim and per-account sender mutes. [Automation fixtures](sdk/automation.test.mjs) cover scheduling, preferences and replay. | Route rules through the bundled automation plugin and verify independent plugin configurations |
 | M5.9 | Connected account Focus filters unified mail and alerts. Encrypted message notes, manual tracking and an automatic Waiting for list are available in the reader. | Bundled Focus integration, contact and label filters, linked task notes and plugin disable handling |
-| M5.10 | [Composition fixtures](sdk/composition.mts) cover snippets, local attachment selection, upload consent and recurring approvals. 40359e8 binds approval to recipient roles and message origin across checkpoint replay. | Durable recurring actions and transport reconciliation through the service |
-| M5.11 | [Search fixtures](sdk/search.mts) cover OCR access, unavailable conditions, previews and replay. c489471 applies Focus and mute rules to smart folder arrivals and suppresses replay after unmuting. | Integrate extraction, eviction and smart folder triggers with the encrypted index |
-| M5.12 | [Command fixtures](sdk/commands.mts) cover stale editor results, macro approval, routing and removal. ac13f78 binds each editor session to its original scope and accepts its result only once. | Host command registration, external editor integration and provider execution |
+| M5.10 | Connected snippets support selected text, field expansion and slash commands. [Composition fixtures](sdk/composition.mts) cover uploads and recurring approval. | Authorized uploads, recurring actions and transport reconciliation through the service |
+| M5.11 | Connected smart-folder alerts match unread arrivals by sender or subject, respecting Focus and sender mutes. [Search fixtures](sdk/search.mts) cover OCR and replay. | Integrate extraction, eviction, OCR and full-content triggers with the encrypted index |
+| M5.12 | Native external editing now includes comparison and restore. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | Plugin command registration and approved macro execution |
 
 ### Worker deadline checks
 

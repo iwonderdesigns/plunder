@@ -695,6 +695,25 @@ literal in sender, subject or cached plain text. `notifications ALIAS` lists new
 unread IDs since initial sync, without message contents. These are persistent
 CLI events. Desktop alerts use a separate progress stream.
 
+## Snippets and external edits
+
+In a connected draft, select text and choose **Snippets** in the formatting
+toolbar, or press **Ctrl+Space** in the message body. Choose **New snippet**,
+give it a short name using lowercase letters, digits or hyphens and save.
+Each account can keep 32 snippets of up to 4 KiB each in its encrypted profile.
+
+Try naming a snippet `review` and saving `Please review {{subject}}.` Fill in
+the subject, type `/review` in the body and press **Ctrl+Space**. The expanded
+text stays editable. The picker can also insert a saved snippet or remove it.
+Other fields are `{{recipient}}` and `{{account}}`. Fill required fields before
+inserting. Snippets use the current draft source format.
+
+After a configured external editor changes a connected draft, choose
+**Review edit** to compare the original and current text. Choose **Restore
+original** to replace the changed body or **Keep changes** to return to the
+draft. Comparison is available for the most recent external edit while the
+body still matches its result. It is temporary and closes with the draft.
+
 ## Review a connected draft
 
 Save a plain text draft locally. In **Drafts**, highlight the row using the arrow keys, then
@@ -889,6 +908,14 @@ launch fails, use **Switch** to open the profile manually. Safe mode suspends
 scheduled launches.
 
 ## Smart folders
+
+Choose **Preferences → Notifications → Smart folders only** for a connected
+account to limit alerts to new unread mail matching a saved folder. The
+arrival check uses the sender and subject already in the header. It does
+not download content for matching. An unread-only folder matches every
+new unread message. No saved folders means no new mail alerts in this mode.
+Overlapping folders produce one match per message. Focus, sender mutes and
+quiet hours still apply.
 
 Open an individual connected mailbox and choose **More → Smart folders…**.
 Give the search a name and enter literal text, enable **Unread only**, or use both.
