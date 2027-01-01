@@ -5,6 +5,7 @@ mod edits;
 mod extraction;
 mod follow_ups;
 mod local;
+mod notifications;
 mod outbox;
 pub use extraction::Document;
 mod portable;
@@ -25,6 +26,7 @@ pub struct Store {
     revision: u32,
     latest: Value,
     navigation: Option<window::Navigation>,
+    notification_connections: Option<Vec<(String, String)>>,
     max_bytes: usize,
 }
 
@@ -102,6 +104,7 @@ impl Store {
             mailbox,
             latest: Value::Null,
             navigation: None,
+            notification_connections: None,
             max_bytes,
         };
         store.latest = store.metadata();
@@ -370,12 +373,16 @@ impl Store {
     }
 
     pub fn receive(&mut self, message: Message) -> Result<bool, &'static str> {
+        Ok(self.receive_target(message)?.is_some())
+    }
+
+    pub fn receive_target(&mut self, message: Message) -> Result<Option<MessageKey>, &'static str> {
         let mut next = self.mailbox.clone();
         let Some(target) = next.receive(message)? else {
-            return Ok(false);
+            return Ok(None);
         };
         self.publish(next, Some(target), None, true, None)?;
-        Ok(true)
+        Ok(Some(target))
     }
 
     fn publish(

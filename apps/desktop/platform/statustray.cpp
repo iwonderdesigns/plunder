@@ -64,7 +64,7 @@ QIcon countIcon(int unread, const QIcon &envelope) {
 } // namespace
 
 StatusTray::StatusTray(QQuickWindow *window, const Theme &theme)
-    : window(window), theme(theme) {
+    : window(window) {
   const auto icons = theme.assets().value("icons").toMap();
   auto glyph = [&](const QString &name) {
     auto svg = icons.value(name).toString();
@@ -109,13 +109,6 @@ bool StatusTray::publish() {
 }
 
 void StatusTray::open() { invoke("open"); }
-
-void StatusTray::newMail(const QString &sender, const QString &subject) {
-  const auto title = sender.isEmpty() ? tr("Plunder") : sender;
-  const auto body = !subject.isEmpty() ? subject
-                    : sender.isEmpty() ? tr("New mail") : tr("(No subject)");
-  icon.showMessage(title, body, theme.notificationIcon());
-}
 
 void StatusTray::invoke(const QString &command) {
   QMetaObject::invokeMethod(window, "trayAction", Q_ARG(QVariant, command));

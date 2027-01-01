@@ -237,6 +237,7 @@ pub(super) fn restore_with_salt(
              INSERT INTO pending_follow_up_work SELECT id,items,delivered FROM follow_up_work;
              UPDATE follow_up_preferences SET version=version+1 WHERE id IN (SELECT id FROM follow_up_work);
              DELETE FROM follow_up_work;
+             DELETE FROM notifications;
              COMMIT;",
             )
             .map_err(storage_error)?;

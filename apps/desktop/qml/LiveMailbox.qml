@@ -199,7 +199,7 @@ Pane {
     function selectMatches() {
         if (busy || service.editBusy || drafts || !selecting || total > 5000) return
         problem = ""
-        if (service.browse(account, {folder, query, unread: onlyUnread, offset: 0, selection: true}))
+        if (service.browse(account, Object.assign(browseOptions(0), {selection: true})))
             operation = "selection"
     }
     function selectPage() {
@@ -495,7 +495,7 @@ Pane {
     readonly property bool messageOpen: !!openedId && !selecting && !drafts
     readonly property bool readingNow: operation === "read" || !listShown
     readonly property bool showsActivity: busy || syncing
-    readonly property string viewName: app.views.find(v => v.key === route)?.name ?? account
+    readonly property string viewName: folder === "notification" ? qsTr("New mail") : app.views.find(v => v.key === route)?.name ?? account
     // Times read like the sample mailbox: a clock today, then a day, then a date.
     property double today: midnight()
     function midnight(offset = 0) {
@@ -523,8 +523,17 @@ Pane {
         syncViewKey = syncing ? JSON.stringify(syncView()) : ""
         refreshSyncPages = false
     }
+    property var notificationTargets: []
+    property bool openNotification: false
+    function browseOptions(start) {
+        const options = {folder, query, unread: onlyUnread, offset: start}
+        if (folder === "notification") options.targets = notificationTargets
+        return options
+    }
     function syncView() {
         if (!visible || !account || drafts || selecting) return {}
+        // Never let a normal streamed inbox page replace a notification batch.
+        if (folder === "notification") return {account, folder: "inbox", query: "", unread: false, offset: 0}
         return {account, folder, query, unread: onlyUnread, offset}
     }
     padding: 0
@@ -753,6 +762,10 @@ Pane {
         if (busy) return
         onlyUnread = unread
         query = field.text.trim()
+        if (folder === "notification" && query) {
+            folder = "inbox"
+            notificationTargets = []
+        }
         request("headers", "0")
     }
     // Coalesce fast commits without postponing the first page until sync ends.
@@ -778,8 +791,10 @@ Pane {
             request("headers", String(offset), true)
         }
     }
-    function begin(name, view = name === "*" ? "inbox" : "all") {
+    function begin(name, view = name === "*" ? "inbox" : "all", targets = [], batch = false) {
         clear(true)
+        notificationTargets = targets
+        openNotification = !batch && targets.length === 1
         account = name
         folder = view
         drafts = view === "drafts" || view === "pending"
@@ -812,7 +827,7 @@ Pane {
         const follow = keepOpen && openedId && openedGeneration
         let started
         if (action === "headers" && (follow || folder !== "all" || query || onlyUnread)) {
-            const options = {folder, query, unread: onlyUnread, offset: Number(arg)}
+            const options = browseOptions(Number(arg))
             if (follow)
                 options.anchor = {account: openedAccount, generation: openedGeneration, id: openedId}
             started = service.browse(account, options)
@@ -1011,7 +1026,7 @@ Pane {
             // between writes, also refilling a depleted page from local mail.
             if (refreshDue && pendingMove && !service.foregroundBusy) {
                 refreshDue = false
-                readingEditPage = service.browse(account, {folder, query, unread: onlyUnread, offset})
+                readingEditPage = service.browse(account, browseOptions(offset))
                 if (readingEditPage) return
             }
             Qt.callLater(sendEdits)
@@ -1137,7 +1152,8 @@ Pane {
             field.clear()
             filter(false)
             reveal()
-        } else if (drafts && unified) begin("*")
+        } else if (folder === "notification") begin("*")
+        else if (drafts && unified) begin("*")
         else if (drafts) showDrafts(false)
         else reveal()
     }
@@ -1165,6 +1181,8 @@ Pane {
         } else clear()
     }
     function clear(keepSyncView = false) {
+        notificationTargets = []
+        openNotification = false
         listSelection = ""
         selectOnRefill = false
         draftReview.close()
@@ -1286,6 +1304,7 @@ Pane {
             if (index >= 0) live.read(index, true)
         }
         function onSyncPage(page) {
+            if (live.folder === "notification") return
             if (!live.visible || live.app.locked || live.selecting || live.editingBatch ||
                     page.account !== live.account || live.syncViewKey !== JSON.stringify(live.syncView())) return
             if (live.refreshSyncPages) live.committedPage()
@@ -1457,6 +1476,11 @@ Pane {
                 live.problem = live.editError
                 live.editError = ""
                 live.applyHeaders(result, false)
+                if (live.openNotification) {
+                    live.openNotification = false
+                    const index = live.headers.findIndex(row => live.matches(row, live.notificationTargets[0]))
+                    if (index >= 0) live.read(index)
+                }
             } else if (action === "read" && arg === live.openedId) {
                 live.replyAddress = result.reply ?? ""
                 live.copies = result.cc ?? ""
@@ -2046,7 +2070,8 @@ Pane {
                         width: parent.width - 32
                         visible: !list.count && !live.busy && (!live.syncing || live.syncViewKey !== JSON.stringify(live.syncView()))
                         glyph: "inbox"
-                        title: live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") :
+                        title: live.folder === "notification" ? qsTr("These messages are no longer available.") :
+                            live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") :
                             live.folder === "attachments-images" ? qsTr("No messages with known image attachments.") :
                             live.folder === "attachments-local" ? qsTr("No messages with cached files.") :
                             live.folder === "attachments" ? qsTr("Open messages to discover their attachments.") :

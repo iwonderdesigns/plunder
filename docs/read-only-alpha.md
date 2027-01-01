@@ -23,6 +23,8 @@ Escape cancels a download or returns to the list in narrow windows. A failed
 sync leaves downloaded messages available. Automatic checks and manual sync request one notification for new unread arrivals. An unlocked profile shows the sender and subject by default. Turn off **Show sender and subject** in **Preferences → Notifications** for generic alerts. Initial imports
 are silent. Under **Preferences → Notifications**, choose all new mail, starred only or off for each account. Quiet hours and the master switch still apply.
 
+Click a new mail alert to open the message or see a list of the matching arrivals. Plunder checks each message against the original account and connection. Removing or reconnecting an account prevents a saved alert from opening mail in its replacement. You can use the list while sync continues. If Plunder is locked or you are editing, navigation waits for you to unlock or finish the edit. See [notification restarts and history](decisions/0001-local-service.md#notification-restarts-and-history).
+
 **Preferences → Accounts → View sample mail** switches to the sample
 workspace for this session. Choose **Return to connected mail** to switch back.
 In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is a check every five minutes with 90 days of history. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
@@ -905,7 +907,7 @@ PLUNDER_TEST_GUARD_BIN="$PWD/build/plunderd" cargo test --locked -p plunder-live
 
 ### Reminder alerts and history
 
-With the default persistent profile and the local service running, you can close the last window. The service checks deadlines about once a minute, even on accounts set to manual sync. It groups newly overdue reminders into one generic desktop alert. Sender, subject and account stay private regardless of your mail preview setting. The master switch under **Preferences → Notifications** applies to both reminders and new mail. Per-account new mail filters only affect mail.
+With the default persistent profile and the local service running, you can close the last window. The service checks deadlines about once a minute, even on accounts set to manual sync. It groups newly overdue reminders into one generic desktop alert. Click it to review the current **Follow-ups** list. Sender, subject and account stay private regardless of your mail preview setting. The master switch under **Preferences → Notifications** applies to both reminders and new mail. Per-account new mail filters only affect mail.
 
 The next eligible check catches up after quiet hours, unlocking or service restart. A stopped service cannot send alerts. Isolated profiles using `PLUNDER_RUNTIME_DIR` stay silent. Plunder records the alert before submitting it to the desktop, so an OS rejection or interruption can lose a notification. Active reminders remain available until completed or removed.
 

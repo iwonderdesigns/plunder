@@ -33,13 +33,28 @@ pub struct Header {
 }
 // Only private desktop pipes carry the preview. Normal CLI diagnostics
 // retain the counts-only format even when the same sync code is used.
-pub(super) fn report(mut progress: Value, preview: Option<&Header>) {
+pub(super) fn target(account: &str, generation: &str, id: &str) -> Value {
+    json!({"account":account,"generation":generation,"id":id})
+}
+
+pub(super) fn report(
+    mut progress: Value,
+    preview: Option<&Header>,
+    targets: Vec<Value>,
+    forward: Option<fn(Notification)>,
+) {
     if std::env::var_os("PLUNDER_DESKTOP_PROGRESS").is_some() {
         if let Some(h) = preview {
-            progress["notification"] = json!({
+            let notification = json!({
+                "targets": targets,
                 "sender": notification_text(&h.sender, 96),
                 "subject": notification_text(&h.subject, 180),
             });
+            if let Some(send) = forward {
+                send(Notification::Mail(notification));
+            } else {
+                progress["notification"] = notification;
+            }
         }
         println!("{progress}");
     } else {
@@ -65,7 +80,7 @@ fn notification_text(value: &str, limit: usize) -> String {
 
 #[derive(Default)]
 struct Alerts<'a> {
-    count: usize,
+    ids: Vec<&'a str>,
     latest: Option<&'a Header>,
 }
 impl<'a> Alerts<'a> {
@@ -112,7 +127,7 @@ impl<'a> Alerts<'a> {
         if mode == "all"
             || (mode == "starred" && (h.starred || h.labels.iter().any(|l| l == "STARRED")))
         {
-            self.count += 1;
+            self.ids.push(&h.id);
             if self
                 .latest
                 .is_none_or(|previous| previous.received < h.received)
@@ -535,9 +550,9 @@ impl Profile {
                     )?;
                     arrivals += added;
                     if added > 0 {
-                        let before = alerts.count;
+                        let before = alerts.ids.len();
                         alerts.record_arrival(&mode, &folders, focus.as_ref(), muted.as_deref(), h);
-                        if mode == "smart" && !folders.is_empty() && before == alerts.count {
+                        if mode == "smart" && !folders.is_empty() && before == alerts.ids.len() {
                             let mut eligible = Alerts::default();
                             eligible.record_arrival(
                                 "all",
@@ -546,7 +561,7 @@ impl Profile {
                                 muted.as_deref(),
                                 h,
                             );
-                            if eligible.count > 0 {
+                            if !eligible.ids.is_empty() {
                                 self.defer_matches(a, &h.id, now)?;
                             }
                         }
@@ -569,6 +584,17 @@ impl Profile {
                     params![json!(state).to_string(), a],
                 )?;
             }
+            // Capture the connection identity under the same transaction as the arrival.
+            let targets = if alerts.ids.is_empty() {
+                Vec::new()
+            } else {
+                let connection = self.generation(a)?;
+                alerts
+                    .ids
+                    .iter()
+                    .map(|id| target(a, &connection, id))
+                    .collect()
+            };
             tx.commit()?;
             drop(guard);
             committed();
@@ -600,8 +626,10 @@ impl Profile {
                 }
             }
             report(
-                json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"alerts":alerts.count,"complete":page.done}),
+                json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"alerts":alerts.ids.len(),"complete":page.done}),
                 alerts.latest,
+                targets,
+                alerts.latest.and_then(|_| self.mail_alert.take()),
             );
             if page.done {
                 return Ok(true);
@@ -932,7 +960,7 @@ fn preview_only_uses_the_latest_eligible_arrival() {
     assert!(alerts.latest.is_none());
     alerts.record("starred", None, &newer);
     alerts.record("starred", None, &older);
-    assert_eq!(alerts.count, 2);
+    assert_eq!(alerts.ids.len(), 2);
     assert_eq!(
         notification_text(&alerts.latest.unwrap().subject, 180),
         "One meeting"
@@ -964,12 +992,12 @@ fn sender_mute_keeps_the_latest_other_notification() {
     let mut alerts = Alerts::default();
     alerts.record("all", mute.as_deref(), &person);
     alerts.record("starred", mute.as_deref(), &robot);
-    assert_eq!(alerts.count, 1);
+    assert_eq!(alerts.ids.len(), 1);
     assert_eq!(alerts.latest.unwrap().sender, person.sender);
     rule["address"] = json!("");
     p.manage("a", &rule).unwrap();
     alerts.record("all", p.muted_sender("a").unwrap().as_deref(), &robot);
-    assert_eq!(alerts.count, 2);
+    assert_eq!(alerts.ids.len(), 2);
     assert_eq!(alerts.latest.unwrap().sender, robot.sender);
 }
 
@@ -997,11 +1025,11 @@ fn smart_alerts_match_each_arrival_once_and_respect_sender_mutes() {
     alerts.record_arrival("smart", &[], None, None, &row);
     alerts.record_arrival("smart", &folders, None, Some("maya@example.invalid"), &row);
     alerts.record_arrival("smart", &["absent".into()], None, None, &row);
-    assert_eq!(alerts.count, 0);
+    assert_eq!(alerts.ids.len(), 0);
     alerts.record_arrival("smart", &folders, None, None, &row);
-    assert_eq!(alerts.count, 1);
+    assert_eq!(alerts.ids.len(), 1);
     alerts.record_arrival("smart", &[String::new()], None, None, &row);
-    assert_eq!(alerts.count, 2);
+    assert_eq!(alerts.ids.len(), 2);
 }
 
 #[test]
@@ -1024,7 +1052,7 @@ fn focus_filters_arrivals_before_smart_folder_and_mute_rules() {
         Some("maya@example.invalid"),
         &row,
     );
-    assert_eq!(alerts.count, 0);
+    assert_eq!(alerts.ids.len(), 0);
     alerts.record_arrival("smart", &["maya".into()], Some(&filter), None, &row);
-    assert_eq!(alerts.count, 1);
+    assert_eq!(alerts.ids.len(), 1);
 }

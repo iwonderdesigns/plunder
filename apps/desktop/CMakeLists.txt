@@ -29,13 +29,6 @@ function(setup_client target)
         BASE "${brand_dir}/Brand"
         FILES "${brand_dir}/Brand/ship.svg" "${brand_dir}/Brand/ship-reverse.svg"
     )
-    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
-        qt_add_resources(${target} ${target}_notifications
-            PREFIX "/brand"
-            BASE "${brand_dir}/linux"
-            FILES "${brand_dir}/linux/ship.png" "${brand_dir}/linux/ship-reverse.png"
-        )
-    endif()
     if(TARGET Qt6::WebEngineQuick)
         qt_add_resources(${target} mail_reader PREFIX "/" FILES web/MailWebView.qml)
     endif()
@@ -91,6 +84,9 @@ set_target_properties(plunder_tests PROPERTIES MACOSX_BUNDLE FALSE)
 setup_client(plunder_tests)
 if(APPLE)
     enable_language(OBJCXX)
+    target_sources(plunder-desktop PRIVATE platform/notifications_mac.mm)
+    set_source_files_properties(platform/notifications_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    target_link_libraries(plunder-desktop PRIVATE "-framework UserNotifications" "-framework Foundation")
     if(DEFINED ENV{PLUNDER_SPARKLE_ROOT})
         target_sources(plunder-desktop PRIVATE platform/updater.h platform/updater.mm)
         target_compile_definitions(plunder-desktop PRIVATE PLUNDER_SPARKLE)

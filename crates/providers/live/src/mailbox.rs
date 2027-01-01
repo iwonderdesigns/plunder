@@ -686,7 +686,11 @@ impl Profile {
         page: BrowsePage<'_>,
     ) -> Result<Value> {
         let selection = matches!(page, BrowsePage::Selection);
-        if offset < 0 || query.len() > 1024 || (selection && offset != 0) {
+        let notification = folder == "notification";
+        if offset < 0
+            || query.len() > (if notification { 16384 } else { 1024 })
+            || (selection && offset != 0)
+        {
             return Err(Error::Invalid);
         }
         // "*" cannot be an account alias. The combined view is cache-only
@@ -701,6 +705,7 @@ impl Profile {
         let filter = match folder {
             "all" if query.is_empty() => "NOT inbox OR trash OR wake=0",
             "all" => "1",
+            "notification" if !query.is_empty() => "1",
             "inbox" => "inbox AND NOT trash AND wake=0",
             "attachments" => "has_file AND NOT trash",
             "attachments-local" => {
@@ -751,7 +756,17 @@ impl Profile {
             "SELECT h.*, EXISTS(SELECT 1 FROM waiting_messages w
                 WHERE w.a=h.owner AND w.id=h.id) AS waiting FROM mail_view h"
         };
-        let (predicate, query) = search_predicate(query, attachments);
+        let (predicate, query) = if notification {
+            // Use the same scoped set for paging, refresh and Select all.
+            (
+                "(h.owner,h.generation,h.id) IN (SELECT json_extract(value,'$.account'),
+                json_extract(value,'$.generation'),json_extract(value,'$.id') FROM json_each(?3))"
+                    .to_owned(),
+                query,
+            )
+        } else {
+            search_predicate(query, attachments)
+        };
         let source = format!("{projection} WHERE h.owner = CASE WHEN ?1='*' THEN coalesce((SELECT a FROM focused),h.owner) ELSE ?1 END
              AND (?1<>'*' OR NOT EXISTS(SELECT 1 FROM focused WHERE address<>'' OR label<>'')
                   OR h.id IN (SELECT id FROM focus_matches))
@@ -1455,4 +1470,33 @@ fn attachment_browser_matches_local_filenames_once_per_message() {
         p.browse("*", 0, "all", "Proof.pdf", false).unwrap()["total"],
         0
     );
+}
+
+#[test]
+fn notification_batches_use_exact_account_generation_and_id() {
+    let p = sync::fixtures::profile();
+    p.db.execute_batch(
+        "INSERT INTO headers VALUES('a','same',3,'Ada','One',1,'[]'),
+        ('b','same',2,'Maya','Two',1,'[]'),('b','other',1,'Maya','Three',1,'[]');",
+    )
+    .unwrap();
+    let mut request = json!({"folder":"notification","offset":0,"unread":false,
+        "targets":[sync::target("a",&p.generation("a").unwrap(),"same"),
+                   sync::target("b",&p.generation("b").unwrap(),"other")]});
+    let page = p.desktop_browse("*", &request).unwrap();
+    assert_eq!(page["total"], 2);
+    assert_eq!(page["headers"][0]["account"], "a");
+    assert_eq!(page["headers"][1]["id"], "other");
+    p.db.execute(
+        "UPDATE connections SET generation='replacement' WHERE a='a'",
+        [],
+    )
+    .unwrap();
+    request["selection"] = json!(true);
+    let page = p.desktop_browse("*", &request).unwrap();
+    assert_eq!(page["total"], 1);
+    assert_eq!(page["headers"][0]["id"], "other");
+    p.db.execute("DELETE FROM headers WHERE id='other'", [])
+        .unwrap();
+    assert_eq!(p.desktop_browse("*", &request).unwrap()["total"], 0);
 }

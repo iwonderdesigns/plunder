@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>How Plunder delivers and opens notifications</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;font:14px/1.45 var(--font-sans,system-ui);color:var(--foreground,CanvasText)}
+main{max-width:840px;margin:auto;--edge:var(--border,#b9bec7);--ink:var(--foreground,CanvasText);--soft:var(--muted-foreground,#697586);--service:var(--chart-1,#2662b5);--app:var(--chart-2,#138469);--os:var(--chart-4,#966813)}
+.controls{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:4px 0 18px}
+select{font:inherit;color:var(--ink);background:var(--card,Canvas);border:1px solid var(--edge);padding:7px 8px;border-radius:8px;max-width:100%}
+.flow{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+h2{font-size:17px;letter-spacing:-.35px;line-height:1.35;margin:0 0 14px;display:flex;align-items:center;gap:9px}
+h2 span{font:600 12px var(--font-mono,monospace);color:var(--soft)}
+.node{position:relative;background:var(--card,Canvas);border:1px solid var(--edge);border-radius:var(--radius,12px);padding:16px;min-height:116px}
+.node+.node{margin-top:26px}
+.node+.node:before{position:absolute;content:"";width:1.5px;background:var(--soft);height:17px;top:-24px;left:25px}
+.node+.node:after{content:"";position:absolute;top:-16px;left:21.5px;width:7px;height:7px;border:solid var(--soft);border-width:0 1.5px 1.5px 0;transform:rotate(45deg)}
+small{display:flex;align-items:center;gap:7px;letter-spacing:1.1px;text-transform:uppercase;font-size:10.5px;font-weight:650;color:var(--soft)}
+small:before{display:block;content:"";width:8px;height:8px;border-radius:50%;background:var(--color)}
+.server{--color:var(--service)}.app{--color:var(--app)}.os{--color:var(--os)}
+.server{background:color-mix(in srgb,var(--service) 6%,var(--card,Canvas));border-color:color-mix(in srgb,var(--service) 36%,var(--edge))}
+b{display:block;margin:5px 0 3px;font-size:14.5px;line-height:1.35}
+p{font-size:13px;line-height:1.45;margin:0;color:var(--ink)}
+aside{font-size:12.5px;line-height:1.5;color:var(--soft);border-top:1px solid var(--edge);margin-top:18px;padding:12px 0 0}
+@media(min-width:571px){section{display:grid;grid-row:span 5;grid-template-rows:subgrid;row-gap:0}}
+@media(max-width:570px){.flow{grid-template-columns:auto;gap:25px}.node{min-height:0}.controls{gap:6px}select{font-size:13px}}
+</style>
+<main>
+<div class="controls">
+<select id="system" aria-label="Operating system"><option>Linux</option><option>macOS</option></select>
+<select id="source" aria-label="Notification source"><option>Manual sync</option><option>Background sync</option><option>Follow-up reminder</option><option>Sample delivery</option></select>
+<select id="count" aria-label="Number of messages"><option>One message</option><option>Several messages</option></select>
+<select id="state" aria-label="Desktop state at click"><option>App running</option><option>App closed</option><option>App locked</option><option>Service restarted</option></select>
+</div>
+<div class="flow" aria-live="polite">
+<section>
+<h2><span>01</span> Sending the notification</h2>
+<div class="node app" id="origin"><small></small><b></b><p></p></div>
+<div class="node server"><small>plunderd</small><b>Check the profile’s rules</b><p id="policy"></p></div>
+<div class="node server"><small>plunderd</small><b>Keep the destination private</b><p id="identity"></p></div>
+<div class="node os"><small id="delivery"></small><b>Display the notification</b><p id="post"></p></div>
+</section>
+<section>
+<h2><span>02</span> When the user clicks</h2>
+<div class="node os"><small id="callback"></small><b>Return the notification ID</b><p id="click"></p></div>
+<div class="node server"><small>plunderd</small><b>Look up the destination</b><p id="resolve"></p></div>
+<div class="node app"><small>Desktop app</small><b id="client"></b><p id="activation"></p></div>
+<div class="node app"><small>Desktop app</small><b id="result"></b><p id="detail"></p></div>
+</section>
+</div>
+<aside id="note"></aside>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+function diagram(){
+ const mac=el('system').selectedIndex===1, kind=el('source').selectedIndex, state=el('state').selectedIndex
+ const reminder=kind===2, sample=kind===3, batch=kind<2 && el('count').selectedIndex===1
+ el('count').hidden=kind>=2
+ const source=[
+  ['Desktop app','User starts a sync','After saving the first eligible page, the helper sends a preview and message IDs to plunderd over private IPC.'],
+  ['plunderd','Scheduled check finds mail','The worker reports arrivals over a private pipe. The first eligible page triggers an alert.'],
+  ['plunderd','Follow-ups become due','The background worker groups overdue reminders and records the batch before delivery.'],
+  ['plunderd','Sample reply arrives','The service saves the reply and assigns it a local ID. A replay produces no alert.']
+ ][kind]
+ el('origin').className='node '+(kind?'server':'app')
+ el('origin').querySelectorAll('small,b,p').forEach((n,i)=>n.textContent=source[i])
+ const values={
+ policy:'Stop if alerts are off, quiet hours apply, or the profile is locked. '+(reminder?'Reminders always use generic text.':'Hide the sender and subject if previews are off.'),
+ identity:reminder?'Use a link to Follow-ups. No message details need to leave the service.':sample?'Use the account and local ID assigned when the sample reply was saved.':'Use '+(batch?'each matching message’s':'the message’s')+' account, connection generation and ID. Exclude the preview.',
+ delivery:mac?'macOS · Notification Center':'Linux · D-Bus',
+ post:mac?'Save the destination under a UUID in encrypted SQLite. The app helper submits the UUID and approved preview.':'Send the approved text with an Open action. Save the destination in encrypted SQLite with the returned number, bus ID and sender.',
+ callback:mac?'macOS · Notification Center':'Linux · D-Bus',
+ click:mac?(state===1?'macOS launches Plunder. The app sends the request ID to its profile service.':'macOS activates Plunder. The app sends the request ID to its service.'):state===3?'The restarted service subscribes again. The desktop sends the old alert number and default action over D-Bus.':'The notification service sends ActionInvoked with the alert number and default action to plunderd.',
+ resolve:mac?'Find the UUID in the encrypted profile, even after restart. Remove the record and send the destination to one desktop.':'Match the session bus, sender and alert number. Remove the record and send the destination to one desktop.',
+ client:['Show the existing window',mac?'Prepare the new window':'Start the desktop app','Ask the user to unlock','Resume after restart'][state],
+ activation:[ 'Bring the window forward, even if hidden in the tray. Preserve any open editor.',mac?'The new window receives the destination and waits for the local mailbox to be ready.':'With no desktop connected, plunderd launches the adjacent app and holds the destination until it subscribes.', 'For an earlier alert, wait for authentication before opening mail.','Raise or launch the desktop. The window waits for the mailbox to be ready and unlocked.' ][state],
+ result:reminder?'Open Follow-ups':batch?'Show only the matching messages':'Open the message in the reader',
+ detail:reminder?'Show the current Follow-ups list so the user can review what is still due.':sample?'Select the saved sample reply by account and local ID.':batch?'Show matching rows from the local cache. Skip missing or replaced messages and let the user choose which to read.':'Match the account, generation and ID in the local cache. A missing or replaced message leaves the reader closed.',
+ note:(mac?'Native Notification Center delivery still needs testing on a Mac. ':'Omarchy 4.6.3 delivers live clicks after plunderd restarts. Cards restored from history or after a shell restart lose the action. ')+'Plunder keeps up to 1,024 destinations for up to seven days. A click or reported dismissal removes the destination.'
+ }
+ for(const [id,text] of Object.entries(values))el(id).textContent=text
+}
+document.querySelectorAll('select').forEach(s=>s.addEventListener('change',diagram))
+diagram()
+</script>
+</html>

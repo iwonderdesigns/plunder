@@ -82,7 +82,13 @@ fn valid(alias: &str) -> bool {
 }
 pub type GuardCallback = fn(&str) -> Option<bool>;
 
+pub enum Notification {
+    Mail(Value),
+    Connections(Vec<(String, String)>),
+}
+
 struct Profile {
+    mail_alert: std::cell::Cell<Option<fn(Notification)>>,
     pool: connections::Pool,
     db: Connection,
     namespace: String,
@@ -237,6 +243,7 @@ impl Profile {
             namespace,
             draft_worker: None,
             reminder: None,
+            mail_alert: Default::default(),
             guards: Default::default(),
             #[cfg(test)]
             test_imap: None,
@@ -337,6 +344,15 @@ impl Profile {
             return Err(Error::Invalid);
         }
         serde_json::from_str(&input).map_err(invalid)
+    }
+    fn notification_connections(&self) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.db.prepare(
+            "SELECT a,generation FROM connections JOIN accounts ON alias=a
+             WHERE status NOT IN ('disconnected','revoked') ORDER BY a",
+        )?;
+        Ok(stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?)
     }
     fn generation(&self, a: &str) -> Result<String> {
         self.db
@@ -666,6 +682,7 @@ pub fn run(
     draft_worker: Option<fn(&str) -> Option<String>>,
     reminder: Option<fn(&str) -> Option<String>>,
     guards: &[(plunder_plugin_host::Plugin, GuardCallback)],
+    mail_alert: Option<fn(Notification)>,
 ) -> io::Result<()> {
     if std::env::var_os("PLUNDER_RUNTIME_DIR").is_none()
         || dir.join("password.salt").try_exists()?
@@ -699,7 +716,23 @@ pub fn run(
                 return Ok(());
             }
             p.draft_worker=draft_worker; p.reminder=reminder; p.guards.extend(guards.iter().copied());
+            if args != ["tick","--background"] && std::env::var_os("PLUNDER_DESKTOP_PROGRESS").is_some() {
+                p.mail_alert.set(mail_alert);
+            }
+            // The registry lives in the service. Reconcile after account changes
+            // and on background checks to catch changes made while it was down.
+            let reconcile = || {
+                if let Some(send) = mail_alert && let Ok(active) = p.notification_connections() {
+                    send(Notification::Connections(active));
+                }
+            };
+            if args == ["tick","--background"] {
+                reconcile();
+            }
             let result=p.command(&args);
+            if result.is_ok() && matches!(args.as_slice(), ["manage"|"disconnect"|"remove"|"reauthorize",_]) {
+                reconcile();
+            }
             // Delivery is separate from the committed provider result. Never
             // turn a worker failure into a request to resend a message.
             if matches!(args.as_slice(),["tick"|"sync"|"poll",..]|["draft",_]) {
@@ -711,14 +744,15 @@ pub fn run(
                 && std::env::var_os("PLUNDER_DESKTOP_PROGRESS").is_some()
                 && matches!(dir.join("desktop.locked").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound)
                 && p.claim_due_reminders(chrono::Utc::now().timestamp())? {
-                sync::report(json!({"remindersDue":true}),None);
+                sync::report(json!({"remindersDue":true}),None,Vec::new(),None);
             }
             if args==["tick","--background"] && !dir.join("desktop.locked").exists() {
                 let _=p.index_one();
                 if std::env::var_os("PLUNDER_DESKTOP_PROGRESS").is_some()
                     && let Ok(alerts)=p.claim_matches(chrono::Utc::now().timestamp())
-                    && let Some((account,latest))=alerts.iter().max_by_key(|(_,h)|h.received) {
-                    sync::report(json!({"account":account,"headers":0,"arrivals":0,"alerts":alerts.len()}),Some(latest));
+                    && let Some((account,_,latest))=alerts.iter().max_by_key(|(_,_,h)|h.received) {
+                    let targets=alerts.iter().map(|(a,g,h)|sync::target(a,g,&h.id)).collect();
+                    sync::report(json!({"account":account,"headers":0,"arrivals":0,"alerts":alerts.len()}),Some(latest),targets,None);
                 }
             }
             result
@@ -860,6 +894,25 @@ fn encrypted_search_and_partial_sync_survive_restart() {
         b"synthetic body"
     );
     assert_eq!(p.sync("a", None), Err(Error::Authorization));
+}
+
+#[test]
+fn notification_connections_follow_current_access() {
+    let p = sync::fixtures::profile();
+    let old = p.generation("a").unwrap();
+    assert_eq!(p.notification_connections().unwrap().len(), 2);
+    p.access("a", true).unwrap();
+    p.db.execute("UPDATE accounts SET status='revoked' WHERE alias='b'", [])
+        .unwrap();
+    let current = p.generation("a").unwrap();
+    assert_ne!(old, current);
+    assert_eq!(
+        p.notification_connections().unwrap(),
+        vec![("a".to_owned(), current)]
+    );
+    p.db.execute("DELETE FROM accounts WHERE alias='a'", [])
+        .unwrap();
+    assert!(p.notification_connections().unwrap().is_empty());
 }
 
 #[test]

@@ -6,11 +6,22 @@ use std::os::unix::fs::MetadataExt;
 
 impl Profile {
     pub(super) fn desktop_browse(&self, a: &str, v: &Value) -> Result<Value> {
+        let folder = field(v, "folder")?;
+        let targets;
+        let query = if folder == "notification" {
+            targets = v["targets"]
+                .as_array()
+                .filter(|rows| !rows.is_empty())
+                .ok_or(Error::Invalid)?;
+            serde_json::to_string(targets).map_err(invalid)?
+        } else {
+            v["query"].as_str().ok_or(Error::Invalid)?.to_owned()
+        };
         self.browse_rows(
             a,
             v["offset"].as_i64().ok_or(Error::Invalid)?,
-            field(v, "folder")?,
-            v["query"].as_str().ok_or(Error::Invalid)?,
+            folder,
+            &query,
             v["unread"].as_bool().ok_or(Error::Invalid)?,
             match (v["selection"] == true, v.get("anchor")) {
                 (true, Some(_)) => return Err(Error::Invalid),

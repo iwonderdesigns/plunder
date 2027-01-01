@@ -1,53 +1,144 @@
-//! Header previews stay inside the notification path, never in process arguments.
+//! Only the preview crosses the OS boundary. Navigation stays in this profile's
+//! service until a desktop claims a click, even with previews switched off.
 use chrono::Timelike;
+use serde_json::{Value, json};
 use std::{
-    path::{Path, PathBuf},
-    time::Duration,
+    path::Path,
+    process::Stdio,
+    sync::Arc,
+    time::{Duration, Instant},
 };
+use tokio::sync::watch;
 
 #[derive(Clone, Debug, Default, PartialEq)]
-pub enum Notice {
-    #[default]
-    NewMail,
-    Mail {
-        sender: String,
-        subject: String,
-    },
-    Reminder,
+pub struct Notice {
+    preview: Option<(String, String)>,
+    target: Value,
 }
 
 impl Notice {
-    fn permitted(self, dir: &Path) -> Option<Self> {
-        let details = super::background::alert_policy(dir, chrono::Local::now().hour())?;
-        Some(if details || self == Self::Reminder {
-            self
-        } else {
-            Self::NewMail
-        })
+    pub fn reminder() -> Self {
+        Self {
+            target: json!({"followUps":true}),
+            ..Default::default()
+        }
     }
 
-    pub fn from_progress(row: &serde_json::Value) -> Self {
-        let info = &row["notification"];
-        Self::Mail {
-            sender: info["sender"].as_str().unwrap_or_default().to_owned(),
-            subject: info["subject"].as_str().unwrap_or_default().to_owned(),
+    pub fn sample(sender: String, subject: String, key: plunder_ipc::MessageKey) -> Self {
+        Self {
+            preview: Some((sender, subject)),
+            target: json!({"sample":key}),
+        }
+    }
+
+    pub(super) fn permitted(mut self, dir: &Path) -> Option<Self> {
+        if !super::background::alert_policy(dir, chrono::Local::now().hour())? {
+            self.preview = None;
+        }
+        Some(self)
+    }
+
+    pub fn from_progress(info: &Value) -> Self {
+        let targets = info["targets"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|m| {
+                Some(json!({
+                    "account":m["account"].as_str()?,
+                    "generation":m["generation"].as_str()?,
+                    "id":m["id"].as_str()?
+                }))
+            })
+            .collect::<Vec<_>>();
+        Self {
+            preview: Some((
+                info["sender"].as_str().unwrap_or_default().to_owned(),
+                info["subject"].as_str().unwrap_or_default().to_owned(),
+            )),
+            target: json!({"messages":targets}),
         }
     }
 
     pub(super) fn lines(&self) -> (&str, &str) {
-        match self {
-            Self::Reminder => ("Plunder", "Follow-ups due. Open Follow-ups to review them."),
-            Self::NewMail => ("Plunder", "New mail"),
-            Self::Mail { sender, subject } => {
-                let title = if sender.is_empty() { "Plunder" } else { sender };
-                let body = if !subject.is_empty() {
-                    subject
-                } else if sender.is_empty() {
-                    "New mail"
-                } else {
-                    "(No subject)"
-                };
-                (title, body)
+        if self.target["followUps"] == true {
+            return ("Plunder", "Follow-ups due. Open Follow-ups to review them.");
+        }
+        let Some((sender, subject)) = &self.preview else {
+            return ("Plunder", "New mail");
+        };
+        let title = if sender.is_empty() { "Plunder" } else { sender };
+        let body = if !subject.is_empty() {
+            subject
+        } else if sender.is_empty() {
+            "New mail"
+        } else {
+            "(No subject)"
+        };
+        (title, body)
+    }
+}
+
+// The desktop helper runs in spawn_blocking. Do not turn an unavailable
+// service into a failed provider commit or retry the arrival.
+pub fn forward(event: plunder_live::Notification) {
+    use plunder_ipc::Operation;
+    let op = match event {
+        plunder_live::Notification::Mail(info) => Operation::NotifyMail(info),
+        plunder_live::Notification::Connections(active) => {
+            Operation::NotificationConnections(active)
+        }
+    };
+    let _ = tokio::runtime::Handle::current().block_on(plunder_ipc::call(op));
+}
+
+pub struct Activations {
+    pending: watch::Sender<Option<(Instant, Value)>>,
+}
+
+impl Default for Activations {
+    fn default() -> Self {
+        Self {
+            pending: watch::channel(None).0,
+        }
+    }
+}
+
+impl Activations {
+    pub fn subscribe(&self) -> watch::Receiver<Option<(Instant, Value)>> {
+        self.pending.subscribe()
+    }
+
+    // A click is a navigation request. Only one window may consume it.
+    pub fn take(&self) -> Option<Value> {
+        let mut next = None;
+        self.pending.send_if_modified(|slot| {
+            next = slot.take();
+            false
+        });
+        next.filter(|(at, _)| at.elapsed() < Duration::from_secs(60))
+            .map(|(_, target)| target)
+    }
+
+    fn open(&self, target: Value, token: Option<String>) {
+        self.pending.send_replace(Some((Instant::now(), target)));
+        if self.pending.receiver_count() == 0 {
+            let Ok(exe) = std::env::current_exe() else {
+                return;
+            };
+            let mut command = std::process::Command::new(exe.with_file_name("plunder-desktop"));
+            if let Some(token) = token {
+                command.env("XDG_ACTIVATION_TOKEN", token);
+            }
+            if let Ok(mut child) = command
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+            {
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
             }
         }
     }
@@ -55,23 +146,48 @@ impl Notice {
 
 pub type Notifier = Box<dyn Fn(Notice) + Send + Sync>;
 
-pub fn for_profile(dir: &Path, isolated: bool) -> Notifier {
+type Mailbox = Arc<std::sync::Mutex<plunder_store::Store>>;
+
+pub fn for_profile(
+    dir: &Path,
+    isolated: bool,
+    activations: Arc<Activations>,
+    mailbox: Mailbox,
+) -> Notifier {
+    if isolated {
+        return Box::new(|_| {});
+    }
     let profile = dir.to_owned();
-    Box::new(move |notice| {
-        if isolated {
-            return;
-        }
-        let dir = profile.clone();
-        tokio::spawn(async move {
-            let Some(notice) = notice.permitted(&dir) else {
+    #[cfg(target_os = "linux")]
+    {
+        let (tx, rx) = std::sync::mpsc::sync_channel(32);
+        std::thread::spawn(move || linux::run(rx, profile, activations, mailbox));
+        Box::new(move |notice| {
+            if tx.try_send(notice).is_err() {
+                eprintln!("Plunder could not queue the desktop notification");
+            }
+        })
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let _ = activations;
+        Box::new(move |notice| {
+            let Some(notice) = notice.permitted(&profile) else {
                 return;
             };
-            if !deliver(notice, dir).await {
-                eprintln!("Plunder could not submit the desktop notification");
-            }
-        });
-    })
+            let mailbox = mailbox.clone();
+            let profile = profile.clone();
+            tokio::spawn(async move {
+                if !deliver(notice, mailbox, &profile).await {
+                    eprintln!("Plunder could not submit the desktop notification");
+                }
+            });
+        })
+    }
 }
+
+#[cfg(target_os = "linux")]
+mod linux;
 
 #[cfg(target_os = "linux")]
 fn escaped(text: &str) -> String {
@@ -149,69 +265,55 @@ fn notification_hints(dark: Option<bool>) -> dbus::arg::PropMap {
     hints
 }
 
-#[cfg(target_os = "linux")]
-async fn deliver(notice: Notice, dir: PathBuf) -> bool {
-    // Keep sender and subject out of ps and /proc. D-Bus interprets body markup.
-    tokio::task::spawn_blocking(move || -> Result<(), dbus::Error> {
-        let bus = dbus::blocking::Connection::new_session()?;
-        let hints = notification_hints(desktop_dark(&bus));
-        // A lock or privacy change while waiting for the portal takes effect
-        // before any mail is handed to the notification server.
-        let Some(notice) = notice.permitted(&dir) else {
-            return Ok(());
-        };
-        let proxy = bus.with_proxy(
-            "org.freedesktop.Notifications",
-            "/org/freedesktop/Notifications",
-            Duration::from_secs(3),
-        );
-        let (title, body) = notice.lines();
-        let _: (u32,) = proxy.method_call(
-            "org.freedesktop.Notifications",
-            "Notify",
-            (
-                "Plunder",
-                0u32,
-                "plunder",
-                title,
-                escaped(body),
-                Vec::<String>::new(),
-                hints,
-                -1i32,
-            ),
-        )?;
-        Ok(())
-    })
-    .await
-    .is_ok_and(|r| r.is_ok())
-}
-
 #[cfg(target_os = "macos")]
-async fn deliver(notice: Notice, _dir: PathBuf) -> bool {
-    use std::process::Stdio;
-    use tokio::{io::AsyncWriteExt, process::Command};
-    // The script is constant. Notification text is data on stdin.
-    const SCRIPT: &str = r#"ObjC.import('Foundation')
-const data = $.NSFileHandle.fileHandleWithStandardInput.readDataToEndOfFile
-const lines = JSON.parse(ObjC.unwrap($.NSString.alloc.initWithDataEncoding(data, $.NSUTF8StringEncoding)))
-const app = Application.currentApplication()
-app.includeStandardAdditions = true
-app.displayNotification(lines[1], {withTitle:lines[0]})"#;
-    let Ok(mut child) = Command::new("/usr/bin/osascript")
-        .args(["-l", "JavaScript", "-e", SCRIPT])
+async fn deliver(notice: Notice, mailbox: Mailbox, profile: &Path) -> bool {
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        process::Command,
+    };
+    // Keep message identity in the service. Only the opaque request identifier
+    // returns from Notification Center when the bundle is opened.
+    let Ok(exe) = std::env::current_exe() else {
+        return false;
+    };
+    let Ok(mut child) = Command::new(exe.with_file_name("plunder-desktop"))
+        .arg("--submit-notification")
         .stdin(Stdio::piped())
-        .stdout(Stdio::null())
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .kill_on_drop(true)
         .spawn()
     else {
         return false;
     };
-    let data = serde_json::to_vec(&notice.lines()).unwrap();
-    matches!(tokio::time::timeout(Duration::from_secs(3),async {
+    // Privacy or lock state may have changed during the permission prompt.
+    let mut ready = child.stdout.take().unwrap();
+    if !matches!(
+        tokio::time::timeout(Duration::from_secs(60), ready.read_u8()).await,
+        Ok(Ok(b'1'))
+    ) {
+        return false;
+    }
+    let Some(notice) = notice.permitted(profile) else {
+        return true;
+    };
+    let Some(token) = mailbox.lock().ok().and_then(|mut store| {
+        store
+            .save_notification(&notice.target, None, super::millis())
+            .ok()
+    }) else {
+        return false;
+    };
+    let (title, body) = notice.lines();
+    let data = serde_json::to_vec(&(title, body, &token)).unwrap();
+    let submitted = matches!(tokio::time::timeout(Duration::from_secs(5),async {
         child.stdin.take().unwrap().write_all(&data).await?;
         child.wait().await
-    }).await, Ok(Ok(status)) if status.success())
+    }).await, Ok(Ok(status)) if status.success());
+    if !submitted && let Ok(store) = mailbox.lock() {
+        let _ = store.take_notification(&token, super::millis());
+    }
+    submitted
 }
 
 #[cfg(test)]
@@ -222,10 +324,8 @@ mod tests {
     fn pending_alert_can_only_lose_detail() {
         let dir = tempfile::tempdir().unwrap();
         let profile = dir.path();
-        let notice = Notice::Mail {
-            sender: "Maya".into(),
-            subject: "Field notes".into(),
-        };
+        let notice = Notice::from_progress(&json!({"sender":"Maya","subject":"Field notes",
+            "targets":[{"account":"lab","generation":"v1","id":"one"}]}));
         let pending = notice.clone().permitted(profile).unwrap();
         assert_eq!(pending, notice);
         let settings = profile.join("notifications.json");
@@ -235,9 +335,10 @@ mod tests {
         )
         .unwrap();
         let private = pending.permitted(profile).unwrap();
-        assert_eq!(private, Notice::NewMail);
+        assert_eq!(private.lines(), ("Plunder", "New mail"));
+        assert_eq!(private.target, notice.target);
         std::fs::remove_file(settings).unwrap();
-        assert_eq!(private.permitted(profile), Some(Notice::NewMail));
+        assert_eq!(private.clone().permitted(profile), Some(private));
         std::fs::write(profile.join("desktop.locked"), "").unwrap();
         assert_eq!(notice.permitted(profile), None);
     }
@@ -275,14 +376,13 @@ mod tests {
     #[test]
     fn previews_and_private_fallback() {
         let row = serde_json::json!({"notification":{"sender":"Maya","subject":"Field notes","body":"private"}});
-        assert_eq!(Notice::from_progress(&row).lines(), ("Maya", "Field notes"));
+        assert_eq!(
+            Notice::from_progress(&row["notification"]).lines(),
+            ("Maya", "Field notes")
+        );
         assert_eq!(Notice::default().lines(), ("Plunder", "New mail"));
         assert_eq!(
-            Notice::Mail {
-                sender: "Maya".into(),
-                subject: String::new()
-            }
-            .lines(),
+            Notice::from_progress(&json!({"sender":"Maya"})).lines(),
             ("Maya", "(No subject)")
         );
         #[cfg(target_os = "linux")]

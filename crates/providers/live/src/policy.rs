@@ -156,7 +156,7 @@ impl Profile {
             "SELECT EXISTS(SELECT 1 FROM submissions WHERE state='scheduled' AND due<=unixepoch())",
             [], |r| r.get::<_, bool>(0))?;
         if sending || !self.due(Utc::now().timestamp())?.is_empty() {
-            sync::report(json!({"started":true}), None);
+            sync::report(json!({"started":true}), None, Vec::new(), None);
             self.tick(None)?;
         }
         Ok(())

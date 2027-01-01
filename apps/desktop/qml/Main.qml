@@ -258,7 +258,9 @@ ApplicationWindow {
     }
     function openReminderMail() {
         const mail = reminderMail
-        if (!mail) return
+        if (mail) openSampleMail(mail)
+    }
+    function openSampleMail(mail) {
         navigate(mail.folder === "inbox" ? "account:" + mail.accountId : mail.folder)
         if (windowed) {
             selectedKey = messageKey(mail)
@@ -563,6 +565,7 @@ ApplicationWindow {
         }
         onBulk_finished: (accepted, changed, revision) => selection.finish(accepted, changed, revision)
         onEdited: (token, accepted, revision, movement) => edits.receipt(token, accepted, revision, movement)
+        onActivated_mail: payload => win.activateMail(JSON.parse(payload))
         onHeaders: payload => win.updateHeaders(JSON.parse(payload))
         onWindowReady: (token, payload) => win.installWindow(token, JSON.parse(payload))
         onHits: (token, payload) => {
@@ -837,6 +840,45 @@ ApplicationWindow {
         preferences: registry.preferences.available,
         quit: registry.quit.available
     })
+    // Restore the window first. Keep a click pending across unlock, initial
+    // account discovery and edits which must finish in their original view.
+    property var pendingActivation: null
+    readonly property bool activationReady: pendingActivation !== null && initialized && visible &&
+        ready && !awaitingAccounts && navigating && !live.localEditor && !live.activeWriter &&
+        !live.pendingMove && (!live.operation || ["headers", "read"].includes(live.operation))
+    onActivationReadyChanged: if (activationReady) Qt.callLater(routeActivation)
+    function activateMail(target) {
+        pendingActivation = target
+        trayAction("open")
+        if (!locked) drawer.close()
+        Qt.callLater(routeActivation)
+    }
+    function routeActivation() {
+        if (!activationReady) return
+        const target = pendingActivation
+        pendingActivation = null
+        if (target.sample) {
+            demoMode = hasConnections
+            tabs.restore()
+            const message = state.messages.find(row => messageKey(row) === messageKey(target.sample))
+            openSampleMail(message ?? Object.assign({folder: "inbox"}, target.sample))
+            // Save the new account after the tab's route binding has updated.
+            tabs.remember()
+        } else if (hasConnections && (target.followUps || target.messages?.length)) {
+            demoMode = false
+            if (target.followUps) live.begin("*", "follow-ups")
+            else live.begin("*", "notification", target.messages, target.batch === true)
+        } else {
+            toast.show(qsTr("This notification is no longer available."), false)
+        }
+    }
+    function notificationResponse(token, dismissed) {
+        if (!dismissed) trayAction("open")
+        if (disconnected) reconnect()
+        if (!backend.notification_response(token, dismissed) && !dismissed && !locked)
+            toast.show(qsTr("Mailbox busy. Try again."), false)
+    }
+
     function trayAction(key) {
         if (locked) {
             if (key === "quit" && !editor.visible) quitService()

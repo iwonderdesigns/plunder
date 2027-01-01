@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 12;
+pub(super) const CURRENT: u32 = 13;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -91,6 +91,14 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
                     .map_err(storage_error)?;
             }
             11 => account_reminders(tx)?,
+            12 => tx
+                .execute_batch(
+                    "CREATE TABLE notifications(
+                    token TEXT PRIMARY KEY NOT NULL, linux_key TEXT UNIQUE, target TEXT NOT NULL,
+                    created INTEGER NOT NULL, expires INTEGER NOT NULL);
+                 CREATE INDEX notification_expiry ON notifications(expires);",
+                )
+                .map_err(storage_error)?,
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;
@@ -112,6 +120,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
         "SELECT id,account,draft,revision,recipient,snapshot,checked,simulation,due,state,attempts FROM outbox LIMIT 0",
         "SELECT id,remote FROM fake_receipts LIMIT 0",
         "SELECT id,remote FROM after_send LIMIT 0",
+        "SELECT token,linux_key,target,created,expires FROM notifications LIMIT 0",
     ] {
         tx.prepare(query).map_err(storage_error)?;
     }

@@ -39,6 +39,9 @@ fn consistent_snapshot_includes_checkpoints_and_requires_fresh_grant() {
         .unwrap();
     store.cache_attachment(PART, DATA).unwrap();
     store.checkpoint(17, Some(save())).unwrap();
+    let alert = store
+        .save_notification(&serde_json::json!({"followUps":true}), None, 0)
+        .unwrap();
     assert!(snapshot(dir.path(), &archive).is_err());
     assert!(!archive.exists());
     drop(store);
@@ -65,6 +68,8 @@ fn consistent_snapshot_includes_checkpoints_and_requires_fresh_grant() {
         0
     );
     let mut restored = open(&target, 7).unwrap();
+    assert_eq!(restored.take_notification(&alert, 1).unwrap(), None);
+    assert!(live.take_notification(&alert, 1).unwrap().is_some());
     assert_eq!(restored.detail(TARGET).unwrap()["body"], BODY);
     assert_eq!(restored.cached_attachment(PART).unwrap().unwrap(), DATA);
     assert_eq!(restored.follow_up_preferences().unwrap()["enabled"], false);

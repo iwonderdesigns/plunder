@@ -33,7 +33,7 @@ impl Drop for Socket {
 }
 
 struct Service {
-    mailbox: Mutex<Store>,
+    mailbox: Arc<Mutex<Store>>,
     changes: watch::Sender<()>,
     stop: Notify,
     new_mail: notifications::Notifier,
@@ -69,6 +69,7 @@ fn millis() -> i64 {
 impl Service {
     fn maintain(&self) -> io::Result<()> {
         let mut store = self.mailbox()?;
+        store.expire_notifications(millis())?;
         if store.wake_due(millis()).map_err(io::Error::other)? {
             self.changes.send_replace(());
         }
@@ -156,19 +157,18 @@ impl Service {
 
     fn receive_sample(&self) -> Reply {
         let reply = plunder_fake::reply();
-        let notice = notifications::Notice::Mail {
-            sender: reply.sender.clone(),
-            subject: reply.subject.clone(),
-        };
-        let (received, revision) = {
+        let sender = reply.sender.clone();
+        let subject = reply.subject.clone();
+        let (target, revision) = {
             let mut state = self.mailbox.lock().map_err(|_| "mailbox unavailable")?;
-            let received = state.receive(reply)?;
-            (received, state.latest()["revision"].clone())
+            let target = state.receive_target(reply)?;
+            (target, state.latest()["revision"].clone())
         };
-        if received {
+        let received = target.is_some();
+        if let Some(key) = target {
             self.changes.send_replace(());
             self.worker.wake.notify_one();
-            (self.new_mail)(notice);
+            (self.new_mail)(notifications::Notice::sample(sender, subject, key));
         }
         Ok(json!({"received":received, "revision":revision}))
     }
@@ -343,7 +343,28 @@ impl Service {
                 self.stop.notify_one();
                 return Ok(());
             }
-            Operation::Watch { session } => {
+            Operation::NotificationConnections(active) => {
+                self.mailbox()?.reconcile_notifications(&active)?;
+                Ok(json!({}))
+            }
+            Operation::NotifyMail(info) => {
+                (self.new_mail)(notifications::Notice::from_progress(&info));
+                Ok(json!({}))
+            }
+            Operation::NotificationResponse { token, dismissed } => {
+                #[cfg(target_os = "macos")]
+                {
+                    let target = self.mailbox()?.take_notification(&token, millis())?;
+                    if !dismissed && let Some(target) = target {
+                        jobs.activations.open(target, None);
+                    }
+                }
+                #[cfg(not(target_os = "macos"))]
+                let _ = (token, dismissed);
+                Ok(json!({}))
+            }
+            Operation::Watch { session, desktop } => {
+                let mut activation = desktop.then(|| jobs.activations.subscribe());
                 let _recovery = RecoverOnDisconnect(self, session);
                 let mut changes = self.changes.subscribe();
                 let mut progress = jobs.state.subscribe();
@@ -351,11 +372,18 @@ impl Service {
                 loop {
                     let mut update = self.watch_update()?;
                     update["backgroundMail"] = progress.borrow_and_update().clone();
+                    if let Some(receiver) = &mut activation {
+                        receiver.mark_unchanged();
+                        if let Some(target) = jobs.activations.take() {
+                            update["activation"] = target;
+                        }
+                    }
                     send(&mut stream, Ok(update)).await?;
                     tokio::select! {
                         _ = stream.read(&mut disconnect) => return Ok(()),
                         _ = changes.changed() => {}
                         _ = progress.changed() => {}
+                        _ = async { activation.as_mut().unwrap().changed().await }, if desktop => {}
                     }
                 }
             }
@@ -523,9 +551,19 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
     if provider {
         if !matches!(
             args[1].to_str(),
-            Some("draft" | "tick" | "check-send-setup" | "manage" | "sync" | "poll")
+            Some(
+                "draft"
+                    | "tick"
+                    | "check-send-setup"
+                    | "manage"
+                    | "sync"
+                    | "poll"
+                    | "disconnect"
+                    | "remove"
+                    | "reauthorize"
+            )
         ) {
-            return plunder_live::run(dir, &args[1..], None, None, &[]);
+            return plunder_live::run(dir, &args[1..], None, None, &[], None);
         }
         let dir = dir.to_owned();
         return tokio::task::spawn_blocking(move || {
@@ -539,6 +577,7 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
                     (Plugin::Subject, subject_check::check),
                     (Plugin::Placeholders, subject_check::placeholders),
                 ],
+                Some(notifications::forward),
             )
         })
         .await
@@ -645,18 +684,6 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
     let listener = UnixListener::bind(&path)?;
     let _cleanup = Socket(path.clone());
     fs::set_permissions(&path, fs::Permissions::from_mode(0o600))?;
-    let service = Arc::new(Service {
-        mailbox: Mutex::new(mailbox),
-        changes: watch::channel(()).0,
-        stop: Notify::new(),
-        worker: follow_ups::Worker::default(),
-        new_mail: notifications::for_profile(
-            dir,
-            std::env::var_os("PLUNDER_RUNTIME_DIR").is_some(),
-        ),
-    });
-    let extractor = tokio::spawn(extraction::run(service.clone()));
-    let worker = tokio::spawn(service.clone().run_follow_ups());
     let persistent = !password_mode && std::env::var_os("PLUNDER_DISPOSABLE_SAMPLE").is_none();
     let jobs = Arc::new(background::Background::new(
         persistent,
@@ -665,6 +692,21 @@ async fn service_main(mut args: Vec<PathBuf>) -> io::Result<()> {
             && sync.is_none()
             && std::env::var_os("PLUNDER_SAFE_MODE").is_none(),
     )?);
+    let mailbox = Arc::new(Mutex::new(mailbox));
+    let service = Arc::new(Service {
+        mailbox: mailbox.clone(),
+        changes: watch::channel(()).0,
+        stop: Notify::new(),
+        worker: follow_ups::Worker::default(),
+        new_mail: notifications::for_profile(
+            dir,
+            std::env::var_os("PLUNDER_RUNTIME_DIR").is_some(),
+            jobs.activations.clone(),
+            mailbox,
+        ),
+    });
+    let extractor = tokio::spawn(extraction::run(service.clone()));
+    let worker = tokio::spawn(service.clone().run_follow_ups());
     let background = jobs.run(dir, &service.new_mail);
     tokio::pin!(background);
     let slots = Arc::new(Semaphore::new(CLIENTS));
@@ -769,7 +811,7 @@ mod tests {
     #[test]
     fn failed_delivery_stays_silent() {
         let service = Service {
-            mailbox: Mutex::new(Store::disposable(vec![], plunder_fake::NOW, 1).unwrap()),
+            mailbox: Mutex::new(Store::disposable(vec![], plunder_fake::NOW, 1).unwrap()).into(),
             changes: watch::channel(()).0,
             stop: Notify::new(),
             worker: follow_ups::Worker::default(),
@@ -791,7 +833,7 @@ mod tests {
         )
         .unwrap();
         let service = Service {
-            mailbox: Mutex::new(mailbox),
+            mailbox: Mutex::new(mailbox).into(),
             changes: watch::channel(()).0,
             stop: Notify::new(),
             worker: follow_ups::Worker::default(),

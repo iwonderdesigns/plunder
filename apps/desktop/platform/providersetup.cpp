@@ -113,21 +113,8 @@ ProviderSetup::~ProviderSetup() {
 
 void ProviderSetup::syncReport(const QJsonObject &row) {
   if (syncCanceled) return;
-  if (!notified && row["alerts"].toInt(row["arrivals"].toInt()) > 0) {
-    notified = true;
-    if (notifyAt(QTime::currentTime().hour()) && !QFileInfo::exists(directory + "/desktop.locked")) {
-      const auto preview = options.value("details", true).toBool()
-          ? row["notification"].toObject() : QJsonObject{};
-      emit newMail(preview["sender"].toString(), preview["subject"].toString());
-    }
-  }
   processed += row["headers"].toInt();
   emit syncProgress();
-}
-
-bool ProviderSetup::notifyAt(int hour) const {
-  return options.value("enabled").toBool()
-      && (!options.value("quiet").toBool() || (hour >= 7 && hour < 22));
 }
 
 void ProviderSetup::setAlerts(bool enabled, bool quiet, bool details) {
@@ -545,7 +532,6 @@ void ProviderSetup::startSync(const QStringList &args, const QVariantMap &view) 
   syncCanceled = false;
   syncPending = true;
   processed = 0;
-  notified = false;
   emit syncProgress();
   emit changed();
   syncProcess.start(program, args);

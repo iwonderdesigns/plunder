@@ -591,7 +591,7 @@ mod tests {
             plunder_store::Store::disposable(messages, plunder_fake::NOW, plunder_ipc::MAX_PAYLOAD)
                 .unwrap();
         let service = Service {
-            mailbox: std::sync::Mutex::new(store),
+            mailbox: std::sync::Mutex::new(store).into(),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
             new_mail: Box::new(|_| {}),
@@ -658,7 +658,7 @@ mod tests {
             plunder_store::Store::disposable(messages, plunder_fake::NOW, plunder_ipc::MAX_PAYLOAD)
                 .unwrap();
         let service = Service {
-            mailbox: std::sync::Mutex::new(store),
+            mailbox: std::sync::Mutex::new(store).into(),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
             new_mail: Box::new(|_| {}),
@@ -729,7 +729,7 @@ mod tests {
             plunder_store::Store::disposable(messages, plunder_fake::NOW, plunder_ipc::MAX_PAYLOAD)
                 .unwrap();
         let service = Service {
-            mailbox: std::sync::Mutex::new(store),
+            mailbox: std::sync::Mutex::new(store).into(),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
             new_mail: Box::new(|_| {}),
@@ -784,7 +784,7 @@ mod tests {
             plunder_store::Store::disposable(messages, plunder_fake::NOW, plunder_ipc::MAX_PAYLOAD)
                 .unwrap();
         let service = Arc::new(Service {
-            mailbox: std::sync::Mutex::new(store),
+            mailbox: std::sync::Mutex::new(store).into(),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
             new_mail: Box::new(|_| panic!("unexpected new mail notification")),
@@ -851,7 +851,7 @@ mod tests {
         store.enable_follow_ups(true).unwrap();
         store.receive(plunder_fake::reply()).unwrap();
         Service {
-            mailbox: std::sync::Mutex::new(store),
+            mailbox: std::sync::Mutex::new(store).into(),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
             new_mail: Box::new(|_| {}),
@@ -950,7 +950,7 @@ mod tests {
         unknown.provider_id = Some("unmapped".into());
         store.receive(unknown).unwrap();
         let service = Arc::new(Service {
-            mailbox: std::sync::Mutex::new(store),
+            mailbox: std::sync::Mutex::new(store).into(),
             changes: tokio::sync::watch::channel(()).0,
             stop: Notify::new(),
             new_mail: Box::new(|_| {}),

@@ -61,6 +61,10 @@ mod ffi {
         #[qinvokable]
         fn check_mail(&self) -> bool;
         #[qinvokable]
+        fn notification_response(&self, token: &QString, dismissed: bool) -> bool;
+        #[qsignal]
+        fn activated_mail(self: Pin<&mut Self>, payload: QString);
+        #[qinvokable]
         fn stop_mail(&self, run: u32) -> bool;
         #[qinvokable]
         fn fetch(&self, token: u32, key: &QString);
@@ -199,6 +203,16 @@ impl ffi::Mailbox {
                         {
                             return Ok(());
                         }
+                        // A click can arrive without a change to the mailbox revision.
+                        if let Some(target) = event.get("activation") {
+                            let target = target.to_string();
+                            if gui
+                                .queue(move |obj| obj.activated_mail(QString::from(&target)))
+                                .is_err()
+                            {
+                                return Ok(());
+                            }
+                        }
                         let next = event["revision"]
                             .as_u64()
                             .ok_or_else(|| io::Error::other("invalid revision"))?;
@@ -312,7 +326,9 @@ impl ffi::Mailbox {
                             }
                             Operation::FollowUps(ipc::FollowUps::EditAccount { .. }) => "revise",
                             Operation::FollowUps(_) => "remind",
-                            Operation::CheckMail | Operation::StopMail { .. } => "",
+                            Operation::NotificationResponse { .. }
+                            | Operation::CheckMail
+                            | Operation::StopMail { .. } => "",
                             Operation::Shutdown => {
                                 ipc::call(op).await?;
                                 let _ = gui.queue(|obj| obj.stopped());
@@ -532,6 +548,16 @@ impl ffi::Mailbox {
         self.commands
             .as_ref()
             .is_some_and(|tx| tx.try_send(op).is_ok())
+    }
+
+    fn notification_response(&self, token: &QString, dismissed: bool) -> bool {
+        self.commands.as_ref().is_some_and(|tx| {
+            tx.try_send(Operation::NotificationResponse {
+                token: token.to_string(),
+                dismissed,
+            })
+            .is_ok()
+        })
     }
 
     fn check_mail(&self) -> bool {

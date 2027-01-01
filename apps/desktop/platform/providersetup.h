@@ -40,7 +40,6 @@ public:
   ~ProviderSetup() override;
   QVariantMap alerts() const { return options; }
   bool alertError() const { return failedSave; }
-  bool notifyAt(int hour) const;
   Q_INVOKABLE void setAlerts(bool enabled, bool quiet, bool details);
   bool awaitingAccounts() const { return unresolved; }
   bool syncing() const { return syncPending || serviceSync; }
@@ -90,7 +89,6 @@ signals:
   void syncProgress();
   void syncPage(const QVariantMap &page);
   void syncStopped(bool failed);
-  void newMail(const QString &sender, const QString &subject);
   void mailReady(const QString &operation, const QString &account,
                  const QString &argument, const QVariantMap &result, const QString &error);
 
@@ -142,7 +140,6 @@ private:
   QVariantMap options{{"enabled", true}, {"quiet", false}, {"details", true}};
   bool unresolved = false;
   bool failedSave = false;
-  bool notified = false;
   bool pending = false;
   bool canceled = false;
 };

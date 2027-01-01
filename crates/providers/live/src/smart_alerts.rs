@@ -38,7 +38,7 @@ impl Profile {
 impl Profile {
     // Claim a bounded batch under the writer lock. Two desktop windows can
     // never deliver the same match, even after the source is re-indexed.
-    pub(super) fn claim_matches(&self, now: i64) -> Result<Vec<(String, sync::Header)>> {
+    pub(super) fn claim_matches(&self, now: i64) -> Result<Vec<(String, String, sync::Header)>> {
         let tx = rusqlite::Transaction::new_unchecked(
             &self.db,
             rusqlite::TransactionBehavior::Immediate,
@@ -57,6 +57,7 @@ impl Profile {
                     params![a, id],
                     |r| {
                         Ok(sync::Header {
+                            id: id.clone(),
                             sender: r.get(0)?,
                             subject: r.get(1)?,
                             received: r.get(2)?,
@@ -81,7 +82,7 @@ impl Profile {
                     )?;
                     continue;
                 }
-                alerts.push((a.clone(), h));
+                alerts.push((a.clone(), self.generation(&a)?, h));
             }
             tx.execute(
                 "DELETE FROM pending_matches WHERE a=? AND id=?",

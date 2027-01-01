@@ -34,12 +34,24 @@
 #include <cstdio>
 #include <optional>
 
+#ifdef Q_OS_MACOS
+int submitNotification();
+void installNotifications();
+void attachNotifications(QObject *window);
+#endif
+
 int main(int argc, char *argv[]) {
   // Answer without a display.
   if (argc == 2 && qstrcmp(argv[1], "--version") == 0) {
     std::puts("plunder-desktop " PLUNDER_VERSION);
     return 0;
   }
+#ifdef Q_OS_MACOS
+  if (argc == 2 && qstrcmp(argv[1], "--submit-notification") == 0)
+    return submitNotification();
+  if (!qEnvironmentVariableIsSet("PLUNDER_RUNTIME_DIR") && !qEnvironmentVariableIsSet("OMARCHY_LOOK_SCREENSHOT"))
+    installNotifications();
+#endif
   // Qt can contact the Wayland desktop portal during construction. Register
   // the desktop ID before that first use of the session bus.
   QGuiApplication::setDesktopFileName("plunder");
@@ -148,14 +160,13 @@ int main(int argc, char *argv[]) {
   }
 #endif
 
+#ifdef Q_OS_MACOS
+  attachNotifications(engine.rootObjects().first());
+#endif
   std::optional<StatusTray> tray;
   if (launch) {
     auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     if (window && tray.emplace(window, theme).publish()) {
-      QObject::connect(&providers, &ProviderSetup::newMail, &*tray,
-                       [&](const QString &sender, const QString &subject) {
-        if (!lock || !lock->locked()) tray->newMail(sender, subject);
-      });
       QObject::connect(&*launch, &TrayLaunch::requested, &*tray, &StatusTray::open);
       app.setQuitOnLastWindowClosed(false);
     } else {

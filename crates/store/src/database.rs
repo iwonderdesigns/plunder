@@ -311,7 +311,7 @@ impl Database {
 mod tests {
     macro_rules! drop_local_search {
         () => {
-            "ALTER TABLE follow_up_events DROP COLUMN account;
+            "DROP TABLE notifications; ALTER TABLE follow_up_events DROP COLUMN account;
         DELETE FROM follow_up_preferences WHERE id=2;
         ALTER TABLE follow_up_work DROP COLUMN scope;
         DROP TABLE search_history; DROP TABLE smart_folders; DROP TABLE search_options;
@@ -323,6 +323,7 @@ mod tests {
     mod backups;
     mod edits;
     mod local_search;
+    mod notifications;
     mod offline;
     mod outbox;
     mod paging;

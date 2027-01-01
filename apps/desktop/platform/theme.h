@@ -1,6 +1,5 @@
 #pragma once
 #include <QFileSystemWatcher>
-#include <QIcon>
 #include <QTimer>
 #include <QVariantMap>
 
@@ -17,7 +16,6 @@ public:
   QVariantMap assets() const { return data; }
   QVariantMap omarchy() const { return live; }
   QString systemPalette() const;
-  QIcon notificationIcon() const;
   QString choice() const { return selected; }
   void setChoice(QString name);
 signals:

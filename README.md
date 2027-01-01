@@ -278,7 +278,7 @@ Sync is off by default. Choose a local path outside the profile, optionally in a
 
 ### Start at login
 
-On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. In **Preferences → Notifications**, toggle generic tray alerts for connected mail or pause alerts from 10 PM to 7 AM. The reading defaults in General are read-only previews.
+On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. In **Preferences → Notifications**, toggle desktop alerts for connected mail or pause alerts from 10 PM to 7 AM. The reading defaults in General are read-only previews.
 
 Plunder writes a per-user LaunchAgent (`~/Library/LaunchAgents/com.iwonderdesigns.plunder.login.plist`) or XDG autostart entry (`$XDG_CONFIG_HOME/autostart/com.iwonderdesigns.plunder.login.desktop`, normally under `~/.config`). It starts the desktop with `--background` and leaves the window hidden. Without a tray, the desktop exits after connecting to the service.
 
@@ -328,7 +328,13 @@ On a fresh profile, the first delivery adds Maya’s fictional **Re: Winter fiel
 
 The default service requests one notification after saving the reply. Unlocked profiles show the sender and subject by default. To keep those details out of new alerts and desktop notification history, turn off **Preferences → Notifications → Show sender and subject**. Plunder suppresses new alerts while locked. Previously delivered alerts may remain in your desktop history.
 
-Automatic checks use the Linux desktop notification service over D-Bus or macOS `osascript`. Manual sync uses the Qt tray. OS permissions and Focus settings can suppress alerts. The background service stays silent when `PLUNDER_RUNTIME_DIR` is set.
+The local service handles alerts for both automatic checks and manual sync. Click an alert to open one message, see the matching messages together or review **Follow-ups**. Plunder brings the window forward or starts the desktop if needed. Unlock before viewing mail. The [interactive diagram](docs/notifications.html) shows both delivery and click handling.
+
+Linux requires a desktop notification service with action support for clicks. macOS uses Notification Center through the Plunder app bundle. OS permissions and Focus settings can suppress alerts. Profiles started with `PLUNDER_RUNTIME_DIR` stay silent.
+
+The encrypted profile keeps up to 1,024 notification destinations for up to seven days across restarts and upgrades. A click or a reported dismissal removes the destination. Plunder never reposts old alerts.
+
+On Omarchy 4.6.3, you can click a live notification after `plunderd` restarts in the same desktop session. Cards replayed from history or restored after Omarchy Shell restarts lose the action that opens the original mail. Other Linux desktops must also deliver the click to the new service connection. See [restart behavior and verification](docs/decisions/0001-local-service.md#notification-restarts-and-history).
 
 With a tray, expect one live subscription while the window is closed. Without a tray, expect zero after the last client exits. For an isolated repeatable check, run `bin/test -R '^desktop$'`. On macOS, run `QT_QPA_PLATFORM=cocoa QT_QUICK_CONTROLS_STYLE=Basic build/plunder_tests statusTray deliveryWhileClosed` after building to exercise the native Close Window and Quit commands. See the [background delivery check](docs/decisions/0001-local-service.md#background-delivery-check).
 
@@ -431,7 +437,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Automatic two-way provider draft synchronization, importing Sent mail from other IMAP clients, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
 - Connected Follow-ups for messages sent by other clients and a full timeline of repeated completions (section 10)
 - Server-side search, automatic discovery, and push sync
-- Pause syncing, Linux fingerprint unlock, custom notification schedules and interactive alerts (Tray-Notifications)
+- Pause syncing, Linux fingerprint unlock, custom notification schedules and Archive and Reply buttons on alerts (Tray-Notifications)
 - Full sender styling, clickable links, trusted sender and domain controls, and inline attachment previews (section 8, Mail content and trust)
 - In-place rich rendering, continuous spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
 - Multi-account smart folders, advanced query editing, document text results and search history

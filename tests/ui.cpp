@@ -791,8 +791,7 @@ private slots:
     QTest::keyClick(app.win, Qt::Key_Space);
     ProviderSetup restored(app.dir.path());
     QVERIFY(!restored.alerts()["details"].toBool());
-    QVERIFY(!restored.notifyAt(22) && !restored.notifyAt(6));
-    QVERIFY(restored.notifyAt(7) && restored.notifyAt(21));
+    QVERIFY(restored.alerts()["quiet"].toBool());
     if (const auto path = qEnvironmentVariable("PLUNDER_ALERT_CAPTURE"); !path.isEmpty()) {
       QTest::qWait(150);
       QVERIFY(app.win->grabWindow().save(path));
@@ -803,7 +802,7 @@ private slots:
     QTRY_VERIFY(!app.item("quietHours")->isEnabled());
     QVERIFY(!details->isEnabled());
     QCOMPARE(app.item("quietHours")->opacity(), 0.5);
-    QVERIFY(!app.providers.notifyAt(12));
+    QVERIFY(!app.providers.alerts()["enabled"].toBool());
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
@@ -1548,6 +1547,108 @@ private slots:
     QVERIFY(!login.enabled());
     QVERIFY(!toggle->property("checked").toBool());
     QVERIFY(!login.help().isEmpty());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void notificationActivation() {
+    Desktop app;
+    AppLock lock(app.dir.path(), [](auto callback) { callback(true); });
+    QVERIFY(lock.lock());
+    QVERIFY(app.open(false, nullptr, true, &lock));
+    app.win->resize(800, 1000);
+    const QVariantMap target{{"accountId", "personal"}, {"id", 3}};
+    app.call("activateMail", QVariantMap{{"sample", target}});
+    auto *shield = app.win->findChild<QQuickWindow *>("lockWindow");
+    QTRY_VERIFY(shield && shield->isVisible());
+    QVERIFY(!app.win->isVisible());
+    QVERIFY(app.win->property("requestedContent").toString().isEmpty());
+    lock.unlock();
+    QTRY_VERIFY(app.win->isVisible());
+    QTRY_COMPARE(app.current("accountId").toString(), QString("personal"));
+    QTRY_COMPARE(app.current("id").toInt(), 3);
+    QTRY_VERIFY(app.win->property("reading").toBool());
+    QFile savedTab(app.layoutPath);
+    QVERIFY(savedTab.open(QIODevice::ReadOnly));
+    QVERIFY(savedTab.readAll().contains("account:personal"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.win->property("reading").toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void notificationDuringSync() {
+    Desktop app;
+    QVERIFY(QFile(app.dir.filePath("readonly.sqlite")).open(QIODevice::WriteOnly));
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+  status)
+    echo '{"account":"a","generation":"v1","status":"connected"}'
+    echo '{"account":"b","generation":"v2","status":"connected"}' ;;
+  browse)
+    input=$(cat)
+    a='{"account":"a","generation":"v1","id":"same","sender":"Ada","subject":"First","received":1798479001}'
+    b='{"account":"b","generation":"v2","id":"same","sender":"Maya","subject":"Second","received":1798479000}'
+    case "$input" in
+      *'"folder":"notification"'*'"generation":"old"'*) rows=; count=0 ;;
+      *'"folder":"notification"'*'"targets":'*'"v1"'*'"v2"'*) rows="$a,$b"; count=2 ;;
+      *'"folder":"notification"'*'"targets":'*'"v2"'*) rows="$b"; count=1 ;;
+      *) rows="$a"; count=1 ;;
+    esac
+    echo '{"account":"*","status":"local","offset":0,"total":'"$count"',"headers":['"$rows"']}' ;;
+  desktop-read)
+    test "$3" = b
+    cat > read-request
+    while test ! -e release; do sleep 0.02; done
+    echo '{"text":"Second issue"}' ;;
+  *) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open());
+    app.win->resize(800, 1000);
+    auto *live = app.win->property("connectedMail").value<QObject *>();
+    auto *list = app.item("liveList");
+    QTRY_VERIFY(list && list->hasActiveFocus());
+    const QVariantMap first{{"id", "same"}, {"account", "a"}, {"generation", "v1"}};
+    const QVariantMap second{{"id", "same"}, {"account", "b"}, {"generation", "v2"}};
+    auto activate = [&](QVariantList targets) {
+      app.call("activateMail", QVariantMap{{"messages", targets}});
+    };
+    app.providers.serviceProgress(true, 12, false, false);
+    activate({second});
+    QTRY_COMPARE(live->property("openedAccount").toString(), QString("b"));
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("read-request")));
+    QVERIFY(!list->isVisible());
+    // A second click can replace the pending download without waiting for sync.
+    activate({first, second});
+    QTRY_COMPARE(list->property("count").toInt(), 2);
+    QTRY_VERIFY(list->isVisible() && list->hasActiveFocus());
+    QVERIFY(live->property("openedId").toString().isEmpty());
+    QVERIFY(app.providers.syncing());
+    QVERIFY(QFile(app.dir.filePath("release")).open(QIODevice::WriteOnly));
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_COMPARE(live->property("body").toString(), QString("Second issue"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(list->hasActiveFocus());
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    app.providers.serviceProgress(false, 12, false, false);
+    // The other account was removed after a grouped alert was posted.
+    app.call("activateMail", QVariantMap{{"messages", QVariantList{second}}, {"batch", true}});
+    QTRY_VERIFY(!app.providers.foregroundBusy() && list->property("count").toInt() == 1);
+    QVERIFY(list->isVisible() && live->property("openedId").toString().isEmpty());
+    auto stale = second;
+    stale["generation"] = "old";
+    activate({stale});
+    QTRY_VERIFY(!app.providers.foregroundBusy() && !list->property("count").toInt());
+    QVERIFY(live->property("openedId").toString().isEmpty());
+    app.call("activateMail", QVariantMap{{"followUps", true}});
+    QTRY_COMPARE(live->property("folder").toString(), QString("follow-ups"));
+    QTRY_VERIFY(!app.providers.foregroundBusy() && list->property("count").toInt() == 1);
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
@@ -4833,7 +4934,6 @@ esac
     auto *live = app.win->property("connectedMail").value<QObject *>();
     QVERIFY(list && live);
     QTRY_VERIFY(list->hasActiveFocus());
-    QSignalSpy notices(&app.providers, &ProviderSetup::newMail);
     // The first pages arrive automatically while the inbox is open.
     QTRY_COMPARE(list->property("count").toInt(), 1);
     QTRY_VERIFY(visualChild(list, "providerRow-0"));
@@ -4920,7 +5020,6 @@ esac
     QVERIFY(views.open(QIODevice::ReadOnly));
     QCOMPARE(views.readAll(), QByteArray(R"({"generation":"v1","id":"mail-1"})"));
     QCOMPARE(list->property("currentIndex").toInt(), 1);
-    QCOMPARE(notices.count(), 0);
     app.win->resize(1440, 1024);
     QTRY_VERIFY(list->width() < 400);
     QTest::keyClick(app.win, Qt::Key_Return);
@@ -5686,7 +5785,6 @@ esac
     auto *body = app.item("liveBody");
     QTRY_VERIFY(list && list->hasActiveFocus() && !app.providers.busy());
     QCOMPARE(list->property("count").toInt(), 0);
-    QSignalSpy notices(&app.providers, &ProviderSetup::newMail);
     app.click("liveSync");
     QTRY_COMPARE(list->property("count").toInt(), 1);
     QVERIFY(!QFileInfo::exists(app.dir.filePath("fetched")));
@@ -5698,9 +5796,6 @@ esac
     QTRY_COMPARE(file->height(),46.);
     QVERIFY(app.win->property("connected").toBool());
     QCOMPARE(app.ids(), sample);
-    QCOMPARE(notices.size(), 1);
-    QCOMPARE(notices.first().at(0).toString(), QString("Maya Chen"));
-    QCOMPARE(notices.first().at(1).toString(), QString("Winter field notes"));
     QTRY_VERIFY(app.item("liveStar")->isVisible());
     QCOMPARE(app.item("liveStar")->width(), 36);
     app.providers.poll();
@@ -7482,14 +7577,6 @@ esac
     QVERIFY(theme.colors()["text-muted"] != "#333333");
     theme.setChoice("os");
     QVERIFY(theme.colors() != theme.omarchy());
-#ifdef Q_OS_LINUX
-    // Shell alerts follow the desktop even with the opposite window theme.
-    auto sail = [&] {
-      return theme.notificationIcon().pixmap(QSize(128, 128), 1.0).toImage().pixelColor(48, 55);
-    };
-    theme.setChoice("light");
-    QCOMPARE(sail(), QColor("#fff5e3"));
-#endif
     theme.setChoice("omarchy");
     QCOMPARE(theme.colors(), theme.omarchy());
     // Named hues are repaired against every live surface, too.
@@ -7509,10 +7596,6 @@ esac
                  QString("#7aa2f7"));
     QVERIFY(theme.colors()["hue-blue"] != "#7aa2f7");
     QVERIFY(theme.colors()["hue-blue"] != "#0a5fe0");
-#ifdef Q_OS_LINUX
-    theme.setChoice("mac-dark");
-    QCOMPARE(sail(), QColor("#091c30"));
-#endif
     theme.setChoice("light");
     QCOMPARE(theme.colors()["scrim"].toString(), QString("#5916181d"));
     QVERIFY(theme.colors()["surface-window"] != "#010203");

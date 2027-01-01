@@ -85,8 +85,8 @@ Linux hicolor icons and the macOS bundle icon. Linux uses the desktop ID
 macOS uses `Plunder.icns` in the app bundle before signing. The tray keeps
 its separate mail and unread indicators.
 
-Linux notifications embed both ship marks so the service and the Qt tray can
-choose one for the desktop theme. The square PNGs leave room for rounded
+The Linux service embeds both ship marks and chooses one for the desktop
+theme. The square PNGs leave room for rounded
 notification masks. To refresh them after an artwork change, run from the
 repository root with librsvg installed.
 

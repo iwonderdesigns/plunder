@@ -10,6 +10,7 @@ use tokio::{
 };
 
 pub struct Background {
+    pub activations: Arc<notifications::Activations>,
     pub stamp: u64,
     pub replaceable: bool,
     pub state: watch::Sender<Value>,
@@ -37,6 +38,7 @@ pub(super) fn alert_policy(dir: &Path, hour: u32) -> Option<bool> {
 impl Background {
     pub fn new(enabled: bool, replaceable: bool) -> io::Result<Self> {
         Ok(Self {
+            activations: Default::default(),
             stamp: ipc::build_stamp(&std::env::current_exe()?)?,
             replaceable,
             state: watch::channel(if enabled {
@@ -124,7 +126,7 @@ impl Background {
                     let Ok(row)=serde_json::from_str::<Value>(&line) else {continue};
                     if row["remindersDue"]==true {
                         if !reminded && alert_policy(dir,chrono::Local::now().hour()).is_some(){
-                            notify(notifications::Notice::Reminder);
+                            notify(notifications::Notice::reminder());
                             reminded=true;
                         }
                         continue;
@@ -134,8 +136,8 @@ impl Background {
                         page += 1;
                         if !notified && row["alerts"].as_u64().unwrap_or(0)>0 {
                             notified=true;
-                            if let Some(details) = alert_policy(dir,chrono::Local::now().hour()) {
-                                notify(if details {notifications::Notice::from_progress(&row)} else {Default::default()});
+                            if let Some(notice) = notifications::Notice::from_progress(&row["notification"]).permitted(dir) {
+                                notify(notice);
                             }
                         }
                     } else if row["started"]!=true {continue}
@@ -216,8 +218,10 @@ mod tests {
         assert_eq!(
             *notices,
             [
-                notifications::Notice::Reminder,
-                notifications::Notice::NewMail
+                notifications::Notice::reminder(),
+                notifications::Notice::from_progress(&Value::Null)
+                    .permitted(tmp.path())
+                    .unwrap()
             ]
         );
         assert_eq!(

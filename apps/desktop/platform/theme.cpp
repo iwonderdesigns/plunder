@@ -126,21 +126,6 @@ QString Theme::systemPalette() const {
              : "light";
 }
 
-QIcon Theme::notificationIcon() const {
-#ifdef Q_OS_LINUX
-  // The shell paints the notification, even when the window uses a fixed theme.
-  const auto scheme = qGuiApp->styleHints()->colorScheme();
-  if (live.isEmpty() && scheme == Qt::ColorScheme::Unknown)
-    return QGuiApplication::windowIcon();
-  const bool dark = live.isEmpty()
-      ? scheme == Qt::ColorScheme::Dark
-      : luminance(QColor(live.value("surface-window").toString())) < .2;
-  return QIcon(dark ? ":/brand/ship-reverse.png" : ":/brand/ship.png");
-#else
-  return QGuiApplication::windowIcon();
-#endif
-}
-
 void Theme::reload() {
   auto palettes = data["palettes"].toMap();
   if (!watcher.files().isEmpty())

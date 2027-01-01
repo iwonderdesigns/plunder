@@ -42,6 +42,8 @@ Version 9 adds account policy and access records. Only reproducible incoming fix
 
 Version 10 stores search options, history and parameterized expressions in the registry. Extracted text belongs to the encrypted account and references its cached part. A foreign key removes results on eviction. A replacement trigger invalidates old text. The service finds unfinished jobs by comparing cached revisions and extractor versions, so restart needs no in-memory queue. A completed job must still match the exact bytes at commit. Private searches skip history. The local expression evaluator is separate from the literal desktop search path.
 
+Version 13 adds [notification destinations](../../crates/store/src/notifications.rs) to the encrypted registry. The existing profile lock and SQLCipher key cover the new table. Restoring a backup clears all destinations before publishing the restored profile.
+
 The registry retains the mailbox revision, account settings, undo target, recovery checkpoints, Follow-ups state and per-account revisions. Each account file has a local message primary key, unique provider IDs and a rank for unified ordering. Existing rows start at zero and descend in their original order. A delivery or draft promoted to the front uses the next positive mailbox revision. On startup the service checks account identity, revisions, record counts, keys and ranks. It rebuilds the small in-memory view with current display names. Loading bodies separately inside the service remains open.
 
 All three files use the same OS-protected profile key. The service attaches the account files to the registry connection. It keeps rollback journals and full synchronization for commits spanning the registry and account files. A message edit writes one affected row and updates registry metadata. Account renames leave the message files alone.
@@ -115,9 +117,47 @@ The [process tests](../../tests/apps.test.mjs) also exercise the CLI without any
 
 ## New mail alerts
 
-The service calls a [notification adapter](../../apps/server/src/notifications.rs) after a sample insert or the first eligible page of an automatic mail check. Manual sync uses the Qt tray. Initial imports stay silent. A private progress pipe carries sender and subject separately from CLI diagnostics and mailbox watcher updates.
+The service calls a [notification adapter](../../apps/server/src/notifications.rs) after a sample insert or the first eligible page of a mail check. Initial imports stay silent. Background jobs use a private progress pipe. Manual sync helpers send the same preview and message keys to the profile service over IPC. The tray has no delivery role.
 
-Unlocked profiles show sender and subject by default. Preferences can request generic “New mail” alerts. The lock marker suppresses alerts. Desktop notification history may retain earlier previews. Linux sends the title and body over session D-Bus. On macOS the script reads JSON from standard input. Delivery is best effort and replay never retries a notification. Run `cargo test --locked -p plunderd` to check policy and preview behavior without displaying an alert.
+Unlocked profiles show sender and subject by default. Preferences can request generic “New mail” alerts. The lock marker suppresses alerts. Desktop notification history may retain earlier previews. Linux sends the title and body over session D-Bus and retains the submitting connection for the default action. On macOS the service passes the approved preview and an opaque request identifier over stdin to a short-lived Notification Center adapter in the app bundle. Delivery is best effort and replay never retries a notification. Run `cargo test --locked -p plunderd` to check policy and preview behavior without displaying an alert.
+
+### Opening an alert
+
+Each posted alert has a random UUID in the profile’s encrypted registry. The destination contains a sample key, a set of connected account, generation and message ID triples, or a link to Follow-ups. The registry also records creation and expiry times. It keeps the newest 1,024 destinations for up to seven days. Previews and Wayland activation tokens stay out of this table. A click consumes the destination atomically. A reported dismissal discards it. Account changes and unlocked background checks remove disconnected, replaced or revoked connections from saved batches. A batch with no remaining messages is discarded.
+
+On Linux, the worker associates the returned notification number with the D-Bus session ID and the unique sender of the Notify reply. It restores those bindings and listens for actions at startup, even before the next arrival. Only the default action opens mail. This requires the same session and notification service to retain the alert and deliver its signal to the new connection. Signals sent while the service is down or only to the original connection cannot be recovered. The [restart test](../../apps/server/tests/notification_restart.rs) uses a private bus and a synthetic password profile.
+
+On macOS, the service saves the request identifier before submission. The app returns it to the profile service when Notification Center reports a click or dismissal. A failed submission removes the record.
+
+The [IPC protocol](../../crates/ipc/src/lib.rs) carries manual arrivals in `NotifyMail`, current account generations in `NotificationConnections` and macOS clicks or dismissals in `NotificationResponse`. Only a `Watch` subscription with `desktop: true` can claim the `activation` field. Omitted flags default to false. One window receives the destination even when the mailbox revision has not changed. With no desktop connected, the service launches its adjacent desktop executable. The latest unclaimed click waits in memory for up to a minute. A restart during this handoff loses the pending navigation. Restarting the service never reposts an alert.
+
+The desktop waits for unlock and any active editor. A connected mail alert resolves the account, connection generation and message ID against the cached headers. A single-message alert opens the reader. A batch opens a filtered list and skips missing or replaced records, even if only one remains. Reminder alerts open Follow-ups. See the [interactive diagram](../notifications.html).
+
+### Notification restarts and history
+
+The desktop controls how long a card remains live. The seven-day limit applies to Plunder’s saved destination. It cannot extend the card’s lifetime or recover a lost action.
+
+| Event | Result on Omarchy 4.6.3 |
+| --- | --- |
+| Close the mail window | A live click raises the desktop or starts it if needed. |
+| Restart `plunderd` and then click a live card | The new process can resolve the original destination on the same session bus. |
+| Click while `plunderd` is stopped | The action signal is lost. Quitting Plunder also stops the service. |
+| Restart Omarchy Shell or replay a card from history | The restored card has no sender action. The shell may focus an application window but cannot select the original mail. |
+| Dismiss a card or let it time out | The [Linux worker](../../apps/server/src/notifications/linux.rs) discards the destination on `NotificationClosed`, including expiry. |
+
+The live restart check used Quickshell `0.3.2.r7.g2b4501a-15` on a private D-Bus session. An offscreen `NotificationServer` tracked a synthetic alert from the built `plunderd`. After killing and restarting only `plunderd` with the same temporary encrypted profile, invoking the original default action delivered the expected message key to a desktop subscriber. A control click before restart also passed. The history and shell restart behavior follows the installed Omarchy notification plugin’s `restoreRows` and `invokeSenderAction` code. Plunder uses standard notification actions and supplies no executable command in the card.
+
+### Checking notification routing
+
+Run these checks from the repository root after `bin/build`. The Linux restart test starts a private `dbus-daemon` and a test notification server. It verifies a grouped click after a crash, before any new delivery, and checks that no old alert was reposted.
+
+```sh
+cargo test --locked -p plunderd --test notification_restart
+cargo test --locked -p plunderd -p plunder-store -p plunder-live --lib --bins notification
+QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software PLUNDER_THEME=light build/plunder_tests notificationActivation notificationDuringSync notificationPreferences
+```
+
+The [storage tests](../../crates/store/src/database/tests/notifications.rs) cover upgrades, encrypted reopen, profile isolation, expiry, capacity and account replacement. The [Qt tests](../../tests/ui.cpp) hold a reader request open during sync and activate another alert before releasing it. The new list accepts keyboard input and the old response cannot take over the reader. Native macOS Notification Center delivery and activation still need verification with the packaged app.
 
 ## Connected reminder alerts
 

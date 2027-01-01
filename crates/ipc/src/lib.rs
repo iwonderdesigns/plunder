@@ -130,8 +130,16 @@ pub enum Operation {
     Detail {
         target: MessageKey,
     },
+    NotifyMail(Value),
+    NotificationConnections(Vec<(String, String)>),
+    NotificationResponse {
+        token: String,
+        dismissed: bool,
+    },
     Watch {
         session: i64,
+        #[serde(default)]
+        desktop: bool,
     },
     Checkpoint {
         session: i64,
@@ -248,7 +256,14 @@ pub async fn receive(stream: &mut UnixStream) -> io::Result<Value> {
 }
 
 pub async fn subscribe(session: i64) -> io::Result<UnixStream> {
-    timeout(DEADLINE, open(Operation::Watch { session })).await?
+    timeout(
+        DEADLINE,
+        open(Operation::Watch {
+            session,
+            desktop: true,
+        }),
+    )
+    .await?
 }
 
 pub async fn call(operation: Operation) -> io::Result<Value> {
