@@ -714,6 +714,26 @@ impl Profile {
         let revision = v["revision"].as_i64().ok_or(Error::Invalid)?;
         let action = field(v, "action")?;
         let state = self.submission_state(a, id)?.ok_or(Error::Stale)?;
+        if action == "cancel-series" {
+            let tx = self.db.unchecked_transaction()?;
+            let series: String = tx
+                .query_row(
+                    "SELECT series FROM schedule_series JOIN submissions USING(a,id)
+                WHERE a=? AND id=? AND revision=? AND generation=? AND state='scheduled'",
+                    params![a, id, revision, field(v, "generation")?],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .ok_or(Error::Stale)?;
+            // Leave accepted, uncertain and already claimed sends alone.
+            let count = tx.execute(
+                "DELETE FROM submissions WHERE a=? AND state='scheduled'
+                AND id IN (SELECT id FROM schedule_series WHERE a=? AND series=?)",
+                params![a, a, series],
+            )?;
+            tx.commit()?;
+            return Ok(json!({"id":id,"revision":revision,"canceled":count}));
+        }
         if action == "undo-send" {
             if self.db.execute(
                 "DELETE FROM submissions WHERE a=? AND id=? AND revision=? AND state IN ('queued','scheduled','checking','blocked','rejected','held','subject-required')",
@@ -1509,6 +1529,28 @@ mod tests {
             .unwrap(),
             3
         );
+    }
+
+    #[test]
+    fn cancel_remaining_series_leaves_claimed_sends_and_saved_drafts() {
+        let (p, mut v) = setup();
+        let at = chrono::Utc::now().timestamp() + 3600;
+        v["scheduleAt"] = json!(at);
+        v["repeatAt"] = json!([at + 86400, at + 172800]);
+        assert_eq!(p.draft("a", &v).unwrap()["series"], true);
+        v["action"] = json!("open");
+        v["revision"] = json!(1);
+        assert_eq!(p.draft("a", &v).unwrap()["series"], true);
+        p.db.execute(
+            "UPDATE submissions SET state='uncertain' WHERE due=?",
+            [at + 86400],
+        )
+        .unwrap();
+        v["action"] = json!("cancel-series");
+        assert_eq!(p.draft("a", &v).unwrap()["canceled"], 2);
+        assert_eq!(p.pending_count("a").unwrap(), 1);
+        assert_eq!(p.draft_count("a").unwrap(), 3);
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
     }
 
     #[test]

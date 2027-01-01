@@ -82,6 +82,7 @@ Sheet {
     property string confirmedContent: ""
     property string submission: ""
     property double scheduleAt: 0
+    property bool series: false
     readonly property bool scheduled: submission === "scheduled"
     readonly property bool notSent: ["blocked", "rejected", "held", "subject-required"].includes(submission)
     property string sendProblem: ""
@@ -217,7 +218,7 @@ Sheet {
             if (!d || operation !== "draft" || account !== editor.fromId || !editor.visible) return
             if (!editor.writing && !editor.saving) return
             if (!failure) d.revision = result.revision
-            if (["queue", "undo-send", "dispatch", "check-send"].includes(action)) {
+            if (["queue", "undo-send", "cancel-series", "dispatch", "check-send"].includes(action)) {
                 editor.saving = false
                 editor.seconds = 0
                 if (failure) {
@@ -235,13 +236,14 @@ Sheet {
                 editor.resetRecovery()
                 editor.original = editor.contents()
                 editor.scheduleAt = result.scheduleAt ?? 0
+                editor.series = !!result.series
                 editor.submission = result.submission ?? ""
                 if (editor.submission === "accepted") {
                     editor.app.notifyAccepted(result.alreadyConfirmed === true)
                     editor.close()
                 } else if (editor.notSent) {
                     undoSend.forceActiveFocus(Qt.TabFocusReason)
-                } else if (action === "undo-send") {
+                } else if (action === "undo-send" || action === "cancel-series") {
                     editor.senderInterrupted = false
                     confirmedContent = ""
                     body.forceActiveFocus(Qt.TabFocusReason)
@@ -283,6 +285,7 @@ Sheet {
         seconds = 0
         sendProblem = ""
         scheduleAt = draft?.scheduleAt ?? 0
+        series = !!draft?.series
         senderInterrupted = false
         submission = draft?.submission ?? ""
         confirmedContent = ""
@@ -605,6 +608,7 @@ Sheet {
         snippetFeedback.reset()
         clearSpelling()
         copyReview.close()
+        cancelSeries.close()
         savedRevision = 0
         providerCopy = null
         if (externalEditing) { externalEditing = false; app.formats.stopExternal() }
@@ -1117,7 +1121,7 @@ Sheet {
                 visible: editor.scheduled || editor.submission === "queued" || editor.notSent
                 text: editor.notSent ? qsTr("Edit draft") : editor.scheduled ? qsTr("Cancel schedule") : qsTr("Undo send")
                 framed: true
-                onClicked: editor.sendAction("undo-send")
+                onClicked: editor.series && editor.scheduled ? cancelSeries.open() : editor.sendAction("undo-send")
             }
             Tool {
                 objectName: "sendNowConnected"
@@ -1227,6 +1231,28 @@ Sheet {
                         }
                     }
                 }
+            }
+        }
+    }
+    Sheet {
+        id: cancelSeries
+        contentItem: ColumnLayout {
+            spacing: 12
+            Ink { styleName: "heading"; text: qsTr("Cancel scheduled mail") }
+            Ink {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Canceled copies stay in Drafts. Messages already sending or awaiting confirmation are unchanged.")
+            }
+            Tool { text: qsTr("Keep schedule"); onClicked: cancelSeries.close() }
+            Tool {
+                text: qsTr("Cancel only this copy")
+                onClicked: { cancelSeries.close(); editor.sendAction("undo-send") }
+            }
+            Tool {
+                objectName: "cancelRemaining"
+                text: qsTr("Cancel all scheduled copies")
+                onClicked: { cancelSeries.close(); editor.sendAction("cancel-series") }
             }
         }
     }

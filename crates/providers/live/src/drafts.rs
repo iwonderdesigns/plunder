@@ -258,7 +258,10 @@ impl Profile {
         if matches!(action, "publish-copy" | "check-copy") {
             return self.provider_copy(a, id, v);
         }
-        if action == "dispatch" || action == "undo-send" || action == "check-send" {
+        if matches!(
+            action,
+            "dispatch" | "undo-send" | "check-send" | "cancel-series"
+        ) {
             return self.submission(a, id, v);
         }
         let tx = self.db.unchecked_transaction()?;
@@ -297,6 +300,11 @@ impl Profile {
         let mut added = None;
         match action {
             "open" => {
+                let series: bool = tx.query_row(
+                    "SELECT EXISTS(SELECT 1 FROM schedule_series WHERE a=? AND id=?)",
+                    params![a, id],
+                    |r| r.get(0),
+                )?;
                 let mut content: Value = serde_json::from_str(
                     recovery.as_ref().or(saved.as_ref()).ok_or(Error::Missing)?,
                 )
@@ -316,7 +324,7 @@ impl Profile {
                     SELECT 1 FROM draft_copy_conflicts c WHERE c.mid=d.mid)
                     FROM draft_copies d WHERE a=? AND id=?",params![a,id],|r|Ok(json!({"revision":r.get::<_,i64>(0)?,"confirmed":r.get::<_,bool>(1)?}))).optional()?;
                 return Ok(
-                    json!({"id":id,"revision":revision,"copy":copy,"content":content,"submission":state,"scheduleAt":self.scheduled_at(a,id)?,"recovered":recovery.is_some()}),
+                    json!({"id":id,"revision":revision,"series":series,"copy":copy,"content":content,"submission":state,"scheduleAt":self.scheduled_at(a,id)?,"recovered":recovery.is_some()}),
                 );
             }
             "delete" | "discard" if revision > 0 => {
@@ -393,7 +401,7 @@ impl Profile {
             UNION SELECT json_extract(value,'$.token') FROM local_drafts,json_each(recovery,'$.files') WHERE a=?1 AND local_drafts.id=?2)",params![a,id])?;
         tx.commit()?;
         Ok(
-            json!({"id":id,"revision":next,"added":added,"undo":self.writing(a)?["undo"],"submission":if action=="queue"{Some(if v["scheduleAt"].is_null(){"queued"}else{"scheduled"})}else{None},"scheduleAt":v["scheduleAt"]}),
+            json!({"id":id,"revision":next,"added":added,"series":action=="queue" && v["repeatAt"].as_array().is_some_and(|dates| !dates.is_empty()),"undo":self.writing(a)?["undo"],"submission":if action=="queue"{Some(if v["scheduleAt"].is_null(){"queued"}else{"scheduled"})}else{None},"scheduleAt":v["scheduleAt"]}),
         )
     }
 }

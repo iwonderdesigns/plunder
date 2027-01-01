@@ -108,6 +108,7 @@
 - Upload… accepts a WebDAV folder and shows the resolved target. Only Upload once passes credentials and approval to the adapter. A failed transfer prompts a destination check.
 - A local series accepts up to four explicit dates. Each occurrence gets its own draft, attachments, Message-ID, guard check and receipt. A bad date rolls back the series and a replay cannot queue it twice.
 - Pending identifies each scheduled copy by local send date, account and position in its series.
+- Cancel schedule lets the sender keep a series, cancel one copy or return all still-scheduled copies to Drafts. Already claimed and uncertain submissions retain their existing recovery state.
 
 **M5.11 · Smart folder notifications**
 
