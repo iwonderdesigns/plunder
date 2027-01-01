@@ -144,6 +144,7 @@
 - Qt verifies selecting Travel has no side effects before approval and submits the reviewed local command. Linux capture confirms the full Waiting for switch label is visible.
 - Encrypted recordings store a name and ordered actions. Save, rename and removal check the previous definition. Archive must be last and cannot follow snooze.
 - Local replay checks the saved definition, message, generation, label and wake time. Tests cover stale edits and removal.
+- The recorder captures chosen actions only. Users can name, edit and remove steps and preview the sequence without touching mail.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
