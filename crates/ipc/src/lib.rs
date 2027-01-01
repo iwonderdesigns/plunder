@@ -15,7 +15,7 @@ use tokio::{
     net::UnixStream,
     time::timeout,
 };
-pub use upgrade::retire_older;
+pub use upgrade::{restart_blocker, retire_current, retire_older};
 
 pub const VERSION: u32 = 5;
 pub const DEADLINE: Duration = Duration::from_secs(5);

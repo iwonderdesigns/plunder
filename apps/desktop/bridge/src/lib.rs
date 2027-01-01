@@ -18,6 +18,8 @@ mod ffi {
         #[qobject]
         #[qml_element]
         #[qproperty(bool, disconnected)]
+        #[qproperty(bool, restarting)]
+        #[qproperty(QString, server_info)]
         #[qproperty(bool, draft_checks_enabled)]
         #[qproperty(QString, background_mail)]
         #[qproperty(QString, agenda)]
@@ -59,6 +61,8 @@ mod ffi {
         #[qinvokable]
         fn shutdown(&self) -> bool;
         #[qinvokable]
+        fn restart_server(self: Pin<&mut Self>) -> bool;
+        #[qinvokable]
         fn check_mail(&self) -> bool;
         #[qinvokable]
         fn notification_response(&self, token: &QString, dismissed: bool) -> bool;
@@ -96,6 +100,9 @@ pub struct Backend {
     windows: Option<watch::Sender<Option<(u32, HeaderWindow)>>>,
     searches: Option<watch::Sender<(u32, String)>>,
     disconnected: bool,
+    restarting: bool,
+    server_info: QString,
+    server_pid: Option<u32>,
     draft_checks_enabled: bool,
     background_mail: QString,
     agenda: QString,
@@ -104,18 +111,70 @@ pub struct Backend {
     commands: Option<mpsc::Sender<Operation>>,
 }
 
-async fn connect(session: i64) -> io::Result<tokio::net::UnixStream> {
+struct Connection {
+    stream: tokio::net::UnixStream,
+    pid: Option<u32>,
+    info: String,
+}
+
+async fn connect(session: i64, restart: Option<u32>) -> io::Result<Connection> {
     use io::ErrorKind::{ConnectionRefused, NotFound};
     let executable = std::env::current_exe()?.with_file_name("plunderd");
-    match ipc::call(Operation::Status).await {
-        Ok(status) => {
-            if !ipc::retire_older(&status, &executable).await? {
-                return ipc::subscribe(session).await;
+    let mut outcome = "";
+    let status = if let Some(pid) = restart {
+        // The prior watch and all in-flight reads have been dropped. A refusal
+        // must reattach without a second, automatic attempt to stop the server.
+        match ipc::retire_current(pid, &executable).await {
+            Ok(true) => {
+                outcome = "restarted";
+                launch(&executable).await?
+            }
+            result => {
+                outcome = if result.is_err() { "failed" } else { "busy" };
+                ipc::call(Operation::Status).await?
             }
         }
-        Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => {}
-        Err(e) => return Err(e),
+    } else {
+        match ipc::call(Operation::Status).await {
+            Ok(status) if !ipc::retire_older(&status, &executable).await? => status,
+            Ok(_) => launch(&executable).await?,
+            Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => {
+                launch(&executable).await?
+            }
+            Err(e) => return Err(e),
+        }
+    };
+    let pid = status["pid"].as_u64().and_then(|v| u32::try_from(v).ok());
+    let same_version = status["appVersion"] == env!("CARGO_PKG_VERSION");
+    let same_build = status["buildStamp"]
+        .as_u64()
+        .zip(ipc::build_stamp(&executable).ok())
+        .map(|(remote, local)| remote == local);
+    if outcome == "restarted"
+        && (pid == restart || pid.is_none() || !same_version || same_build != Some(true))
+    {
+        outcome = "failed";
     }
+    let blocker = if pid.is_some() {
+        ipc::restart_blocker(&status)
+    } else {
+        Some("unknown")
+    };
+    let info = serde_json::json!({
+        "version": status["appVersion"], "desktop": env!("CARGO_PKG_VERSION"),
+        "differentBuild": same_version && same_build == Some(false),
+        "blocker": blocker,
+        "outcome": outcome
+    });
+    Ok(Connection {
+        stream: ipc::subscribe(session).await?,
+        pid: pid.filter(|_| blocker.is_none()),
+        info: info.to_string(),
+    })
+}
+
+async fn launch(executable: &std::path::Path) -> io::Result<serde_json::Value> {
+    use io::ErrorKind::{ConnectionRefused, NotFound};
     // Spawn only the adjacent, packaged service. Concurrent launches are
     // serialized by its lock. Closing a window leaves the service alive.
     let mut child = std::process::Command::new(executable)
@@ -130,7 +189,7 @@ async fn connect(session: i64) -> io::Result<tokio::net::UnixStream> {
     tokio::time::timeout(ipc::DEADLINE, async {
         loop {
             tokio::time::sleep(Duration::from_millis(30)).await;
-            match ipc::subscribe(session).await {
+            match ipc::call(Operation::Status).await {
                 Err(e) if matches!(e.kind(), NotFound | ConnectionRefused) => continue,
                 result => return result,
             }
@@ -178,15 +237,28 @@ impl ffi::Mailbox {
         self.as_mut().rust_mut().details = Some(details);
         self.as_mut().rust_mut().searches = Some(searches);
         self.rust_mut().commands = Some(send);
-        std::thread::spawn(move || {
+        let mut restart = None;
+        std::thread::spawn(move || loop {
+            let mut next = None;
             let run = async {
-                let mut stream = connect(session).await?;
+                let Connection {
+                    mut stream,
+                    info,
+                    pid,
+                } = connect(session, restart).await?;
+                // Subscribe before acknowledging a restart. A listening socket
+                // alone is not evidence that this mailbox can be read.
+                let mut first = Some(info);
                 // Subscribe before paging. If updates coalesce, recover at a
                 // coherent revision instead of applying a delta across a gap.
                 let headers = async {
                     let mut revision = None;
                     loop {
-                        let event = ipc::receive(&mut stream).await?;
+                        let event = if first.is_some() {
+                            tokio::time::timeout(ipc::DEADLINE, ipc::receive(&mut stream)).await??
+                        } else {
+                            ipc::receive(&mut stream).await?
+                        };
                         // Grants can change without a mailbox revision.
                         let background = event["backgroundMail"].to_string();
                         let checks = event["draftChecksEnabled"] == true;
@@ -229,8 +301,16 @@ impl ffi::Mailbox {
                         };
                         revision = update["revision"].as_u64();
                         let json = update.to_string();
+                        let connected = first.take();
                         if gui
-                            .queue(move |obj| obj.headers(QString::from(&json)))
+                            .queue(move |mut obj| {
+                                obj.as_mut().headers(QString::from(&json));
+                                if let Some(info) = connected {
+                                    obj.as_mut().rust_mut().server_pid = pid;
+                                    obj.as_mut().set_server_info(QString::from(&info));
+                                    obj.set_restarting(false);
+                                }
+                            })
                             .is_err()
                         {
                             return Ok(());
@@ -329,6 +409,12 @@ impl ffi::Mailbox {
                             Operation::NotificationResponse { .. }
                             | Operation::CheckMail
                             | Operation::StopMail { .. } => "",
+                            Operation::Retire { pid } => {
+                                // FIFO barrier: finish earlier writes, then end
+                                // this subscription without emitting stopped().
+                                next = Some(*pid);
+                                break;
+                            }
                             Operation::Shutdown => {
                                 ipc::call(op).await?;
                                 let _ = gui.queue(|obj| obj.stopped());
@@ -413,8 +499,18 @@ impl ffi::Mailbox {
             if let Err(error) = result {
                 eprintln!("Plunder service connection failed: {error}");
                 drop(receive);
-                let _ = gui.queue(|obj| obj.set_disconnected(true));
+                let _ = gui.queue(|mut obj| {
+                    obj.as_mut().rust_mut().server_pid = None;
+                    obj.as_mut().set_server_info(QString::default());
+                    obj.as_mut().set_disconnected(true);
+                    obj.set_restarting(false);
+                });
+                break;
             }
+            if next.is_none() {
+                break;
+            }
+            restart = next;
         });
     }
 
@@ -570,6 +666,22 @@ impl ffi::Mailbox {
         self.commands
             .as_ref()
             .is_some_and(|tx| tx.try_send(Operation::StopMail { run }).is_ok())
+    }
+
+    fn restart_server(mut self: Pin<&mut Self>) -> bool {
+        let Some(pid) = self.server_pid else {
+            return false;
+        };
+        if self.restarting
+            || !self
+                .commands
+                .as_ref()
+                .is_some_and(|tx| tx.try_send(Operation::Retire { pid }).is_ok())
+        {
+            return false;
+        }
+        self.as_mut().set_restarting(true);
+        true
     }
 
     fn shutdown(&self) -> bool {

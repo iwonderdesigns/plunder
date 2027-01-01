@@ -1,4 +1,4 @@
-//! Desktop startup only. The CLI never changes the running service.
+//! Desktop startup and explicit server restart. The CLI never changes the running service.
 use super::*;
 use std::path::Path;
 
@@ -46,9 +46,56 @@ fn legacy(_: &UnixStream, _: u32) -> bool {
     false
 }
 
+/// A manual restart may replace the same release, including a local rebuild.
+/// Never downgrade a profile or lose the startup options of a special session.
+pub fn restart_blocker(status: &Value) -> Option<&'static str> {
+    let versions =
+        release(env!("CARGO_PKG_VERSION")).zip(status["appVersion"].as_str().and_then(release));
+    match versions {
+        None => return Some("unknown"),
+        Some((local, remote)) if remote > local => return Some("newer"),
+        _ => {}
+    }
+    match status["replaceable"].as_bool() {
+        Some(true) => None,
+        Some(false) => Some("special"),
+        None if cfg!(target_os = "linux") && status["version"] == VERSION => None,
+        None => Some("unknown"),
+    }
+}
+
+/// The desktop has drained its queue and dropped its own subscription. Allow
+/// the server to observe EOF, then use the same guarded handoff as startup.
+pub async fn retire_current(pid: u32, executable: &Path) -> io::Result<bool> {
+    for attempt in 0..=5 {
+        let status = call(Operation::Status).await?;
+        if status["pid"] != pid || restart_blocker(&status).is_some() {
+            return Ok(false);
+        }
+        if status["subscribers"] == 0 {
+            return retire(&status, executable).await;
+        }
+        if status["subscribers"] != 1 || attempt == 5 {
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_millis(30)).await;
+    }
+    Ok(false)
+}
+
 /// Returns true only when the old listener has retired. A refused handoff
 /// leaves the existing compatible server available for a normal subscription.
 pub async fn retire_older(status: &Value, executable: &Path) -> io::Result<bool> {
+    if status["subscribers"] != 0
+        || status["replaceable"] == false
+        || !outdated(status, build_stamp(executable)?)
+    {
+        return Ok(false);
+    }
+    retire(status, executable).await
+}
+
+async fn retire(status: &Value, executable: &Path) -> io::Result<bool> {
     let path = socket_path()?;
     let Some(pid) = status["pid"].as_u64().and_then(|v| u32::try_from(v).ok()) else {
         return Ok(false);
@@ -56,13 +103,17 @@ pub async fn retire_older(status: &Value, executable: &Path) -> io::Result<bool>
     if status["subscribers"] != 0
         || status["replaceable"] == false
         || path.with_file_name("password.salt").try_exists()?
-        || !outdated(status, build_stamp(executable)?)
     {
         return Ok(false);
     }
-    let output = std::process::Command::new(executable)
-        .arg("--version")
-        .output()?;
+    let output = timeout(
+        DEADLINE,
+        tokio::process::Command::new(executable)
+            .arg("--version")
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await??;
     if !output.status.success()
         || output.stdout != concat!("plunderd ", env!("CARGO_PKG_VERSION"), "\n").as_bytes()
     {
@@ -120,6 +171,19 @@ pub async fn retire_older(status: &Value, executable: &Path) -> io::Result<bool>
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn explicit_restart_accepts_same_release_but_preserves_newer_and_special_sessions() {
+        let mut status = json!({"appVersion":env!("CARGO_PKG_VERSION"),"replaceable":true});
+        assert_eq!(restart_blocker(&status), None);
+        status["replaceable"] = json!(false);
+        assert_eq!(restart_blocker(&status), Some("special"));
+        status["replaceable"] = json!(true);
+        status["appVersion"] = json!("100.0.0");
+        assert_eq!(restart_blocker(&status), Some("newer"));
+        status["appVersion"] = json!("unknown");
+        assert_eq!(restart_blocker(&status), Some("unknown"));
+    }
+
     #[test]
     fn only_upgrade_older_idle_builds() {
         let mut status = json!({"version":5,"subscribers":0,"appVersion":env!("CARGO_PKG_VERSION"),"buildStamp":10,"replaceable":true});

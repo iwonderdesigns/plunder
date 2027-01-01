@@ -15,6 +15,8 @@
 #include "sampleservice.h"
 #include "statustray.h"
 #include <QTcpServer>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include "theme.h"
 #include <QDir>
 #include <QFileInfo>
@@ -1807,6 +1809,130 @@ esac
     QTRY_COMPARE(quit.count(), 1);
     QTRY_VERIFY(!plunder({"status"}));
     QVERIFY2(next.errors.isEmpty(), qPrintable(next.errors.join('\n')));
+  }
+
+  void aboutServerRestart() {
+    // An older server holds the retirement reply until the test releases it.
+    // Only the replacement is the actual adjacent disposable plunderd.
+    QTemporaryDir profile;
+    QVERIFY(profile.isValid());
+    const auto previous = qgetenv("PLUNDER_RUNTIME_DIR");
+    qputenv("PLUNDER_RUNTIME_DIR", profile.path().toUtf8());
+    const auto restore = qScopeGuard([&] { qputenv("PLUNDER_RUNTIME_DIR", previous); });
+    QVERIFY(QFile(profile.filePath("mail-v5.lock")).open(QIODevice::WriteOnly));
+    QLocalServer old;
+    QVERIFY(old.listen(profile.filePath("mail-v5.sock")));
+    const auto cleanup = qScopeGuard([&] {
+      if (!old.isListening()) plunder({"shutdown"});
+    });
+    QPointer<QLocalSocket> held;
+    QPointer<QLocalSocket> watch;
+    int attempts = 0;
+    bool initial = true;
+    auto reply = [](QLocalSocket *socket, QJsonObject value) {
+      const auto bytes = QJsonDocument(QJsonObject{{"Ok", value}}).toJson(QJsonDocument::Compact);
+      QDataStream stream(socket);
+      stream << quint32(bytes.size());
+      socket->write(bytes);
+    };
+    connect(&old, &QLocalServer::newConnection, &old, [&] {
+      auto *socket = old.nextPendingConnection();
+      connect(socket, &QLocalSocket::readyRead, socket, [&, socket] {
+        QDataStream stream(socket);
+        stream.startTransaction();
+        QByteArray bytes;
+        stream >> bytes;
+        if (!stream.commitTransaction()) return;
+        const auto operation = QJsonDocument::fromJson(bytes).object().value("operation");
+        if (operation == "status") {
+          reply(socket, {{"pid", 123}, {"version", 5}, {"appVersion", "0.1.0"},
+                         {"replaceable", true}, {"subscribers", initial ? 1 : 0}});
+          initial = false;
+        } else if (operation.toObject().contains("watch")) {
+          watch = socket;
+          reply(socket, {{"revision", 1}, {"backgroundMail", QJsonObject{{"run", 1}, {"running", true}}}});
+        } else if (operation.toObject().contains("page")) {
+          reply(socket, {{"revision", 1}, {"messages", QJsonArray{}}, {"accounts", QJsonArray{}}});
+        } else if (operation.toObject().contains("retire")) {
+          QCOMPARE(operation.toObject()["retire"].toObject()["pid"].toInt(), 123);
+          ++attempts;
+          held = socket;
+        } else {
+          QFAIL("Unexpected service operation");
+        }
+      });
+    });
+    Desktop app;
+    QVERIFY(app.open());
+    QSignalSpy quit(&app.engine, &QQmlEngine::quit);
+    app.win->resize(1100, 800);
+    QTest::keyClick(app.win, Qt::Key_Comma, Qt::ControlModifier);
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    auto *search = app.item("preferencesSearch");
+    auto *restart = app.item("restartServer");
+    auto *status = app.item("serverStatus");
+    QVERIFY(search && restart && status && watch);
+    search->forceActiveFocus();
+    search->setProperty("text", "server");
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(restart->isVisible());
+    QCOMPARE(app.item("serverVersion")->property("text").toString(), "0.1.0");
+    const auto desktop = app.item("desktopVersion")->property("text").toString();
+    QVERIFY(!desktop.isEmpty() && desktop != "0.1.0");
+    QVERIFY(!restart->isEnabled());
+    QVERIFY(status->property("text").toString().contains("syncing"));
+    auto idle = [&] {
+      reply(watch, {{"revision", 1}, {"backgroundMail", QJsonObject{{"run", 1}}}});
+    };
+    idle();
+    QTRY_VERIFY(restart->isEnabled());
+    QCOMPARE(restart->height(), 36);
+    QTRY_VERIFY(restart->mapToScene({}).x() > 640);
+    app.win->resize(640, 480);
+    QTRY_VERIFY(restart->mapToScene({}).x() < 200);
+    restart->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_COMPARE(attempts, 1);
+    QVERIFY(held && !restart->isEnabled());
+    QVERIFY(status->property("text").toString().contains("Restarting"));
+    QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    QTRY_VERIFY(!restart->isVisible());
+    watch = nullptr;
+    reply(held, {{"stopped", false}});
+    QTRY_VERIFY(watch && watch->state() == QLocalSocket::ConnectedState);
+    idle();
+    QTRY_VERIFY(status->property("text").toString().contains("Server busy"));
+    QVERIFY(!restart->isVisible());
+    search->forceActiveFocus();
+    search->setProperty("text", "About");
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(restart->hasActiveFocus());
+    app.click("restartServer");
+    QTRY_COMPARE(attempts, 2);
+    old.close();
+    reply(held, {{"stopped", true}});
+    QTRY_COMPARE(app.item("serverVersion")->property("text").toString(), desktop);
+    // The real replacement is disposable. A second restart would lose mail.
+    QVERIFY(!restart->isEnabled());
+    QTRY_VERIFY(!app.ids().isEmpty());
+    QCOMPARE(quit.count(), 0);
+    QVERIFY(app.popupVisible("preferencesSheet"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QVERIFY(plunder({"archive", "work:1"}));
+    QTRY_COMPARE(app.current("id").toInt(), 2);
+    app.call("preferences");
+    search->forceActiveFocus();
+    search->setProperty("text", "Version");
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(restart->isVisible());
+    QVERIFY(plunder({"shutdown"}));
+    QTRY_COMPARE(app.item("serverVersion")->property("text").toString(), "Disconnected");
+    QTRY_VERIFY(restart->isEnabled());
+    app.click("restartServer");
+    QTRY_COMPARE(app.item("serverVersion")->property("text").toString(), desktop);
+    QCOMPARE(quit.count(), 0);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
   void quitStopsService() {

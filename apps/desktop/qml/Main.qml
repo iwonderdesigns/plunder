@@ -555,6 +555,8 @@ ApplicationWindow {
         objectName: "mailbox"
         Component.onCompleted: start()
         onStopped: Qt.quit()
+        // The old subscription may have closed during a detail read.
+        onRestartingChanged: if (!restarting && !disconnected) Qt.callLater(win.fetchDetail)
         onDraft_checked: payload => {
             win.checkingDraft = false
             if (!win.navigating || !registry.checkDraft.enabled) return
@@ -909,8 +911,10 @@ ApplicationWindow {
     property var nativeUpdater: null
     property bool packagedUpdates: false
     readonly property alias updates: releases
-    readonly property bool canRestartForUpdate: !editor.visible && !editor.hasRecovery && !live.editingNote && !edits.pending.length &&
-        !selection.busy && !outbox.visible && !providers?.busy && !live.busy && !mailJob?.running
+    readonly property bool serverWorkPending: editor.visible || editor.hasRecovery || live.editingNote ||
+        edits.pending.length > 0 || selection.busy || outbox.visible || !!providers?.writerBusy || live.activeWriter
+    readonly property bool canRestartForUpdate: !serverWorkPending && !backend.restarting &&
+        !providers?.busy && !live.busy && !mailJob?.running
     UpdateCheck { id: releases; app: win; backend: backend; installer: win.nativeUpdater }
     function announceUpdate(message) { toast.show(message, false) }
     function checkUpdates() {
@@ -1123,7 +1127,7 @@ ApplicationWindow {
         onOpened: drawerSidebar.reveal()
     }
     SearchSheet { id: find; objectName: "searchSheet"; app: win }
-    PreferencesSheet { id: prefs; app: win; objectName: "preferencesSheet" }
+    PreferencesSheet { id: prefs; app: win; service: backend; objectName: "preferencesSheet" }
     DraftReview { id: draftReview; app: win }
     ShortcutsSheet { id: help; objectName: "shortcutsSheet"; commands: registry.shortcuts }
     DraftEditor { id: editor; app: win }
