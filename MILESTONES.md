@@ -112,6 +112,7 @@
 - Schedule send → Repeat daily or weekly lists two to four local times for approval. Plunder fixes the instants at approval and rejects nonexistent local times.
 - Confirmed receipts queue an optional label or reminder for the Sent message. A delayed Sent copy waits for sync. Undo drops the action, and retrying the local work never submits mail.
 - Preferences → Composing configures a local label or a one-day or one-week reminder. Existing accounts start with no action.
+- The menu beside Send lets the sender override the account default for this composition. Every scheduled copy gets the reviewed action.
 
 **M5.11 · Smart folder notifications**
 

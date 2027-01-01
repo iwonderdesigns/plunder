@@ -3139,6 +3139,7 @@ else if (command === 'draft') {
         if (v.sender !== 'lab@example.invalid' || v.content.recipient !== 'to@example.invalid') process.exit(1)
         result.submission=v.scheduleAt ? 'scheduled' : 'queued'
         result.scheduleAt=v.scheduleAt
+        if (v.afterSend === "day") fs.writeFileSync('day-action','')
         if (v.repeatAt?.length) {
           if (v.repeatAt.length !== 1 || v.repeatAt[0] <= v.scheduleAt) process.exit(1)
           result.series=true
@@ -3396,6 +3397,12 @@ else if (command === 'draft') {
     QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
     app.click("scheduleSend");
     QTRY_VERIFY(app.item("scheduleTomorrow")->hasActiveFocus());
+    auto *afterSend = app.item("nextSendAction");
+    QTRY_VERIFY(afterSend && afterSend->isVisible());
+    afterSend->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QCOMPARE(afterSend->property("choice").toString(), QString("day"));
+    app.item("scheduleTomorrow")->forceActiveFocus(Qt::TabFocusReason);
     app.item("scheduleCustom")->setProperty("text","2000-01-01 00:00");
     QVERIFY(!app.item("schedulePick")->isEnabled());
     app.item("scheduleCustom")->setProperty("text",QDateTime::currentDateTime().addDays(2).toString("yyyy-MM-dd HH:mm"));
@@ -3414,6 +3421,7 @@ else if (command === 'draft') {
     QTRY_VERIFY(app.item("undoConnectedSend")->isVisible());
     QVERIFY(!app.item("sendNowConnected")->isVisible());
     QVERIFY(app.item("draftStatus")->property("text").toString().contains("Scheduled"));
+    QVERIFY(QFileInfo::exists(app.dir.filePath("day-action")));
     loseSender("scheduled");
     app.click("undoConnectedSend");
     QTRY_VERIFY(app.item("sendConnected")->isVisible() && app.item("sendConnected")->isEnabled());

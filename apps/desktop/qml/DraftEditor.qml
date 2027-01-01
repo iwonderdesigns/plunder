@@ -208,7 +208,7 @@ Sheet {
     }
     function writeLocal(action, path = "", now = false, scheduleAt = null, repeatAt = []) {
         const d = connectedDraft
-        return app.providers.draft(fromId, {action, path, sender, now, scheduleAt, repeatAt, afterSend: writingSettings?.afterSend ?? "", copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
+        return app.providers.draft(fromId, {action, path, sender, now, scheduleAt, repeatAt, afterSend: nextAction.choice, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
             content: {format, files, identity: selectedIdentity, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
     }
     Connections {
@@ -299,6 +299,7 @@ Sheet {
         saved = null
         draftId = 0
         fromId = account
+        nextAction.load(writingSettings?.afterSend)
         // A reply hint may have gone stale since the reader opened. Saved
         // drafts keep their explicit choice even if it is no longer available.
         const choice = draft?.seed && !identities.includes(value?.identity) ? "" : value?.identity
@@ -1163,7 +1164,7 @@ Sheet {
                 objectName: "scheduleSend"
                 glyph: "chevron-down"
                 iconOnly: true
-                text: qsTr("Schedule send")
+                text: qsTr("Send options and schedule")
                 onClicked: schedule.open()
                 Popup {
                     id: schedule
@@ -1190,6 +1191,18 @@ Sheet {
                     onOpened: tomorrow.forceActiveFocus(Qt.TabFocusReason)
                     contentItem: ColumnLayout {
                         spacing: 6
+                        Ink { styleName: "heading"; text: qsTr("After sending") }
+                        AfterSendSelect {
+                            id: nextAction
+                            objectName: "nextSendAction"
+                            Layout.fillWidth: true
+                        }
+                        Tool {
+                            objectName: "sendWithAction"
+                            text: qsTr("Send with this choice")
+                            onClicked: { schedule.close(); editor.sendAction("queue") }
+                        }
+                        Divider {}
                         Ink { styleName: "heading"; text: qsTr("Schedule") }
                         Tool {
                             id: tomorrow
@@ -1278,6 +1291,7 @@ Sheet {
         contentItem: ColumnLayout {
             spacing: 10
             Ink { styleName: "heading"; text: qsTr("Repeat delivery") }
+            Ink { visible: !!nextAction.choice; text: qsTr("After each send · %1").arg(nextAction.currentText) }
             Ink { Layout.fillWidth: true; text: qsTr("From %1 to %2").arg(editor.sender).arg(recipient.text); elide: Text.ElideRight }
             Field {
                 id: firstDate
