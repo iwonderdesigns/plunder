@@ -377,7 +377,7 @@ impl Profile {
                 };
                 tx.execute("INSERT INTO local_drafts VALUES(?,?,?,?,?,unixepoch()) ON CONFLICT(a,id) DO UPDATE SET revision=excluded.revision,saved=excluded.saved,recovery=excluded.recovery,modified=excluded.modified",params![a,id,next,saved,recovery])?;
                 if action == "queue" {
-                    self.queue(a, id, next, v)?;
+                    self.queue_series(a, id, next, v)?;
                 }
             }
             _ => return Err(Error::Invalid),

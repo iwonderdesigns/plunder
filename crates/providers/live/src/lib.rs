@@ -167,6 +167,7 @@ impl Profile {
  PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS draft_copy_conflicts(mid TEXT PRIMARY KEY REFERENCES draft_copies(mid) ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS draft_conflict_versions(mid TEXT PRIMARY KEY REFERENCES draft_copy_conflicts(mid) ON DELETE CASCADE,version TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS schedule_series(a TEXT,id TEXT,series TEXT,position INTEGER,total INTEGER,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES submissions ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS submissions(a TEXT,id TEXT,revision INTEGER,generation TEXT,mid TEXT UNIQUE,raw BLOB,recipients TEXT,due INTEGER,state TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE RESTRICT);
  -- REPLACE does not reliably fire DELETE triggers. A newly installed
  -- sender must never inherit work reserved under earlier credentials.

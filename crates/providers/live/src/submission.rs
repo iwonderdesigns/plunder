@@ -527,6 +527,48 @@ impl Profile {
         .map_err(invalid)
     }
 
+    // Called inside the draft transaction. Each reviewed instant owns a
+    // separate draft, message ID, guard check and delivery receipt.
+    pub(super) fn queue_series(&self, a: &str, id: &str, revision: i64, v: &Value) -> Result<()> {
+        let Some(repeat) = v.get("repeatAt") else {
+            return self.queue(a, id, revision, v);
+        };
+        let dates = repeat.as_array().ok_or(Error::Invalid)?;
+        if dates.is_empty() {
+            return self.queue(a, id, revision, v);
+        }
+        if dates.len() > 3 {
+            return Err(Error::Invalid);
+        }
+        let mut previous = v["scheduleAt"].as_i64().ok_or(Error::Invalid)?;
+        self.queue(a, id, revision, v)?;
+        let series = auth::random()?;
+        let link = |draft: &str, position: usize| -> Result<()> {
+            self.db.execute(
+                "INSERT INTO schedule_series VALUES(?,?,?,?,?)",
+                params![a, draft, series, position, dates.len() + 1],
+            )?;
+            Ok(())
+        };
+        link(id, 1)?;
+        let mut copy = v.clone();
+        for (index, date) in dates.iter().enumerate() {
+            let due = date.as_i64().ok_or(Error::Invalid)?;
+            if due <= previous {
+                return Err(Error::Invalid);
+            }
+            previous = due;
+            let sibling = auth::random()?;
+            self.db.execute("INSERT INTO local_drafts SELECT a,?,1,saved,NULL,modified FROM local_drafts WHERE a=? AND id=?",params![sibling,a,id])?;
+            self.db.execute("INSERT INTO draft_files SELECT a,?,token,name,data FROM draft_files WHERE a=? AND id=? AND token IN
+                (SELECT json_extract(value,'$.token') FROM local_drafts,json_each(saved,'$.files') WHERE a=? AND local_drafts.id=?)",params![sibling,a,id,a,id])?;
+            copy["scheduleAt"] = json!(due);
+            self.queue(a, &sibling, 1, &copy)?;
+            link(&sibling, index + 2)?;
+        }
+        Ok(())
+    }
+
     pub(super) fn queue(&self, a: &str, id: &str, revision: i64, v: &Value) -> Result<()> {
         let sender = field(v, "sender")?.to_string();
         if !self.identities(a)?.contains(&sender)
@@ -1429,6 +1471,32 @@ mod tests {
         assert_eq!(p.draft("a", &v), Err(Error::Stale));
         v["action"] = json!("undo-send");
         p.draft("a", &v).unwrap();
+    }
+
+    #[test]
+    fn recurring_schedules_commit_together_and_reject_replay() {
+        let (p, mut v) = setup();
+        let at = chrono::Utc::now().timestamp() + 3600;
+        v["scheduleAt"] = json!(at);
+        v["repeatAt"] = json!([at + 86400, at + 86400]);
+        assert_eq!(p.draft("a", &v), Err(Error::Invalid));
+        assert_eq!(p.pending_count("a").unwrap(), 0);
+        assert_eq!(p.draft_count("a").unwrap(), 0);
+        v["repeatAt"] = json!([at + 86400, at + 172800]);
+        p.draft("a", &v).unwrap();
+        assert_eq!(p.draft("a", &v), Err(Error::Stale));
+        assert_eq!(p.pending_count("a").unwrap(), 3);
+        assert_eq!(p.draft_count("a").unwrap(), 3);
+        assert!(p.due_schedules().unwrap().is_empty());
+        assert_eq!(
+            p.db.query_row(
+                "SELECT count(DISTINCT mid) FROM submissions JOIN schedule_series USING(a,id)",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            3
+        );
     }
 
     #[test]
