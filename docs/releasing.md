@@ -25,7 +25,9 @@ release receives signing secrets. It signs with Developer ID using a temporary
 keychain, submits the DMG to Apple and staples the ticket. Keep `notarytool`
 and `stapler` available via `xcrun` on the runner.
 
-The Mac mini installs and launches the finished DMG before publication.
+The Mac mini mounts the DMG and verifies the installed app before publication.
+Its background runner has no screen, so it checks for the Cocoa plugin and
+renders a sample mailbox with Qt’s offscreen plugin.
 On macOS 27 this checks launch on 27 only. The deployment target scan
 checks compatibility metadata for 26. No hosted macOS runner is required.
 

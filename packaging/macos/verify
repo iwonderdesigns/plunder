@@ -31,9 +31,15 @@ if [[ -n ${MINIMUM_MACOS:-} ]]; then
   [[ $(plutil -extract LSMinimumSystemVersion raw "$work/Plunder.app/Contents/Info.plist") == "$MINIMUM_MACOS" ]] ||
     fail "the app does not require macOS $MINIMUM_MACOS"
 fi
-# The capture hook starts its own disposable service with sample mail. A window
-# shows for a few seconds, since the bundle holds only the Cocoa platform.
-"${clean[@]}" QT_QPA_PLATFORM=cocoa QT_QUICK_BACKEND=software \
+# Keep Cocoa as the normal desktop platform. The launch daemon has no screen.
+plugins="$work/Plunder.app/Contents/PlugIns/platforms"
+[[ -s "$plugins/libqcocoa.dylib" ]] || fail "missing Cocoa platform plugin"
+platform=cocoa
+if [[ ${RUNNER_ENVIRONMENT:-} == self-hosted ]]; then
+  [[ -s "$plugins/libqoffscreen.dylib" ]] || fail "missing offscreen platform plugin"
+  platform=offscreen
+fi
+"${clean[@]}" QT_QPA_PLATFORM="$platform" QT_QUICK_BACKEND=software \
   OMARCHY_LOOK_SCREENSHOT="$work/shot.png" OMARCHY_LOOK_SIZE=1100x800 \
   perl -e 'alarm 60; exec @ARGV' "$bin/plunder-desktop"
 [[ $(file -b "$work/shot.png") == PNG* ]] ||

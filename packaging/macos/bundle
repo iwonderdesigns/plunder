@@ -47,6 +47,13 @@ if (( ${#changes[@]} )); then
   codesign --force --sign - "$engine"
 fi
 test -f "$app/Contents/Resources/qt.conf" || printf '[Paths]\n' >"$app/Contents/Resources/qt.conf"
+# The runner is a launch daemon without a WindowServer session. Ship the
+# matching offscreen plugin so it can render from the finished disk image.
+if [[ -n ${PLUNDER_QT_ROOT:-} ]]; then
+  plugin="$app/Contents/PlugIns/platforms/libqoffscreen.dylib"
+  cp "$PLUNDER_QT_ROOT/plugins/platforms/libqoffscreen.dylib" "$plugin"
+  codesign --force --sign - "$plugin"
+fi
 codesign --force --sign - "$app"
 codesign --verify --deep "$app"
 
