@@ -1110,9 +1110,13 @@ Pane {
         status = result.status
         total = result.total
         offset = result.offset
-        // Backfill often changes only the total. Keep the delegates and
-        // scroll position intact when the visible page has not changed.
-        if (partial && JSON.stringify(headers) === JSON.stringify(result.headers)) return
+        // Service refreshes and streamed pages can both change only the
+        // total. Replacing an identical model interrupts an ongoing flick.
+        const background = partial || refreshingPage
+        if (background && headers.length && JSON.stringify(headers) === JSON.stringify(result.headers)) {
+            if (!partial) confirmedViews = []
+            return
+        }
         const index = previous ? result.headers.findIndex(m => matches(m, previous)) : -1
         // A partial page cannot distinguish displacement from deletion.
         // Keep the current page until the scoped refresh resolves that row.
@@ -1120,6 +1124,11 @@ Pane {
                 (operation === "read" || result.total > result.headers.length) &&
                 !result.headers.some(m => m.account === openedAccount && m.generation !== openedGeneration))
             return
+        // Scrolling does not change the keyboard cursor. Anchor a background
+        // update to the visible row, including its partially scrolled pixels.
+        const top = background && !list.atYBeginning ? list.itemAt(1, list.contentY) : null
+        const anchor = top ? result.headers.findIndex(m => matches(m, top.modelData)) : -1
+        const inset = top ? list.contentY - top.y : 0
         confirmedViews = []
         headers = result.headers
         if (index < 0) {
@@ -1127,7 +1136,10 @@ Pane {
             openedId = ""
         }
         list.currentIndex = Math.max(0, index)
-        list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+        if (anchor >= 0) {
+            list.positionViewAtIndex(anchor, ListView.Beginning)
+            list.scrollBy(inset)
+        } else list.positionViewAtIndex(list.currentIndex, ListView.Contain)
         if (!partial && !field.activeFocus) reveal()
     }
     Connections {
@@ -1857,17 +1869,13 @@ Pane {
                         onClicked: live.selectMatches()
                     }
                 }
-                ListView {
+                MessageList {
                     id: list
                     objectName: "liveList"
                     Layout.fillHeight: true
                     Layout.fillWidth: true
                     Layout.margins: 4
-                    clip: true
-                    activeFocusOnTab: true
                     model: live.headers
-                    keyNavigationEnabled: false
-                    ScrollBar.vertical: ScrollBar {}
                     Keys.onReturnPressed: live.read(currentIndex)
                     Keys.onEnterPressed: live.read(currentIndex)
                     Keys.onPressed: event => {
