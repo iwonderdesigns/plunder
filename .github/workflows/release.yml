@@ -1,5 +1,5 @@
 # A push to main whose newest commit is "release: vX.Y.Z" builds, checks and
-# publishes that version. Manual runs on main exercise all platforms without
+# publishes that version. Default manual runs on main exercise all platforms without
 # signing secrets. Packaging PRs and manual runs elsewhere check Linux only.
 name: Release
 on:
@@ -11,6 +11,11 @@ on:
       - packaging/**
       - bin/release
   workflow_dispatch:
+    inputs:
+      recover_run:
+        description: "Only restore the current release feeds and tap from this release run ID (main only)"
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -33,6 +38,7 @@ jobs:
         run: packaging/release-plan "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
 
   linux:
+    if: inputs.recover_run == ''
     name: Arch Linux package (${{ matrix.arch }})
     needs: plan
     strategy:
@@ -101,7 +107,7 @@ jobs:
     needs: plan
     # Only trusted main builds may use the persistent Mac mini.
     if: >-
-      github.repository == 'iwonderdesigns/plunder' &&
+      inputs.recover_run == '' && github.repository == 'iwonderdesigns/plunder' &&
       github.ref == 'refs/heads/main' &&
       (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
     runs-on: &mac-runner [self-hosted, macOS, ARM64]
@@ -248,24 +254,38 @@ jobs:
     # Runs only after every package has been built, installed and checked.
     needs: [plan, linux-verify, macos, dmg]
     if: >-
-      !cancelled() && needs.plan.outputs.publish == 'true' &&
-      needs.linux-verify.result == 'success' && needs.dmg.result == 'success'
+      !cancelled() && needs.plan.result == 'success' &&
+      ((needs.plan.outputs.publish == 'true' && needs.linux-verify.result == 'success' && needs.dmg.result == 'success') ||
+       (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
+        inputs.recover_run != '' && vars.SPARKLE_PUBLIC_KEY != ''))
     runs-on: ubuntu-latest
     environment: release
     permissions:
       contents: write
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+      - name: Verify original release run
+        if: inputs.recover_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVER_RUN: ${{ inputs.recover_run }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: packaging/updates/verify-recovery
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.recover_run || github.run_id }}
           pattern: "{arch-*,macos-dmg}"
           merge-multiple: true
           path: dist
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         if: vars.SPARKLE_PUBLIC_KEY != ''
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.recover_run || github.run_id }}
           name: update-catalog
           path: catalog
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -275,6 +295,14 @@ jobs:
           ref: main
           ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
           path: tap
+      - name: Match original artifacts to public checksums
+        if: inputs.recover_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: |
+          gh release download "v$VERSION" --pattern SHA256SUMS
+          (cd dist && sha256sum --check ../SHA256SUMS)
       - name: Sign the pacman repositories
         if: vars.SPARKLE_PUBLIC_KEY != ''
         env:
@@ -284,6 +312,7 @@ jobs:
         run: packaging/updates/sign-repository dist catalog
       - run: mv dist/repo repo
       - run: packaging/publish "$VERSION" dist "$MINIMUM_MACOS"
+        if: inputs.recover_run == ''
         env:
           MINIMUM_MACOS: ${{ needs.macos.outputs.minimum }}
           VERSION: ${{ needs.plan.outputs.version }}
@@ -292,4 +321,5 @@ jobs:
         if: vars.SPARKLE_PUBLIC_KEY != ''
         env:
           VERSION: ${{ needs.plan.outputs.version }}
+          GH_TOKEN: ${{ github.token }}
         run: packaging/updates/promote catalog tap

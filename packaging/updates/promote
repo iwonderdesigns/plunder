@@ -1,6 +1,7 @@
 #!/bin/bash
 # Plunder owns the feeds and packages. The shared tap owns only the cask.
 set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
 catalog=${1:?missing catalog}
 tap=${2:?missing tap checkout}
 test -d "$tap/.git"
@@ -13,8 +14,10 @@ work=$(mktemp -d)
 updates="$work/updates"
 trap 'git worktree remove --force "$updates" 2>/dev/null || true; rm -rf "$work"' EXIT
 # The publish job checks out every branch. A new catalog has no source history.
+parent=
 if git show-ref --verify --quiet refs/remotes/origin/updates; then
-  git worktree add --detach "$updates" origin/updates
+  parent=$(git rev-parse origin/updates)
+  git worktree add --detach "$updates" "$parent"
 else
   git worktree add --orphan -b "publish-updates-$$" "$updates"
 fi
@@ -37,8 +40,12 @@ if [[ ! -e "$updates/$channel.json" ]] || ! cmp -s "$catalog/$channel.json" "$up
   rm -rf "$updates/arch"
   cp -R "$catalog/arch" "$catalog/plunder.asc" "$catalog/$channel".{xml,json} "$updates/"
   git -C "$updates" add -- arch plunder.asc "$channel".{xml,json}
-  git -C "$updates" "${identity[@]}" commit -m "Plunder $VERSION"
-  git push origin "$(git -C "$updates" rev-parse HEAD):refs/heads/updates"
+  if [[ -n ${GH_TOKEN:-} ]]; then
+    python3 "$here/publish-tree.py" "$updates" "$parent"
+  else
+    git -C "$updates" "${identity[@]}" commit -m "Plunder $VERSION"
+    git push origin "$(git -C "$updates" rev-parse HEAD):refs/heads/updates"
+  fi
 fi
 
 cp "$catalog/Casks/plunder.rb" "$tap/Casks/plunder.rb"

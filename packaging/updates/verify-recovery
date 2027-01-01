@@ -1,0 +1,10 @@
+#!/bin/bash
+# Only recover artifacts built by the release workflow for the current public tag.
+set -euo pipefail
+[[ $RECOVER_RUN =~ ^[0-9]+$ ]]
+sha=$(git rev-parse "v$VERSION^{commit}")
+gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RECOVER_RUN" |
+  jq -e --arg sha "$sha" '.head_sha == $sha and .head_branch == "main" and
+    .event == "push" and .path == ".github/workflows/release.yml" and .status == "completed"'
+gh release view "v$VERSION" --json isDraft,assets |
+  jq -e '.isDraft == false and (.assets | length == 4)'

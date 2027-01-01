@@ -1,6 +1,8 @@
 #!/bin/bash
 # Use only disposable local remotes. A release must never replace another cask.
 set -euo pipefail
+unset GH_TOKEN
+python3 "$(dirname "$0")/test-publish-tree.py"
 here=$(cd "$(dirname "$0")" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

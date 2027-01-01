@@ -126,7 +126,7 @@ Set them without leaving the values in your shell history, for example `base64 -
 
 ## Try it without publishing
 
-Start the workflow by hand on `main` from the Actions tab to check all platforms.
+Start the workflow by hand on `main` with `recover_run` blank to check all platforms.
 The Mac mini uses an ad hoc signature without signing secrets or notarization.
 Packaging pull requests and manual runs on other refs check Linux only so
 untrusted code stays off the Mac mini. Neither path publishes a release.
@@ -151,7 +151,7 @@ The Plunder deploy key and signing keys were provisioned on 1 January 2027. Pres
 
 The Mac job checks the pinned SDK digest, embeds Sparkle before code signing and signs the stapled DMG and appcast. The app requires signed feeds bound to its bundle identifier and verifies the archive before extraction. The generated cask pins the same DMG by SHA-256. The release job signs the Arch packages and repository databases using a temporary GnuPG home. It publishes the GitHub release first, then pushes the feeds, public key and pacman repositories to a dedicated `updates` branch of Plunder using the workflow token. The first promotion creates that branch. Only `Casks/plunder.rb` goes into the shared tap. Check the size of Arch packages against GitHub's per-file limit before adding large bundled dependencies.
 
-Plunder’s `updates` branch serves `preview.json` and `preview.xml` for 0.x releases, then `stable.json` and `stable.xml` for stable releases. The cask and Arch repositories track the promoted version. Before 1.0, decide how to invite existing preview users to stable. The desktop does not silently change feed channels. An older promotion is rejected. Retrying the same version can finish a failed cask push without republishing the catalog. If promotion fails after the GitHub release is visible, recover the verified artifacts from that workflow and rerun only the catalog signing and promotion steps against the same release. Do not recreate the tag. For a bad release, publish a corrected higher version. Never downgrade a live mail database.
+Plunder’s `updates` branch serves `preview.json` and `preview.xml` for 0.x releases, then `stable.json` and `stable.xml` for stable releases. The cask and Arch repositories track the promoted version. Before 1.0, decide how to invite existing preview users to stable. The desktop does not silently change feed channels. An older promotion is rejected. Retrying the same version can finish a failed cask push without republishing the catalog. GitHub signs the catalog commit through its Git database API. The job checks verification before advancing the branch. If promotion fails after the GitHub release is visible, run `gh workflow run release.yml --ref main -f recover_run=RUN_ID` with the original release run ID while the workspace version still matches. This checks the run against the published tag and verifies the artifacts against public checksums before signing the repositories and retrying promotion. Do not recreate the tag. For a bad release, publish a corrected higher version. Never downgrade a live mail database.
 
 ### Installing after the first promotion
 
