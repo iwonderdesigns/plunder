@@ -1,0 +1,41 @@
+#!/bin/bash
+# Official universal Qt binaries have a deployment target independent of the
+# build host. Cache only archives and verify them again before each extraction.
+set -euo pipefail
+destination=$1
+cache="${HOME}/Library/Caches/Plunder/qt"
+mkdir -p "$cache"
+mkdir "$destination"
+repository=https://download.qt.io/online/qtsdkrepository/mac_x64
+while read -r sha module; do
+  archive="$cache/$sha.7z"
+  if [[ ! -f $archive ]]; then
+    package=desktop/qt6_6121/qt6_6121/qt.qt6.6121
+    version=6.12.1-0-202611180803
+    case "$module" in
+      qtwebengine)
+        package=extensions/qtwebengine/6121/61401/clang_64/extensions.qtwebengine.6121.61401
+        version=6.12.1-0-202612090532 ;;
+      qtpositioning|qtserialport|qtwebchannel) package="$package.addons.$module" ;;
+    esac
+    url="$repository/$package.clang_64/$version$module-MacOS-MacOS_26-Clang-MacOS-MacOS_26-X86_64-ARM64.7z"
+    curl --fail --silent --show-error --location --retry 3 --proto '=https' "$url" -o "$archive.part"
+    mv "$archive.part" "$archive"
+  fi
+  echo "$sha  $archive" | shasum -a 256 -c - || { rm -f "$archive"; exit 1; }
+  /usr/bin/tar -xf "$archive" -C "$destination"
+done <<'ARCHIVES'
+e62976c77ce878b1aa04eac204a5e77eafe08cba7aae7fbf545f00b7df12978c  qtbase
+08f53c1a370e2f86f9bc5f7c6b4987b385069f1573fc20555208b54040415106  qtdeclarative
+9ffe81bf5a0d31a3f39f87a2421a3fa32c33a2b5f464b6f4c6769094412f96c2  qtpositioning
+e46cacbb273d2280a01ed1ff901b38036ff68d6a09d0e0e81a5a9f3889a95325  qtserialport
+ea786535052c13deea2a54124572df363a5c29d4de0908995f13ce2130df3860  qtsvg
+779177796274ab02f296dfed1b79bb1cb78ef6e678ba156c04b6bf48673f4bec  qttools
+9a7ad0eafc1d81580d1bf13cbc722560a850f3fb266bee04dcafb4dea9219bd9  qttranslations
+3aeb0d60f800081a493fdeaaa5bc556a13ad305c744d6815e2e1089b643e0485  qtwebchannel
+87f4f6d6b2bd9bba7e991ab6bd28bc7c44c7fd81168fbb684098f91739dff407  qtwebengine
+ARCHIVES
+
+# macdeployqt scans every SQL driver. These optional plugins link to
+# database clients outside the SDK and Plunder has no use for them.
+rm "$destination"/plugins/sqldrivers/libqsql{mimer,odbc,psql}.dylib

@@ -16,18 +16,22 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 ## macOS build environment
 
-Trusted pushes and manual releases on main build first on the Apple
-Silicon Mac mini (runner labels `self-hosted`, `macOS`, `ARM64`). Keep
-stable Rust, CMake, Qt and Qt WebEngine installed there with the macOS
-26 SDK. The mini receives no signing secrets. If the staged dependencies
-fail the target check, the workflow skips that upload and rebuilds on
-GitHub-hosted macOS 26. Other build or test failures still stop the release.
-Pull requests and other refs always build on GitHub-hosted macOS 26.
+Release pushes and manual runs on main build on the Apple Silicon Mac mini
+(runner labels `self-hosted`, `macOS`, `ARM64`). Keep stable Rust, CMake and
+the macOS 26 SDK installed there. Pull requests and other refs build on
+GitHub-hosted macOS 26. Only the separate GitHub-hosted macOS 26 disk image
+job receives signing secrets.
 
-Only the separate GitHub-hosted macOS 26 disk image job receives signing
-secrets. Homebrew selects bottles based on the running OS. Setting the app deployment target alone cannot change a prebuilt
-dependency. The v0.3.0 bundle contained a macOS 27 GLib that required
-`_pipe2`, preventing launch on macOS 26.
+Both build environments use [the pinned Qt installer](../packaging/macos/install-qt).
+It verifies the SHA-256 hashes of the official Qt 6.12.1 and WebEngine 6.140.1
+archives on every run, including cache hits in `~/Library/Caches/Plunder/qt`.
+It extracts them into a fresh directory under `RUNNER_TEMP`. When updating
+Qt, update the package paths and hashes together and run a manual dry run.
+
+Homebrew on macOS 27 supplies libraries that can require macOS 27 even
+when the app targets 26. The v0.3.0 bundle contained a GLib that required
+`_pipe2`, preventing launch on macOS 26. The build now checks every staged
+binary before upload. A target mismatch stops the release without a rebuild.
 
 Before signing, the disk image job checks the arm64 Mach-O load commands
 in the unpacked app, including helpers, plugins and frameworks. A binary
@@ -39,8 +43,19 @@ Run the fixture tests anywhere with `python3 -B packaging/macos/test_check_targe
 On macOS, check a staged app with
 `python3 packaging/macos/check_target.py dist/Plunder.app 26.0`.
 
-CMake searches Homebrew’s shared prefix so it can find Qt Quick and QML alongside
-Qt Base. Use a fresh CMake build directory after changing the prefix.
+To reproduce the release build locally, start with a fresh build directory
+and the macOS 26 SDK. Use the same Qt installation for testing and staging.
+
+```sh
+export PLUNDER_QT_ROOT="$(mktemp -d)/qt"
+packaging/macos/install-qt "$PLUNDER_QT_ROOT"
+export PATH="$PLUNDER_QT_ROOT/bin:$PATH" CMAKE_PREFIX_PATH="$PLUNDER_QT_ROOT"
+export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
+export MACOSX_DEPLOYMENT_TARGET=26.0 PLUNDER_REQUIRE_WEBENGINE=1
+bin/test
+packaging/macos/stage dist
+python3 packaging/macos/check_target.py dist/Plunder.app 26.0
+```
 
 For local checks, CMake selects the Command Line Tools copy of SDK 26 for the service and core tests when SDK 27 is the default. It respects explicit SDKROOT and CMAKE_OSX_SYSROOT choices. For direct Cargo builds, set
 `SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk` before

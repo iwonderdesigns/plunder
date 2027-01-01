@@ -10,13 +10,21 @@ frameworks="$app/Contents/Frameworks"
 
 # Homebrew splits QtSvg out of qtbase. The SVG plugins search for the
 # framework relative to their former location under plugins/imageformats.
-lib="$(dirname "$app")/lib"
-mkdir "$lib"
-trap 'rm -rf "$lib"' EXIT
-ln -s "$(brew --prefix qtsvg)/lib/QtSvg.framework" "$lib/QtSvg.framework"
+if [[ -z ${PLUNDER_QT_ROOT:-} ]]; then
+  lib="$(dirname "$app")/lib"
+  mkdir "$lib"
+  trap 'rm -rf "$lib"' EXIT
+  ln -s "$(brew --prefix qtsvg)/lib/QtSvg.framework" "$lib/QtSvg.framework"
+fi
 extra=()
 for name in "$@"; do extra+=("-executable=$bin/$name"); done
-macdeployqt "$app" -no-strip -qmldir="$root/apps/desktop" ${extra[@]+"${extra[@]}"}
+# macdeployqt can report unresolved plugin dependencies and still exit zero.
+macdeployqt "$app" -no-strip -qmldir="$root/apps/desktop" ${extra[@]+"${extra[@]}"} 2>&1 |
+  awk '{ print } /^ERROR:/ { failed=1 } END { exit failed }'
+if [[ -n ${PLUNDER_QT_ROOT:-} ]] && otool -l "$bin/plunder-desktop" | grep -F "path $PLUNDER_QT_ROOT/lib "; then
+  echo "macdeployqt left the build SDK in the app's run paths" >&2
+  exit 1
+fi
 
 # macdeployqt can miss absolute Qt dependencies of the nested helper.
 # Its existing @rpath points back to the enclosing Frameworks directory.
