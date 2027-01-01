@@ -1486,6 +1486,18 @@ mod tests {
         p.draft("a", &v).unwrap();
         assert_eq!(p.draft("a", &v), Err(Error::Stale));
         assert_eq!(p.pending_count("a").unwrap(), 3);
+        let list = p
+            .draft("*", &json!({"action":"list","pending":true}))
+            .unwrap();
+        let rows = list["headers"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        for row in rows {
+            assert_eq!(row["seriesTotal"], 3);
+            assert_eq!(
+                row["scheduleAt"],
+                at + (row["position"].as_i64().unwrap() - 1) * 86400
+            );
+        }
         assert_eq!(p.draft_count("a").unwrap(), 3);
         assert!(p.due_schedules().unwrap().is_empty());
         assert_eq!(

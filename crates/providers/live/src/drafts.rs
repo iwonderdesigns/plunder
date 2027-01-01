@@ -230,7 +230,10 @@ impl Profile {
                 "SELECT id,revision,modified,recovery IS NOT NULL,
                  substr(json_extract(coalesce(recovery,saved),'$.subject'),1,1024),
                  substr(json_extract(coalesce(recovery,saved),'$.recipient'),1,512),
-                 d.a,c.generation,(SELECT CASE state WHEN 'checking' THEN 'held' ELSE state END FROM submissions s WHERE s.a=d.a AND s.id=d.id) AS submission
+                 d.a,c.generation,(SELECT CASE state WHEN 'checking' THEN 'held' ELSE state END FROM submissions s WHERE s.a=d.a AND s.id=d.id) AS submission,
+                 (SELECT due FROM submissions s WHERE s.a=d.a AND s.id=d.id AND state='scheduled'),
+                 (SELECT position FROM schedule_series r WHERE r.a=d.a AND r.id=d.id),
+                 (SELECT total FROM schedule_series r WHERE r.a=d.a AND r.id=d.id)
                  FROM local_drafts d JOIN connections c ON c.a=d.a
                  WHERE (?1='*' OR d.a=?1) AND (NOT ?3 OR submission IS NOT NULL) ORDER BY modified DESC,d.a,id LIMIT 50 OFFSET ?2",
             )?;
@@ -239,6 +242,8 @@ impl Profile {
                     Ok(json!({
                         "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,
                         "id":r.get::<_,String>(0)?,"revision":r.get::<_,i64>(1)?,
+                        "scheduleAt":r.get::<_,Option<i64>>(9)?,"position":r.get::<_,Option<i64>>(10)?,
+                        "seriesTotal":r.get::<_,Option<i64>>(11)?,
                         "submission":r.get::<_,Option<String>>(8)?,"received":r.get::<_,i64>(2)?,"recovered":r.get::<_,bool>(3)?,
                         "subject":r.get::<_,String>(4)?,"sender":r.get::<_,String>(5)?
                     }))

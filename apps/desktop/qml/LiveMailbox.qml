@@ -456,6 +456,9 @@ Pane {
                      modelData.waiting ? qsTr("Waiting for reply · %1").arg(Qt.formatDateTime(new Date(modelData.reminder*1000),"MMM d, h:mm AP")) :
                      modelData.reminder ? qsTr("Follow up · %1").arg(Qt.formatDateTime(new Date(modelData.reminder*1000),"MMM d, h:mm AP")) :
                      modelData.wake ? qsTr("Snoozed until %1").arg(Qt.formatDateTime(new Date(modelData.wake*1000),"MMM d, h:mm AP")) :
+                     modelData.submission === "scheduled" && modelData.scheduleAt ?
+                        (modelData.seriesTotal ? qsTr("%1 of %2 · ").arg(modelData.position).arg(modelData.seriesTotal) : "") +
+                        Qt.formatDateTime(new Date(modelData.scheduleAt * 1000), "MMM d, h:mm AP") + " · " + modelData.account :
                      modelData.submission === "scheduled" ? qsTr("Scheduled · %1").arg(modelData.account) :
                      modelData.submission === "queued" ? qsTr("Queued · %1").arg(modelData.account) :
                      modelData.submission === "held" ? qsTr("Held for review · %1").arg(modelData.account) :

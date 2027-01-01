@@ -107,6 +107,7 @@
 - The built-in WebDAV adapter constructs the destination before transferring any bytes. A confirmed HTTPS PUT requires a new resource, follows no redirects and stores no password. Verified with an injected transport.
 - Upload… accepts a WebDAV folder and shows the resolved target. Only Upload once passes credentials and approval to the adapter. A failed transfer prompts a destination check.
 - A local series accepts up to four explicit dates. Each occurrence gets its own draft, attachments, Message-ID, guard check and receipt. A bad date rolls back the series and a replay cannot queue it twice.
+- Pending identifies each scheduled copy by local send date, account and position in its series.
 
 **M5.11 · Smart folder notifications**
 
