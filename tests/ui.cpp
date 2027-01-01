@@ -5418,10 +5418,14 @@ esac
         "\"label\":\"'\"$label\"'\",\"starred\":'\"$star\"',\"writable\":true,\"gmail\":true,\"inbox\":true,\"subject\":\"Studio proofs\",\"received\":1798479000,\"unread\":true}]}'\n"
         " else echo '{\"account\":\"lab\",\"status\":\"connected\",\"offset\":0,\"total\":0,\"headers\":[]}' ; fi ;;\n"
         " viewed) cat >> viewed; echo '{\"generation\":\"v1\",\"unread\":0,\"badges\":{\"inbox\":0}}' ;;\n"
-        " manage) test \"$3\" = lab; data=$(cat); case \"$data\" in *follow-up*) echo \"$data\" > reminder ;; *) echo \"$data\" > snoozed ;; esac; echo '{}' ;;\n"
+        " manage) test \"$3\" = lab; data=$(cat); case \"$data\" in\n"
+        " *macro-list*) echo '{\"generation\":\"v1\",\"macros\":[]}' ;;\n"
+        " *macro-save*) echo \"$data\" > recording; echo '{\"generation\":\"v1\",\"macros\":[{\"source\":\"user\",\"name\":\"Sort\",\"steps\":[\"studio\"]}]}' ;;\n"
+        " *follow-up*) echo \"$data\" > reminder; echo '{}' ;; *) echo \"$data\" > snoozed; echo '{}' ;; esac ;;\n"
         " local-label) test \"$3\" = lab; test \"$(cat)\" = '{\"generation\":\"v1\",\"id\":\"remote-1\",\"label\":\"Studio\"}'\n"
         " touch tagged; echo '{\"generation\":\"v1\"}' ;;\n"
         " edit) test \"$3\" = lab; data=$(cat)\n"
+        " case \"$data\" in *macro*) echo \"$data\" > replay; echo '{\"generation\":\"v1\",\"updated\":1}'; exit 0 ;; esac\n"
         " test \"$data\" = '{\"action\":\"star\",\"generation\":\"v1\",\"ids\":[\"remote-1\"]}'\n"
         " touch starred; echo '{\"updated\":1,\"generation\":\"v1\"}' ;;\n"
         " desktop-images) test \"$3\" = two; cat > image-request; cat image-response ;;\n"
@@ -5600,6 +5604,32 @@ esac
     QCOMPARE(schedule["id"].toString(), QString("remote-1"));
     QCOMPARE(schedule["generation"].toString(), QString("v1"));
     QVERIFY(schedule["due"].toInteger() > QDateTime::currentSecsSinceEpoch() + 3500);
+    app.choose("liveMacros");
+    QTRY_VERIFY(app.popupVisible("macroSheet") && app.item("macroNew")->isEnabled());
+    app.click("macroNew");
+    QTRY_VERIFY(app.item("macroName")->isVisible());
+    app.item("macroName")->setProperty("text", "Sort");
+    app.click("macroAdd");
+    QTRY_VERIFY(app.item("macroSave")->isEnabled());
+    capture("Record-Macro");
+    app.click("macroSave");
+    QTRY_VERIFY(app.item("macroRun")->isVisible() && app.item("macroRun")->isEnabled());
+    QFile recording(app.dir.filePath("recording"));
+    QVERIFY(recording.open(QIODevice::ReadOnly));
+    const auto saved = QJsonDocument::fromJson(recording.readAll()).object()["macro"].toObject();
+    QCOMPARE(saved["name"].toString(), QString("Sort"));
+    QCOMPARE(saved["steps"].toArray().first().toString(), QString("studio"));
+    QFile replay(app.dir.filePath("replay"));
+    QVERIFY(!replay.exists());
+    capture("Review-Macro");
+    app.click("macroRun");
+    QTRY_VERIFY(replay.exists() && !app.providers.busy());
+    QVERIFY(replay.open(QIODevice::ReadOnly));
+    const auto run = QJsonDocument::fromJson(replay.readAll()).object();
+    QCOMPARE(run["macro"].toObject(), saved);
+    QVERIFY(run["approved"].toBool());
+    QCOMPARE(run["id"].toString(), QString("remote-1"));
+    QTRY_VERIFY(!app.popupVisible("macroSheet") && !app.providers.busy());
     app.choose("liveSnooze");
     QTRY_VERIFY(app.popupVisible("liveSnoozeMenu"));
     QTest::keyClick(app.win,Qt::Key_Return);

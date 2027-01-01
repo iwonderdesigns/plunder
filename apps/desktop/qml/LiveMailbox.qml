@@ -537,6 +537,11 @@ Pane {
         mailbox: live
         onFinished: (message, failed) => feedback.post(message, failed)
     }
+    MacroSheet {
+        id: macros
+        mailbox: live
+        onNotice: (text, error) => feedback.post(text, error)
+    }
     SmartFoldersSheet {
         id: smart
         mailbox: live
@@ -684,7 +689,7 @@ Pane {
             }
         }
     }
-    readonly property bool popupOpen: webDav.visible || thumbnail.visible || privateNote.visible || draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
+    readonly property bool popupOpen: macros.visible || webDav.visible || thumbnail.visible || privateNote.visible || draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
     Timer {
         interval: 30000
         running: live.visible && live.app.visible && !live.app.locked
@@ -1692,6 +1697,13 @@ Pane {
                             glyph: "file"
                             enabled: live.messageOpen && live.canLabel && !live.service.busy
                             onTriggered: Qt.callLater(privateNote.begin)
+                        }
+                        ActionItem {
+                            objectName: "liveMacros"
+                            text: qsTr("Macros…")
+                            glyph: "list"
+                            enabled: live.messageOpen && live.canLabel && !live.service.busy
+                            onTriggered: Qt.callLater(macros.begin)
                         }
                         ActionItem {
                             objectName: "liveFollowUp"
