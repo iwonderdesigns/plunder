@@ -100,6 +100,7 @@
 - Storage tests exercise account isolation, duplicate creation and removal after a conflicting edit.
 - The attachment query matches filename, sender or subject and groups files by message. It uses cached manifests, excludes trash and respects Focus.
 - Attachments in the connected sidebar shows cached filenames. Use search or the unread filter, then open a message to download its files on demand.
+- Preview requests validate the connection and attachment number, reuse encrypted cached parts and return a static PNG up to 480 × 320. The reader decoder limits previews to 3 MiB and six megapixels.
 
 **M5.11 · Smart folder notifications**
 

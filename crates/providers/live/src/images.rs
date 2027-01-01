@@ -105,7 +105,7 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
         .ok()
 }
 
-fn raster(data: &[u8], protect: bool, pixels: &mut u64) -> Option<Vec<u8>> {
+fn decode(data: &[u8], protect: bool, pixels: &mut u64) -> Option<image::DynamicImage> {
     if data.len() > MAX_FILE {
         return None;
     }
@@ -129,7 +129,24 @@ fn raster(data: &[u8], protect: bool, pixels: &mut u64) -> Option<Vec<u8>> {
     limits.max_alloc = Some(48 * 1024 * 1024);
     let mut reader = read();
     reader.limits(limits);
-    let decoded = reader.decode().ok()?;
+    reader.decode().ok()
+}
+
+fn raster(data: &[u8], protect: bool, pixels: &mut u64) -> Option<Vec<u8>> {
+    encode_png(decode(data, protect, pixels)?)
+}
+
+pub(super) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
+    let mut budget = MAX_PIXELS;
+    let image = decode(data, false, &mut budget)?;
+    encode_png(if image.width() > 480 || image.height() > 320 {
+        image.thumbnail(480, 320)
+    } else {
+        image
+    })
+}
+
+fn encode_png(decoded: image::DynamicImage) -> Option<Vec<u8>> {
     let mut png = io::Cursor::new(Vec::new());
     decoded.write_to(&mut png, ImageFormat::Png).ok()?;
     Some(png.into_inner())
@@ -288,6 +305,14 @@ mod tests {
             .write_to(&mut bytes, ImageFormat::Png)
             .unwrap();
         bytes.into_inner()
+    }
+    #[test]
+    fn attachment_thumbnails_use_bounded_rasters() {
+        let thumb = thumbnail(&png(800)).unwrap();
+        let decoded = image::load_from_memory(&thumb).unwrap();
+        assert_eq!((decoded.width(), decoded.height()), (320, 320));
+        assert!(thumbnail(b"<svg/>").is_none());
+        assert!(thumbnail(&vec![0; MAX_FILE + 1]).is_none());
     }
     #[test]
     fn reject_local_networks_and_non_https() {

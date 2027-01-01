@@ -541,6 +541,10 @@ impl Profile {
                 println!("{}", self.local_label(a, &input)?);
                 Ok(())
             }
+            ["preview-part", a] if valid(a) => {
+                println!("{}", self.preview_part(a, &Self::input()?)?);
+                Ok(())
+            }
             ["save-part", a] if valid(a) => {
                 self.export_part(a, &Self::input()?)?;
                 println!("{{\"saved\":true}}");
@@ -601,7 +605,8 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         ["desktop-reader"]
         | ["headers", _, _]
         | [
-            "browse" | "desktop-read" | "desktop-images" | "save-part" | "activity",
+            "browse" | "desktop-read" | "desktop-images" | "save-part" | "preview-part"
+            | "activity",
             _,
         ]
         | ["status", "--desktop"] => Some("readonly-reader.lock"),

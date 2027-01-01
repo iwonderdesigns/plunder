@@ -732,16 +732,35 @@ impl Profile {
             None => Ok((json!([]), false)),
         }
     }
-    pub(super) fn export_part(&self, a: &str, v: &Value) -> Result<()> {
-        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+    pub(super) fn selected_part(&self, a: &str, v: &Value) -> Result<(usize, Value)> {
         self.check_generation(a, v)?;
         let id = field(v, "id")?;
         let part = v["part"]
             .as_u64()
             .filter(|p| (1..=128).contains(p))
             .ok_or(Error::Invalid)? as usize;
+        let file = self.manifest(a, id)?.0[part - 1].clone();
+        if file["part"] != part {
+            return Err(Error::Invalid);
+        }
+        Ok((part, file))
+    }
+
+    pub(super) fn preview_part(&self, a: &str, v: &Value) -> Result<Value> {
+        let (part, _) = self.selected_part(a, v)?;
+        let data = self.part_bytes(a, field(v, "id")?, part, false)?;
+        let png = images::thumbnail(&data).ok_or(Error::Invalid)?;
+        Ok(
+            json!({"part":part,"generation":v["generation"],"png":base64::engine::general_purpose::STANDARD.encode(png)}),
+        )
+    }
+
+    pub(super) fn export_part(&self, a: &str, v: &Value) -> Result<()> {
+        use std::{io::Write, os::unix::fs::OpenOptionsExt};
+        let (part, _) = self.selected_part(a, v)?;
+        let id = field(v, "id")?;
         let path = Path::new(field(v, "path")?);
-        if !path.is_absolute() || self.manifest(a, id)?.0[part - 1]["part"] != part {
+        if !path.is_absolute() {
             return Err(Error::Invalid);
         }
         let data = self.part_bytes(a, id, part, false)?;
