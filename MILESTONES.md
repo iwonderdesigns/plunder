@@ -129,6 +129,7 @@
 
 - Mailbox searches and arrival checks can use the same parameterized predicates for downloaded content.
 - Unmatched arrivals retain eligible smart folders for 24 hours. Read receipts, removed folders and account changes cancel pending matches.
+- Unlocked checks evaluate changed content in batches of 32. The newest eligible header supplies the preview and overlapping matches share one claim.
 **M5.12 · External editor review**
 
 - Review edit compares the latest external result with its original in plain text. Restore uses the normal draft checkpoint and is available only while the result still matches.

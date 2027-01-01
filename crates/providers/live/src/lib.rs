@@ -700,6 +700,11 @@ pub fn run(
             }
             if args==["tick","--background"] && !dir.join("desktop.locked").exists() {
                 let _=p.index_one();
+                if std::env::var_os("PLUNDER_DESKTOP_PROGRESS").is_some()
+                    && let Ok(alerts)=p.claim_matches(chrono::Utc::now().timestamp())
+                    && let Some((account,latest))=alerts.iter().max_by_key(|(_,h)|h.received) {
+                    sync::report(json!({"account":account,"headers":0,"arrivals":0,"alerts":alerts.len()}),Some(latest));
+                }
             }
             result
         })
