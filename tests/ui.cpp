@@ -4394,6 +4394,119 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void sampleListWheel() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.win->resize(1024, 768);
+    auto *list = app.item("conversations");
+    QTRY_VERIFY(list && list->hasActiveFocus());
+    // Wait for the sidebar to collapse before choosing the wheel target.
+    QTRY_COMPARE(list->mapToScene({}).x(), 4);
+    QTRY_VERIFY(list->property("contentHeight").toReal() > list->height() + 100);
+    const auto point = list->mapToScene(list->boundingRect().center());
+    const auto id = app.current("id");
+    QTest::wheelEvent(app.win, point, {0, -8}, {0, -4}, Qt::NoModifier, Qt::ScrollBegin);
+    QTest::wheelEvent(app.win, point, {0, -144}, {0, -72}, Qt::NoModifier, Qt::ScrollUpdate);
+    QCOMPARE(list->property("contentY").toReal() - list->property("originY").toReal(), 76);
+    QTest::wheelEvent(app.win, point, {0, 240}, {0, 120}, Qt::NoModifier, Qt::ScrollUpdate);
+    QTRY_VERIFY(list->property("atYBeginning").toBool());
+    QCOMPARE(app.current("id"), id);
+    QVERIFY(list->hasActiveFocus());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void messageListWheel() {
+    Desktop app;
+    QVERIFY(QFile(app.dir.filePath("readonly.sqlite")).open(QIODevice::WriteOnly));
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+  status) echo '{"account":"lab","generation":"v1","status":"connected"}' ;;
+  headers)
+    if test -e hold; then
+      touch waiting
+      while test -e hold; do sleep 0.02; done
+    fi
+    test ! -e fail || exit 1
+    first=1
+    if test -e arrival; then first=0; fi
+    printf '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":%s,"headers":[' "$((41-first))"
+    for id in $(seq "$first" 40); do
+      test "$id" = "$first" || printf ','
+      printf '{"account":"lab","generation":"v1","id":"mail-%s","sender":"Studio","subject":"Issue %s","received":1798479000}' "$id" "$id"
+    done
+    echo ']}' ;;
+  *) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open());
+    auto *list = app.item("liveList");
+    QTRY_VERIFY(list && list->hasActiveFocus() && list->property("count").toInt() == 40);
+    const auto point = list->mapToScene(list->boundingRect().center());
+    const auto y = [list] {
+      return list->property("contentY").toReal() - list->property("originY").toReal();
+    };
+    QTRY_VERIFY(visualChild(list, "providerRow-0"));
+    const auto rowHeight = visualChild(list, "providerRow-0")->height();
+    // Ordinary wheel steps while idle, then again during a blocked reload.
+    QTest::wheelEvent(app.win, point, {0, -240});
+    QTRY_VERIFY(y() > 0 && !list->property("moving").toBool());
+    const auto idle = y();
+    app.providers.serviceProgress(true, 10, false, false);
+    QFile hold(app.dir.filePath("hold"));
+    QVERIFY(hold.open(QIODevice::WriteOnly));
+    hold.close();
+    auto *live = app.win->property("connectedMail").value<QObject *>();
+    QVERIFY(live && QMetaObject::invokeMethod(live, "committedPage"));
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("waiting")));
+    QSignalSpy refreshed(&app.providers, &ProviderSetup::mailReady);
+    QTest::wheelEvent(app.win, point, {0, -240});
+    QTRY_VERIFY(y() > idle && !list->property("moving").toBool());
+    const auto before = y();
+    // Precise wheels can report both pixels and a much smaller angle.
+    const auto scroll = [&](int pixels, Qt::ScrollPhase phase) {
+      QTest::wheelEvent(app.win, point, {0, pixels / 3}, {0, pixels}, Qt::NoModifier, phase);
+    };
+    scroll(-12, Qt::ScrollBegin);
+    scroll(-72, Qt::ScrollUpdate);
+    QCOMPARE(y(), before + 84);
+    QVERIFY(hold.remove());
+    QTRY_VERIFY(headersReady(refreshed, "lab"));
+    QCOMPARE(y(), before + 84);
+    scroll(-24, Qt::ScrollMomentum);
+    QCOMPARE(y(), before + 108);
+    scroll(15, Qt::ScrollBegin);
+    QTest::wheelEvent(app.win, point, {0, 1}, {}, Qt::NoModifier, Qt::ScrollEnd);
+    const auto offset = before + 93;
+    QCOMPARE(y(), offset);
+
+    // A new first row should move the cursor and viewport together, keeping
+    // the same partially visible message at the top.
+    refreshed.clear();
+    QVERIFY(QFile(app.dir.filePath("arrival")).open(QIODevice::WriteOnly));
+    app.providers.serviceProgress(false, 11, false, true);
+    QTRY_VERIFY(headersReady(refreshed, "lab"));
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    QCOMPARE(y(), offset + rowHeight);
+    QVERIFY(list->hasActiveFocus());
+
+    refreshed.clear();
+    QVERIFY(QFile(app.dir.filePath("fail")).open(QIODevice::WriteOnly));
+    app.providers.refresh();
+    QTRY_VERIFY(!refreshed.isEmpty());
+    QVERIFY(!refreshed.first().at(4).toString().isEmpty());
+    QCOMPARE(y(), offset + rowHeight);
+    QTest::keyClick(app.win, Qt::Key_Up, Qt::ShiftModifier);
+    QTRY_COMPARE(list->property("currentIndex").toInt(), 0);
+    QTRY_VERIFY(list->property("atYBeginning").toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void progressiveSync() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));

@@ -140,15 +140,13 @@ FocusScope {
             Ink { styleName: "small"; muted: true; text: qsTr("Time"); Layout.preferredWidth: 100; horizontalAlignment: Text.AlignRight }
         }
         Divider { visible: pane.app.listLayout === "Traditional" }
-        ListView {
+        MessageList {
             id: rows
             objectName: "conversations"
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.margins: 4
             focus: true
-            activeFocusOnTab: true
-            clip: true
             model: pane.app.rowCount
             function trackViewport() {
                 if (!pane.app.windowed || !count || !visible) return
@@ -161,7 +159,6 @@ FocusScope {
             onContentYChanged: Qt.callLater(trackViewport)
             onHeightChanged: Qt.callLater(trackViewport)
             currentIndex: pane.app.position
-            keyNavigationEnabled: false
             Accessible.role: Accessible.List
             Accessible.name: pane.app.viewTitle
             function showCurrent() {
@@ -196,7 +193,6 @@ FocusScope {
                     event.accepted = true
                 }
             }
-            ScrollBar.vertical: ScrollBar {}
             EmptyState {
                 anchors.centerIn: parent
                 width: parent.width - 32
