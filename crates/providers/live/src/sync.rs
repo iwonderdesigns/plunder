@@ -92,10 +92,13 @@ impl<'a> Alerts<'a> {
         }
         let sender = h.sender.to_ascii_lowercase();
         let subject = h.subject.to_ascii_lowercase();
-        if folders
-            .iter()
-            .any(|q| sender.contains(q) || subject.contains(q))
-        {
+        if folders.iter().any(|q| match mailbox::search_term(q) {
+            ("from", term) => sender.contains(term),
+            ("subject", term) => subject.contains(term),
+            ("", term) => sender.contains(term) || subject.contains(term),
+            // A new header cannot establish an attachment or body match.
+            _ => false,
+        }) {
             self.record("all", muted, h)
         }
     }
@@ -964,7 +967,10 @@ fn smart_alerts_match_each_arrival_once_and_respect_sender_mutes() {
         ..Default::default()
     };
     let mut alerts = Alerts::default();
-    let folders = ["notes".to_owned(), "maya".to_owned()];
+    let folders = ["subject:notes".to_owned(), "from:maya".to_owned()];
+    for query in ["from:notes", "subject:maya", "body:notes", "file:notes"] {
+        alerts.record_arrival("smart", &[query.to_owned()], None, None, &row);
+    }
     alerts.record_arrival("smart", &[], None, None, &row);
     alerts.record_arrival("smart", &folders, None, Some("maya@example.invalid"), &row);
     alerts.record_arrival("smart", &["absent".into()], None, None, &row);

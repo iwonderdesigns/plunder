@@ -1,5 +1,16 @@
 use super::*;
 
+pub(super) fn search_term(query: &str) -> (&str, &str) {
+    if let Some((prefix, value)) = query.split_once(':') {
+        for key in ["from", "subject", "body", "file", "type"] {
+            if prefix.eq_ignore_ascii_case(key) && !value.trim().is_empty() {
+                return (key, value.trim());
+            }
+        }
+    }
+    ("", query)
+}
+
 pub(super) enum BrowsePage<'a> {
     Headers,
     Around {
@@ -692,11 +703,18 @@ impl Profile {
             "instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0 OR {file_name} OR {}",
             if attachments { "0" } else { body_match }
         );
-        let (predicate, query) = match query.split_once(':') {
-            Some((key, term)) if key.eq_ignore_ascii_case("file") => (file_name, term.trim()),
-            Some((key, term)) if key.eq_ignore_ascii_case("type") => {
-                (file_type, term.trim().trim_start_matches('.'))
-            }
+        let (key, term) = search_term(query);
+        let (predicate, query) = match key {
+            "from" => ("instr(lower(h.sender),lower(?3))>0", term),
+            "subject" => ("instr(lower(h.subject),lower(?3))>0", term),
+            "body" => (body_match, term),
+            "file" => (file_name, term),
+            "type" => (
+                file_type,
+                term.strip_prefix('.')
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or(term),
+            ),
             _ => (general.as_str(), query),
         };
         let source = format!("{projection} WHERE h.owner = CASE WHEN ?1='*' THEN coalesce((SELECT a FROM focused),h.owner) ELSE ?1 END
@@ -1376,6 +1394,9 @@ fn attachment_browser_matches_local_filenames_once_per_message() {
         assert_eq!(p.browse("*", 0, "all", query, false).unwrap()["total"], 1);
     }
     assert_eq!(browse("file:Documents")["total"], 0);
+    assert_eq!(browse("subject: Documents")["total"], 1);
+    assert_eq!(browse("from:Documents")["total"], 0);
+    assert_eq!(browse("body:Documents")["total"], 0);
     assert_eq!(browse("type:df")["total"], 0);
     assert_eq!(
         browse("proof")["headers"][0]["filenames"],
