@@ -602,6 +602,7 @@ impl Profile {
                 let mode = self.alert_mode(a)?;
                 let identities = self.identities(a)?;
                 let folders = self.smart_folders(a)?;
+                let commands = self.commands(a)?;
                 let undo = self.undo_targets(a)?;
                 let copy_sender = self.copy_sender(a)?;
                 if let Some(reason) = archive_help {
@@ -610,6 +611,7 @@ impl Profile {
                 row["undo"] = json!(undo);
                 row["copySender"] = json!(copy_sender);
                 row["smartFolders"] = json!(folders);
+                row["followUpCommands"] = json!(commands);
                 row["identities"] = json!(identities);
                 row["mutedSender"] = json!(muted);
                 row["alerts"] = json!(mode);

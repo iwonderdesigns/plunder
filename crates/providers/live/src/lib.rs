@@ -7,6 +7,7 @@ mod attachment_index;
 mod auth;
 mod automation;
 mod body_cache;
+mod commands;
 mod content;
 mod destinations;
 mod draft_copy;
@@ -137,6 +138,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS mailbox_roles(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,roles TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS destinations(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,roles TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sender_mutes(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,generation TEXT NOT NULL,address TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS command_settings(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,generation TEXT NOT NULL,scope TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS alert_rules(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,mode TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS policies(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,rules TEXT,due INTEGER);
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
@@ -367,6 +369,7 @@ impl Profile {
             "snooze" => self.snooze(a, v),
             "privacy-report" => self.configure_privacy_report(a, v),
             "automatic-follow-ups" => self.configure_automation(a, v),
+            "follow-up-commands" => self.configure_commands(a, v),
             "follow-up" => self.follow_up(a, v),
             "attachment-index" => self.configure_index(a, v),
             "smart-folder" => self.smart_folder(a, v),
