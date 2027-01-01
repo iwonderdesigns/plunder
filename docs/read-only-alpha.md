@@ -955,8 +955,11 @@ Give the search a name and enter literal text, enable **Unread only**, or use bo
 Choose **Preview** to count matches before saving. A plain search includes
 sender, subject, downloaded body, known filenames and indexed text. Use one
 prefix to narrow a query, for example `from:alex`, `subject:budget`, `body:agenda`,
-`file:invoice`, `type:pdf` or `content:Winter garden`. Only sender and subject
-matches can trigger text-based arrival alerts. The account can hold
+`file:invoice`, `type:pdf` or `content:Winter garden`. Sender and subject matches can
+alert immediately. For up to 24 hours after arrival, unlocked background
+checks can also alert when a cached body, filename or indexed attachment
+matches a folder that existed at arrival. Marking the message read or
+removing the folder cancels that match. The account can hold
 up to 32 named searches in encrypted storage. Opening a folder runs the search
 again against the current cache. Removing it leaves messages unchanged.
 

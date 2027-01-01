@@ -159,7 +159,7 @@ ScrollView {
                 required property var modelData
                 label: modelData.account
                 help: modelData.alerts !== "smart" ? "" : modelData.smartFolders?.length
-                    ? qsTr("Notify when a new sender or subject matches any smart folder.")
+                    ? qsTr("Match new unread mail now and check downloaded content for 24 hours.")
                     : qsTr("No smart folders yet. Create one in this account to receive alerts.")
                 Select {
                     id: choice

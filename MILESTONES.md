@@ -120,7 +120,7 @@
 - Notifications adds Smart folders only. It explains when a missing folder would silence alerts and keeps the existing sender mute and Focus rules.
 - Synthetic arrivals cover multiple matches, empty and unread-only rules, missing matches and muted senders.
 - Connected search includes known filenames. Use file:proof or type:pdf to narrow the query without fetching remote parts.
-- Search and smart folders support from:, subject: and body:. New-mail alerts evaluate sender and subject conditions on headers. A content-only condition waits for local search.
+- Search and smart folders support from:, subject: and body:. New-mail alerts evaluate sender and subject conditions on headers. Content conditions use the local cache.
 - Preview counts matching downloaded messages before saving a folder. Changing the query or unread filter invalidates the displayed preview.
 - Per-account grants enable local TXT, Markdown, CSV and log indexing. The encrypted index supports content: searches. Revocation and source eviction remove indexed text.
 - Optional Poppler and Tesseract processes use fixed paths and arguments, piped input, bounded output and an eight-second deadline. A synthetic PDF and raster both produced searchable text on Linux.
@@ -131,6 +131,7 @@
 - Unmatched arrivals retain eligible smart folders for 24 hours. Read receipts, removed folders and account changes cancel pending matches.
 - Unlocked checks evaluate changed content in batches of 32. The newest eligible header supplies the preview and overlapping matches share one claim.
 - Synthetic arrivals cover filename, type, body and extracted text matches, duplicate suppression after cache replacement, expiry and rule removal.
+- Notifications and the connected-mail guide explain immediate header alerts and the 24-hour window for local content.
 **M5.12 · External editor review**
 
 - Review edit compares the latest external result with its original in plain text. Restore uses the normal draft checkpoint and is available only while the result still matches.
@@ -572,7 +573,7 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 | M5.8 | Native daily profile launch with a durable once-per-day claim and per-account sender mutes. [Automation fixtures](sdk/automation.test.mjs) cover scheduling, preferences and replay. | Route rules through the bundled automation plugin and verify independent plugin configurations |
 | M5.9 | Account, sender and local label Focus filter unified mail and alerts. Encrypted message notes, manual tracking and an automatic Waiting for list are available in the reader. | Bundled Focus integration, plugin disable handling and independent task integration |
 | M5.10 | Connected snippets support selected text, field expansion and slash commands. The reader previews images and supports per-file WebDAV approval. The service schedules bounded series and tracks individual copies. Confirmed sends support local labels and reminders. | Live WebDAV and delivery validation, general cloud plugin integration, automation plugin scheduling and plugin-defined send actions |
-| M5.11 | Connected smart-folder alerts match unread arrivals by sender or subject, respecting Focus and sender mutes. Preview saved searches and opt into encrypted text, PDF and image indexing with cache eviction. | Full-content notification triggers and third-party extraction plugins |
+| M5.11 | Connected smart-folder alerts match headers immediately and downloaded content for 24 hours, respecting Focus and sender mutes. Preview saved searches and opt into encrypted text, PDF and image indexing with cache eviction. | Third-party extraction plugins |
 | M5.12 | Native external editing now includes comparison and restore. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | Plugin command registration and approved macro execution |
 
 ### Worker deadline checks
