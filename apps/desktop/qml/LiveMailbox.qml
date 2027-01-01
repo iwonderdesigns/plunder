@@ -174,16 +174,20 @@ Pane {
         return a.account === b.account && a.id === b.id && a.generation === b.generation
     }
     function isPicked(row) { return picked.some(m => matches(m, row)) }
-    function selectRow(index, modifiers) {
-        if (busy || drafts || !headers[index]) return
-        listSelection = ""
+    function selectRow(index, range) {
+        if (!canNavigate || pendingMove || activeWriter || drafts || !headers[index]) return
         const target = headers[index]
-        const range = modifiers & Qt.ShiftModifier
-        const origin = anchorIndex < 0 ? Math.max(0, list.currentIndex) : anchorIndex
+        if (!selecting) {
+            anchorIndex = Math.max(0, list.currentIndex)
+            if (!range && current && index !== anchorIndex && (messageOpen || listSelection))
+                picked = [current]
+        }
+        if (operation === "read") stopReading()
+        listSelection = ""
         openedId = ""
         body = ""
         problem = ""
-        if (range) picked = headers.slice(Math.min(index,origin), Math.max(index,origin)+1)
+        if (range) picked = headers.slice(Math.min(index, anchorIndex), Math.max(index, anchorIndex) + 1)
         else {
             anchorIndex = index
             picked = isPicked(target) ? picked.filter(m => !matches(m,target)) : picked.concat([target])
@@ -1049,7 +1053,7 @@ Pane {
     }
     function read(index, policyChanged = false) {
         if (!canNavigate || index < 0 || index >= headers.length) return
-        if (selecting) { selectRow(index, 0); return }
+        if (selecting) { selectRow(index, false); return }
         list.currentIndex = index
         if (drafts) {
             if (syncing) return
@@ -1998,12 +2002,12 @@ Pane {
                     Keys.onPressed: event => {
                         if (live.drafts) return
                         if (event.matches(StandardKey.SelectAll)) live.selectPage()
-                        else if (event.key === Qt.Key_Space) live.selectRow(list.currentIndex, event.modifiers)
+                        else if (event.key === Qt.Key_Space) live.selectRow(list.currentIndex, event.modifiers & Qt.ShiftModifier)
                         else return
                         event.accepted = true
                     }
-                    Keys.onDownPressed: event => { if (event.modifiers & Qt.ShiftModifier) live.selectRow(list.currentIndex+1,event.modifiers); else live.step(1) }
-                    Keys.onUpPressed: event => { if (event.modifiers & Qt.ShiftModifier) live.selectRow(list.currentIndex-1,event.modifiers); else live.step(-1) }
+                    Keys.onDownPressed: event => { if (event.modifiers & Qt.ShiftModifier) live.selectRow(list.currentIndex + 1, true); else live.step(1) }
+                    Keys.onUpPressed: event => { if (event.modifiers & Qt.ShiftModifier) live.selectRow(list.currentIndex - 1, true); else live.step(-1) }
                     delegate: ConversationRow {
                         required property var modelData
                         required property int index
@@ -2019,10 +2023,14 @@ Pane {
                                       (modelData.generation ?? "") === live.openedGeneration
                                     : live.listSelection === live.targetKey(modelData))
                         listFocused: list.activeFocus && list.currentIndex === index
-                        onActivated: modifiers => {
+                        onActivated: (range, toggle) => {
                             list.forceActiveFocus()
-                            if (!live.drafts && (live.selecting || (modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.ShiftModifier)))) live.selectRow(index, modifiers)
-                            else live.read(index)
+                            if (!live.drafts && (range || toggle)) {
+                                live.selectRow(index, range)
+                            } else if (live.canNavigate) {
+                                if (live.selecting) live.picked = []
+                                live.read(index)
+                            }
                         }
                     }
                     Ink {

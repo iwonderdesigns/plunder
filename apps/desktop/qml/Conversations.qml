@@ -221,10 +221,13 @@ FocusScope {
                 selected: selecting ? pane.selection.contains(message) : index === pane.app.position
                 listFocused: rows.activeFocus && index === pane.app.position
                 accountHue: pane.app.accounts.find(a => a.accountId === message.accountId)?.hue ?? "gray"
-                onActivated: modifiers => {
-                    if (selecting || (pane.selection.available && (modifiers & (Qt.ControlModifier | Qt.ShiftModifier))))
-                        pane.selection.select(index, modifiers & Qt.ShiftModifier)
-                    else pane.app.openRow(index)
+                onActivated: (range, toggle) => {
+                    if ((range || toggle) && pane.selection.available) {
+                        pane.selection.select(index, range)
+                    } else {
+                        if (selecting) pane.selection.clear()
+                        pane.app.openRow(index)
+                    }
                 }
             }
         }

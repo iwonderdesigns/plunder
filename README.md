@@ -97,7 +97,9 @@ Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, 
 
 Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
 
-In sample mail, choose **Select conversations** or use Shift+Up or Shift+Down to select a range. Space toggles the current row in selection mode. Command+A (Ctrl+A on Linux) selects the loaded page. Use the toolbar to archive, move to trash, mark read or unread, or label up to 100 messages. Escape or **Done** clears the selection. Undo reverses the last move as a group.
+Click a conversation to select it alone. Hold Shift and press Up or Down to extend or shrink the range from that conversation. Shift+click or press and hold another row to select everything between the two, including both ends. Command+click (Ctrl+click on Linux) adds or removes individual conversations. In selection mode, click a checkbox or press Space to toggle a row.
+
+In sample mail, **Select conversations** also enters selection mode. Command+A (Ctrl+A on Linux) selects the loaded page. Use the toolbar to archive, move to trash, mark read or unread, or label up to 100 messages. Escape or **Done** clears the selection. Undo reverses the last move as a group.
 
 In the search palette, press **Tab** to cycle through Mail, Commands and Go to. Type to filter actions or destinations. Use the arrow keys and Return to choose.
 

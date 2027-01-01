@@ -4259,7 +4259,12 @@ case "$2" in
  {"account":"lab","generation":"v1","id":"same","sender":"Maya Chen","subject":"First proofs","received":1,"unread":true,"writable":true,"inbox":true,"gmail":true},
  {"account":"lab","generation":"v1","id":"b","sender":"Sam Rivera","subject":"Contact sheets","received":2,"writable":true,"inbox":true,"gmail":true},
  {"account":"two","generation":"v2","id":"same","sender":"Nora Ellis","subject":"Lunch tomorrow?","received":3,"writable":true,"inbox":true,"gmail":true}'"$extra"']}' ;;
- desktop-read) cat >/dev/null; echo '{"text":"Reading a different message"}' ;;
+ desktop-read) cat >/dev/null
+ if test -e hold; then
+   touch reading
+   while test -e hold; do sleep 0.03; done
+ fi
+ echo '{"text":"Reading a different message"}' ;;
  edit)
  data=$(cat)
  if test -e previous; then
@@ -4304,10 +4309,34 @@ esac
     app.win->resize(1440,1024);
     auto *list=app.item("liveList");
     QTRY_VERIFY(list && list->hasActiveFocus() && list->property("count").toInt()==3);
+    auto row = [list](int i) { return visualChild(list, QString("providerRow-%1").arg(i)); };
+    QTRY_VERIFY(row(0) && row(1) && row(2));
+    QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
+    QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
+    QVERIFY(row(0)->property("selected").toBool());
+    QVERIFY(row(2)->property("selected").toBool());
+    QTest::keyClick(app.win, Qt::Key_Up, Qt::ShiftModifier);
+    QVERIFY(row(0)->property("selected").toBool());
+    QVERIFY(!row(2)->property("selected").toBool());
+    // Replace the range with one message, then add a distant row before
+    // its body arrives. Cancelling the read must leave both rows checked.
+    auto point = [&](int i) { return row(i)->mapToScene(row(i)->boundingRect().center()).toPoint(); };
+    QFile hold(app.dir.filePath("hold"));
+    QVERIFY(hold.open(QIODevice::WriteOnly));
+    hold.close();
+    QTest::mouseClick(app.win, Qt::LeftButton, {}, point(0));
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("reading")));
+    QVERIFY(!row(1)->property("selected").toBool());
+    QTest::mouseClick(app.win, Qt::LeftButton, Qt::ControlModifier, point(2));
+    QVERIFY(row(0)->property("selected").toBool() && row(2)->property("selected").toBool());
+    QVERIFY(!row(1)->property("selected").toBool());
+    QVERIFY(hold.remove());
+    QTRY_VERIFY(!app.providers.busy());
+    QVERIFY(row(0)->property("selected").toBool() && row(2)->property("selected").toBool());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTest::keyClick(app.win, Qt::Key_Up);
     // A persisted read receipt for three other messages must not push the
     // inbox down when an unrelated message finishes loading.
-    QTest::keyClick(app.win, Qt::Key_Down);
-    QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_COMPARE(app.item("liveBody")->property("text").toString(), "Reading a different message");
     QVERIFY(!app.item("bulkToastUndo")->isVisible());
     const auto top = [list] { return list->mapToScene(QPointF()).y(); };
@@ -4827,6 +4856,13 @@ esac
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(list->isVisible() && list->width() > 700);
     capture("Sync-List");
+    QTest::keyClick(app.win, Qt::Key_Up, Qt::ShiftModifier);
+    QTRY_VERIFY(visualChild(list, "providerRow-0")->property("selected").toBool());
+    QVERIFY(visualChild(list, "providerRow-1")->property("selected").toBool());
+    QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
+    QVERIFY(!visualChild(list, "providerRow-0")->property("selected").toBool());
+    QVERIFY(app.providers.syncing());
+    QTest::keyClick(app.win, Qt::Key_Escape);
     app.call("navigate", "live:stars");
     QTRY_COMPARE(list->property("count").toInt(), 1);
     QTRY_VERIFY(list->hasActiveFocus());
@@ -6984,6 +7020,38 @@ esac
     QCOMPARE(app.network.blocked.load(), 1);
     QCOMPARE(connections.count(), 0);
     reply->deleteLater();
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void selectionGestures() {
+    Desktop app;
+    QVERIFY(app.open());
+    auto *list = app.item("conversations");
+    auto row = [list](int i) { return visualChild(list, QString("conversation-%1").arg(i)); };
+    QTRY_VERIFY(row(0) && row(1) && row(2) && row(3));
+    auto point = [&](int i) { return row(i)->mapToScene(row(i)->boundingRect().center()).toPoint(); };
+    auto selected = [&](int i) { return row(i)->property("selected").toBool(); };
+    QTest::mouseClick(app.win, Qt::LeftButton, {}, point(1));
+    QTRY_VERIFY(selected(1));
+    QTest::mouseClick(app.win, Qt::LeftButton, Qt::ControlModifier, point(3));
+    QVERIFY(selected(1) && !selected(2) && selected(3));
+    QTest::mouseClick(app.win, Qt::LeftButton, {}, point(2));
+    QVERIFY(!selected(1) && selected(2) && !selected(3));
+    QTest::mouseClick(app.win, Qt::LeftButton, Qt::ShiftModifier, point(0));
+    QVERIFY(selected(0) && selected(1) && selected(2));
+    QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
+    QVERIFY(!selected(0) && selected(1) && selected(2));
+    QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
+    QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
+    QVERIFY(!selected(1) && selected(2) && selected(3));
+    const auto held = point(0);
+    QTest::mousePress(app.win, Qt::LeftButton, {}, held);
+    QTRY_VERIFY(selected(0));
+    QTest::mouseRelease(app.win, Qt::LeftButton, {}, held);
+    QVERIFY(selected(0) && selected(1) && selected(2) && !selected(3));
+    QTest::mouseClick(app.win, Qt::LeftButton, {}, row(1)->mapToScene(QPointF(18, 20)).toPoint());
+    QVERIFY(selected(0) && !selected(1) && selected(2));
+    QVERIFY(list->hasActiveFocus());
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 

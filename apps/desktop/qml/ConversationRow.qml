@@ -23,7 +23,7 @@ Rectangle {
     // Draw bars over the scrubbed sender, subject and preview.
     property bool masked: false
     readonly property int gutter: selecting ? 36 : 24
-    signal activated(int modifiers)
+    signal activated(bool range, bool toggle)
     // Checkboxes need contrast, so multi-selection keeps the quiet fill and
     // shows the keyboard position as an outline, even on an unchecked row.
     readonly property bool strong: selected && listFocused && !selecting
@@ -43,10 +43,26 @@ Rectangle {
                       message.unread ? qsTr("Unread") : "", message.starred ? qsTr("Starred") : "",
                       message.attachment ? qsTr("Attachment") : ""].filter(Boolean).join(", ")
     Accessible.selected: selected
-    Accessible.onPressAction: row.activated(0)
+    Accessible.onPressAction: row.activated(false, false)
     HoverHandler { id: hover }
-    TapHandler { id: tap; onTapped: row.activated(tap.point.modifiers) }
+    TapHandler {
+        id: tap
+        readonly property bool additive: !!(point.modifiers & (Qt.ControlModifier | Qt.MetaModifier))
+        property bool held: false
+        onPressedChanged: if (pressed) held = false
+        onLongPressed: {
+            if (additive) return
+            held = true
+            row.activated(true, false)
+        }
+        onTapped: {
+            if (held) return
+            const checkbox = row.selecting && mark.contains(mark.mapFromItem(row, point.position))
+            row.activated(!!(point.modifiers & Qt.ShiftModifier), additive || checkbox)
+        }
+    }
     CheckMark {
+        id: mark
         visible: row.selecting
         on: row.selected
         anchors.left: parent.left

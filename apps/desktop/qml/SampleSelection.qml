@@ -63,7 +63,11 @@ QtObject {
         if (!available || index < 0 || index >= app.rowCount) return
         const m = app.rowAt(index)
         if (!m) return
-        if (!active) begin()
+        if (!active) {
+            begin()
+            const current = app.rowAt(anchor)
+            if (!range && current && index !== anchor) picked = [current]
+        }
         if (range) {
             const first = Math.min(anchor,index)
             const last = Math.max(anchor,index)
