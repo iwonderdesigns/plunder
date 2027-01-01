@@ -151,7 +151,9 @@ impl Profile {
         if self.destinations(a)?.archive.is_some() {
             return Ok(());
         }
-        self.online(a, |session| self.refresh_imap_roles(a, session).map(|_| ()))
+        self.online(a, connections::Operation::Folders, |session| {
+            self.refresh_imap_roles(a, session).map(|_| ())
+        })
     }
 
     pub(super) fn refresh_imap_roles<T: io::Read + io::Write>(

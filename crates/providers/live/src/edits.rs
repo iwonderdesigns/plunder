@@ -685,8 +685,7 @@ impl Profile {
 
     pub(super) fn edit_as(&self, a: &str, v: &Value, source: Source) -> Result<Value> {
         let plan = self.jobs(a, v)?;
-        self.online(a, |s| {
-            s.check_access()?;
+        self.online(a, connections::Operation::Edit, |s| {
             if plan
                 .iter()
                 .any(|(_, action, _)| matches!(action, Action::Move { .. }))
@@ -787,18 +786,22 @@ impl Profile {
                 )
             })
         };
+        let peer = self.pool.peer.take();
+        let enabled = self.pool.enabled;
         std::thread::scope(|scope| {
             let extra = scope.spawn(|| {
-                // A server may cap simultaneous connections. The primary
-                // session can drain every job if setup of the second fails.
-                let connect = || -> Result<(Profile, Session)> {
-                    let profile = Profile::open(directory)?;
+                // Setup failure leaves all unclaimed jobs to the primary.
+                let mut profile = match peer
+                    .map(Ok)
+                    .unwrap_or_else(|| Profile::open(directory).map(Box::new))
+                {
+                    Ok(p) => p,
+                    Err(_) => return (None, Ok(())),
+                };
+                profile.pool.enabled = enabled;
+                let mut dispatched = false;
+                let mut dispatch = |session: &mut Session| {
                     profile.check_generation(a, v)?;
-                    let mut session = match http {
-                        Some(shared) => shared,
-                        None => profile.ticket(a)?.login()?,
-                    };
-                    session.check_access()?;
                     if plan
                         .iter()
                         .any(|(_, action, _)| matches!(action, Action::Move { .. }))
@@ -806,15 +809,20 @@ impl Profile {
                     {
                         return Err(Error::Stale);
                     }
-                    Ok((profile, session))
+                    dispatched = true;
+                    run(&profile, session)
                 };
-                match connect() {
-                    Ok((profile, mut session)) => run(&profile, &mut session),
-                    Err(_) => Ok(()),
-                }
+                let result = match http {
+                    Some(mut shared) => dispatch(&mut shared),
+                    None => profile.online(a, connections::Operation::EditWorker, dispatch),
+                };
+                (Some(profile), if dispatched { result } else { Ok(()) })
             });
             let primary = run(self, s);
-            let secondary = extra.join().map_err(|_| Error::Storage)?;
+            let (peer, secondary) = extra.join().map_err(|_| Error::Storage)?;
+            if enabled {
+                self.pool.peer.replace(peer);
+            }
             primary.and(secondary)
         })
     }

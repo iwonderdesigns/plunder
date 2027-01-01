@@ -174,6 +174,7 @@ impl View {
 }
 
 pub struct Ticket {
+    namespace: String,
     #[cfg(test)]
     test_web: Option<std::net::SocketAddr>,
     config: Config,
@@ -182,6 +183,12 @@ pub struct Ticket {
 }
 impl Ticket {
     pub fn login(self) -> Result<Session> {
+        let start = std::time::Instant::now();
+        let result = self.authenticate();
+        connections::log(&self.namespace, &self.config, "login", start, &result);
+        result
+    }
+    fn authenticate(&self) -> Result<Session> {
         #[cfg(test)]
         if let Some(addr) = self.test_web {
             return Ok(auth::loopback_session(addr, self.config == Config::Gmail));
@@ -205,13 +212,7 @@ impl Profile {
         )?;
         Ok(())
     }
-    pub fn online<T>(&self, a: &str, work: impl FnOnce(&mut Session) -> Result<T>) -> Result<T> {
-        let ticket = self.ticket(a)?;
-        let result = ticket.login().and_then(|mut session| work(&mut session));
-        self.record(a, &result)?;
-        result
-    }
-    pub fn ticket(&self, a: &str) -> Result<Ticket> {
+    pub(super) fn checked_account(&self, a: &str) -> Result<(Config, String)> {
         let (c, id, status) = self.account(a)?.ok_or(Error::Missing)?;
         if matches!(status.as_str(), "disconnected" | "revoked") {
             return Err(Error::Authorization);
@@ -226,6 +227,13 @@ impl Profile {
                 (retry - Utc::now().timestamp()).max(1) as u64
             ));
         }
+        Ok((c, id))
+    }
+    pub fn ticket(&self, a: &str) -> Result<Ticket> {
+        let (config, identity) = self.checked_account(a)?;
+        self.issue_ticket(a, config, identity)
+    }
+    pub(super) fn issue_ticket(&self, a: &str, c: Config, id: String) -> Result<Ticket> {
         let password = || self.entry(a)?.get_text().map_err(storage);
         #[cfg(test)]
         let password = || {
@@ -239,6 +247,7 @@ impl Profile {
         };
         let secret = Zeroizing::new(password()?);
         Ok(Ticket {
+            namespace: self.namespace.clone(),
             #[cfg(test)]
             test_web: self.test_web,
             config: c,
@@ -307,7 +316,7 @@ impl Profile {
 
     pub fn sync(&self, a: &str, view: Option<&View>) -> Result<()> {
         self.defer_poll(a, Utc::now().timestamp())?;
-        self.online(a, |s| {
+        self.online(a, connections::Operation::Sync, |s| {
             if let Some(roles) = s.read_roles()? {
                 self.db.execute(
                     "INSERT OR REPLACE INTO mailbox_roles VALUES(?,?)",

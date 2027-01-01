@@ -34,20 +34,14 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
   env.insert("PLUNDER_RUNTIME_DIR", directory);
   readerIdle.setSingleShot(true);
   readerIdle.setInterval(60000);
-  connect(&readerIdle, &QTimer::timeout, this, &ProviderSetup::closeReader);
+  connect(&readerIdle, &QTimer::timeout, this, &ProviderSetup::retireReader);
   process.setProcessEnvironment(env);
   auto syncEnv = env;
   syncEnv.insert("PLUNDER_DESKTOP_PROGRESS", "1");
   syncProcess.setProcessEnvironment(syncEnv);
-  editProcess.setProcessEnvironment(env);
-  editProcess.setReadChannel(QProcess::StandardError);
-  connect(&editProcess, &QProcess::readyReadStandardError, this, &ProviderSetup::editProgress);
-  connect(&editProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
-    finishEdits(status == QProcess::NormalExit && code == 0);
-  });
-  connect(&editProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
-    if (e == QProcess::FailedToStart) finishEdits(false);
-  });
+  editIdle.setSingleShot(true);
+  editIdle.setInterval(60000);
+  connect(&editIdle, &QTimer::timeout, this, &ProviderSetup::closeWriter);
   viewProcess.setProcessEnvironment(env);
   connect(&viewProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
     finishView(status == QProcess::NormalExit && code == 0);
@@ -97,7 +91,7 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
 }
 
 ProviderSetup::~ProviderSetup() {
-  editProcess.disconnect(this);
+  closeWriter();
   viewProcess.disconnect(this);
   if (marking) {
     viewProcess.kill();
@@ -174,7 +168,7 @@ void ProviderSetup::refresh() {
   }
   refreshAfterSync = false;
   if (!QFileInfo::exists(directory + "/readonly.sqlite")) {
-    closeReader();
+    retireReader();
     unresolved = false;
     rows.clear();
     stale.clear();
@@ -196,6 +190,7 @@ void ProviderSetup::add(const QString &alias, const QVariantMap &settings) {
     emit changed();
     return;
   }
+  closeWriter();
   adding = alias;
   start({"provider", "connect", alias},
         QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson(QJsonDocument::Compact));
@@ -258,7 +253,7 @@ void ProviderSetup::readerExited(QProcess *worker) {
     finish(false, {}, worker->readAllStandardError());
 }
 
-void ProviderSetup::closeReader() {
+void ProviderSetup::retireReader() {
   readerIdle.stop();
   if (!reader) return;
   if (reading) {
@@ -292,7 +287,7 @@ void ProviderSetup::start(const QStringList &args, QByteArray payload) {
     return;
   }
   if (method != "status" && method != "desktop-images" && method != "preview-part" && method != "save-part")
-    closeReader();
+    retireReader();
   process.start(program, args);
   if (!payload.isEmpty()) {
     process.write(payload);
@@ -360,9 +355,69 @@ void ProviderSetup::finishView(bool success) {
   emit changed();
 }
 
+void ProviderSetup::closeReader() {
+  // The window calls this on lock or service loss. Close the input pipe so
+  // an already dispatched edit can finish, but never reuse its session.
+  retireReader();
+  closeWriter();
+}
+
+void ProviderSetup::closeWriter() {
+  editIdle.stop();
+  if (!editProcess) return;
+  if (writing) { editProcess->setProperty("retiring", true); editProcess->closeWriteChannel(); }
+  else std::exchange(editProcess, nullptr)->closeWriteChannel();
+}
+
+void ProviderSetup::startWriter() {
+  auto *worker = new QProcess(this);
+  editProcess = worker;
+  worker->setProcessEnvironment(process.processEnvironment());
+  worker->setReadChannel(QProcess::StandardError);
+  connect(worker, &QProcess::readyReadStandardError, this, [this, worker] {
+    if (editProcess == worker) editProgress();
+  });
+  if (readerMode == ReaderMode::Persistent) {
+    connect(worker, &QProcess::readyReadStandardOutput, this, [this, worker] {
+      if (editProcess != worker || !writing) return;
+      editReply.append(worker->readAllStandardOutput());
+      if (!editReply.endsWith('\n')) return;
+      if (worker->property("retiring").toBool()) {
+        editProgress();
+        editProcess = nullptr;
+      } else editIdle.start();
+      finishEdits(true);
+    });
+  }
+  auto exited = [this, worker](bool success) {
+    worker->deleteLater();
+    if (editProcess != worker) return;
+    editIdle.stop();
+    // Detach before emitting mailReady. The next batch may start inline.
+    if (writing) {
+      editProgress();
+      editReply.append(worker->readAllStandardOutput());
+      editDiagnostics.append(worker->readAllStandardError());
+    }
+    editProcess = nullptr;
+    if (writing) finishEdits(success && readerMode == ReaderMode::OneShot);
+  };
+  connect(worker, &QProcess::finished, this, [exited](int code, QProcess::ExitStatus status) {
+    exited(status == QProcess::NormalExit && code == 0);
+  });
+  connect(worker, &QProcess::errorOccurred, this, [worker, exited](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) exited(false);
+    else if (error == QProcess::WriteError || error == QProcess::ReadError) worker->kill();
+  });
+  if (readerMode == ReaderMode::Persistent)
+    worker->start(program, {"provider", "desktop-writer"});
+  else
+    worker->start(program, {"provider", editMethod, editAccount});
+}
+
 void ProviderSetup::editProgress() {
-  while (editProcess.canReadLine()) {
-    const auto line = editProcess.readLine();
+  while (editProcess && editProcess->canReadLine()) {
+    const auto line = editProcess->readLine();
     const auto row = QJsonDocument::fromJson(line).object();
     const int count = row["updated"].toInt();
     const int index = row["index"].toInt(count - 1);
@@ -378,8 +433,8 @@ void ProviderSetup::editProgress() {
 void ProviderSetup::finishEdits(bool success) {
   if (!writing) return;
   editProgress();
-  const auto err = editDiagnostics + editProcess.readAllStandardError();
-  auto result = QJsonDocument::fromJson(editProcess.readAllStandardOutput()).object();
+  const auto err = editDiagnostics;
+  auto result = QJsonDocument::fromJson(std::exchange(editReply, {})).object();
   const auto owner = editAccount;
   const auto version = editGeneration;
   const auto method = editMethod;
@@ -404,9 +459,17 @@ bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   editDiagnostics.clear();
   writing = true;
   emit changed();
-  editProcess.start(program, {"provider", editMethod, account});
-  editProcess.write(QJsonDocument(QJsonObject::fromVariantMap(change)).toJson(QJsonDocument::Compact));
-  editProcess.closeWriteChannel();
+  editIdle.stop();
+  if (!editProcess) startWriter();
+  if (!editProcess) return true;
+  const auto input = QJsonObject::fromVariantMap(change);
+  if (readerMode == ReaderMode::Persistent) {
+    const QJsonObject frame{{"account",account},{"method",editMethod},{"input",input}};
+    editProcess->write(QJsonDocument(frame).toJson(QJsonDocument::Compact) + '\n');
+  } else {
+    editProcess->write(QJsonDocument(input).toJson(QJsonDocument::Compact));
+    editProcess->closeWriteChannel();
+  }
   return true;
 }
 
@@ -565,6 +628,7 @@ void ProviderSetup::manage(const QString &account, const QVariantMap &settings) 
     refresh();
     return;
   }
+  closeWriter();
   request = {"manage", account, action};
   start({"provider", "manage", account},
         QJsonDocument(QJsonObject::fromVariantMap(settings)).toJson(QJsonDocument::Compact));
@@ -573,7 +637,7 @@ void ProviderSetup::manage(const QString &account, const QVariantMap &settings) 
 void ProviderSetup::cancel() {
   if (reading) {
     canceled = true;
-    closeReader();
+    retireReader();
     return;
   }
   if (request.value(0) == "upload-part" || request.value(0) == "save-part" || request.value(0) == "draft" || (request.value(0) == "manage"

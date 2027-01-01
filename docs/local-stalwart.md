@@ -276,6 +276,48 @@ advertised hostname to `scripts/setup-stalwart-tls.sh` for a native server.
 The script verifies that a reused certificate covers both localhost and
 the requested name and leaves a mismatched pair intact.
 
+### Benchmark mailbox sessions
+
+Use the disposable Linux harness above with the same Stalwart 0.15.5
+binary. This mode appends four synthetic messages directly to the local
+mailbox and sends no SMTP mail.
+
+```sh
+python3 scripts/test-delivery.py /absolute/path/to/stalwart --benchmark-pool
+```
+
+Each `POOL` row measures 12 batches alternating Archive and Move to inbox.
+The test compares fresh sessions with reuse for one and four messages per
+batch on IMAP and JMAP. It discovers writable destinations before timing,
+as a connected account does. IMAP runs first so its initial archive can
+create the special-use folder that JMAP discovers.
+
+The timer includes the Rust edit path, mailbox checks, connection logging
+and encrypted database writes. It excludes process launch, desktop
+rendering, keyring access, profile setup and the independent IMAP check
+of the Inbox count after each batch. `logins` counts authenticated session
+initializations, including JMAP discovery. Compare `median_us` across
+several runs on an idle machine. Server latency and authentication cost
+vary outside loopback.
+
+#### Reference run
+
+On the Linux cloud workspace with Stalwart 0.15.5 over loopback TLS, the
+Rust test profile produced the following results. Times are the median of
+three independent run medians. Login counts are per 12 batches, including
+the first cold start. Every run checked Inbox counts after every batch.
+
+| Protocol | Messages per batch | Fresh | Pooled | Fresh logins | Pooled logins |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| IMAP | 1 | 31.6 ms | 25.6 ms | 12 | 1 |
+| IMAP | 4 | 85.2 ms | 77.7 ms | 24 | 2 |
+| JMAP | 1 | 41.4 ms | 21.7 ms | 12 | 1 |
+| JMAP | 4 | 105.5 ms | 80.2 ms | 12 | 1 |
+
+The four-message IMAP batches still spend most of their time on work
+other than login. See the [connection log](read-only-alpha.md#mailbox-connection-log)
+to compare authentication and operation times on a connected profile.
+
 ### Message-ID indexing for Check Sent
 
 On Stalwart 0.15.5 the default email index can find a subject but miss

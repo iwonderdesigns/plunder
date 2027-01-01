@@ -1,5 +1,5 @@
-//! One private stdin/stdout pipe per desktop reader. Only the connection
-//! survives a reply. No long-lived transaction, operation lock or body cache.
+//! Separate private pipes for foreground reads and mailbox writes. Retain
+//! database handles and authenticated sessions, releasing locks per frame.
 use super::*;
 use std::io::{BufRead, Write};
 use std::os::unix::fs::MetadataExt;
@@ -41,6 +41,55 @@ fn identity(dir: &Path) -> Result<(u64, u64)> {
 pub(super) struct Reader(Option<((u64, u64), Profile)>);
 
 impl Reader {
+    fn profile(
+        &mut self,
+        dir: &Path,
+        open: impl FnOnce(&Path) -> Result<Profile>,
+    ) -> Result<((u64, u64), &Profile)> {
+        let id = identity(dir)?;
+        if self.0.is_none() {
+            let mut profile = open(dir)?;
+            profile.pool.enabled = true;
+            self.0 = Some((id, profile));
+        }
+        let (original, profile) = self.0.as_ref().unwrap();
+        if *original != id {
+            return Err(Error::Stale);
+        }
+        Ok((id, profile))
+    }
+
+    fn write_request(
+        &mut self,
+        dir: &Path,
+        frame: &Value,
+        open: impl FnOnce(&Path) -> Result<Profile>,
+    ) -> io::Result<Value> {
+        // The writer owns a separate lock only until the receipt is ready.
+        let _locks = lock_profile(dir, &["edit", "desktop"])?;
+        let execute = || -> Result<Value> {
+            let a = field(frame, "account")?;
+            if !valid(a) {
+                return Err(Error::Invalid);
+            }
+            let input = &frame["input"];
+            let (id, profile) = self.profile(dir, open)?;
+            let response = match field(frame, "method")? {
+                "edit" => profile.edit(a, input),
+                "local-label" => {
+                    let _guard = profile.edit_barrier(false)?;
+                    profile.local_label(a, input)
+                }
+                _ => Err(Error::Invalid),
+            }?;
+            if identity(dir)? != id {
+                return Err(Error::Stale);
+            }
+            Ok(response)
+        };
+        execute().map_err(|e| io::Error::other(format!("provider edit: {e:?}")))
+    }
+
     pub(super) fn request(
         &mut self,
         dir: &Path,
@@ -61,14 +110,7 @@ impl Reader {
         let account = field(frame, "account")?;
         let method = field(frame, "method")?;
         let input = &frame["input"];
-        let id = identity(dir)?;
-        if self.0.is_none() {
-            self.0 = Some((id, open(dir)?));
-        }
-        let (original, profile) = self.0.as_ref().unwrap();
-        if *original != id {
-            return Err(Error::Stale);
-        }
+        let (id, profile) = self.profile(dir, open)?;
         Profile::expire_bodies(&profile.db)?;
         let result = match method {
             "desktop-read" if valid(account) => profile.desktop_read(account, input),
@@ -85,19 +127,20 @@ impl Reader {
     }
 }
 
-pub(super) fn serve(dir: &Path) -> io::Result<()> {
+pub(super) fn serve(dir: &Path, writer: bool) -> io::Result<()> {
     let input = io::stdin().lock();
     if input.is_terminal() {
         return Err(io::Error::other("expected desktop pipe"));
     }
-    serve_pipe(dir, input, io::stdout().lock(), Profile::open)
+    frames(dir, input, io::stdout().lock(), Profile::open, writer)
 }
 
-pub(super) fn serve_pipe(
+fn frames(
     dir: &Path,
     mut input: impl BufRead,
     mut output: impl Write,
     open: impl Fn(&Path) -> Result<Profile>,
+    writer: bool,
 ) -> io::Result<()> {
     let mut reader = Reader::default();
     loop {
@@ -112,10 +155,24 @@ pub(super) fn serve_pipe(
         }
         let frame =
             serde_json::from_slice(&bytes).map_err(|_| io::Error::other("invalid reader frame"))?;
-        let response = reader.request(dir, &frame, &open)?;
+        let response = if writer {
+            reader.write_request(dir, &frame, &open)?
+        } else {
+            reader.request(dir, &frame, &open)?
+        };
         writeln!(output, "{response}")?;
         output.flush()?;
     }
+}
+
+#[cfg(test)]
+pub(super) fn serve_pipe(
+    dir: &Path,
+    input: impl BufRead,
+    output: impl Write,
+    open: impl Fn(&Path) -> Result<Profile>,
+) -> io::Result<()> {
+    frames(dir, input, output, open, false)
 }
 
 #[test]
@@ -217,4 +274,46 @@ fn incomplete_and_oversized_reader_frames_never_open_a_profile() {
         );
         assert!(output.is_empty());
     }
+}
+
+#[test]
+fn writer_releases_each_lock_and_rejects_replaced_grants() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let open =
+        |dir: &Path| Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[9; 32]);
+    let setup = open(dir).unwrap();
+    setup
+        .db
+        .execute_batch(
+            r#"INSERT INTO accounts VALUES('lab','"Gmail"','lab','connected');
+    INSERT INTO headers VALUES('lab','m',11,'','First',1,'["INBOX"]');"#,
+        )
+        .unwrap();
+    let mut writer = Reader::default();
+    let mut frame = json!({"account":"lab","method":"local-label","input":{"generation":setup.generation("lab").unwrap(),"id":"m","label":"Studio"}});
+    assert_eq!(
+        writer.write_request(dir, &frame, open).unwrap()["updated"],
+        1
+    );
+    let reuse = |_: &Path| panic!("reopened the writer");
+    frame["input"]["label"] = json!("");
+    assert_eq!(
+        writer.write_request(dir, &frame, reuse).unwrap()["updated"],
+        1
+    );
+    {
+        let _exclusive = lock_profile(dir, &["manage", "lab"]).unwrap();
+        assert!(writer.write_request(dir, &frame, reuse).is_err());
+        setup.access("lab", true).unwrap();
+    }
+    assert!(
+        writer
+            .write_request(dir, &frame, reuse)
+            .unwrap_err()
+            .to_string()
+            .contains("Stale")
+    );
+    frame["method"] = json!("desktop-read");
+    assert!(writer.write_request(dir, &frame, reuse).is_err());
 }

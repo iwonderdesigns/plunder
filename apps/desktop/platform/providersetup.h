@@ -111,7 +111,12 @@ private:
   void finishSync(bool success);
   void syncReport(const QJsonObject &row);
   // Keep edit receipts independent of cancellation and reader framing.
-  QProcess editProcess;
+  QProcess *editProcess = nullptr;
+  QTimer editIdle;
+  QByteArray editReply;
+  void closeWriter();
+  void retireReader();
+  void startWriter();
   bool writing = false;
   QString editMethod, editAccount, editGeneration;
   int editCount = 0;

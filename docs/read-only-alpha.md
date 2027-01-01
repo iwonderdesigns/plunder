@@ -256,12 +256,20 @@ moves, stars and read changes. Local labels are saved separately in the
 profile database. Steps within a macro run in order.
 
 For groups of two or more messages, Plunder can use two workers. IMAP
-workers each reuse a login within the group. If the server refuses a second
+workers each reuse a login across groups. If the server refuses a second
 connection, the first worker can finish the group. Gmail API and JMAP
 workers share an HTTP connection pool. JMAP checks the account version and
 writes one change at a time, so confirmation reads can overlap without
 invalidating the next change. The reader and sync can use additional
-connections. Opening a message that isn't cached can still require a login.
+connections. The foreground reader also reuses its own authenticated
+session for uncached messages.
+
+Desktop workers retire after 60 seconds of inactivity. Each worker can
+reuse a session for the same account and authorization for up to five
+minutes. Locking Plunder retires both pipes after any dispatched write
+finishes. Plunder checks access and retry deadlines before reuse. It can
+replace a dead IMAP connection before starting a request. It never replays
+an uncertain write to recover a connection.
 
 Plunder processes accounts separately in groups of up to 100. On an
 unconfirmed change, the current group stops assigning work. An edit already
@@ -295,10 +303,32 @@ This command changes provider mail when authorized.
 Use one account and 1–100 distinct cached IDs. Actions are `read`, `unread`,
 `star`, `unstar`, `archive`, `inbox`, `trash` and `untrash` where supported.
 Gmail also accepts `label` and `unlabel` with an existing user label ID in
-`label`. Requests run sequentially and stop on the first error. Earlier
+`label`. Each CLI invocation starts fresh sessions. Independent edits can overlap.
+A failure stops new work in that group. Earlier
 changes can already be committed. Sync the individual account to reconcile
 a lost reply before reviewing the remaining rows. Sync reads back uncertain
 changes without reissuing them.
+
+### Mailbox connection log
+
+Each profile writes newline-delimited JSON to `connections.log` beside
+`readonly.sqlite`. Follow the default profile on disk with
+
+```sh
+tail -F "${PLUNDER_RUNTIME_DIR:-$HOME/.plunder/preview}/connections.log"
+```
+
+The active file and four numbered backups each hold up to 1 MiB.
+`connections.log.1` is the newest backup. Rotation is coordinated across
+processes. A logging failure does not roll back or repeat an edit.
+
+Entries include UTC time, process ID, protocol, event, elapsed microseconds
+and result. Look for `login` and `reuse` to distinguish authenticated session
+setup from reuse, then `edit`, `edit-worker`, `download`, `folders` or `sync`
+for the operation outcome. HTTP clients can open additional TCP connections
+within a session. The log omits credentials, hosts, account names, message
+IDs, mail content and raw server replies. It is a local diagnostic file
+outside the encrypted database.
 
 Choose **More → Snooze locally…** on an Inbox message to snooze it for an hour, a day or a week.
 **Snoozed** lets you bring it back early. Snoozing hides the message locally

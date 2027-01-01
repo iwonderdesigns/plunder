@@ -150,10 +150,12 @@ def inbox(port, tls, password):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("stalwart", type=Path)
-    parser.add_argument("--archive-only", action="store_true", help="test IMAP moves without sending mail")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--benchmark-pool", action="store_true", help="compare fresh and pooled mailbox sessions without sending mail")
+    modes.add_argument("--archive-only", action="store_true", help="test IMAP moves without sending mail")
     args = parser.parse_args()
     guard = Path("build/plunderd").resolve()
-    if not args.archive_only and not os.access(guard, os.X_OK):
+    if not (args.archive_only or args.benchmark_pool) and not os.access(guard, os.X_OK):
         parser.error("Build build/plunderd from the repository root first")
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
@@ -169,6 +171,11 @@ def main():
                        PLUNDER_TEST_GUARD_BIN=str(guard),
                        PLUNDER_LAB_HTTP=str(http), PLUNDER_LAB_IMAP=str(imap),
                        PLUNDER_LAB_SMTP=str(smtp), PLUNDER_LAB_PASSWORD=password)
+            if args.benchmark_pool:
+                subprocess.run(["cargo", "test", "--locked", "-p", "plunder-live", "--lib",
+                                "archive_test::benchmark_pool", "--", "--ignored", "--nocapture"],
+                               env=env, check=True, timeout=300)
+                return
             if args.archive_only:
                 subprocess.run(["cargo", "test", "--locked", "-p", "plunder-live",
                                 "archive_test::controlled_archive", "--", "--ignored"],

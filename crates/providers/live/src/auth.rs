@@ -20,7 +20,7 @@ pub(super) fn random() -> Result<String> {
 const TIME: Duration = Duration::from_secs(25);
 pub const GMAIL: &str = "https://gmail.googleapis.com/gmail/v1/users/me";
 pub const MAIL: &str = "urn:ietf:params:jmap:mail";
-#[derive(Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 pub enum Config {
     Gmail,
     Imap {

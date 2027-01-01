@@ -4475,6 +4475,42 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QVERIFY2(app.errors.isEmpty(),qPrintable(app.errors.join('\n')));
   }
 
+  void persistentWriter() {
+    QTemporaryDir profile;
+    QFile runner(profile.filePath("writer"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+test "$2" = desktop-writer
+echo x >> starts
+while IFS= read -r frame; do
+  case "$frame" in
+    *'"method":"local-label"'*) echo '{"generation":"v1","updated":1}' ;;
+    *'"action":"trash"'*) echo Offline >&2; exit 1 ;;
+    *'"method":"edit"'*) echo '{"generation":"v1","updated":1}' ;;
+    *) exit 1 ;;
+  esac
+done
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    ProviderSetup provider(profile.path(), runner.fileName());
+    QSignalSpy replies(&provider, &ProviderSetup::mailReady);
+    for (const auto &action : {"star", "label", "trash", "read", "unstar"}) {
+      const auto name = QString::fromLatin1(action);
+      const QVariantMap change = name == "label"
+          ? QVariantMap{{"generation","v1"},{"id","m"},{"label","Studio"}}
+          : QVariantMap{{"generation","v1"},{"ids",QVariantList{"m"}},{"action",name}};
+      QVERIFY(provider.edit("lab", change));
+      QTRY_COMPARE(replies.size(), 1);
+      QCOMPARE(replies.takeFirst().last().toString(), name == "trash" ? "offline" : "");
+      QVERIFY(!provider.busy());
+      if (name == "read") provider.closeReader();
+    }
+    QCOMPARE(QFileInfo(profile.filePath("starts")).size(), 6);
+  }
+
   void persistentReader() {
     if (qEnvironmentVariableIsSet("PLUNDER_READER_PROBE")) return measureReader();
     QTemporaryDir profile;

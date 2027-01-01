@@ -8,6 +8,7 @@ mod auth;
 mod automation;
 mod body_cache;
 mod commands;
+mod connections;
 mod content;
 mod destinations;
 mod draft_copy;
@@ -82,6 +83,7 @@ fn valid(alias: &str) -> bool {
 pub type GuardCallback = fn(&str) -> Option<bool>;
 
 struct Profile {
+    pool: connections::Pool,
     db: Connection,
     namespace: String,
     draft_worker: Option<fn(&str) -> Option<String>>,
@@ -230,6 +232,7 @@ impl Profile {
         Self::install_body_cache(&db)?;
         Self::install_activity(&db)?;
         Ok(Self {
+            pool: Default::default(),
             db,
             namespace,
             draft_worker: None,
@@ -485,7 +488,10 @@ impl Profile {
             return Err(Error::Invalid);
         }
         let secret = c.credentials(v, write)?;
-        let (mut session, id) = Session::login(&c, &secret)?;
+        let start = std::time::Instant::now();
+        let login = Session::login(&c, &secret);
+        connections::log(&self.namespace, &c, "connect", start, &login);
+        let (mut session, id) = login?;
         if c == Config::Gmail
             && v["email"]
                 .as_str()
@@ -678,8 +684,8 @@ pub fn run(
             .and_then(auth::probe)
             .map_err(|e| io::Error::other(format!("provider probe: {e:?}")));
     }
-    if args == ["desktop-reader"] {
-        return reader::serve(dir);
+    if args == ["desktop-reader"] || args == ["desktop-writer"] {
+        return reader::serve(dir, args[0] == "desktop-writer");
     }
     if args.first() == Some(&"check-send-setup") && !dir.join("readonly.sqlite").is_file() {
         return Err(io::Error::other("No connected test profile here"));

@@ -551,7 +551,7 @@ impl Profile {
             let result = connect().content(id, part, &mut files, &mut html, legacy, false);
             return self.cache_download(a, id, part, files, html, result);
         }
-        let result = self.online(a, |s| {
+        let result = self.online(a, connections::Operation::Download, |s| {
             s.select_message(id, false)?;
             s.content(id, part, &mut files, &mut html, legacy, html_only)
         });

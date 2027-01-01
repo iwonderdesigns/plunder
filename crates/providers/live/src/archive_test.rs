@@ -101,3 +101,120 @@ fn controlled_archive() {
     assert_eq!(client.examine("INBOX").unwrap().exists, 1);
     assert_eq!(client.examine("Archive").unwrap().exists, 0);
 }
+
+#[test]
+#[ignore = "requires disposable Stalwart via scripts/test-delivery.py --benchmark-pool"]
+fn benchmark_pool() {
+    use std::time::Instant;
+    let imap = Config::Imap {
+        host: "127.0.0.1".into(),
+        port: std::env::var("PLUNDER_LAB_IMAP").unwrap().parse().unwrap(),
+        user: "sender@example.org".into(),
+    };
+    let password = Zeroizing::new(std::env::var("PLUNDER_LAB_PASSWORD").unwrap());
+    let (Session::Imap(mut client, ..), _) = Session::login(&imap, &password).unwrap() else {
+        unreachable!()
+    };
+    assert_eq!(client.examine("INBOX").unwrap().exists, 0);
+    for n in 1..=4 {
+        let message = format!(
+            "From: sender@example.org\r\nTo: sender@example.org\r\nMessage-ID: <pool-{n}@example.org>\r\nSubject: Pool test {n}\r\n\r\nSynthetic body {n}\r\n"
+        );
+        client.append("INBOX", message.as_bytes()).finish().unwrap();
+    }
+    let jmap = Config::Jmap {
+        host: format!("localhost:{}", std::env::var("PLUNDER_LAB_HTTP").unwrap()),
+        basic_user: Some("sender@example.org".into()),
+    };
+    for (protocol, config) in [("imap", imap), ("jmap", jmap)] {
+        let (mut setup, identity) = Session::login(&config, &password).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let open = || {
+            let mut p = Profile::open_keyed(
+                &dir.join("readonly.sqlite"),
+                dir.to_str().unwrap().to_owned(),
+                &[7; 32],
+            )
+            .unwrap();
+            p.test_password = Some(password.clone());
+            p
+        };
+        let mut p = open();
+        p.db.execute(
+            "INSERT INTO accounts VALUES('lab',?,?,'connected')",
+            params![serde_json::to_string(&config).unwrap(), identity],
+        )
+        .unwrap();
+        p.access("lab", true).unwrap();
+        setup.check_access().unwrap();
+        p.db.execute(
+            "INSERT INTO destinations VALUES('lab',?)",
+            [json!(setup.destinations().unwrap()).to_string()],
+        )
+        .unwrap();
+        drop(setup);
+        p.sync("lab", None).unwrap();
+        let generation = p.generation("lab").unwrap();
+        let logins = || {
+            std::fs::read_to_string(dir.join("connections.log"))
+                .unwrap()
+                .lines()
+                .filter(|line| line.contains(r#""event":"login""#))
+                .count()
+        };
+        for count in [1, 4] {
+            for keep in [false, true] {
+                let mut samples = Vec::new();
+                let before = logins();
+                p.pool = Default::default();
+                for i in 0..12 {
+                    // Hold profile setup constant. Only session retention changes.
+                    if !keep {
+                        p.pool = Default::default();
+                    }
+                    p.pool.enabled = true;
+                    if count > 1 && p.pool.peer.borrow().is_none() {
+                        p.pool.peer.replace(Some(Box::new(open())));
+                    }
+                    let (folder, action) = if i % 2 == 0 {
+                        ("inbox", "archive")
+                    } else {
+                        ("archive", "inbox")
+                    };
+                    let page = p.browse("*", 0, folder, "", false).unwrap();
+                    let ids: Vec<_> = page["headers"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .take(count)
+                        .map(|m| &m["id"])
+                        .collect();
+                    assert_eq!(ids.len(), count);
+                    let change = json!({"action":action,"ids":ids,"generation":generation});
+                    let start = Instant::now();
+                    let result = p.edit("lab", &change).unwrap();
+                    samples.push(start.elapsed().as_micros());
+                    assert_eq!(result["updated"], count);
+                    assert_eq!(
+                        client.examine("INBOX").unwrap().exists as usize,
+                        if i % 2 == 0 { 4 - count } else { 4 }
+                    );
+                }
+                let sessions = logins() - before;
+                let expected = if count == 4 && protocol == "imap" {
+                    2
+                } else {
+                    1
+                };
+                assert_eq!(sessions, if keep { expected } else { 12 * expected });
+                samples.sort_unstable();
+                println!(
+                    "POOL protocol={protocol} messages_per_batch={count} retained={keep} batches=12 logins={sessions} total_us={} median_us={}",
+                    samples.iter().sum::<u128>(),
+                    (samples[5] + samples[6]) / 2
+                );
+            }
+        }
+    }
+}
