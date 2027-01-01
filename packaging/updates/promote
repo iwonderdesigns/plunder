@@ -1,0 +1,49 @@
+#!/bin/bash
+# Plunder owns the feeds and packages. The shared tap owns only the cask.
+set -euo pipefail
+catalog=${1:?missing catalog}
+tap=${2:?missing tap checkout}
+test -d "$tap/.git"
+test -f "$catalog/Casks/plunder.rb"
+test -d "$catalog/arch"
+test ! -L "$tap/Casks"
+test ! -L "$tap/Casks/plunder.rb"
+identity=(-c user.name=github-actions -c user.email=github-actions@users.noreply.github.com)
+work=$(mktemp -d)
+updates="$work/updates"
+trap 'git worktree remove --force "$updates" 2>/dev/null || true; rm -rf "$work"' EXIT
+# The publish job checks out every branch. A new catalog has no source history.
+if git show-ref --verify --quiet refs/remotes/origin/updates; then
+  git worktree add --detach "$updates" origin/updates
+else
+  git worktree add --orphan -b "publish-updates-$$" "$updates"
+fi
+test -z "$(find "$updates" -type l -print -quit)"
+channel=stable
+if [[ $VERSION == 0.* ]]; then channel=preview; fi
+python3 - "$catalog" "$updates" "$channel" "$VERSION" <<'PY'
+import json, sys
+from pathlib import Path
+catalog, updates, channel, version = sys.argv[1:]
+feed = json.loads(Path(catalog, channel + ".json").read_text())
+if feed["version"] != version or feed["channel"] != channel:
+    sys.exit("Release and catalog disagree")
+for path in Path(updates).glob("*.json"):
+    previous = json.loads(path.read_text())["version"]
+    if tuple(map(int, previous.split("."))) > tuple(map(int, version.split("."))):
+        sys.exit("Refusing to replace a newer release")
+PY
+if [[ ! -e "$updates/$channel.json" ]] || ! cmp -s "$catalog/$channel.json" "$updates/$channel.json"; then
+  rm -rf "$updates/arch"
+  cp -R "$catalog/arch" "$catalog/plunder.asc" "$catalog/$channel".{xml,json} "$updates/"
+  git -C "$updates" add -- arch plunder.asc "$channel".{xml,json}
+  git -C "$updates" "${identity[@]}" commit -m "Plunder $VERSION"
+  git push origin "$(git -C "$updates" rev-parse HEAD):refs/heads/updates"
+fi
+
+cp "$catalog/Casks/plunder.rb" "$tap/Casks/plunder.rb"
+git -C "$tap" add -- Casks/plunder.rb
+if ! git -C "$tap" diff --cached --quiet -- Casks/plunder.rb; then
+  git -C "$tap" "${identity[@]}" commit -m "plunder v$VERSION" --only -- Casks/plunder.rb
+  git -C "$tap" push origin HEAD:main
+fi

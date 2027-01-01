@@ -1,0 +1,23 @@
+#!/bin/bash
+# On the protected Ubuntu runner, never in the package build container.
+set -euo pipefail
+dist=$1
+catalog=$2
+export GNUPGHOME
+GNUPGHOME=$(mktemp -d)
+trap 'gpgconf --kill all; rm -rf "$GNUPGHOME"' EXIT
+printf '%s' "${ARCH_SIGNING_KEY:?missing armored signing key}" | gpg --batch --import
+unset ARCH_SIGNING_KEY
+key=${ARCH_FINGERPRINT:?missing signing fingerprint}
+[[ $key =~ ^[A-F0-9]{40}$ ]]
+gpg --batch --armor --export "$key" > "$catalog/plunder.asc"
+test -s "$catalog/plunder.asc"
+for arch in x86_64 aarch64; do
+  dir="$catalog/arch/$arch"
+  mkdir -p "$dir"
+  cp "$dist/repo/$arch"/plunder.{db,files} "$dist/plunder-$VERSION-1-$arch.pkg.tar.zst" "$dir/"
+  for file in "$dir"/*; do
+    gpg --batch --local-user "$key" --detach-sign "$file"
+    gpg --batch --verify "$file.sig" "$file"
+  done
+done

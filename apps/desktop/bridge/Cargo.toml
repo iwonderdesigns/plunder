@@ -9,6 +9,7 @@ license.workspace = true
 crate-type = ["staticlib"]
 
 [dependencies]
+plunder-updates.workspace = true
 getrandom = "0.3"
 cxx = "1"
 cxx-qt = "0.10"

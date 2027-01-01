@@ -211,6 +211,15 @@ static bool headersReady(const QSignalSpy &events, const QString &account) {
   });
 }
 
+class HeldCheck : public QObject {
+  Q_OBJECT
+public:
+  int requests = 0;
+  Q_INVOKABLE void check_updates(int) { ++requests; }
+signals:
+  void update_result(int mode, QString payload);
+};
+
 class DesktopTest : public QObject {
   Q_OBJECT
   std::optional<SampleService> service;
@@ -543,6 +552,7 @@ private slots:
 #endif
 
   void macMenuBar() {
+    HeldCheck held;
     if (QGuiApplication::platformName() != "cocoa")
       QSKIP("Run with the Cocoa platform plugin for native menus");
     Desktop app;
@@ -558,6 +568,15 @@ private slots:
     QVERIFY(compose && archive && quit);
     QCOMPARE(archive->property("command").value<QObject *>(),
              app.item("archive")->property("action").value<QObject *>());
+    auto *updates = app.win->property("updates").value<QObject *>();
+    QVERIFY(updates);
+    updates->setProperty("backend", QVariant::fromValue(&held));
+    QVERIFY(invokeMacMenuItem("Check for updates…", {}));
+    QTRY_COMPARE(held.requests, 1);
+    QTRY_VERIFY(app.item("checkUpdates")->hasActiveFocus());
+    emit held.update_result(2, {});
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("preferencesSheet"));
     QVERIFY(invokeMacMenuItem({}, ","));
     QTRY_VERIFY(app.popupVisible("preferencesSheet"));
     QVERIFY(!compose->property("enabled").toBool());
@@ -1444,6 +1463,46 @@ private slots:
       QCOMPARE(read(old), previous + "# mine");
       QVERIFY(!QFile::exists(now));
     }
+  }
+
+  void releaseCheck() {
+    HeldCheck held;
+    Desktop app;
+    QVERIFY(app.open());
+    auto *updates = app.win->property("updates").value<QObject *>();
+    QVERIFY(updates);
+    updates->setProperty("backend", QVariant::fromValue(&held));
+    app.win->resize(640, 480);
+    QTest::keyClick(app.win, Qt::Key_F10);
+    QTRY_VERIFY(app.popupVisible("applicationMenu"));
+    app.click("appUpdates");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    auto *button = app.item("checkUpdates");
+    QVERIFY(button);
+    QTRY_VERIFY(button->hasActiveFocus());
+    QCOMPARE(button->height(), 36);
+    QVERIFY(button->mapToScene(QPointF(0,0)).y() >= 0);
+    QVERIFY(button->mapToScene(QPointF(0,36)).y() <= app.win->height());
+    QCOMPARE(held.requests, 1);
+    QVERIFY(updates->property("busy").toBool());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QCOMPARE(held.requests, 1);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    const auto before = app.ids();
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_VERIFY(app.ids().size() == before.size() - 1);
+    const auto after = app.ids();
+    emit held.update_result(2, {});
+    QTRY_VERIFY(updates->property("failed").toBool());
+    QCOMPARE(app.ids(), after);
+    QVERIFY(!app.popupVisible("preferencesSheet"));
+    app.call("checkUpdates");
+    QTRY_COMPARE(held.requests, 2);
+    emit held.update_result(2, R"({"installed":"0.4.0","latest":"0.5.0","available":true,"checked":1234})");
+    QTRY_VERIFY(updates->property("summary").toString().contains("0.5.0"));
+    QVERIFY(!updates->property("failed").toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
   void loginStartup() {
@@ -4556,6 +4615,7 @@ esac
   }
 
   void progressiveSync() {
+    HeldCheck held;
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
@@ -4633,6 +4693,13 @@ esac
     QTRY_VERIFY(visualChild(list, "providerRow-0"));
     QVERIFY(app.providers.syncing() && app.item("liveStopSync")->isVisible());
     QCOMPARE(list->property("currentIndex").toInt(), 0);
+    // A blocked release feed must not take the provider or mail queue.
+    auto *updates = app.win->property("updates").value<QObject *>();
+    QVERIFY(updates);
+    updates->setProperty("backend", QVariant::fromValue(&held));
+    QVERIFY(QMetaObject::invokeMethod(updates, "check", Q_ARG(QVariant, true)));
+    QCOMPARE(held.requests, 1);
+    QVERIFY(!app.win->property("canRestartForUpdate").toBool());
     const auto capture = [&](const QString &name) {
       const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE");
       if (!dir.isEmpty()) {
@@ -4661,6 +4728,11 @@ esac
     QVERIFY(app.providers.syncing());
     QTRY_COMPARE(visualChild(list, "providerRow-0")->property("message").value<QJSValue>().property("unread").toVariant(), QVariant(false));
     QVERIFY(!QFileInfo::exists(app.dir.filePath("viewed")));
+    QVERIFY(updates->property("busy").toBool());
+    emit held.update_result(2, {});
+    QTRY_VERIFY(updates->property("failed").toBool());
+    QCOMPARE(live->property("body").toString(), "First issue");
+    QVERIFY(app.providers.syncing());
     capture("Sync-Reading");
     QFile next(app.dir.filePath("next"));
     QVERIFY(next.open(QIODevice::WriteOnly));
@@ -6075,11 +6147,13 @@ esac
     QGuiApplication::setQuitOnLastWindowClosed(false);
     Desktop app;
     QVERIFY(app.open());
+    QTRY_VERIFY(app.win->property("canRestartForUpdate").toBool());
     app.call("compose", true);
     QTRY_VERIFY(app.item("draftBody")->hasActiveFocus());
     QTest::keyClick(app.win, Qt::Key_J);
     QTRY_COMPARE(app.item("draftStatus")->property("text").toString(),
                  QString("Recovery copy saved"));
+    QVERIFY(!app.win->property("canRestartForUpdate").toBool());
     app.win->close();
     QVERIFY(app.win->isVisible());
     QTRY_VERIFY(app.popupVisible("confirmDiscard"));

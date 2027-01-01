@@ -1,0 +1,13 @@
+#!/bin/bash
+# Run under Arch before signing. Publish regular files, not repo-add's symlinks.
+set -euo pipefail
+dist=$1
+arch=$(uname -m)
+mkdir -p "$dist/repo/$arch"
+cd "$dist/repo/$arch"
+repo-add plunder.db.tar.gz ../../plunder-*-"$arch".pkg.tar.zst
+for name in plunder.db plunder.files; do
+  test -s "$name.tar.gz"
+  rm -f "$name"
+  mv -f "$name.tar.gz" "$name"
+done

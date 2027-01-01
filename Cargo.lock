@@ -2131,6 +2131,7 @@ dependencies = [
  "plunder-domain",
  "plunder-ipc",
  "plunder-mail",
+ "plunder-updates",
  "serde_json",
  "tokio",
 ]
@@ -2261,6 +2262,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "plunder-updates"
+version = "0.4.0"
+dependencies = [
+ "semver",
+ "serde",
+ "serde_json",
+ "ureq",
+]
+
+[[package]]
 name = "plunder_bridge"
 version = "0.4.0"
 dependencies = [
@@ -2271,6 +2282,7 @@ dependencies = [
  "getrandom 0.3.4",
  "plunder-domain",
  "plunder-ipc",
+ "plunder-updates",
  "serde_json",
  "tokio",
 ]

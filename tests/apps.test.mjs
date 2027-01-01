@@ -31,6 +31,25 @@ test('every program reports the workspace version', t => {
     assert.equal(execFileSync(program, ['--version'], options), `${name} ${version}\n`)
 })
 
+test('update status is local, validates cached releases and needs no running mailbox', t => {
+  const options = profile(t)
+  const channel = version.startsWith('0.') ? 'preview' : 'stable'
+  const status = () => JSON.parse(execFileSync(cli, ['update', 'status', '--json'], options))
+  assert.equal(status().installed, version)
+  assert.equal(status().available, undefined)
+  const cache = join(options.cwd, process.platform === 'darwin' ? 'Library/Caches' : '.cache', 'plunder')
+  mkdirSync(cache, { recursive: true })
+  const write = tag => writeFileSync(join(cache, channel + '.json'), JSON.stringify({
+    checked: 1234, release: { schemaVersion: 1, channel, version: tag, minimumMacOS: '26.0' }
+  }))
+  write(version)
+  assert.equal(status().available, false)
+  write(channel === 'preview' ? '0.9999.0' : '9999.0.0')
+  assert.equal(status().available, true)
+  write('../other')
+  assert.equal(status().checked, undefined)
+})
+
 test('the service owns one mailbox and rejects a second instance', async t => {
   const options = profile(t)
   const call = (...args) => JSON.parse(execFileSync(cli, ['--json', ...args], options))

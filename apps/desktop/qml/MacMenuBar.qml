@@ -25,6 +25,7 @@ Platform.MenuBar {
         Entry { command: bar.commands.lock; visible: !!bar.commands.app.appLock }
         Entry { command: bar.commands.closeWindow }
         Entry { command: bar.commands.preferences; role: Platform.MenuItem.PreferencesRole }
+        Entry { command: bar.commands.updates; role: Platform.MenuItem.ApplicationSpecificRole }
         Entry { command: bar.commands.quit; role: Platform.MenuItem.QuitRole }
     }
     Platform.Menu {

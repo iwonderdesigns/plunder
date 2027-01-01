@@ -1,0 +1,51 @@
+#!/bin/bash
+# Run only in a disposable Arch container. No network or production keys.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+export GNUPGHOME="$work/keys" VERSION=0.4.1
+mkdir -m 700 keys
+mkdir dist catalog root db cache
+arch=$(uname -m)
+cat > .PKGINFO <<END
+pkgname = plunder
+pkgver = $VERSION-1
+pkgdesc = Synthetic upgrade
+arch = $arch
+size = 1
+license = MIT
+END
+echo ok > sample
+bsdtar -caf "dist/plunder-$VERSION-1-$arch.pkg.tar.zst" .PKGINFO sample
+"$here/repository" dist
+# The signing job requires both builders' outputs.
+other=x86_64
+if [[ $arch == x86_64 ]]; then other=aarch64; fi
+cp -R "dist/repo/$arch" "dist/repo/$other"
+cp dist/*.pkg.tar.zst "dist/plunder-$VERSION-1-$other.pkg.tar.zst"
+gpg --batch --passphrase '' --quick-gen-key 'Test <test@example.invalid>' ed25519 sign 1d
+export ARCH_FINGERPRINT ARCH_SIGNING_KEY
+ARCH_FINGERPRINT=$(gpg --with-colons --list-keys | awk -F: '/^fpr:/ { print $10; exit }')
+ARCH_SIGNING_KEY=$(gpg --armor --export-secret-keys)
+"$here/sign-repository" dist catalog
+cat > pacman.conf <<END
+[options]
+Architecture = auto
+SigLevel = Required
+GPGDir = $work/keys
+DBPath = $work/db
+CacheDir = $work/cache
+LogFile = $work/log
+[plunder]
+Server = file://$work/catalog/arch/$arch
+END
+pacman --config pacman.conf --root "$work/root" --noconfirm -Syw plunder
+test -s "cache/plunder-$VERSION-1-$arch.pkg.tar.zst"
+rm -f cache/*
+printf corrupt > "catalog/arch/$arch/plunder-$VERSION-1-$arch.pkg.tar.zst.sig"
+if pacman --config pacman.conf --root "$work/root" --noconfirm -Sw plunder; then
+  echo "Accepted a corrupted package" >&2
+  exit 1
+fi

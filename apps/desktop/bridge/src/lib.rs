@@ -27,6 +27,10 @@ mod ffi {
         #[qinvokable]
         fn start(self: Pin<&mut Self>);
         #[qinvokable]
+        fn check_updates(&self, mode: u32);
+        #[qsignal]
+        fn update_result(self: Pin<&mut Self>, mode: u32, payload: QString);
+        #[qinvokable]
         fn checkpoint(&self, payload: &QString) -> bool;
         #[qinvokable]
         fn outbox(&self, payload: &QString) -> bool;
@@ -132,6 +136,23 @@ async fn connect(session: i64) -> io::Result<tokio::net::UnixStream> {
 }
 
 impl ffi::Mailbox {
+    // Release discovery must never occupy the mailbox command queue.
+    fn check_updates(&self, mode: u32) {
+        use plunder_updates::Mode;
+        let gui = self.qt_thread();
+        std::thread::spawn(move || {
+            let operation = match mode {
+                1 => Mode::Scheduled,
+                2 => Mode::Check,
+                _ => Mode::Status,
+            };
+            let data = plunder_updates::status(operation)
+                .map(|value| value.to_string())
+                .unwrap_or_default();
+            let _ = gui.queue(move |obj| obj.update_result(mode, QString::from(&data)));
+        });
+    }
+
     fn start(mut self: Pin<&mut Self>) {
         if self.commands.as_ref().is_some_and(|tx| !tx.is_closed()) {
             return;

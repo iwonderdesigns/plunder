@@ -1,0 +1,17 @@
+#!/bin/bash
+set -euo pipefail
+app=$1
+version=$2
+plist="$app/Contents/Info.plist"
+chmod u+w "$plist"
+channel=stable
+if [[ $version == 0.* ]]; then channel=preview; fi
+root=https://raw.githubusercontent.com/iwonderdesigns/plunder/updates
+ditto "$PLUNDER_SPARKLE_ROOT/Sparkle.framework" "$app/Contents/Frameworks/Sparkle.framework"
+cp "$PLUNDER_SPARKLE_ROOT/LICENSE" "$app/Contents/Resources/licenses/SPARKLE-LICENSE"
+plutil -insert SUFeedURL -string "$root/$channel.xml" "$plist"
+plutil -insert SUPublicEDKey -string "${SPARKLE_PUBLIC_KEY:?missing Sparkle public key}" "$plist"
+plutil -insert SUScheduledCheckInterval -integer 86400 "$plist"
+for key in SUEnableAutomaticChecks SUVerifyUpdateBeforeExtraction SURequireSignedFeed SURequireFeedBundleIdentifier; do
+  plutil -insert "$key" -bool true "$plist"
+done

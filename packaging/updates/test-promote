@@ -1,0 +1,35 @@
+#!/bin/bash
+# Use only disposable local remotes. A release must never replace another cask.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+for repo in plunder tap; do
+  git init -q --bare --initial-branch=main "$repo.git"
+  git clone -q "$repo.git" "$repo"
+done
+mkdir tap/Casks
+echo existing > tap/Casks/sensei.rb
+git -C tap add Casks
+git -C tap -c user.name=test -c user.email=test@example.invalid commit -qm "Existing cask"
+git -C tap push origin main
+cd plunder
+mkdir -p catalog/{Casks,arch}
+touch catalog/plunder.asc catalog/arch/plunder.db
+promote() {
+  local version=$1 channel=$2
+  echo "$version" > catalog/Casks/plunder.rb
+  echo "$version" > "catalog/$channel.xml"
+  printf '{"version":"%s","channel":"%s"}\n' "$version" "$channel" > "catalog/$channel.json"
+  VERSION=$version "$here/promote" catalog ../tap
+}
+promote 0.9.0 preview
+promote 0.9.0 preview
+promote 1.0.0 stable
+if promote 0.8.0 preview; then exit 1; fi
+test "$(git show origin/updates:preview.xml)" = 0.9.0
+test "$(git show origin/updates:stable.xml)" = 1.0.0
+test "$(git -C ../tap show origin/main:Casks/plunder.rb)" = 1.0.0
+test "$(git -C ../tap show origin/main:Casks/sensei.rb)" = existing
+test "$(git -C ../tap ls-tree --name-only origin/main)" = Casks

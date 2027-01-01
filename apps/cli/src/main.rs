@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::{env, io, process::ExitCode};
 
 const USAGE: &str = "Usage: plunder [--json] COMMAND
+  update check|status    Check releases or show cached update status
   status                 Check the local service
   list                   List inbox conversations
   search [--private] QUERY    Search local mail, up to 200 matching keys
@@ -111,6 +112,41 @@ async fn run() -> io::Result<()> {
         }
         ["--version" | "-V"] => {
             println!("plunder {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        ["update", command @ ("check" | "status")] => {
+            use plunder_updates::Mode;
+            let status = plunder_updates::status(if *command == "check" {
+                Mode::Check
+            } else {
+                Mode::Status
+            })?;
+            if json {
+                println!("{status}");
+            } else {
+                println!(
+                    "Plunder {} ({} · {})",
+                    env!("CARGO_PKG_VERSION"),
+                    status["channel"].as_str().unwrap(),
+                    status["source"].as_str().unwrap()
+                );
+                match status["available"].as_bool() {
+                    None => println!("No cached check. Run plunder update check."),
+                    Some(false) => println!("No newer release at the last check."),
+                    Some(true) => {
+                        println!(
+                            "New release {} — {}",
+                            status["latest"].as_str().unwrap(),
+                            status["releaseUrl"].as_str().unwrap()
+                        );
+                        if status["source"] == "pacman" {
+                            println!(
+                                "If the Plunder repository is configured, run sudo pacman -Syu."
+                            );
+                        }
+                    }
+                }
+            }
             return Ok(());
         }
         ["status"] => Operation::Status,

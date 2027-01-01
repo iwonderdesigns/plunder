@@ -6,6 +6,11 @@ import "controls"
 ScrollView {
     id: pane
     required property var login
+    required property var updates
+    function focusUpdates() {
+        contentItem.contentY = Math.max(0, contentHeight - availableHeight)
+        check.forceActiveFocus(Qt.TabFocusReason)
+    }
     clip: true
     contentWidth: availableWidth
     onVisibleChanged: if (visible && login) {
@@ -69,7 +74,54 @@ ScrollView {
         Heading { text: qsTr("Updates") }
         SettingRow {
             label: qsTr("Release channel")
-            FixedChoice { model: [qsTr("Preview")] }
+            help: qsTr("Installed version %1").arg(pane.updates.version)
+            Ink { Layout.preferredWidth: 380; text: pane.updates.channel }
+        }
+        Divider {}
+        SettingRow {
+            label: qsTr("Check automatically")
+            help: qsTr("Check GitHub daily without sending mail or account details.")
+            SettingSwitch {
+                objectName: "automaticUpdates"
+                Accessible.name: parent.label
+                checked: pane.updates.automatic
+                onToggled: pane.updates.setAutomatic(checked)
+            }
+        }
+        SettingRow {
+            visible: !!pane.updates.installer
+            label: qsTr("Download and install on quit")
+            help: qsTr("Requires automatic checks.")
+            SettingSwitch {
+                Accessible.name: parent.label
+                enabled: pane.updates.automatic
+                checked: pane.updates.installer?.downloads ?? false
+                onToggled: pane.updates.installer.downloads = checked
+            }
+        }
+        Divider {}
+        SettingRow {
+            label: pane.updates.installer ? qsTr("Software updates") : pane.updates.summary
+            help: pane.updates.result.source === "pacman"
+                ? qsTr("With the Plunder repository enabled, run sudo pacman -Syu. Otherwise use the release download.")
+                : pane.updates.installer ? qsTr("Sparkle verifies updates before installation.")
+                : pane.updates.result.checked ? qsTr("Last checked %1").arg(new Date(pane.updates.result.checked * 1000).toLocaleString(Qt.locale(), Locale.ShortFormat)) : ""
+            ColumnLayout {
+                Layout.preferredWidth: 380
+                Tool {
+                    id: check
+                    objectName: "checkUpdates"
+                    text: qsTr("Check for updates")
+                    framed: true
+                    enabled: pane.updates.installer?.ready ?? true
+                    onClicked: if (!pane.updates.busy) pane.updates.check(true)
+                }
+                Tool {
+                    visible: !!pane.updates.result.available
+                    text: qsTr("View release notes")
+                    onClicked: Qt.openUrlExternally(pane.updates.result.releaseUrl)
+                }
+            }
         }
         Divider {}
         SettingRow {

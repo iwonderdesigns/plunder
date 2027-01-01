@@ -6,6 +6,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QIcon>
+#include <QFileInfo>
 #include <QStandardPaths>
 #include <QKeySequence>
 #include <QQmlApplicationEngine>
@@ -21,6 +22,9 @@
 #include "draftformats.h"
 #include "autolock.h"
 #include "login.h"
+#ifdef PLUNDER_SPARKLE
+#include "updater.h"
+#endif
 #include "offlinenetwork.h"
 #include "sampleservice.h"
 #include "statustray.h"
@@ -112,7 +116,16 @@ int main(int argc, char *argv[]) {
                    &QQmlEngine::retranslate);
   engine.rootContext()->setContextProperty("translator", &translator);
   engine.rootContext()->setContextProperty("theme", &theme);
-  engine.setInitialProperties({{"layoutFile", QUrl::fromLocalFile(profile + "/mail-layout.ini")},
+  bool packagedUpdates = false;
+#ifdef Q_OS_LINUX
+  packagedUpdates = !sample && app.applicationDirPath() == "/usr/bin" &&
+                    QFileInfo::exists("/usr/share/plunder/pacman");
+#elif defined(Q_OS_MACOS)
+  packagedUpdates = !sample && cocoa && app.applicationDirPath().endsWith("/Plunder.app/Contents/MacOS") &&
+                    !QFileInfo::exists(app.applicationDirPath() + "/../Frameworks/Sparkle.framework");
+#endif
+  engine.setInitialProperties({{"packagedUpdates", packagedUpdates},
+                               {"layoutFile", QUrl::fromLocalFile(profile + "/mail-layout.ini")},
                                {"profiles", QVariant::fromValue(&profiles)},
                                {"formats", QVariant::fromValue(&formats)},
                                {"providers", QVariant::fromValue(&providers)},
@@ -125,6 +138,15 @@ int main(int argc, char *argv[]) {
   engine.load(QUrl("qrc:/qt/qml/Plunder/Ui/Main.qml"));
   if (engine.rootObjects().isEmpty())
     return 1;
+
+#ifdef PLUNDER_SPARKLE
+  if (cocoa && !sample && QFileInfo::exists(app.applicationDirPath() + "/../Frameworks/Sparkle.framework")) {
+    auto *root = engine.rootObjects().first();
+    auto *updater = new Updater(root);
+    if (updater->loaded())
+      root->setProperty("nativeUpdater", QVariant::fromValue(updater));
+  }
+#endif
 
   std::optional<StatusTray> tray;
   if (launch) {

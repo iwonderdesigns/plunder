@@ -31,7 +31,7 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [apps/cli](apps/cli/) | `plunder` for interactive and JSON access to mail | `bin/test -R apps` |
 | [apps/server](apps/server/) | `plunderd` owns the shared sample mailbox | `bin/test -R apps` |
 | [apps/dev-cli](apps/dev-cli/) | `plunder-dev` scaffolds, packages and previews trusted plugins with synthetic fixtures | `bin/test -R apps` |
-| [crates](crates/) | Domain types, mail, core, encrypted preview store, fake and controlled alpha providers and local IPC | `cargo test --locked` |
+| [crates](crates/) | Domain types, mail, core, encrypted preview store, fake and controlled alpha providers, release checks and local IPC | `cargo test --locked` |
 | [tests](tests/) | Cross-process and native Qt tests | `bin/test` |
 | [sdk](sdk/) | TypeScript plugin contract and simulator | `npm test --workspace @plunder/sdk` |
 | [plugins/blank-subject](plugins/blank-subject/) | Bundled Subject check and its tests | `npm test --workspace @plunder/subject-check` |
@@ -276,11 +276,19 @@ Sync is off by default. Choose a local path outside the profile, optionally in a
 
 ### Start at login
 
-On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. In **Preferences → Notifications**, toggle generic tray alerts for connected mail or pause alerts from 10 PM to 7 AM. The remaining General settings are read-only previews.
+On first launch with the default profile, an installed preview enables **Preferences → General → Start at login**. This applies to Mac apps under `/Applications` or `~/Applications` and Linux desktop executables installed in a `bin` directory. The normal `bin/run` build and isolated profiles skip registration. In **Preferences → Notifications**, toggle generic tray alerts for connected mail or pause alerts from 10 PM to 7 AM. The reading defaults in General are read-only previews.
 
 Plunder writes a per-user LaunchAgent (`~/Library/LaunchAgents/com.iwonderdesigns.plunder.login.plist`) or XDG autostart entry (`$XDG_CONFIG_HOME/autostart/com.iwonderdesigns.plunder.login.desktop`, normally under `~/.config`). It starts the desktop with `--background` and leaves the window hidden. Without a tray, the desktop exits after connecting to the service.
 
 Turning the switch off removes the entry for future logins. Removing the file outside Plunder also persists across launches. Plunder leaves edited entries alone. The switch reports the installed entry. OS permissions and session settings can still prevent it from running.
+
+### Software updates
+
+Use **Check for updates…** in the application menu or **Preferences → General → Updates**. Preview builds follow published 0.x prereleases. Stable builds follow stable releases. Package builds check daily while the desktop is running. Development builds default to manual checks. Turn off automatic checks in General to check only on request.
+
+Checks contact GitHub over HTTPS. They do not include messages, account identifiers or search terms. The CLI and desktop share a local release cache. Run `plunder update check --json` to refresh it or `plunder update status` to read it offline. The advisory result compares upstream releases with the running executable. It cannot tell whether a particular system repository has been refreshed.
+
+Mac builds with Sparkle use its own check schedule and installation prompts. Automatic downloads and installation on quit are opt-in. Homebrew uses the same bundle. On Arch and Omarchy, use normal system upgrades after enabling the [signed repository](docs/releasing.md#update-distribution). A standalone package installed with `pacman -U` does not configure that repository. Quit and reopen after a system upgrade so the desktop and service use the same version.
 
 ### Menu bar and system tray
 
@@ -417,7 +425,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Interactive authored plugin surfaces in the live mailbox. The [Qt preview command](sdk/README.md#capture-the-qt-surfaces) exports static PNGs for trusted developer fixtures.
 
 - The full-width connected Pending table with inline actions. Connected failures and plugin holds reopen in the draft editor. Inline plugin review and retry remain open.
-- Automatic updates, package repositories and beta or nightly channels. [Releases](docs/releasing.md) are direct downloads
+- Beta and nightly channels, channel switching and Linux packaging beyond Arch. Sparkle, the Homebrew tap and pacman hosting need [release configuration](docs/releasing.md#update-distribution) before the first live rollout
 - Automatic two-way provider draft synchronization, importing Sent mail from other IMAP clients, selections over 5,000 results and Undo for Trash, local labels and IMAP moves
 - Connected Follow-ups for messages sent by other clients and a full timeline of repeated completions (section 10)
 - Server-side search, automatic discovery, and push sync

@@ -5,7 +5,7 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 1. `bin/release` changes the version in `Cargo.toml` and `Cargo.lock` and commits `release: vX.Y.Z` on `main`. It requires a clean working tree and a local `main` that matches `origin/main`.
 2. `bin/release push` pushes that commit. The [release workflow](../.github/workflows/release.yml) runs only for pushes to `main` whose newest commit has this exact name and matches `Cargo.toml`.
 3. The workflow tests and packages each platform, then installs every package in a clean environment and checks its version.
-4. When all of them pass, it creates the `vX.Y.Z` tag and GitHub release. Versions below 1.0 are marked as prereleases. If any job fails, nothing is published.
+4. When all of them pass, it creates the `vX.Y.Z` tag and GitHub release. Versions below 1.0 are marked as prereleases. A failed build or verification prevents publication. When configured, the update catalog is promoted after the release is available.
 
 | File | Target |
 | --- | --- |
@@ -112,7 +112,7 @@ Treat these as permanent. Earlier builds used `org.plunder` names. Plunder copie
 
 ## Mac signing secrets
 
-Create an environment named `release` in the repository settings, limit its deployment branches to `main` and add these secrets to it. Only the disk image job of a real release can read them. Without them that job fails and nothing is published.
+Create an environment named `release` in the repository settings, limit its deployment branches to `main` and add these secrets to it. Only the disk image signing step consumes these values. Without them that job fails and nothing is published.
 
 | Secret | Value |
 | --- | --- |
@@ -131,7 +131,44 @@ The Mac mini uses an ad hoc signature without signing secrets or notarization.
 Packaging pull requests and manual runs on other refs check Linux only so
 untrusted code stays off the Mac mini. Neither path publishes a release.
 
-## Not covered yet
+## Update distribution
 
-- Arch packages have checksums and no pacman signature. There is no package repository, so `pacman -Syu` does not update Plunder.
-- Automatic updates on macOS, beta and nightly channels and a software bill of materials are still open. See [PLAN.md](../PLAN.md#12-distribution-and-maintenance).
+The Release workflow can also publish a Homebrew cask, signed Sparkle appcasts, advisory JSON feeds and signed pacman repositories. Direct downloads continue to work before setup. The CLI and non-Sparkle desktops fall back to the latest 30 GitHub releases if the channel feed returns 404. They skip drafts and compare versions numerically. Signed installers never use this fallback.
+
+### Signing configuration
+
+The Plunder deploy key and signing keys were provisioned on 1 January 2027. Preserve the existing keys when updating the workflow. The steps below describe initial provisioning for a new environment.
+
+### One-time setup
+
+1. Use the existing [iwonderdesigns/homebrew-tap](https://github.com/iwonderdesigns/homebrew-tap) on `main`. Add a Plunder-specific write-enabled deploy key to the tap and store its private half as `HOMEBREW_TAP_DEPLOY_KEY` in Plunder’s protected `release` environment. Sensei uses the same secret name in its own workflow. Restrict the environment to trusted main builds.
+2. Install the pinned SDK with `packaging/macos/install-sparkle build/sparkle`. Run `build/sparkle/bin/generate_keys --account plunder` on a trusted Mac. Back up the private key securely. Export it with `--account plunder -x FILE` to a private temporary directory. Set the release environment secret `SPARKLE_PRIVATE_KEY` from the file (base64 seed with no trailing newline). Remove the temporary export. Keep the same pair for future releases.
+3. Provision a dedicated unattended OpenPGP signing key. Store its ASCII-armored secret export in the release environment secret `ARCH_SIGNING_KEY`. Set the repository variable `ARCH_FINGERPRINT` to its full 40-character uppercase primary fingerprint. Publish the fingerprint independently so users can authenticate the key. Keep a protected backup and revocation certificate.
+4. Enable distribution last by setting the **repository variable** `SPARKLE_PUBLIC_KEY` to the matching base64 public key. The Mac signing job embeds it and checks the signing seed against it. A missing secret now blocks promotion. Never remove this variable during normal releases, since doing so would leave existing feeds stale.
+5. Run a manual workflow on main. It exercises synthetic signatures and verifies an ad hoc bundle. Before rollout, use two disposable signed builds to verify update, deferred installation with a draft open, interruption, relaunch and service recovery on a clean Mac. Verify the repository on both supported Linux architectures.
+
+### What gets published
+
+The Mac job checks the pinned SDK digest, embeds Sparkle before code signing and signs the stapled DMG and appcast. The app requires signed feeds bound to its bundle identifier and verifies the archive before extraction. The generated cask pins the same DMG by SHA-256. The release job signs the Arch packages and repository databases using a temporary GnuPG home. It publishes the GitHub release first, then pushes the feeds, public key and pacman repositories to a dedicated `updates` branch of Plunder using the workflow token. The first promotion creates that branch. Only `Casks/plunder.rb` goes into the shared tap. Check the size of Arch packages against GitHub's per-file limit before adding large bundled dependencies.
+
+Plunder’s `updates` branch serves `preview.json` and `preview.xml` for 0.x releases, then `stable.json` and `stable.xml` for stable releases. The cask and Arch repositories track the promoted version. Before 1.0, decide how to invite existing preview users to stable. The desktop does not silently change feed channels. An older promotion is rejected. Retrying the same version can finish a failed cask push without republishing the catalog. If promotion fails after the GitHub release is visible, recover the verified artifacts from that workflow and rerun only the catalog signing and promotion steps against the same release. Do not recreate the tag. For a bad release, publish a corrected higher version. Never downgrade a live mail database.
+
+### Installing after the first promotion
+
+For Homebrew, run `brew install --cask iwonderdesigns/tap/plunder`. The cask declares `auto_updates true`. Sparkle manages updates in the same way as the direct DMG.
+
+For Arch and Omarchy, obtain [plunder.asc](https://raw.githubusercontent.com/iwonderdesigns/plunder/updates/plunder.asc) from Plunder’s updates branch. Check the full primary fingerprint with `gpg --show-keys --fingerprint plunder.asc` before importing and locally signing it with `pacman-key`. The expected fingerprint is `1407 530D 8BAE 64AB 0B07  CD1B 6C10 1448 6589 E81A`. Stop if it differs. Add this entry to `/etc/pacman.conf` once the key is trusted.
+
+```ini
+[plunder]
+SigLevel = Required
+Server = https://raw.githubusercontent.com/iwonderdesigns/plunder/updates/arch/$arch
+```
+
+Install with `sudo pacman -Syu plunder`. Future full upgrades include Plunder. The application never runs privileged installation commands.
+
+### Local verification
+
+Run `packaging/updates/test-promote` to exercise the two repositories with local remotes, including a retry and a rejected downgrade. Run `packaging/updates/test-repository` inside a disposable Arch container. It builds a synthetic package, signs it with a temporary key, verifies download through pacman and checks rejection of a damaged signature. On macOS, set `PLUNDER_SPARKLE_ROOT` to the absolute SDK directory before running `bin/build` and `packaging/updates/test-catalog`. The latter signs both channels with a disposable key. These checks publish nothing externally.
+
+Beta and nightly builds, isolated experimental profiles and a software bill of materials remain open. See [PLAN.md](../PLAN.md#12-distribution-and-maintenance).

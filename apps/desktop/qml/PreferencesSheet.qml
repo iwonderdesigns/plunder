@@ -11,6 +11,10 @@ Sheet {
         ...(app.connected && app.hasConnections ? ["square-pen", "signature"] : []), ...(app.profiles ? ["users"] : [])]
     readonly property var titles: [qsTr("Accounts"), qsTr("Appearance"), qsTr("Shortcuts"), qsTr("General"), qsTr("Privacy and security"), qsTr("Follow-ups"), qsTr("Notifications"), ...(app.connected && app.hasConnections ? [qsTr("Composing"), qsTr("Signatures")] : []), ...(app.profiles ? [qsTr("Profiles")] : [])]
     property int page: 0
+    function showUpdates() {
+        page = 3
+        Qt.callLater(general.focusUpdates)
+    }
     readonly property bool compact: width < 940
     width: Math.min(1100, parent.width)
     height: Math.min(800, parent.height)
@@ -131,6 +135,7 @@ Sheet {
                         const term = text.trim().toLowerCase()
                         const index = sheet.titles.findIndex(title => title.toLowerCase().includes(term))
                         if (index >= 0) sheet.page = index
+                        else if (term && qsTr("Updates").toLowerCase().includes(term)) sheet.showUpdates()
                     }
                 }
             }
@@ -173,6 +178,8 @@ Sheet {
                 Layout.fillHeight: true
             }
             GeneralPane {
+                id: general
+                updates: sheet.app.updates
                 login: sheet.app.login
                 visible: sheet.page === 3
                 Layout.fillWidth: true

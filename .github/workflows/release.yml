@@ -27,6 +27,8 @@ jobs:
       publish: ${{ steps.plan.outputs.publish }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check catalog and shared tap promotion with local remotes
+        run: packaging/updates/test-promote
       - id: plan
         run: packaging/release-plan "$GITHUB_EVENT_NAME" | tee -a "$GITHUB_OUTPUT"
 
@@ -63,10 +65,14 @@ jobs:
           QTWEBENGINE_DISABLE_SANDBOX: "1"
         run: bin/check
       - run: packaging/arch/package dist
+      - run: packaging/updates/repository dist
+      - run: packaging/updates/test-repository
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: arch-${{ matrix.arch }}
-          path: dist/*.pkg.tar.zst
+          path: |
+            dist/*.pkg.tar.zst
+            dist/repo/**
           if-no-files-found: error
 
   linux-verify:
@@ -134,6 +140,11 @@ jobs:
           echo "$qt/bin" >> "$GITHUB_PATH"
           echo "PLUNDER_QT_ROOT=$qt" >> "$GITHUB_ENV"
           echo "CMAKE_PREFIX_PATH=$qt" >> "$GITHUB_ENV"
+      - name: Install pinned Sparkle SDK
+        run: |
+          packaging/macos/install-sparkle "$RUNNER_TEMP/sparkle"
+          echo "PLUNDER_SPARKLE_ROOT=$RUNNER_TEMP/sparkle" >> "$GITHUB_ENV"
+      - run: packaging/updates/test-catalog
       - name: Record macOS build environment
         run: |
           uname -sm
@@ -170,6 +181,7 @@ jobs:
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       PUBLISH: ${{ needs.plan.outputs.publish }}
+      SPARKLE_PUBLIC_KEY: ${{ vars.SPARKLE_PUBLIC_KEY }}
     steps:
       - name: Check the release machine and Apple tools
         run: |
@@ -183,6 +195,13 @@ jobs:
         with:
           name: macos-unsigned
       - run: mkdir dist && tar -xf Plunder.app.tar -C dist
+      - name: Embed Sparkle before signing
+        if: env.SPARKLE_PUBLIC_KEY != ''
+        run: |
+          export PLUNDER_SPARKLE_ROOT="$RUNNER_TEMP/sparkle"
+          echo "PLUNDER_SPARKLE_ROOT=$PLUNDER_SPARKLE_ROOT" >> "$GITHUB_ENV"
+          packaging/macos/install-sparkle "$PLUNDER_SPARKLE_ROOT"
+          packaging/macos/embed-sparkle dist/Plunder.app "$VERSION"
       - run: python3 -B packaging/macos/test_check_target.py
       - name: Check bundled macOS targets before signing
         env:
@@ -205,6 +224,20 @@ jobs:
       - run: packaging/macos/verify "dist/Plunder-$VERSION-arm64.dmg" "$VERSION"
         env:
           MINIMUM_MACOS: ${{ needs.macos.outputs.minimum }}
+      - name: Sign appcast and generate Homebrew cask
+        if: env.SPARKLE_PUBLIC_KEY != '' && needs.plan.outputs.publish == 'true'
+        env:
+          SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
+          MINIMUM_MACOS: ${{ needs.macos.outputs.minimum }}
+        run: |
+          packaging/updates/catalog "dist/Plunder-$VERSION-arm64.dmg" "$VERSION" "$MINIMUM_MACOS" catalog
+          ruby -c catalog/Casks/plunder.rb
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.SPARKLE_PUBLIC_KEY != '' && needs.plan.outputs.publish == 'true'
+        with:
+          name: update-catalog
+          path: catalog/
+          if-no-files-found: error
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ needs.plan.outputs.publish == 'true' && 'macos-dmg' || 'macos-dmg-unsigned-dry-run' }}
@@ -218,6 +251,7 @@ jobs:
       !cancelled() && needs.plan.outputs.publish == 'true' &&
       needs.linux-verify.result == 'success' && needs.dmg.result == 'success'
     runs-on: ubuntu-latest
+    environment: release
     permissions:
       contents: write
     steps:
@@ -229,8 +263,33 @@ jobs:
           pattern: "{arch-*,macos-dmg}"
           merge-multiple: true
           path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: vars.SPARKLE_PUBLIC_KEY != ''
+        with:
+          name: update-catalog
+          path: catalog
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: vars.SPARKLE_PUBLIC_KEY != ''
+        with:
+          repository: iwonderdesigns/homebrew-tap
+          ref: main
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+      - name: Sign the pacman repositories
+        if: vars.SPARKLE_PUBLIC_KEY != ''
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          ARCH_SIGNING_KEY: ${{ secrets.ARCH_SIGNING_KEY }}
+          ARCH_FINGERPRINT: ${{ vars.ARCH_FINGERPRINT }}
+        run: packaging/updates/sign-repository dist catalog
+      - run: mv dist/repo repo
       - run: packaging/publish "$VERSION" dist "$MINIMUM_MACOS"
         env:
           MINIMUM_MACOS: ${{ needs.macos.outputs.minimum }}
           VERSION: ${{ needs.plan.outputs.version }}
           GH_TOKEN: ${{ github.token }}
+      - name: Promote verified downloads
+        if: vars.SPARKLE_PUBLIC_KEY != ''
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+        run: packaging/updates/promote catalog tap

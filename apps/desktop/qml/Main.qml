@@ -864,6 +864,20 @@ ApplicationWindow {
     }
 
     property var login: null
+    property var nativeUpdater: null
+    property bool packagedUpdates: false
+    readonly property alias updates: releases
+    readonly property bool canRestartForUpdate: !editor.visible && !editor.hasRecovery && !live.editingNote && !edits.pending.length &&
+        !selection.busy && !outbox.visible && !providers?.busy && !live.busy && !mailJob?.running
+    UpdateCheck { id: releases; app: win; backend: backend; installer: win.nativeUpdater }
+    function announceUpdate(message) { toast.show(message, false) }
+    function checkUpdates() {
+        if (!nativeUpdater) {
+            preferences()
+            prefs.showUpdates()
+        }
+        releases.check(true)
+    }
     property bool exitAfterConnect: false
     readonly property bool startupFinished: exitAfterConnect && (ready || disconnected)
     onStartupFinishedChanged: if (startupFinished) Qt.callLater(() => Qt.exit(disconnected ? 1 : 0))

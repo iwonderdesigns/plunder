@@ -1,0 +1,10 @@
+#!/bin/bash
+# Keep the private key out of argv, logs, artifacts and the runner's keychain.
+set -euo pipefail
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+printf '%s' "${SPARKLE_PRIVATE_KEY:?missing update signing key}" > "$work/key"
+unset SPARKLE_PRIVATE_KEY
+swift packaging/updates/check-key.swift "$work/key"
+python3 packaging/updates/catalog.py "$1" "$2" "$3" "$4" "$PLUNDER_SPARKLE_ROOT/bin/sign_update" "$work/key"

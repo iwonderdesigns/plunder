@@ -1,0 +1,33 @@
+#!/bin/bash
+# Test both channels with a disposable key and no access to the login keychain.
+set -euo pipefail
+umask 077
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+swift -e '
+import CryptoKit
+let key = Curve25519.Signing.PrivateKey()
+print(key.rawRepresentation.base64EncodedString())
+print(key.publicKey.rawRepresentation.base64EncodedString())' > "$work/pair"
+export SPARKLE_PRIVATE_KEY SPARKLE_PUBLIC_KEY
+SPARKLE_PRIVATE_KEY=$(head -1 "$work/pair")
+SPARKLE_PUBLIC_KEY=$(tail -1 "$work/pair")
+echo fixture > "$work/sample.dmg"
+for version in 0.9.0 1.0.0; do
+  channel=stable
+  if [[ $version == 0.* ]]; then channel=preview; fi
+  packaging/updates/catalog "$work/sample.dmg" "$version" 26.0 "$work/$version"
+  ruby -c "$work/$version/Casks/plunder.rb"
+  python3 - "$work/$version" "$channel" "$version" <<'PY'
+import json, sys
+from pathlib import Path
+import xml.etree.ElementTree as ET
+root, channel, version = sys.argv[1:]
+feed = json.loads(Path(root, channel + ".json").read_text())
+assert feed == dict(schemaVersion=1, version=version, channel=channel, minimumMacOS="26.0")
+xml = ET.parse(Path(root, channel + ".xml"))
+item = xml.find("channel/item")
+assert item.find("{*}version").text == version
+assert item.find("enclosure").get("url").endswith(f"/v{version}/Plunder-{version}-arm64.dmg")
+PY
+done

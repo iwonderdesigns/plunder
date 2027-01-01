@@ -201,6 +201,12 @@ Item {
         enabled: registry.editor.canSave
         onTriggered: registry.editor.save()
     }
+    readonly property Command updates: Command {
+        commandId: "application.updates"
+        text: qsTr("Check for updates…")
+        enabled: registry.app.nativeUpdater?.ready ?? true
+        onTriggered: registry.app.checkUpdates()
+    }
     readonly property Command preferences: Command {
         commandId: "window.preferences"
         text: qsTr("Preferences")
@@ -272,7 +278,7 @@ Item {
     }
     readonly property var pluginCommands: [followUp, checkDraft].filter(command => command.registered)
     readonly property var entries: [next, previous, open, star, archive, trash, read, label,
-        removeLabel, undo, search, compose, reply, save, preferences, back, help, menu, lock, closeWindow, quit].concat(app.unified ? [sidebar] : [], pluginCommands)
+        removeLabel, undo, search, compose, reply, save, preferences, updates, back, help, menu, lock, closeWindow, quit].concat(app.unified ? [sidebar] : [], pluginCommands)
     readonly property var editable: [search, next, previous, compose, reply, archive, star].concat(pluginCommands)
     readonly property var shortcuts: entries.filter(command => command.sequence)
 }
