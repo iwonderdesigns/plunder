@@ -681,17 +681,29 @@ impl Profile {
             "SELECT h.*, EXISTS(SELECT 1 FROM waiting_messages w
                 WHERE w.a=h.owner AND w.id=h.id) AS waiting FROM mail_view h"
         };
-        let content_match = if attachments {
-            "EXISTS(SELECT 1 FROM json_each(f.files) WHERE instr(lower(json_extract(value,'$.name')),lower(?3))>0)"
-        } else {
-            "EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0)"
+        // Only predefined predicates enter SQL. The value stays a bound
+        // parameter for counts, page reads, anchors and bulk selections.
+        let file_name = "EXISTS(SELECT 1 FROM manifests m,json_each(m.files) f
+            WHERE m.a=h.owner AND m.id=h.id AND instr(lower(json_extract(f.value,'$.name')),lower(?3))>0)";
+        let file_type = "EXISTS(SELECT 1 FROM manifests m,json_each(m.files) f
+            WHERE m.a=h.owner AND m.id=h.id AND lower(substr(json_extract(f.value,'$.name'),-length(?3)-1))='.'||lower(?3))";
+        let body_match = "EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0)";
+        let general = format!(
+            "instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0 OR {file_name} OR {}",
+            if attachments { "0" } else { body_match }
+        );
+        let (predicate, query) = match query.split_once(':') {
+            Some((key, term)) if key.eq_ignore_ascii_case("file") => (file_name, term.trim()),
+            Some((key, term)) if key.eq_ignore_ascii_case("type") => {
+                (file_type, term.trim().trim_start_matches('.'))
+            }
+            _ => (general.as_str(), query),
         };
         let source = format!("{projection} WHERE h.owner = CASE WHEN ?1='*' THEN coalesce((SELECT a FROM focused),h.owner) ELSE ?1 END
              AND (?1<>'*' OR NOT EXISTS(SELECT 1 FROM focused WHERE address<>'' OR label<>'')
                   OR h.id IN (SELECT id FROM focus_matches))
              AND (NOT ?2 OR unread)
-             AND (?3='' OR instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0
-             OR {content_match})");
+             AND (?3='' OR {predicate})");
         // Keep the count and target IDs on one SQLite snapshot. Large
         // selections fail closed instead of silently editing the first page.
         let _snapshot = self.db.unchecked_transaction()?;
@@ -1360,6 +1372,11 @@ fn attachment_browser_matches_local_filenames_once_per_message() {
     let browse = |q| p.browse("*", 0, "attachments", q, false).unwrap();
     assert_eq!(browse("")["total"], 1);
     assert_eq!(browse("PDF")["total"], 1);
+    for query in ["file:Proof", "TYPE:.pdf", "Proof.pdf"] {
+        assert_eq!(p.browse("*", 0, "all", query, false).unwrap()["total"], 1);
+    }
+    assert_eq!(browse("file:Documents")["total"], 0);
+    assert_eq!(browse("type:df")["total"], 0);
     assert_eq!(
         browse("proof")["headers"][0]["filenames"],
         "Plan.pdf, Proof.pdf"

@@ -119,6 +119,7 @@
 - New unread arrivals can match any saved sender or subject query on the account. The existing arrival ledger prevents replay and simultaneous matches produce one alert.
 - Notifications adds Smart folders only. It explains when a missing folder would silence alerts and keeps the existing sender mute and Focus rules.
 - Synthetic arrivals cover multiple matches, empty and unread-only rules, missing matches and muted senders.
+- Connected search includes known filenames. Use file:proof or type:pdf to narrow the query without fetching remote parts.
 
 **M5.12 · External editor review**
 
