@@ -244,11 +244,11 @@ the body or attachments on demand.
 
 In the message list, use Space or Command-click (Ctrl-click on Linux) to
 toggle a message and Shift with an arrow or click to select a range.
-Select All starts with the current page. Choose **Select all** followed by
-the matching count to include every result, up to 5,000 messages. For a larger
-set, narrow the search. New arrivals cannot join a selection in progress.
-Escape clears the selection. Apply a
-local label, mark read or unread, star, archive or trash as permissions allow.
+Command+A (Ctrl+A on Linux) selects the current page. Choose **Select all**
+followed by the matching count to include every result, up to 5,000 messages.
+For a larger set, narrow the search. New arrivals cannot join a selection in
+progress. Press E to archive the selection or Escape to clear it. You can also
+apply a local label, mark read or unread, star or trash as permissions allow.
 
 You can open another message while changes are being saved. In split
 view, rapid navigation skips downloads for briefly selected messages. The

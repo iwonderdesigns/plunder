@@ -36,7 +36,7 @@ FocusScope {
                 Accessible.checkable: true
                 Accessible.checked: pane.selection.allLoaded
                 CheckMark { anchors.centerIn: parent; on: pane.selection.allLoaded }
-                onClicked: pane.selection.togglePage()
+                onClicked: pane.selection.selectPage(!pane.selection.allLoaded)
             }
             Ink {
                 Layout.fillWidth: true
@@ -186,13 +186,6 @@ FocusScope {
             Keys.onReturnPressed: event => activate(event.modifiers)
             Keys.onEnterPressed: event => activate(event.modifiers)
             Keys.onSpacePressed: event => activate(event.modifiers)
-            Keys.onPressed: event => {
-                if (event.matches(StandardKey.SelectAll) && pane.selection.available) {
-                    if (!pane.selection.active) pane.selection.begin()
-                    if (!pane.selection.allLoaded) pane.selection.togglePage()
-                    event.accepted = true
-                }
-            }
             EmptyState {
                 anchors.centerIn: parent
                 width: parent.width - 32

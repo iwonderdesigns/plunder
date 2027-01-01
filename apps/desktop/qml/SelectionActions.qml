@@ -19,9 +19,8 @@ RowLayout {
         objectName: bar.expanded ? "summaryArchive" : "sampleArchive"
         primary: bar.expanded
         glyph: "archive"
-        text: qsTr("Archive")
-        enabled: bar.selection.picked.every(m => m.folder !== "archive" && m.folder !== "trash")
-        onClicked: bar.selection.apply("archive")
+        action: bar.selection.app.commands.archive
+        showKeys: false
     }
     BatchButton {
         visible: !bar.expanded

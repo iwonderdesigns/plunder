@@ -17,6 +17,8 @@ QtObject {
     readonly property int count: picked.length
     readonly property bool available: app.ready && !busy && !app.pendingCount &&
         !app.changingView && !app.connected && !app.inAgenda && app.rowCount > 0 && app.view !== "drafts"
+    readonly property bool canArchive: available && count > 0 &&
+        picked.every(m => m.folder !== "archive" && m.folder !== "trash")
     readonly property string scope: JSON.stringify([app.activeView, app.query, app.onlyUnread])
     readonly property double revision: app.committed.revision ?? 0
     readonly property bool allLoaded: active && app.rows.length > 0 && app.rows.every(m => contains(m))
@@ -53,10 +55,11 @@ QtObject {
         }
         picked = items
     }
-    function togglePage() {
-        if (!active || busy) return
+    function selectPage(checked = true) {
+        if (!available) return
+        if (!active) begin()
         const rest = picked.filter(item => !app.rows.some(m => app.messageKey(m) === app.messageKey(item)))
-        replace(allLoaded ? rest : rest.concat(app.rows))
+        replace(checked ? rest.concat(app.rows) : rest)
         app.rowView.forceActiveFocus(Qt.TabFocusReason)
     }
     function select(index, range) {

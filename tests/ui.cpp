@@ -568,6 +568,10 @@ private slots:
     auto *archive = entry("message.archive");
     auto *quit = entry("application.quit");
     QVERIFY(compose && archive && quit);
+    QVERIFY(invokeMacMenuItem("Select all on this page", "a"));
+    QTRY_VERIFY(app.item("sampleSelectPage")->isVisible());
+    app.call("back");
+    QTRY_VERIFY(!app.item("sampleSelectPage")->isVisible());
     QCOMPARE(archive->property("command").value<QObject *>(),
              app.item("archive")->property("action").value<QObject *>());
     auto *updates = app.win->property("updates").value<QObject *>();
@@ -588,6 +592,7 @@ private slots:
     QTRY_VERIFY(app.item("draftBody")->isVisible());
     app.item("draftBody")->forceActiveFocus();
     QVERIFY(!archive->property("enabled").toBool());
+    QVERIFY(!entry("mailbox.selectAll")->property("enabled").toBool());
     QVERIFY(!entry("conversation.open")->property("enabled").toBool());
     QVERIFY(!quit->property("enabled").toBool());
     QTest::keyClick(app.win, Qt::Key_J);
@@ -4030,6 +4035,11 @@ esac
     capture("archive-selection");
     app.click("dismissFeedback");
     QTRY_VERIFY(!notice->isVisible());
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_VERIFY(notice->isVisible() && notice->property("text").toString().contains("read-only"));
+    QCOMPARE(app.item("liveTitle")->property("text").toString(), "2 selected");
+    app.click("dismissFeedback");
+    QTRY_VERIFY(!notice->isVisible());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
     if (!available) {
       QFile hidden(app.dir.filePath("hidden"));
@@ -4585,6 +4595,21 @@ esac
     QVERIFY(hold.remove());
     QTRY_VERIFY(!app.providers.busy());
     QVERIFY(row(0)->property("selected").toBool() && row(2)->property("selected").toBool());
+    // Select the page before the next body arrives, then change the selection.
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QVERIFY(QFile::remove(app.dir.filePath("reading")));
+    QVERIFY(hold.open(QIODevice::WriteOnly));
+    hold.close();
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("reading")));
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QVERIFY(app.item("liveSelectPage")->property("all").toBool());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QVERIFY(!row(2)->property("selected").toBool());
+    QVERIFY(hold.remove());
+    QTRY_VERIFY(!app.providers.busy());
+    QVERIFY(row(0)->property("selected").toBool() && row(1)->property("selected").toBool());
+    QVERIFY(!row(2)->property("selected").toBool());
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTest::keyClick(app.win, Qt::Key_Up);
     // A persisted read receipt for three other messages must not push the
@@ -4599,6 +4624,9 @@ esac
     auto *search = app.item("liveSearch");
     search->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_A);
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QCOMPARE(search->property("selectedText").toString(), "a");
+    QVERIFY(!app.item("liveSelectPage")->isVisible());
     QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
     QTRY_VERIFY(search->property("text").toString().isEmpty());
     QVERIFY(previous.exists());
@@ -4653,8 +4681,19 @@ esac
     app.item("selectMatches")->forceActiveFocus();
     QTest::keyClick(app.win,Qt::Key_Space);
     QTRY_VERIFY(!app.providers.busy() && !app.item("selectMatches")->isVisible());
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QCOMPARE(app.item("liveTitle")->property("text").toString(), "4 selected");
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QCOMPARE(app.item("liveTitle")->property("text").toString(), "3 selected");
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QCOMPARE(app.item("liveTitle")->property("text").toString(), "4 selected");
+    search->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_E);
+    QCOMPARE(search->property("text").toString(), "e");
+    search->setProperty("text", "");
+    list->forceActiveFocus();
     frame();
-    app.click("bulkArchive");
+    QTest::keyClick(app.win, Qt::Key_E);
     QCOMPARE(list->property("count").toInt(), 0);
     QTRY_VERIFY2(app.item("liveProblem")->property("text").toString().contains("2 of 4"),
                  qPrintable(app.item("liveProblem")->property("text").toString()));
@@ -5148,6 +5187,10 @@ esac
     QVERIFY(visualChild(list, "providerRow-1")->property("selected").toBool());
     QTest::keyClick(app.win, Qt::Key_Down, Qt::ShiftModifier);
     QVERIFY(!visualChild(list, "providerRow-0")->property("selected").toBool());
+    app.item("bulkDone")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QVERIFY(list->hasActiveFocus());
+    QCOMPARE(app.item("liveTitle")->property("text").toString(), "2 selected");
     QVERIFY(app.providers.syncing());
     QTest::keyClick(app.win, Qt::Key_Escape);
     app.call("navigate", "live:stars");
@@ -7334,6 +7377,50 @@ esac
     QTest::mouseClick(app.win, Qt::LeftButton, {}, row(1)->mapToScene(QPointF(18, 20)).toPoint());
     QVERIFY(selected(0) && !selected(1) && selected(2));
     QVERIFY(list->hasActiveFocus());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void selectAllConversations() {
+    Desktop app;
+    QVERIFY(app.open());
+    auto *list = app.item("conversations");
+    auto *title = app.item("mailboxTitle");
+    const auto original = app.ids();
+    const auto count = original.size();
+    QVERIFY(count > 1);
+    app.item("messageScroll")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QCOMPARE(title->property("text").toString(), QString("%1 selected").arg(count));
+    QVERIFY(list->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QCOMPARE(title->property("text").toString(), QString("%1 selected").arg(count - 1));
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_COMPARE(app.ids(), original.mid(0, 1));
+    QTRY_VERIFY(app.item("toastUndo")->isVisible());
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(app.ids(), original);
+
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_VERIFY(app.ids().isEmpty());
+    QTRY_VERIFY(app.item("toastUndo")->isVisible());
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QVERIFY(!app.item("sampleSelectPage")->isVisible());
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(app.ids(), original);
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QVERIFY(!app.item("sampleSelectPage")->isVisible());
+    QVERIFY(list->hasActiveFocus());
+
+    app.call("openSearch");
+    auto *input = app.item("searchText");
+    QTRY_VERIFY(input->hasActiveFocus());
+    input->setProperty("text", "Studio");
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QCOMPARE(input->property("selectedText").toString(), "Studio");
+    QVERIFY(!app.item("sampleSelectPage")->isVisible());
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 

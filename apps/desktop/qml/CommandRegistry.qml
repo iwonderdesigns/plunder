@@ -10,7 +10,9 @@ Item {
     readonly property var mail: app.connected ? app.connectedMail.current : app.current
     readonly property bool selected: app.connected ? app.connectedMail.canEdit : app.ready && !app.inAgenda && !app.sampleSelection.active && !app.sampleSelection.busy && !!mail
     readonly property bool draft: mail?.folder === "drafts"
-    readonly property bool restorable: app.connected ? !!mail && !mail.inbox : mail?.folder === "archive" || mail?.folder === "trash"
+    readonly property bool selecting: app.connected ? app.connectedMail.selecting : app.sampleSelection.active
+    readonly property bool restorable: !selecting && (app.connected ? !!mail && !mail.inbox :
+        mail?.folder === "archive" || mail?.folder === "trash")
 
     property bool recording: false
     property bool singleKeys: true
@@ -120,8 +122,12 @@ Item {
             : (registry.mail?.origin ?? "inbox") === "inbox" ? qsTr("Move to inbox") : qsTr("Restore")
         description: qsTr("Archive or restore")
         defaultSequence: "E"
-        enabled: registry.app.connected ? registry.app.connectedMail.canRequestArchive : registry.selected && !registry.draft
-        onTriggered: registry.app.perform(registry.restorable ? "restore" : "archive")
+        enabled: registry.app.connected ? registry.app.connectedMail.canRequestArchive :
+                 registry.selecting ? registry.app.sampleSelection.canArchive : registry.selected && !registry.draft
+        onTriggered: {
+            if (!registry.app.connected && registry.selecting) registry.app.sampleSelection.apply("archive")
+            else registry.app.perform(registry.restorable ? "restore" : "archive")
+        }
     }
     readonly property Command trash: Command {
         commandId: "message.trash"
@@ -159,6 +165,17 @@ Item {
         onTriggered: source => {
             if (registry.app.connected) live.undoBulk()
             else registry.app.perform("undo", {revision: source?.revision ?? registry.app.state.moveRevision})
+        }
+    }
+    readonly property Command selectAll: Command {
+        commandId: "mailbox.selectAll"
+        text: qsTr("Select all on this page")
+        defaultSequence: "Ctrl+A"
+        enabled: registry.app.connected ? registry.app.connectedMail.canSelectAll :
+                 registry.app.rowView.visible && registry.app.sampleSelection.available
+        onTriggered: {
+            if (registry.app.connected) registry.app.connectedMail.selectPage()
+            else registry.app.sampleSelection.selectPage()
         }
     }
     readonly property Command search: Command {
@@ -278,7 +295,7 @@ Item {
     }
     readonly property var pluginCommands: [followUp, checkDraft].filter(command => command.registered)
     readonly property var entries: [next, previous, open, star, archive, trash, read, label,
-        removeLabel, undo, search, compose, reply, save, preferences, updates, back, help, menu, lock, closeWindow, quit].concat(app.unified ? [sidebar] : [], pluginCommands)
+        removeLabel, undo, selectAll, search, compose, reply, save, preferences, updates, back, help, menu, lock, closeWindow, quit].concat(app.unified ? [sidebar] : [], pluginCommands)
     readonly property var editable: [search, next, previous, compose, reply, archive, star].concat(pluginCommands)
     readonly property var shortcuts: entries.filter(command => command.sequence)
 }

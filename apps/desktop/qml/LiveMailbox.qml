@@ -128,6 +128,7 @@ Pane {
     }
     property int anchorIndex: -1
     readonly property bool selecting: picked.length > 0
+    readonly property bool allOnPage: selecting && headers.every(m => isPicked(m))
     readonly property bool editingBatch: batches.length > 0
     readonly property bool batchWritable: selecting && picked.every(m => m.writable && !m.pending)
     readonly property bool batchArchive: batchWritable && picked.every(m => m.inbox && !m.trash && (m.gmail || m.canArchive))
@@ -166,7 +167,8 @@ Pane {
         return current.id === openedId && current.account === openedAccount &&
             current.generation === openedGeneration ? current : null
     }
-    readonly property bool canRequestArchive: !!archiveTarget && (canArchive || !!archiveBlock)
+    readonly property bool canRequestArchive: selecting ? canRequestBatchArchive :
+        !!archiveTarget && (canArchive || !!archiveBlock)
     readonly property bool canRequestBatchArchive: !busy && !service?.editBusy && selecting &&
         (batchArchive || !!archiveBlock)
     readonly property bool batchTrash: batchWritable && picked.every(m => !m.trash && (m.gmail || m.canTrash))
@@ -174,19 +176,24 @@ Pane {
         return a.account === b.account && a.id === b.id && a.generation === b.generation
     }
     function isPicked(row) { return picked.some(m => matches(m, row)) }
+    readonly property bool canSelect: canNavigate && !pendingMove && !activeWriter && !drafts && headers.length > 0
+    readonly property bool canSelectAll: canSelect && list.visible && !field.activeFocus && !news.activeFocus
+    function prepareSelection() {
+        if (operation === "read") stopReading()
+        listSelection = ""
+        openedId = ""
+        body = ""
+        problem = ""
+    }
     function selectRow(index, range) {
-        if (!canNavigate || pendingMove || activeWriter || drafts || !headers[index]) return
+        if (!canSelect || !headers[index]) return
         const target = headers[index]
         if (!selecting) {
             anchorIndex = Math.max(0, list.currentIndex)
             if (!range && current && index !== anchorIndex && (messageOpen || listSelection))
                 picked = [current]
         }
-        if (operation === "read") stopReading()
-        listSelection = ""
-        openedId = ""
-        body = ""
-        problem = ""
+        prepareSelection()
         if (range) picked = headers.slice(Math.min(index, anchorIndex), Math.max(index, anchorIndex) + 1)
         else {
             anchorIndex = index
@@ -203,13 +210,14 @@ Pane {
             operation = "selection"
     }
     function selectPage() {
-        if (busy || drafts) return
-        listSelection = ""
-        openedId = ""
-        body = ""
-        problem = ""
-        anchorIndex = list.currentIndex
-        picked = headers.every(m => isPicked(m)) ? [] : headers.slice()
+        if (!canSelect) return
+        if (!allOnPage) {
+            prepareSelection()
+            anchorIndex = list.currentIndex
+            // Keep any off-page results already selected through Select all matches.
+            const page = new Set(headers.map(m => targetKey(m)))
+            picked = headers.concat(picked.filter(m => !page.has(targetKey(m))))
+        }
         reveal()
     }
     function bulk(action, tag = "") {
@@ -738,7 +746,8 @@ Pane {
     }
     function perform(action) {
         if (action === "archive" || action === "restore") {
-            if (canArchive) archive(archiveTarget)
+            if (selecting) bulk("archive")
+            else if (canArchive) archive(archiveTarget)
             else if (canRequestArchive) feedback.post(archiveBlock, true)
             return
         }
@@ -1544,12 +1553,12 @@ Pane {
                     iconOnly: true
                     // Line the box up with the ones on the rows.
                     Layout.leftMargin: -8
-                    readonly property bool all: live.headers.every(m => live.isPicked(m))
+                    readonly property bool all: live.allOnPage
                     Accessible.role: Accessible.CheckBox
                     Accessible.checked: all
                     text: all ? qsTr("Clear selection") : qsTr("Select all on this page")
                     contentItem: Item { CheckMark { anchors.centerIn: parent; on: pageBox.all } }
-                    onClicked: live.selectPage()
+                    onClicked: all ? live.back() : live.selectPage()
                 }
                 Ink {
                     objectName: "liveTitle"
@@ -1647,7 +1656,7 @@ Pane {
                 RowLayout {
                     visible: live.selecting && !live.busy
                     spacing: 4
-                    Tool { objectName: "bulkArchive"; iconOnly: true; glyph: "archive"; text: qsTr("Archive"); enabled: live.canRequestBatchArchive; onClicked: live.bulk("archive") }
+                    Tool { objectName: "bulkArchive"; iconOnly: true; glyph: "archive"; action: live.app.commands.archive }
                     Tool { objectName: "bulkTrash"; iconOnly: true; glyph: "trash-2"; text: qsTr("Move to Trash"); enabled: live.batchTrash; onClicked: live.bulk("trash") }
                     Tool {
                         objectName: "bulkRead"
@@ -1793,7 +1802,7 @@ Pane {
                             objectName: "liveSelect"
                             text: qsTr("Select all on this page")
                             glyph: "check"
-                            enabled: list.count > 0 && !live.drafts && !live.busy
+                            enabled: live.canSelect
                             onTriggered: Qt.callLater(live.selectPage)
                         }
                         ActionItem {
@@ -2025,13 +2034,7 @@ Pane {
                     model: live.headers
                     Keys.onReturnPressed: live.read(currentIndex)
                     Keys.onEnterPressed: live.read(currentIndex)
-                    Keys.onPressed: event => {
-                        if (live.drafts) return
-                        if (event.matches(StandardKey.SelectAll)) live.selectPage()
-                        else if (event.key === Qt.Key_Space) live.selectRow(list.currentIndex, event.modifiers & Qt.ShiftModifier)
-                        else return
-                        event.accepted = true
-                    }
+                    Keys.onSpacePressed: event => live.selectRow(list.currentIndex, event.modifiers & Qt.ShiftModifier)
                     Keys.onDownPressed: event => { if (event.modifiers & Qt.ShiftModifier) live.selectRow(list.currentIndex + 1, true); else live.step(1) }
                     Keys.onUpPressed: event => { if (event.modifiers & Qt.ShiftModifier) live.selectRow(list.currentIndex - 1, true); else live.step(-1) }
                     delegate: ConversationRow {
@@ -2146,7 +2149,7 @@ Pane {
                 RowLayout {
                     Layout.alignment: Qt.AlignHCenter
                     enabled: !live.busy
-                    Tool { primary: true; text: qsTr("Archive"); glyph: "archive"; enabled: live.canRequestBatchArchive; onClicked: live.bulk("archive") }
+                    Tool { primary: true; glyph: "archive"; action: live.app.commands.archive; showKeys: false }
                     Tool { framed: true; text: qsTr("Label"); glyph: "tag"; onClicked: labels.open() }
                     Tool { framed: true; text: qsTr("Mark read"); glyph: "mail-open"; enabled: live.batchWritable; onClicked: live.bulk("read") }
                 }

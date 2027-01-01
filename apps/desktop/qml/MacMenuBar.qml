@@ -31,6 +31,7 @@ Platform.MenuBar {
     Platform.Menu {
         title: qsTr("Edit")
         Entry { command: bar.commands.undo }
+        Entry { command: bar.commands.selectAll }
         Platform.MenuSeparator {}
         Entry { command: bar.commands.search }
     }
