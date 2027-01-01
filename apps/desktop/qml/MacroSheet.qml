@@ -92,7 +92,7 @@ Sheet {
             Layout.fillWidth: true
             visible: !sheet.recording && sheet.items.length > 0
             Accessible.name: qsTr("Saved macro")
-            model: sheet.items.map(m => m.name)
+            model: sheet.items.map(m => m.source === "user" ? m.name : m.name + " · " + m.source.split("@")[0])
         }
         RowLayout {
             visible: !sheet.recording

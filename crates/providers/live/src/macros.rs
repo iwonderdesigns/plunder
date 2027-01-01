@@ -115,8 +115,9 @@ impl Profile {
                 return Err(Error::Invalid);
             }
         }
-        let items = self.recordings(a)?;
+        let mut items = self.recordings(a)?;
         tx.commit()?;
+        items.extend(plugins());
         Ok(json!({"macros":items,"generation":v["generation"]}))
     }
 }
@@ -125,7 +126,12 @@ impl Profile {
     fn reviewed_macro(&self, a: &str, v: &Value) -> Result<Macro> {
         self.check_generation(a, v)?;
         let m = Macro::parse(&v["macro"])?;
-        if v["approved"] != true || !self.recordings(a)?.contains(&v["macro"]) {
+        let catalog = if m.source == "user" {
+            self.recordings(a)?
+        } else {
+            plugins()
+        };
+        if v["approved"] != true || !catalog.contains(&v["macro"]) {
             return Err(Error::Stale);
         }
         let id = field(v, "id")?;
@@ -180,6 +186,92 @@ impl Profile {
         }
         Ok(json!({"updated":1,"generation":v["generation"]}))
     }
+}
+
+// Read the developer library only on explicit review or execution. The
+// package digest pins approval even when an upgrade reuses a command ID.
+fn installed(dir: &Path) -> Vec<Value> {
+    use sha2::{Digest, Sha256};
+    let Ok(entries) = dir.read_dir() else {
+        return vec![];
+    };
+    let mut paths: Vec<_> = entries
+        .flatten()
+        .filter(|e| {
+            e.file_type().is_ok_and(|t| t.is_file())
+                && e.path().extension().is_some_and(|s| s == "plunder-plugin")
+        })
+        .map(|e| e.path())
+        .take(64)
+        .collect();
+    paths.sort();
+    let mut result = vec![];
+    for path in paths {
+        let Some(id) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if id.len() > 128
+            || !id.contains('.')
+            || !id.split('.').all(|part| {
+                part.starts_with(|c: char| c.is_ascii_lowercase())
+                    && part
+                        .bytes()
+                        .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            })
+        {
+            continue;
+        }
+        let Ok(file) = std::fs::File::open(&path) else {
+            continue;
+        };
+        let mut data = vec![];
+        const MAX: usize = 8 * 1024 * 1024;
+        if file.take((MAX + 1) as u64).read_to_end(&mut data).is_err() || data.len() > MAX {
+            continue;
+        }
+        let Ok(archive) = serde_json::from_slice::<Value>(&data) else {
+            continue;
+        };
+        let m = &archive["manifest"];
+        let Some(macros) = m["macros"].as_object() else {
+            continue;
+        };
+        if archive["format"] != "plunder-plugin-1"
+            || !archive["bundle"].is_string()
+            || m["id"] != id
+            || m["apiVersion"] != 1
+            || macros.len() > 16
+            || !m["permissions"]
+                .as_array()
+                .is_some_and(|p| p.iter().any(|perm| perm == "mail.headers"))
+        {
+            continue;
+        }
+        let source = format!("{id}@{:x}", Sha256::digest(&data));
+        for (name, steps) in macros {
+            if !name.starts_with(|c: char| c.is_ascii_lowercase())
+                || !name
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+                || !m["messageActions"]
+                    .as_array()
+                    .is_some_and(|actions| actions.iter().any(|s| s == name))
+            {
+                continue;
+            }
+            let item = json!({"name":name,"steps":steps,"source":source});
+            if Macro::parse(&item).is_ok() {
+                result.push(item);
+            }
+        }
+    }
+    result
+}
+
+fn plugins() -> Vec<Value> {
+    std::env::home_dir()
+        .map(|dir| installed(&dir.join(".plunder-dev/plugins")))
+        .unwrap_or_default()
 }
 
 #[cfg(test)]
