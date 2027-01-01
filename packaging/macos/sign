@@ -8,6 +8,7 @@ identity=$2
 desktop="$here/desktop.entitlements"
 webengine="$here/webengine.entitlements"
 options=(--force --options runtime --sign "$identity")
+if [[ -n ${3:-} ]]; then options+=(--keychain "$3"); fi
 if [[ $identity == - ]]; then
   # Without a team, macOS refuses to load the bundled frameworks.
   temp=$(mktemp -d)

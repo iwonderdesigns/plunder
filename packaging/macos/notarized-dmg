@@ -8,13 +8,14 @@ dmg=$2
 for name in CERTIFICATE_P12 CERTIFICATE_PASSWORD NOTARY_KEY NOTARY_KEY_ID NOTARY_ISSUER; do
   [[ -n ${!name:-} ]] || { echo "Missing $name. See docs/releasing.md for the secrets to add." >&2; exit 1; }
 done
-work=$(mktemp -d)
+work=$(mktemp -d "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/plunder-sign.XXXXXX")
 keychain="$work/release.keychain-db"
 cleanup() {
   security delete-keychain "$keychain" 2>/dev/null || true
   rm -rf "$work"
 }
 trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 umask 077
 password=$(openssl rand -hex 24)
 base64 -D <<<"$CERTIFICATE_P12" >"$work/certificate.p12"
@@ -24,15 +25,16 @@ security set-keychain-settings -lut 21600 "$keychain"
 security unlock-keychain -p "$password" "$keychain"
 security import "$work/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign >/dev/null
 security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
-# codesign looks up the identity through the search list.
-security list-keychains -d user -s "$keychain" login.keychain-db
+# Do not replace the persistent runner's keychain search list.
+rm "$work/certificate.p12"
+unset CERTIFICATE_P12 CERTIFICATE_PASSWORD NOTARY_KEY password
 identity=$(security find-identity -v -p codesigning "$keychain" |
   awk '/Developer ID Application/ { print $2; exit }')
 [[ -n $identity ]] || { echo "The certificate is not a valid Developer ID Application certificate" >&2; exit 1; }
 
-"$here/sign" "$app" "$identity"
+"$here/sign" "$app" "$identity" "$keychain"
 "$here/dmg" "$app" "$dmg"
-codesign --force --timestamp --sign "$identity" "$dmg"
+codesign --force --timestamp --keychain "$keychain" --sign "$identity" "$dmg"
 notary=(--key "$work/notary.p8" --key-id "$NOTARY_KEY_ID" --issuer "$NOTARY_ISSUER")
 result=$(xcrun notarytool submit "$dmg" "${notary[@]}" --wait --timeout 60m --output-format json)
 if [[ $(plutil -extract status raw - <<<"$result") != Accepted ]]; then

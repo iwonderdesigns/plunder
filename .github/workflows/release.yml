@@ -1,6 +1,6 @@
 # A push to main whose newest commit is "release: vX.Y.Z" builds, checks and
-# publishes that version. Pull requests that touch packaging and manual runs do
-# the same without signing secrets and stop before publishing.
+# publishes that version. Manual runs on main exercise all platforms without
+# signing secrets. Packaging PRs and manual runs elsewhere check Linux only.
 name: Release
 on:
   push:
@@ -14,7 +14,8 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: release-${{ github.ref }}
+  # Skipped pushes must not displace a pending manual run on main.
+  group: release-${{ github.event_name == 'push' && !startsWith(github.event.head_commit.message, 'release:') && github.run_id || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -93,16 +94,17 @@ jobs:
     name: macOS app (Apple Silicon)
     needs: plan
     # Only trusted main builds may use the persistent Mac mini.
-    runs-on: >-
-      ${{ fromJSON(github.repository == 'iwonderdesigns/plunder' &&
-                   github.ref == 'refs/heads/main' &&
-                   (github.event_name == 'workflow_dispatch' || github.event_name == 'push') &&
-                   '["self-hosted","macOS","ARM64"]' || '["macos-26"]') }}
+    if: >-
+      github.repository == 'iwonderdesigns/plunder' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    runs-on: &mac-runner [self-hosted, macOS, ARM64]
     env:
       RUSTUP_TOOLCHAIN: stable
     outputs:
       minimum: ${{ steps.minimum.outputs.version }}
     steps:
+      - run: test "$RUNNER_NAME" = karims-mac-mini
       - run: test "$(uname -m)" = arm64
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,12 +116,8 @@ jobs:
       - id: minimum
         name: Select the macOS 26 toolchain and deployment target
         run: |
-          if [[ "$RUNNER_ENVIRONMENT" == self-hosted ]]; then
-            echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
-            echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          else
-            test "$(sw_vers -productVersion | cut -d. -f1)" = 26
-          fi
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
           # SDK 27 terminates the service's named sandbox workers.
           sdk="$(xcrun --sdk macosx --show-sdk-path)"
           if [[ "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" != 26 ]]; then
@@ -129,8 +127,6 @@ jobs:
           echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
           echo "MACOSX_DEPLOYMENT_TARGET=26.0" >> "$GITHUB_ENV"
           echo "version=26.0" >> "$GITHUB_OUTPUT"
-      - if: runner.environment == 'github-hosted'
-        run: rustup default stable
       - name: Install pinned Qt and WebEngine for macOS 26
         run: |
           qt="$RUNNER_TEMP/plunder-qt"
@@ -168,15 +164,21 @@ jobs:
   dmg:
     name: macOS disk image
     needs: [plan, macos]
-    runs-on: macos-26
-    # The only job that can read signing secrets. It runs no build tools or
-    # third-party packages.
+    runs-on: *mac-runner
+    # Only a release push on main receives the protected signing environment.
     environment: ${{ needs.plan.outputs.publish == 'true' && 'release' || '' }}
     env:
       VERSION: ${{ needs.plan.outputs.version }}
       PUBLISH: ${{ needs.plan.outputs.publish }}
     steps:
+      - name: Check the release machine and Apple tools
+        run: |
+          test "$RUNNER_NAME" = karims-mac-mini
+          xcrun --find notarytool
+          xcrun --find stapler
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: macos-unsigned

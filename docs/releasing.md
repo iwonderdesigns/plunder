@@ -18,11 +18,18 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 Release pushes and manual runs on main build on the Apple Silicon Mac mini
 (runner labels `self-hosted`, `macOS`, `ARM64`). Keep stable Rust, CMake and
-the macOS 26 SDK installed there. Pull requests and other refs build on
-GitHub-hosted macOS 26. Only the separate GitHub-hosted macOS 26 disk image
-job receives signing secrets.
+the macOS 26 SDK installed there. The Mac mini also creates and verifies
+the DMG. Both jobs
+check the runner name (`karims-mac-mini`). Only the disk image job on a real
+release receives signing secrets. It signs with Developer ID using a temporary
+keychain, submits the DMG to Apple and staples the ticket. Keep `notarytool`
+and `stapler` available via `xcrun` on the runner.
 
-Both build environments use [the pinned Qt installer](../packaging/macos/install-qt).
+The Mac mini installs and launches the finished DMG before publication.
+On macOS 27 this checks launch on 27 only. The deployment target scan
+checks compatibility metadata for 26. No hosted macOS runner is required.
+
+The build uses [the pinned Qt installer](../packaging/macos/install-qt).
 It verifies the SHA-256 hashes of the official Qt 6.12.1 and WebEngine 6.140.1
 archives on every run, including cache hits in `~/Library/Caches/Plunder/qt`.
 It extracts them into a fresh directory under `RUNNER_TEMP`. When updating
@@ -117,7 +124,10 @@ Set them without leaving the values in your shell history, for example `base64 -
 
 ## Try it without publishing
 
-Pull requests that change the packaging run the whole workflow without secrets, using an ad-hoc signature for the DMG. You can also start the workflow by hand from the Actions tab. Neither can publish. The unsigned dry-run DMG is for testing only.
+Start the workflow by hand on `main` from the Actions tab to check all platforms.
+The Mac mini uses an ad hoc signature without signing secrets or notarization.
+Packaging pull requests and manual runs on other refs check Linux only so
+untrusted code stays off the Mac mini. Neither path publishes a release.
 
 ## Not covered yet
 
