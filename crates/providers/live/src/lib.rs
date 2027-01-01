@@ -26,6 +26,7 @@ mod reader;
 mod reminders;
 mod search;
 mod send_actions;
+mod smart_alerts;
 mod submission;
 mod sync;
 mod webdav;
@@ -220,6 +221,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Self::install_views(&db)?;
         Self::install_attachment_index(&db)?;
+        Self::install_smart_alerts(&db)?;
         Self::install_send_actions(&db)?;
         Self::install_body_cache(&db)?;
         Self::install_activity(&db)?;

@@ -526,7 +526,21 @@ impl Profile {
                     )?;
                     arrivals += added;
                     if added > 0 {
+                        let before = alerts.count;
                         alerts.record_arrival(&mode, &folders, focus.as_ref(), muted.as_deref(), h);
+                        if mode == "smart" && !folders.is_empty() && before == alerts.count {
+                            let mut eligible = Alerts::default();
+                            eligible.record_arrival(
+                                "all",
+                                &[],
+                                focus.as_ref(),
+                                muted.as_deref(),
+                                h,
+                            );
+                            if eligible.count > 0 {
+                                self.defer_matches(a, &h.id, now)?;
+                            }
+                        }
                     }
                 }
                 if !h.unread {

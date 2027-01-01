@@ -128,6 +128,7 @@
 - Linux integration coverage verifies text-only exclusion, PDF and English OCR hits, one result per message and index removal after account reauthorization.
 
 - Mailbox searches and arrival checks can use the same parameterized predicates for downloaded content.
+- Unmatched arrivals retain eligible smart folders for 24 hours. Read receipts, removed folders and account changes cancel pending matches.
 **M5.12 · External editor review**
 
 - Review edit compares the latest external result with its original in plain text. Restore uses the normal draft checkpoint and is available only while the result still matches.
