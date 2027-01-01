@@ -120,3 +120,97 @@ impl Profile {
         Ok(json!({"macros":items,"generation":v["generation"]}))
     }
 }
+
+impl Profile {
+    fn reviewed_macro(&self, a: &str, v: &Value) -> Result<Macro> {
+        self.check_generation(a, v)?;
+        let m = Macro::parse(&v["macro"])?;
+        if v["approved"] != true || !self.recordings(a)?.contains(&v["macro"]) {
+            return Err(Error::Stale);
+        }
+        let id = field(v, "id")?;
+        let (label, wake, inbox): (String, i64, bool) = self
+            .db
+            .query_row(
+                "SELECT local_label,wake,inbox AND NOT trash FROM mail_view WHERE owner=? AND id=?",
+                params![a, id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or(Error::Stale)?;
+        for step in &m.steps {
+            match step.group() {
+                1 if v["previousLabel"] != label => return Err(Error::Stale),
+                2 if !inbox || v["previousWake"] != wake => return Err(Error::Stale),
+                3..=5 => return Err(Error::Invalid),
+                _ => {}
+            }
+        }
+        Ok(m)
+    }
+
+    pub(super) fn run_macro(&self, a: &str, v: &Value) -> Result<Value> {
+        let m = self.reviewed_macro(a, v)?;
+        let id = field(v, "id")?;
+        for step in m.steps {
+            use Step::*;
+            match step {
+                Studio | Travel | Receipts | ClearLabel => {
+                    let label = match step {
+                        Studio => "Studio",
+                        Travel => "Travel",
+                        Receipts => "Receipts",
+                        _ => "",
+                    };
+                    self.local_label(
+                        a,
+                        &json!({"id":id,"generation":v["generation"],"label":label}),
+                    )?;
+                }
+                SnoozeDay | SnoozeWeek => {
+                    let days = if step == SnoozeDay { 1 } else { 7 };
+                    self.snooze(
+                        a,
+                        &json!({"id":id,"generation":v["generation"],"previous":v["previousWake"],
+                        "due":chrono::Utc::now().timestamp()+days*86400}),
+                    )?;
+                }
+                _ => return Err(Error::Invalid),
+            }
+        }
+        Ok(json!({"updated":1,"generation":v["generation"]}))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn recordings_require_current_definition_and_explicit_approval() {
+        let p = sync::fixtures::profile();
+        p.pull("a", &mut sync::fixtures::complete("Desk")).unwrap();
+        let generation = p.generation("a").unwrap();
+        let mut request = json!({"action":"macro-save","generation":generation,"id":"same","previousLabel":"",
+            "macro":{"source":"user","name":"File","steps":["studio"]}});
+        let catalog = p.manage_macros("a", &request).unwrap();
+        assert_eq!(catalog["macros"][0], request["macro"]);
+        assert!(p.recordings("b").unwrap().is_empty());
+        assert!(p.run_macro("a", &request).is_err());
+        request["approved"] = json!(true);
+        request["previous"] = request["macro"].clone();
+        request["macro"]["steps"] = json!(["travel"]);
+        let old = request["previous"].clone();
+        p.manage_macros("a", &request).unwrap();
+        let mut stale = request.clone();
+        stale["macro"] = old;
+        assert!(p.run_macro("a", &stale).is_err());
+        p.run_macro("a", &request).unwrap();
+        assert_eq!(
+            p.browse("a", 0, "all", "", false).unwrap()["headers"][0]["label"],
+            "Travel"
+        );
+        request["action"] = json!("macro-remove");
+        p.manage_macros("a", &request).unwrap();
+        assert!(p.recordings("a").unwrap().is_empty());
+    }
+}

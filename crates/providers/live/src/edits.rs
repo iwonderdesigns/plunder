@@ -628,6 +628,9 @@ impl Profile {
         Ok(())
     }
     pub fn edit(&self, a: &str, v: &Value) -> Result<Value> {
+        if v["action"] == "macro" {
+            return self.run_macro(a, v);
+        }
         let _guard = self.edit_barrier(true)?;
         self.edit_as(a, v, Source::User)
     }
