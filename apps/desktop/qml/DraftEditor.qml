@@ -208,7 +208,7 @@ Sheet {
     }
     function writeLocal(action, path = "", now = false, scheduleAt = null, repeatAt = []) {
         const d = connectedDraft
-        return app.providers.draft(fromId, {action, path, sender, now, scheduleAt, repeatAt, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
+        return app.providers.draft(fromId, {action, path, sender, now, scheduleAt, repeatAt, afterSend: writingSettings?.afterSend ?? "", copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
             content: {format, files, identity: selectedIdentity, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
     }
     Connections {

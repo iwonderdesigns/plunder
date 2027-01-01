@@ -20,6 +20,7 @@ ScrollView {
         from.currentIndex = Math.max(0, (row?.identities ?? []).indexOf(prefs?.defaultFrom))
         format.currentIndex = formats.indexOf(prefs?.format ?? "plain")
         delay.currentIndex = delays.indexOf(prefs?.undo ?? 10)
+        afterSend.load(prefs?.afterSend)
         warning.checked = prefs?.warn ?? true
         signature.text = signatures ? prefs?.signature ?? "" : prefs?.template ?? ""
         feedback = ""
@@ -102,6 +103,12 @@ ScrollView {
         }
         SettingRow {
             visible: !pane.signatures
+            label: qsTr("After sending")
+            help: qsTr("Apply a local action when the confirmed message appears in Sent.")
+            AfterSendSelect { id: afterSend; objectName: "writingAfterSend" }
+        }
+        SettingRow {
+            visible: !pane.signatures
             label: qsTr("Warn about missing attachments")
             SettingSwitch { id: warning; Accessible.name: parent.label }
         }
@@ -146,6 +153,7 @@ ScrollView {
                         settings.format = pane.formats[format.currentIndex]
                         settings.undo = pane.delays[delay.currentIndex]
                         settings.warn = warning.checked
+                        settings.afterSend = afterSend.choice
                     }
                     pane.saving = true
                     pane.service.manage(pane.row.account, settings)

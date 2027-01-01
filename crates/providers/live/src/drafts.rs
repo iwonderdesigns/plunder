@@ -167,6 +167,12 @@ impl Profile {
             {
                 return Err(Error::Invalid);
             }
+            if let Some(action) = v.get("afterSend") {
+                if !action.as_str().is_some_and(send_actions::valid) {
+                    return Err(Error::Invalid);
+                }
+                current["afterSend"] = action.clone();
+            }
             if let Some(address) = v.get("defaultFrom") {
                 if !address.is_null() && !self.identities(a)?.iter().any(|item| address == item) {
                     return Err(Error::Stale);
@@ -677,7 +683,7 @@ fn attachment_is_private_and_discard_restores_saved_bytes() {
 #[test]
 fn writing_settings_are_scoped_and_reject_stale_edits() {
     let p = sync::fixtures::profile();
-    let mut v = json!({"generation":p.generation("a").unwrap(),"action":"writing","revision":0,"format":"markdown","undo":20,"warn":false,"template":"Dear {{recipient}}"});
+    let mut v = json!({"generation":p.generation("a").unwrap(),"action":"writing","revision":0,"format":"markdown","undo":20,"warn":false,"afterSend":"day","template":"Dear {{recipient}}"});
     p.manage("a", &v).unwrap();
     v["signature"] = json!("Synthetic");
     assert_eq!(p.manage("a", &v), Err(Error::Stale));
@@ -685,6 +691,8 @@ fn writing_settings_are_scoped_and_reject_stale_edits() {
     p.manage("a", &v).unwrap();
     assert_eq!(p.writing("a").unwrap()["template"], "Dear {{recipient}}");
     assert!(p.writing("b").unwrap()["template"].is_null());
+    assert_eq!(p.writing("a").unwrap()["afterSend"], "day");
+    assert!(p.writing("b").unwrap()["afterSend"].is_null());
     assert_eq!(p.writing("a").unwrap()["undo"], 20);
     assert_eq!(p.writing("a").unwrap()["signature"], "Synthetic");
     assert_eq!(p.writing("b").unwrap()["signature"], "");

@@ -111,6 +111,7 @@
 - Cancel schedule lets the sender keep a series, cancel one copy or return all still-scheduled copies to Drafts. Already claimed and uncertain submissions retain their existing recovery state.
 - Schedule send → Repeat daily or weekly lists two to four local times for approval. Plunder fixes the instants at approval and rejects nonexistent local times.
 - Confirmed receipts queue an optional label or reminder for the Sent message. A delayed Sent copy waits for sync. Undo drops the action, and retrying the local work never submits mail.
+- Preferences → Composing configures a local label or a one-day or one-week reminder. Existing accounts start with no action.
 
 **M5.11 · Smart folder notifications**
 
