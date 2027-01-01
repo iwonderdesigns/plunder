@@ -718,7 +718,7 @@ impl Profile {
             .map(|s| serde_json::from_str(&s).map_err(storage))
             .transpose()
     }
-    fn manifest(&self, a: &str, id: &str) -> Result<(Value, bool)> {
+    pub(super) fn manifest(&self, a: &str, id: &str) -> Result<(Value, bool)> {
         let row: Option<(String, bool)> = self
             .db
             .query_row(

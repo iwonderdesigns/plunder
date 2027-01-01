@@ -10,9 +10,10 @@ If the local account store can’t be opened at startup, unlock your system
 credential store and choose **Retry**. The desktop waits for the account
 check before showing the mailbox.
 
-After sign-in, close Preferences to see connected mail. With one connection,
-Plunder opens that account’s cached mail across folders. With multiple
-connections, it opens **Unified inbox**. The first import starts automatically.
+After sign-in, close Preferences to see connected mail. Plunder starts in
+**Inbox** for one connection or **Unified inbox** for several, unless it
+restores an existing tab. Select an account in the sidebar to see **All mail**
+across its cached folders. The first import starts automatically.
 Headers appear as each page arrives. Choose an account and press **Sync**
 to refresh it at any time. Opening a folder reads the local cache. The list shows up to 50 messages per page. The search field
 matches sender, subject and downloaded plain text in the current view.
@@ -211,10 +212,11 @@ This check runs once per connection in each window and does not download
 messages or create folders. Accounts set to manual sync discover folders
 when you choose **Sync mail**. Regular sync also refreshes the folder list.
 
-Open a message in **Unified inbox** and click **Archive** or press **E**. Open it in
-**Archive** and choose **Move to inbox** or press **E** again. An account
-view includes both folders, so use Unified inbox to check that the message
-left Inbox. Moving back is a separate operation. IMAP bulk Undo and
+In **Inbox** or **Unified inbox**, click **Archive** or press **E**.
+The message leaves Inbox. In **All mail**, the same action removes the
+Inbox marker and leaves the message visible. Pressing **E** again in that
+view leaves it archived. To restore it, choose **Move to inbox** or open
+**Archive** and press **E** there. Moving back is a separate operation. IMAP bulk Undo and
 restoring from Trash remain unavailable.
 
 ### Gmail over IMAP
@@ -392,8 +394,16 @@ account login and its configured sending addresses. If exactly one sending
 address matches the original To or Cc headers, the desktop suggests it in
 From. Otherwise it uses the account default. Review From and the recipients
 before saving or sending.
-Forwarding quotes the plain text and excludes attachments. Plain, rich
-source and Markdown drafts, Cc and Bcc and recovery copies stay in the
+
+Forwarding quotes the plain text. If the message has attachments, choose
+**Include files** to copy them into the draft or **Leave out** to omit them.
+You can type while Plunder fetches missing files. If the download fails,
+retry or leave the files out. The 32-file and 16 MiB limits apply to the
+whole draft. If the original file list is unknown, check for attachments
+in the reader before starting a new forward. You can save a draft while
+undecided. Sending, scheduling and copying to the provider require a choice.
+
+Plain, rich source and Markdown drafts, Cc and Bcc and recovery copies stay in the
 account’s local encrypted database. Local saves and recovery never upload
 a message or appear in sample Drafts. Keep a separate copy before deleting a local
 draft. Account removal is blocked until the local drafts are deleted.

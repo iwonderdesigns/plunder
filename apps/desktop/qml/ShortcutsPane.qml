@@ -251,12 +251,14 @@ ScrollView {
         Item { implicitHeight: 16 }
         SettingRow {
             label: qsTr("Preset")
+            help: pane.commands.presetNames[pane.commands.preset] === "Outlook"
+                ? qsTr("Ctrl+Q marks read. Ctrl+U marks unread. Quit from the menu.") : ""
             Select {
                 id: preset
                 objectName: "shortcutPreset"
                 Layout.preferredWidth: 380
                 Accessible.name: qsTr("Preset")
-                model: ["Plunder", "Gmail", "Vim"]
+                model: pane.commands.presetNames
                 currentIndex: pane.commands.preset
                 onActivated: index => {
                     pane.cancel()

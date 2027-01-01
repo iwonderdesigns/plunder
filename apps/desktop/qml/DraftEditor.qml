@@ -7,6 +7,16 @@ Sheet {
     id: editor
     objectName: "draftEditor"
     property var files: []
+    property var originalFiles: null
+    property bool includingFiles: false
+    function includeOriginalFiles() {
+        if (!originalFiles?.files.length || !canSave || conflict || app.locked || !app.visible) return
+        fileProblem = ""
+        pending = contents()
+        includingFiles = writing = writeLocal("attach-forward")
+        if (!writing) fileProblem = qsTr("Couldn’t add the original files. Try again.")
+        else body.forceActiveFocus()
+    }
     property bool externalEditing: false
     property string externalError: ""
     property int spellRequest: 0
@@ -105,7 +115,7 @@ Sheet {
         if (!visible || !connectedDraft || writing || saving || discarding || app.locked || !app.visible) return
         if (action === "dispatch" && senderInterrupted) return
         if ((action === "dispatch" || action === "check-send") && !sender) return
-        if (action === "queue" && (!canSave || !sender || conflict)) return
+        if (action === "queue" && (!canSave || !sender || conflict || originalFiles)) return
         if (action === "queue" && writingSettings?.warn !== false && !files.length &&
                 /\battach(?:ed|ing|ments?)?\b/i.test(subject.text + " " + body.text.split("\n>").shift()) &&
                 confirmedContent !== contents() + JSON.stringify([at, repeatAt])) {
@@ -209,7 +219,7 @@ Sheet {
     function writeLocal(action, path = "", now = false, scheduleAt = null, repeatAt = []) {
         const d = connectedDraft
         return app.providers.draft(fromId, {action, path, sender, now, scheduleAt, repeatAt, afterSend: nextAction.choice, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
-            content: {format, files, identity: selectedIdentity, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
+            content: {format, files, forward: originalFiles || undefined, identity: selectedIdentity, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
     }
     Connections {
         target: editor.app.providers
@@ -257,6 +267,24 @@ Sheet {
             // A stale revision no longer owns its checkpoint. Never discard a
             // newer window’s recovery copy when leaving this editor.
             if (editor.conflict) editor.recovery = ""
+            if (action === "attach-forward") {
+                editor.includingFiles = false
+                editor.writing = false
+                if (failure || result.added?.length !== editor.originalFiles.files.length) {
+                    if (!editor.conflict)
+                        editor.fileProblem = qsTr("Couldn’t add the original files. Check your connection and the 16 MiB limit.")
+                } else {
+                    // A download may outlast edits to the recipients or text.
+                    // Only acknowledge the snapshot that the worker stored.
+                    const unchanged = editor.contents() === editor.pending
+                    editor.files = editor.files.concat(result.added)
+                    editor.originalFiles = null
+                    editor.recovery = unchanged ? editor.contents() : editor.pending
+                }
+                editor.pending = ""
+                if (editor.discarding) editor.discard()
+                return
+            }
             if (action === "attach") {
                 editor.attaching = false
                 editor.writing = false
@@ -294,6 +322,7 @@ Sheet {
         providerCopy = draft?.copy ?? null
         const value = draft?.content
         files = value?.files ?? []
+        originalFiles = value?.forward ?? null
         fileProblem = ""
         connectedDraft = {generation, id: draft?.id ?? app.providers.draftId(), revision: draft?.revision ?? 0}
         saved = null
@@ -333,8 +362,8 @@ Sheet {
             const target = sender ? checkSent : cancelButton
             target.forceActiveFocus(Qt.TabFocusReason)
         }
-        else if (draft) { body.cursorPosition = 0; body.forceActiveFocus() }
-        else recipient.forceActiveFocus()
+        else if (!draft || (draft.seed && !draft.reply)) recipient.forceActiveFocus()
+        else { body.cursorPosition = 0; body.forceActiveFocus() }
     }
     function recoveryResult(ok) {
         writing = false
@@ -587,7 +616,7 @@ Sheet {
         Ink { Layout.preferredWidth: 56; muted: true; text: line.label }
     }
     function contents() {
-        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text + quoted, cc.text, bcc.text, files, selectedIdentity])
+        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text + quoted, cc.text, bcc.text, files, selectedIdentity, originalFiles])
     }
     function cancel(leave = false) {
         if (externalEditing) return
@@ -624,6 +653,7 @@ Sheet {
         sendProblem = ""
         if (connectedDraft) {
             files = []
+            originalFiles = null
             fileProblem = ""
             choosingAccount = false
             selectedIdentity = ""
@@ -766,7 +796,7 @@ Sheet {
             Tool {
                 objectName: "draftCopy"
                 visible: !!editor.sourceAccount?.copySender && editor.savedRevision > 0 && !editor.frozen
-                enabled: editor.canSave && !editor.conflict && !editor.dirty && !editor.hasRecovery
+                enabled: editor.canSave && !editor.originalFiles && !editor.conflict && !editor.dirty && !editor.hasRecovery
                     && editor.savedRevision === editor.connectedDraft?.revision
                 plain: true
                 text: qsTr("Provider copy…")
@@ -873,7 +903,7 @@ Sheet {
                     placeholderTextColor: theme.colors["text-muted"]
                     // Tab moves between controls, as everywhere else.
                     KeyNavigation.priority: KeyNavigation.BeforeItem
-                    KeyNavigation.tab: cancelButton
+                    KeyNavigation.tab: editor.originalFiles ? (includeFiles.visible ? includeFiles : omitFiles) : cancelButton
                     KeyNavigation.backtab: subject
                 }
             }
@@ -892,6 +922,69 @@ Sheet {
                     font.pixelSize: editor.app.messageSize
                     color: theme.colors["text-primary"]
                     text: editor.visible && editor.split ? editor.app.formats.convert(body.text, editor.format, "preview") : ""
+                }
+            }
+        }
+        Rectangle {
+            visible: !!editor.originalFiles
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.preferredHeight: 46
+            color: "transparent"
+            radius: theme.assets.sizes["radius-md"]
+            border.color: theme.colors.divider
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 4
+                spacing: 8
+                Glyph { name: "file" }
+                Ink {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    styleName: "ui-strong"
+                    id: originalNames
+                    readonly property var originals: editor.originalFiles?.files ?? []
+                    readonly property string names: originals.map(file => file.name).join(", ")
+                    text: !originals.length ? qsTr("Original files unknown")
+                        : originals.length === 1 ? names : qsTr("%1 files · %2").arg(originals.length).arg(names)
+                    elide: Text.ElideMiddle
+                    HoverHandler { id: fileHover }
+                    ToolTip {
+                        visible: originalNames.truncated && (fileHover.hovered || includeFiles.visualFocus || omitFiles.visualFocus)
+                        delay: 500
+                        contentItem: Ink { text: originalNames.names; wrapMode: Text.WrapAnywhere }
+                        width: Math.min(420, editor.width - 32)
+                    }
+                }
+                Ink {
+                    visible: editor.originalFiles?.files.length === 1 && editor.originalFiles.files[0].size != null
+                    muted: true
+                    styleName: "small"
+                    text: visible ? Qt.locale().formattedDataSize(editor.originalFiles.files[0].size) : ""
+                }
+                Tool {
+                    id: includeFiles
+                    objectName: "includeOriginalFiles"
+                    Accessible.description: originalNames.names
+                    visible: !!editor.originalFiles?.files.length
+                    enabled: editor.canSave && !editor.conflict
+                    text: editor.includingFiles ? qsTr("Adding…") : qsTr("Include files")
+                    framed: true
+                    onClicked: editor.includeOriginalFiles()
+                }
+                Tool {
+                    id: omitFiles
+                    objectName: "omitOriginalFiles"
+                    enabled: !editor.includingFiles && !editor.externalEditing
+                    text: qsTr("Leave out")
+                    framed: true
+                    onClicked: {
+                        editor.originalFiles = null
+                        editor.fileProblem = ""
+                        body.forceActiveFocus()
+                    }
                 }
             }
         }
@@ -1096,7 +1189,10 @@ Sheet {
                     : editor.fileProblem || (!editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
                     : editor.conflict ? qsTr("Draft or account changed. Save a copy or keep this window open.")
                     : editor.saveFailed ? qsTr("Couldn’t save. Your draft is still open.")
+                    : editor.includingFiles ? qsTr("Adding original files…")
                     : editor.saving || editor.writing ? qsTr("Saving…")
+                    : editor.originalFiles && !editor.originalFiles.files.length ? qsTr("Check for files in the original message or leave them out.")
+                    : editor.originalFiles ? qsTr("Review original files before sending.")
                     : editor.dirty && editor.recovery === editor.wanted ? qsTr("Recovery copy saved")
                     : editor.sender ? qsTr("From %1").arg(editor.sender)
                     : qsTr("Drafts stay on this device. No mail will be sent.")))
@@ -1152,7 +1248,7 @@ Sheet {
                 id: sendButton
                 objectName: "sendConnected"
                 visible: !!editor.sender && !editor.frozen
-                enabled: editor.canSave && !editor.conflict && !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
+                enabled: editor.canSave && !editor.originalFiles && !editor.conflict && !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
                 primary: true
                 glyph: "send"
                 text: qsTr("Send")

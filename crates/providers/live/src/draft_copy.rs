@@ -160,6 +160,9 @@ impl Profile {
         }
         let saved = saved.ok_or(Error::Stale)?;
         let text: Value = serde_json::from_str(&saved).map_err(storage)?;
+        if !text["forward"].is_null() {
+            return Err(Error::Invalid);
+        }
         let sender = field(v, "sender")?;
         self.check_copy_sender(a, sender)?;
         if text["identity"]

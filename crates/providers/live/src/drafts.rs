@@ -18,6 +18,17 @@ struct Text {
     format: String,
     #[serde(default)]
     files: Vec<FileRef>,
+    // Keep an unresolved choice through local saves and crash recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    forward: Option<Forward>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Forward {
+    generation: String,
+    id: String,
+    files: Vec<Value>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -31,7 +42,6 @@ struct FileRef {
 const FILE_LIMIT: usize = 16 * 1024 * 1024;
 
 fn attach(tx: &rusqlite::Transaction<'_>, a: &str, id: &str, path: &Path) -> Result<FileRef> {
-    use sha2::{Digest, Sha256};
     if !path.is_absolute() || !path.symlink_metadata().map_err(storage)?.is_file() {
         return Err(Error::Invalid);
     }
@@ -46,10 +56,21 @@ fn attach(tx: &rusqlite::Transaction<'_>, a: &str, id: &str, path: &Path) -> Res
         .take(FILE_LIMIT as u64 + 1)
         .read_to_end(&mut bytes)
         .map_err(storage)?;
-    if bytes.len() > FILE_LIMIT {
+    store_file(tx, a, id, name, &bytes)
+}
+
+fn store_file(
+    tx: &rusqlite::Transaction<'_>,
+    a: &str,
+    id: &str,
+    name: &str,
+    bytes: &[u8],
+) -> Result<FileRef> {
+    use sha2::{Digest, Sha256};
+    if bytes.len() > FILE_LIMIT || name.is_empty() || name.chars().any(char::is_control) {
         return Err(Error::Invalid);
     }
-    let token = auth::encode(&Sha256::digest(&bytes));
+    let token = auth::encode(&Sha256::digest(bytes));
     tx.execute(
         "INSERT OR IGNORE INTO draft_files VALUES(?,?,?,?,?)",
         params![a, id, token, name, bytes],
@@ -216,6 +237,33 @@ impl Profile {
             |r| r.get(0),
         )?)
     }
+    // The draft command owns the profile lock. Fetch outside the SQLite
+    // transaction, then commit the complete set with the draft revision.
+    fn forward_files(&self, a: &str, source: &Forward) -> Result<Vec<Vec<u8>>> {
+        if self.generation(a)? != source.generation {
+            return Err(Error::Stale);
+        }
+        if !(1..=32).contains(&source.files.len()) {
+            return Err(Error::Invalid);
+        }
+        let id = pages::safe_id(&source.id)?;
+        if self.manifest(a, id)?.0.as_array() != Some(&source.files) {
+            return Err(Error::Missing);
+        }
+        let mut remaining = FILE_LIMIT;
+        let mut parts = Vec::new();
+        for (index, file) in source.files.iter().enumerate() {
+            let part = index + 1;
+            if file["part"] != part {
+                return Err(Error::Invalid);
+            }
+            let data = self.part_bytes(a, id, part, false)?;
+            remaining = remaining.checked_sub(data.len()).ok_or(Error::Invalid)?;
+            parts.push(data);
+        }
+        Ok(parts)
+    }
+
     pub fn draft(&self, a: &str, v: &Value) -> Result<Value> {
         let action = field(v, "action")?;
         if a != "*" {
@@ -270,6 +318,23 @@ impl Profile {
         ) {
             return self.submission(a, id, v);
         }
+        let mut content = if matches!(
+            action,
+            "save" | "checkpoint" | "attach" | "attach-forward" | "queue"
+        ) {
+            Some(serde_json::from_value::<Text>(v["content"].clone()).map_err(invalid)?)
+        } else {
+            None
+        };
+        let parts = if action == "attach-forward" {
+            let source = content
+                .as_ref()
+                .and_then(|text| text.forward.as_ref())
+                .ok_or(Error::Invalid)?;
+            self.forward_files(a, source)?
+        } else {
+            Vec::new()
+        };
         let tx = self.db.unchecked_transaction()?;
         let state = self.submission_state(a, id)?;
         if action != "open" && state.is_some() {
@@ -352,9 +417,20 @@ impl Profile {
                     params![next, a, id],
                 )?;
             }
-            "save" | "checkpoint" | "attach" | "queue" => {
-                let mut text: Text =
-                    serde_json::from_value(v["content"].clone()).map_err(invalid)?;
+            "save" | "checkpoint" | "attach" | "attach-forward" | "queue" => {
+                let mut text = content.take().ok_or(Error::Invalid)?;
+                if action == "queue" && text.forward.is_some() {
+                    return Err(Error::Invalid);
+                }
+                if action == "attach-forward" {
+                    let source = text.forward.take().ok_or(Error::Invalid)?;
+                    let start = text.files.len();
+                    for (file, bytes) in source.files.iter().zip(parts) {
+                        text.files
+                            .push(store_file(&tx, a, id, field(file, "name")?, &bytes)?);
+                    }
+                    added = Some(json!(&text.files[start..]));
+                }
                 if !text.identity.is_empty()
                     && (text.identity.len() > 320
                         || text.identity.parse::<lettre::Address>().is_err())
@@ -728,4 +804,75 @@ fn named_snippets_are_local_and_require_the_reviewed_text_to_remove() {
     v["body"] = json!("Hello {{recipient}}");
     p.manage("a", &v).unwrap();
     assert!(p.snippets("a").unwrap().is_empty());
+}
+
+#[test]
+fn forwarding_requires_a_choice_and_copies_only_the_reviewed_account_files() {
+    let p = sync::fixtures::profile();
+    let files =
+        json!([{"part":1,"name":"Proof.pdf","size":3},{"part":2,"name":"Map.txt","size":3}]);
+    for a in ["a", "b"] {
+        p.pull(a, &mut sync::fixtures::complete("Proofs")).unwrap();
+        p.db.execute(
+            "INSERT INTO manifests VALUES(?,'same',?,0)",
+            params![a, files.to_string()],
+        )
+        .unwrap();
+        p.db.execute(
+            "INSERT INTO parts VALUES(?,'same',1,?)",
+            params![a, a.as_bytes()],
+        )
+        .unwrap();
+    }
+    let generation = p.generation("a").unwrap();
+    let mut v = json!({"id":"forward","revision":0,"generation":generation,"action":"checkpoint",
+        "content":{"recipient":"lab@example.invalid","subject":"Fwd: Proofs","body":"Review","format":"plain",
+          "forward":{"id":"same","generation":generation,"files":files}}});
+    p.draft("a", &v).unwrap();
+    v["revision"] = json!(1);
+    v["action"] = json!("open");
+    assert_eq!(
+        p.draft("a", &v).unwrap()["content"]["forward"],
+        v["content"]["forward"]
+    );
+    v["action"] = json!("queue");
+    assert_eq!(p.draft("a", &v), Err(Error::Invalid));
+    v["action"] = json!("attach-forward");
+    v["content"]["forward"]["generation"] = json!("old");
+    assert_eq!(p.draft("a", &v), Err(Error::Stale));
+    v["content"]["forward"]["generation"] = json!(generation);
+    v["content"]["forward"]["files"][0]["name"] = json!("other");
+    assert_eq!(p.draft("a", &v), Err(Error::Missing));
+    v["content"]["forward"]["files"] = files;
+    assert!(p.draft("a", &v).is_err());
+    assert_eq!(
+        p.db.query_row("SELECT count(*) FROM draft_files", [], |r| r
+            .get::<_, i64>(0))
+            .unwrap(),
+        0
+    );
+    p.db.execute(
+        "INSERT INTO parts VALUES('a','same',2,?)",
+        [b"map".as_slice()],
+    )
+    .unwrap();
+    let result = p.draft("a", &v).unwrap();
+    assert_eq!(result["added"][0]["name"], "Proof.pdf");
+    assert_eq!(result["added"][1]["name"], "Map.txt");
+    assert_eq!(p.draft("a", &v), Err(Error::Stale));
+    p.db.execute("DELETE FROM parts", []).unwrap();
+    v["revision"] = json!(2);
+    v["action"] = json!("open");
+    let reopened = p.draft("a", &v).unwrap();
+    assert!(reopened["content"].get("forward").is_none());
+    assert_eq!(reopened["content"]["files"], result["added"]);
+    assert_eq!(
+        p.db.query_row(
+            "SELECT data FROM draft_files WHERE name='Proof.pdf'",
+            [],
+            |r| r.get::<_, Vec<u8>>(0)
+        )
+        .unwrap(),
+        b"a"
+    );
 }

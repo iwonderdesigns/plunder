@@ -14,6 +14,8 @@ Rectangle {
     readonly property bool swap: layoutName === "Custom" && app.subjectFirst
     readonly property int lines: compact || singleLine || !message.preview ? 0 : app.previewLines
     readonly property string sender: message.sender || qsTr("No recipient")
+    readonly property string accountName: message.location
+        ? qsTr("%1 · %2").arg(message.location).arg(message.account) : message.account ?? ""
     readonly property string subject: message.subject || qsTr("No subject")
     required property var message
     required property bool selected
@@ -38,7 +40,7 @@ Rectangle {
     border.color: theme.colors[strong ? "selection-outline" : "focus"]
     Accessible.role: Accessible.ListItem
     Accessible.ignored: masked
-    Accessible.name: masked ? "" : [message.sender, message.subject, message.time,
+    Accessible.name: masked ? "" : [message.sender, message.subject, message.time, message.location ?? "",
                       message.completed ? message.preview : "",
                       message.unread ? qsTr("Unread") : "", message.starred ? qsTr("Starred") : "",
                       message.attachment ? qsTr("Attachment") : ""].filter(Boolean).join(", ")
@@ -119,7 +121,7 @@ Rectangle {
                 visible: row.singleLine
                 Layout.fillWidth: false
                 Layout.preferredWidth: Math.min(120, row.width * 0.17)
-                name: row.message.account ?? ""
+                name: row.accountName
                 hue: row.accountHue
                 onStrong: row.strong
             }
@@ -153,7 +155,7 @@ Rectangle {
             AccountMark {
                 Layout.fillWidth: false
                 Layout.maximumWidth: row.width * 0.4
-                name: row.message.account ?? ""
+                name: row.accountName
                 hue: row.accountHue
                 onStrong: row.strong
             }

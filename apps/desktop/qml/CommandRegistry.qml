@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Controls
+import QtCore
 
 // Each window owns its actions. Keep shortcut focus rules separate from action
 // availability: a menu must be able to invoke its actions while it owns focus.
@@ -18,10 +19,23 @@ Item {
     property bool singleKeys: true
     property int preset: 0
     property var overrides: ({})
+    readonly property var presetNames: Qt.platform.os === "linux"
+        ? ["Plunder", "Gmail", "Vim", "Outlook"] : ["Plunder", "Gmail", "Vim"]
+    Loader {
+        id: shortcutStorage
+        readonly property Settings settings: item as Settings
+        active: !!registry.app.layoutFile.toString()
+        sourceComponent: Component { Settings { location: registry.app.layoutFile; category: "shortcuts" } }
+        onLoaded: {
+            const index = registry.presetNames.indexOf(settings.value("preset", "Plunder"))
+            registry.preset = Math.max(0, index)
+        }
+    }
     readonly property var presets: [
         {},
         {"mailbox.search": "/", "draft.new": "C", "message.reply": "R"},
-        {"mailbox.search": "/", "draft.new": "M", "message.reply": "R"}
+        {"mailbox.search": "/", "draft.new": "M", "message.reply": "R"},
+        {"application.quit": "", "message.markRead": "Ctrl+Q", "message.markUnread": "Ctrl+U"}
     ]
     function keyLabels(sequence) {
         return sequence.split(", ").map(key => key.split("+").join(" ")).join(" → ")
@@ -47,7 +61,19 @@ Item {
     function restore(index, resetSingleKeys = false) {
         overrides = {}
         preset = index
+        shortcutStorage.settings?.setValue("preset", presetNames[index])
+        shortcutStorage.settings?.sync()
         if (resetSingleKeys) singleKeys = true
+    }
+    function keyboardQuit() {
+        if (Qt.platform.os === "linux" && shortcutStorage.settings?.value("keyboardQuit") !== "confirmed")
+            app.askToQuit()
+        else quit.trigger()
+    }
+    function confirmKeyboardQuit() {
+        shortcutStorage.settings?.setValue("keyboardQuit", "confirmed")
+        shortcutStorage.settings?.sync()
+        quit.trigger()
     }
 
     component Command: Action {
@@ -62,7 +88,8 @@ Item {
         readonly property string assigned: registry.overrides[commandId] ?? standard
         readonly property bool singleKey: assigned.split(", ")[0].length === 1
         // An existing user binding wins if a plugin returns after being disabled.
-        readonly property string sequence: registered && (registry.singleKeys || !singleKey)
+        property bool shortcutActive: true
+        readonly property string sequence: registered && shortcutActive && (registry.singleKeys || !singleKey)
             && (!plugin || !registry.conflicts(command, assigned).length) ? assigned : ""
         property bool repeat: false
         property string description: text
@@ -77,7 +104,10 @@ Item {
             autoRepeat: command.repeat
             enabled: command.available && !(command.singleKey && registry.app.connectedMail.searchFocused) && !command.nativeKey && !!command.sequence
                 && (command.scope === "mailbox" || command.scope === "application")
-            onActivated: command.trigger()
+            onActivated: {
+                if (command === registry.quit) registry.keyboardQuit()
+                else command.trigger()
+            }
         }
     }
 
@@ -120,7 +150,13 @@ Item {
         commandId: "message.archive"
         text: !registry.restorable ? qsTr("Archive")
             : (registry.mail?.origin ?? "inbox") === "inbox" ? qsTr("Move to inbox") : qsTr("Restore")
-        description: qsTr("Archive or restore")
+        // Mixed views keep the moved row. A second archive keystroke must
+        // never reverse that move. The named restore action stays available.
+        readonly property bool restoreView: registry.app.connected
+            ? registry.app.connectedMail.folder === "archive"
+            : ["archive", "trash"].includes(registry.app.view)
+        shortcutActive: !registry.restorable || restoreView
+        description: restoreView ? text : qsTr("Archive")
         defaultSequence: "E"
         enabled: registry.app.connected ? registry.app.connectedMail.canRequestArchive :
                  registry.selecting ? registry.app.sampleSelection.canArchive : registry.selected && !registry.draft
@@ -140,6 +176,27 @@ Item {
         text: registry.mail?.unread ? qsTr("Mark read") : qsTr("Mark unread")
         enabled: registry.selected && !registry.draft
         onTriggered: registry.app.perform("read")
+    }
+    // Outlook uses two one-way shortcuts. The menu keeps its read toggle.
+    function setRead(unread) {
+        if (!mail || !!mail.unread === unread) return
+        if (app.connected) app.connectedMail.enqueueEdit(mail, {action: unread ? "unread" : "read"})
+        else app.perform("read")
+    }
+    readonly property bool canSetRead: app.connected
+        ? !!app.connectedMail.archiveTarget?.writable && !app.connectedMail.archiveTarget?.pending && !app.connectedMail.operation
+        : selected && !draft
+    readonly property Command markRead: Command {
+        commandId: "message.markRead"
+        text: qsTr("Mark read")
+        enabled: registry.canSetRead && !!registry.mail?.unread
+        onTriggered: registry.setRead(false)
+    }
+    readonly property Command markUnread: Command {
+        commandId: "message.markUnread"
+        text: qsTr("Mark unread")
+        enabled: registry.canSetRead && !registry.mail?.unread
+        onTriggered: registry.setRead(true)
     }
     readonly property Command label: Command {
         commandId: "message.label"
@@ -294,7 +351,7 @@ Item {
         onTriggered: registry.app.checkSelectedDraft()
     }
     readonly property var pluginCommands: [followUp, checkDraft].filter(command => command.registered)
-    readonly property var entries: [next, previous, open, star, archive, trash, read, label,
+    readonly property var entries: [next, previous, open, star, archive, trash, read, markRead, markUnread, label,
         removeLabel, undo, selectAll, search, compose, reply, save, preferences, updates, back, help, menu, lock, closeWindow, quit].concat(app.unified ? [sidebar] : [], pluginCommands)
     readonly property var editable: [search, next, previous, compose, reply, archive, star].concat(pluginCommands)
     readonly property var shortcuts: entries.filter(command => command.sequence)

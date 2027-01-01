@@ -454,6 +454,8 @@ Pane {
             seed: forward ? qsTr("Forward") : kind === "all" ? qsTr("Reply all") : qsTr("Reply"),
             content: { recipient: forward ? "" : replyAddress, cc: kind === "all" ? copies : "",
                 identity: forward ? "" : replyIdentity,
+                forward: forward && (files.length || legacy || current.attachment)
+                    ? {id: openedId, generation: openedGeneration, files} : null,
                 format: "plain", subject: prefix + subject,
                 body: "\n\n" + body.split("\n").map(line => "> " + line).join("\n") }
         })
@@ -468,6 +470,8 @@ Pane {
     function rowMessage(modelData) {
         if (!modelData) return null
         return Object.assign({}, modelData, {
+            location: folder === "all" && !drafts
+                ? (modelData.trash ? qsTr("Trash") : modelData.inbox ? qsTr("Inbox") : "") : "",
             unread: !!modelData.unread && !live.viewed(modelData),
             attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
                 modelData.id === live.openedId && live.files.length > 0),
@@ -582,7 +586,7 @@ Pane {
     readonly property bool waitingView: folder === "waiting-for"
     readonly property bool notesView: ["notes", "tasks", "tasks-done"].includes(folder)
     readonly property bool attachmentView: ["attachments","attachments-images","attachments-local"].includes(folder)
-    readonly property string route: attachmentView ? "live:attachments" : notesView ? "live:notes" : completedView || waitingView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
+    readonly property string route: folder === "inbox" ? "provider:*" : attachmentView ? "live:attachments" : notesView ? "live:notes" : completedView || waitingView ? "live:follow-ups" : unified ? "live:" + folder : "provider:" + account
     readonly property bool canEdit: canLabel && !!current?.writable && !current.pending
     readonly property bool canArchive: !!archiveTarget?.writable && !archiveTarget.pending &&
         (!!archiveTarget.gmail || !!archiveTarget.canArchive) && !archiveTarget.trash
@@ -793,8 +797,9 @@ Pane {
     function ensure() {
         if (!visible || !app.visible || app.settingsOpen || !service || service.foregroundBusy || (drafts && syncing) || busy || localEditor) return
         if (!account && service.accounts.length && app.restoreConnectedTabs()) return
-        if (!account || (!unified && !service.accounts.some(a => a.account === account))) {
-            if (service.accounts.length) begin(service.accounts.length === 1 ? service.accounts[0].account : "*")
+        if (!account || (!unified && (!service.accounts.some(a => a.account === account) ||
+                (folder === "inbox" && !drafts && !selecting && (service.accounts.length > 1 || app.focusedAccount))))) {
+            if (service.accounts.length) begin("*")
         } else if (refreshDue && !selecting) {
             refreshDue = false
             request("headers", String(offset), true)
@@ -804,7 +809,10 @@ Pane {
         clear(true)
         notificationTargets = targets
         openNotification = !batch && targets.length === 1
-        account = name
+        // Keep single-account Sync available in Inbox. Selecting the
+        // account itself still opens its full cache and smart folders.
+        account = name === "*" && view === "inbox" && service.accounts.length === 1 && !app.focusedAccount
+            ? service.accounts[0].account : name
         folder = view
         drafts = view === "drafts" || view === "pending"
         app.rememberConnectedTab()
@@ -1030,6 +1038,9 @@ Pane {
             }
             const reason = error === "invalid" ? "" : " " + describe(error)
             feedback.post(qsTr("Change not confirmed. Sync the account to check the result.") + reason, true)
+        } else if (folder === "all" && sent === 1 && current && editQueue[0].key === targetKey(current)
+                   && editQueue[0].change.action === "archive") {
+            feedback.post(qsTr("Archived. Still visible in All mail."), false)
         }
         editQueue = editQueue.slice(sent)
         if (hasQueuedEdits) {
@@ -1568,7 +1579,9 @@ Pane {
                     text: live.selecting ? qsTr("%1 selected").arg(live.picked.length)
                         : live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account)
                         : live.unified ? live.viewName
-                        : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+                        : live.folder === "inbox" ? (live.writable ? qsTr("Inbox") : qsTr("Inbox · Read-only"))
+                        : live.writable ? qsTr("All mail · %1").arg(live.account)
+                        : qsTr("All mail · Read-only · %1").arg(live.account)
                 }
                 Item { Layout.fillWidth: true }
                 Item {

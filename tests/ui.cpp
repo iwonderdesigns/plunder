@@ -1811,6 +1811,10 @@ esac
     else
 #endif
       QTest::keyClick(next.win, Qt::Key_Q, Qt::ControlModifier);
+#ifdef Q_OS_LINUX
+    QTRY_VERIFY(next.item("keepRunning")->hasActiveFocus());
+    next.click("confirmQuit");
+#endif
     QTRY_COMPARE(quit.count(), 1);
     QTRY_VERIFY(!plunder({"status"}));
     QVERIFY2(next.errors.isEmpty(), qPrintable(next.errors.join('\n')));
@@ -1940,6 +1944,47 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void outlookShortcuts() {
+#ifndef Q_OS_LINUX
+    QSKIP("Ctrl+Q is a native menu shortcut on macOS");
+#endif
+    Desktop app;
+    app.theme.setChoice("tokyo-night");
+    QVERIFY(app.open());
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    for (int i = 0; i < 2; ++i)
+      QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    auto *preset = app.item("shortcutPreset");
+    QTRY_VERIFY(preset->isVisible());
+    preset->forceActiveFocus();
+    for (int i = 0; i < 3; ++i)
+      QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(preset->property("currentText").toString(), QString("Outlook"));
+    if (const auto dir = qEnvironmentVariable("PLUNDER_SAFE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(100);
+      QVERIFY(app.win->grabWindow().save(dir + "/outlook.png"));
+    }
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QTest::keyClick(app.win, Qt::Key_U, Qt::ControlModifier);
+    QTRY_VERIFY(app.current("unread").toBool());
+    QTest::keyClick(app.win, Qt::Key_Q, Qt::ControlModifier);
+    QTRY_VERIFY(!app.current("unread").toBool());
+    QTest::keyClick(app.win, Qt::Key_Q, Qt::ControlModifier);
+    QVERIFY(!app.current("unread").toBool());
+    QVERIFY(!app.item("keepRunning")->isVisible());
+    Desktop reopened;
+    reopened.layoutPath = app.layoutPath;
+    QVERIFY(reopened.open());
+    auto *registry = reopened.win->property("commands").value<QObject *>();
+    QCOMPARE(registry->property("markRead").value<QObject *>()->property("sequence").toString(), "Ctrl+Q");
+    QCOMPARE(registry->property("quit").value<QObject *>()->property("sequence").toString(), "");
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+    QVERIFY2(reopened.errors.isEmpty(), qPrintable(reopened.errors.join('\n')));
+  }
+
   void quitStopsService() {
     Desktop app;
     QVERIFY(app.open());
@@ -1951,6 +1996,19 @@ esac
     QVERIFY(QFileInfo::exists(socket));
     QVERIFY(plunder({"status"}));
     QTest::keyClick(app.win, Qt::Key_Q, Qt::ControlModifier);
+#ifdef Q_OS_LINUX
+    QTRY_VERIFY(app.item("keepRunning") && app.item("keepRunning")->hasActiveFocus());
+    QCOMPARE(quit.count(), 0);
+    QVERIFY(plunder({"status"}));
+    if (const auto dir = qEnvironmentVariable("PLUNDER_SAFE_CAPTURE"); !dir.isEmpty())
+      QVERIFY(app.win->grabWindow().save(dir + "/quit.png"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.item("keepRunning")->isVisible());
+    QVERIFY(plunder({"status"}));
+    QTest::keyClick(app.win, Qt::Key_Q, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("keepRunning")->hasActiveFocus());
+    app.click("confirmQuit");
+#endif
     QTRY_COMPARE(quit.count(), 1);
     // Observe shutdown before the test fixture can terminate the service.
     QTRY_VERIFY(!QFileInfo::exists(socket));
@@ -2994,7 +3052,7 @@ case "$2" in
 status)
   if ! test -e retry; then touch retry; echo Storage >&2; exit 1; fi
   echo '{"account":"lab","status":"connected","generation":"v1"}' ;;
-headers) echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":0,"headers":[]}' ;;
+headers|browse) echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":0,"headers":[]}' ;;
 *) exit 1 ;;
 esac
 )SH");
@@ -3019,7 +3077,7 @@ esac
     retry->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(!check->isVisible() && app.item("liveList")->hasActiveFocus());
-    QCOMPARE(app.win->property("activeView").toString(), QString("provider:lab"));
+    QCOMPARE(app.win->property("activeView").toString(), QString("provider:*"));
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
@@ -3215,7 +3273,7 @@ const sender = fs.existsSync('removed') ? 'replacement@example.invalid' : origin
 const row = {account:'lab', generation, id:'held', revision:2, submission:'uncertain',
   subject:'Check delivery', sender:'to@example.invalid', received:1}
 if (command === 'status') emit({account:'lab', generation, sender, identities:[sender], status:'connected'})
-else if (command === 'headers') emit({account, generation, status:'connected', headers:[], total:0, offset:0})
+else if (command === 'headers' || command === 'browse') emit({account, generation, status:'connected', headers:[], total:0, offset:0})
 else if (command === 'draft') {
   const v = JSON.parse(fs.readFileSync(0,'utf8'))
   if (v.action === 'list') {
@@ -4969,7 +5027,7 @@ set -eu
 cd "$PLUNDER_RUNTIME_DIR"
 case "$2" in
   status) echo '{"account":"lab","generation":"v1","status":"connected"}' ;;
-  headers)
+  headers|browse)
     if test -e hold; then
       touch waiting
       while test -e hold; do sleep 0.02; done
@@ -5088,11 +5146,11 @@ case "$2" in
   viewed) cat >> viewed; echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}' ;;
   headers) page ;;
   browse)
-    case "$(cat)" in *'"folder":"all"'*) page; exit ;; esac
+    case "$(cat)" in *'"folder":"all"'*|*'"folder":"inbox"'*) page; exit ;; esac
     echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"other","sender":"Studio","subject":"Starred","received":1798479000}]}' ;;
   poll)
     test "$3" = --desktop
-    test "$(cat)" = '{"account":"lab","folder":"all","offset":0,"query":"","unread":false}'
+    test "$(cat)" = '{"account":"lab","folder":"inbox","offset":0,"query":"","unread":false}'
     commit_page 1
     while test ! -e next; do sleep 0.05; done
     commit_page 2
@@ -5708,6 +5766,7 @@ headers) echo '{"account":"lab","generation":"v1","status":"connected","offset":
 browse)
   data=$(cat)
   case "$data" in
+    *inbox*) echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":0,"headers":[]}' ;;
     *attachments*)
       case "$data" in *Proof.pdf*) touch file-search ;; esac
       echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"proof","sender":"Maya","subject":"Documents","attachment":true,"filenames":"Proof.pdf","received":1798362000}]}' ;;
@@ -5903,6 +5962,159 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
+  void connectedForwardAndArchive() {
+    Desktop app;
+    QVERIFY(QFile(app.dir.filePath("readonly.sqlite")).open(QIODevice::WriteOnly));
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"JS(#!/usr/bin/env node
+const fs = require('node:fs')
+process.chdir(process.env.PLUNDER_RUNTIME_DIR)
+const emit = value => console.log(JSON.stringify(value))
+const input = () => JSON.parse(fs.readFileSync(0,'utf8'))
+const account = {account:'lab', generation:'v1', writable:true, status:'connected'}
+const files = [{part:1,name:'Proof.pdf',size:8192}]
+switch (process.argv[3]) {
+ case 'status': emit({...account,sender:'lab@example.invalid'}); break
+ case 'headers': case 'browse':
+   if(process.argv[3]==='browse') input()
+   emit({...account,offset:0,total:1,headers:[{...account,id:'one',sender:'Maya Chen',
+     subject:'Winter field notes',received:1798472520,gmail:true,inbox:!fs.existsSync('archived')}]})
+   break
+ case 'desktop-read': input(); emit({text:'Here are the proofs.',files}); break
+ case 'edit': {
+   const {action}=input()
+   fs.appendFileSync('moves', action+'\n')
+   if (action==='archive') fs.writeFileSync('archived','')
+   else fs.unlinkSync('archived')
+   emit({updated:1,generation:'v1'})
+   break
+ }
+ case 'draft': {
+   const {action,content,id,revision}=input()
+   if(action==='attach-forward'){
+     if(content.forward.id!=='one' || content.forward.generation!=='v1' || content.forward.files[0].name!=='Proof.pdf') process.exit(1)
+     fs.writeFileSync('requested','')
+     const finish=()=>{
+       if(fs.existsSync('hold')) return setTimeout(finish,20)
+       if(fs.existsSync('fail')) process.exit(1)
+       emit({id,revision:revision+1,added:[{token:'proof',name:'Proof.pdf',size:8192}]})
+     }
+     finish()
+   } else {
+     if(action==='checkpoint') fs.writeFileSync('recovery',JSON.stringify(content))
+     emit({id,revision:revision+1})
+   }
+   break
+ }
+ default: process.exit(1)
+}
+)JS");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    auto *list = app.item("liveList");
+    auto *archive = app.item("liveArchive");
+    QTRY_VERIFY(list->hasActiveFocus() && list->property("count").toInt() == 1);
+    QCOMPARE(app.item("liveTitle")->property("text").toString(), "Inbox");
+    QVERIFY(app.item("liveSync")->isVisible());
+    app.call("navigate", "provider:lab");
+    QTRY_VERIFY(list->hasActiveFocus() && list->property("count").toInt() == 1);
+    QCOMPARE(app.item("liveTitle")->property("text").toString(), "All mail · lab");
+    QTRY_VERIFY(visualChild(list, "providerRow-0"));
+    QCOMPARE(visualChild(list, "providerRow-0")->property("accountName").toString(), "Inbox · lab");
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(app.item("liveForward")->isVisible() && !app.providers.busy());
+    QTRY_VERIFY(archive->isVisible() && archive->isEnabled());
+    QTest::keyClick(app.win, Qt::Key_E);
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("archived")) && !app.providers.busy() &&
+                archive->isVisible() && archive->isEnabled());
+    QCOMPARE(archive->property("text").toString(), "Move to inbox");
+    QCOMPARE(archive->property("hint").toString(), "");
+    QSignalSpy triggered(archive->property("action").value<QObject *>(), SIGNAL(triggered(QObject*)));
+    QTest::keyClick(app.win, Qt::Key_E);
+    QCOMPARE(triggered.count(), 0);
+    const auto capture = [&](const QString &name) {
+      if (const auto dir = qEnvironmentVariable("PLUNDER_SAFE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(app.win->grabWindow().save(dir + "/" + name + ".png"));
+      }
+    };
+    capture("all-mail");
+    app.click("liveArchive");
+    QTRY_VERIFY(!QFile::exists(app.dir.filePath("archived")) && !app.providers.busy());
+    QFile moves(app.dir.filePath("moves"));
+    QVERIFY(moves.open(QIODevice::ReadOnly));
+    QCOMPARE(moves.readAll(), "archive\ninbox\n");
+    QTRY_VERIFY(app.item("liveForward")->isEnabled());
+    app.click("liveForward");
+    auto *include = app.item("includeOriginalFiles");
+    auto *omit = app.item("omitOriginalFiles");
+    auto *to = app.item("draftTo");
+    auto *body = app.item("draftBody");
+    QTRY_VERIFY(include && include->isVisible() && to->hasActiveFocus());
+    QCOMPARE(include->height(), 36.);
+    QCOMPARE(omit->height(), 36.);
+    to->setProperty("text","proof@example.invalid");
+    auto *send = app.item("sendConnected");
+    QVERIFY(send->isVisible() && !send->isEnabled());
+    QVERIFY(!QFile::exists(app.dir.filePath("requested")));
+    capture("forward");
+    app.win->resize(640,480);
+    QTRY_VERIFY(omit->mapToScene({}).x()+omit->width() <= 640 && body->height() > 20);
+    capture("forward-small");
+    QFile gate(app.dir.filePath("hold")), fail(app.dir.filePath("fail"));
+    QVERIFY(gate.open(QIODevice::WriteOnly) && fail.open(QIODevice::WriteOnly));
+    gate.close();
+    fail.close();
+    QTRY_VERIFY(include->isEnabled());
+    body->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Tab);
+    QTRY_VERIFY(include->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("requested")));
+    QVERIFY(!send->isEnabled() && !omit->isEnabled());
+    body->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_X);
+    QVERIFY(body->property("text").toString().startsWith("x"));
+    QVERIFY(gate.remove());
+    QTRY_VERIFY(include->isEnabled() && app.item("draftStatus")->property("text").toString().contains("original"));
+    QVERIFY(!send->isEnabled() && body->property("text").toString().startsWith("x"));
+    capture("forward-failed");
+    QVERIFY(fail.remove());
+    QVERIFY(QFile::remove(app.dir.filePath("requested")));
+    QVERIFY(gate.open(QIODevice::WriteOnly));
+    gate.close();
+    QTRY_VERIFY(include->isEnabled());
+    app.click("includeOriginalFiles");
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("requested")));
+    body->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Y);
+    QVERIFY(gate.remove());
+    QTRY_VERIFY(!include->isVisible() && send->isEnabled());
+    QCOMPARE(app.item("draftFiles")->property("count").toInt(),1);
+    auto recovery = [&] {
+      QFile file(app.dir.filePath("recovery"));
+      return file.open(QIODevice::ReadOnly) ? QJsonDocument::fromJson(file.readAll()).object() : QJsonObject{};
+    };
+    QTRY_VERIFY(recovery()["body"].toString().startsWith("xy") && recovery()["files"].toArray().size()==1);
+    QVERIFY(recovery()["forward"].toObject().isEmpty());
+    capture("included");
+    QTest::keyClick(app.win,Qt::Key_Escape);
+    QTRY_VERIFY(app.item("discardDraft")->isVisible());
+    app.click("discardDraft");
+    app.win->resize(1440,1024);
+    QTRY_VERIFY(!body->isVisible() && !app.providers.busy() && app.item("liveForward")->isVisible());
+    app.click("liveForward");
+    QTRY_VERIFY(omit->isVisible() && omit->isEnabled());
+    to->setProperty("text","proof@example.invalid");
+    app.click("omitOriginalFiles");
+    QTRY_VERIFY(send->isEnabled());
+    QCOMPARE(app.item("draftFiles")->property("count").toInt(),0);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void liveMailbox() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
@@ -5979,6 +6191,8 @@ esac
     auto *body = app.item("liveBody");
     QTRY_VERIFY(list && list->hasActiveFocus() && !app.providers.busy());
     QCOMPARE(list->property("count").toInt(), 0);
+    app.call("navigate", "provider:lab");
+    QTRY_VERIFY(list->hasActiveFocus() && !app.providers.busy());
     app.click("liveSync");
     QTRY_COMPARE(list->property("count").toInt(), 1);
     QVERIFY(!QFileInfo::exists(app.dir.filePath("fetched")));
@@ -6263,7 +6477,7 @@ esac
     QVERIFY(filter.open(QIODevice::ReadOnly));
     QCOMPARE(filter.readAll().trimmed(), QByteArray(R"({"folder":"stars","offset":0,"query":"","unread":false})"));
     filter.close();
-    app.call("navigate", "provider:*");
+    app.call("navigate", "live:archive");
     QTRY_COMPARE(list->property("count").toInt(), 2);
     QFile delay(app.dir.filePath("delay"));
     QVERIFY(delay.open(QIODevice::WriteOnly));

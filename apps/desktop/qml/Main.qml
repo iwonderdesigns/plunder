@@ -120,6 +120,7 @@ ApplicationWindow {
     onLockedChanged: {
         if (!initialized) return
         if (locked) {
+            quitPrompt.close()
             selection.clear()
             const present = visible && visibility !== Window.Minimized
             hide()
@@ -387,7 +388,7 @@ ApplicationWindow {
     readonly property var unifiedAccounts: focusedAccount ? [focusedAccount] : providers?.accounts ?? []
     readonly property int providerUnread: unifiedAccounts.reduce((n, row) => n + (row.inboxUnread ?? row.unread ?? 0), 0)
     readonly property var views: awaitingAccounts ? [] : connected ? [
-        {key: "provider:*", name: focusedAccount ? qsTr("Focus · %1").arg(focusedAccount.focusSender || focusedAccount.focusLabel || focusedAccount.account) : qsTr("Unified inbox"), icon: "inbox"},
+        {key: "provider:*", name: focusedAccount ? qsTr("Focus · %1").arg(focusedAccount.focusSender || focusedAccount.focusLabel || focusedAccount.account) : providers.accounts.length === 1 ? qsTr("Inbox") : qsTr("Unified inbox"), icon: "inbox"},
         {key: "live:stars", name: qsTr("Starred"), icon: "star"},
         {key: "live:drafts", name: qsTr("Drafts"), icon: "file"},
         ...(providers.accounts.some(a => a.sender || a.pendingCount) ?
@@ -820,6 +821,40 @@ ApplicationWindow {
         if (action !== "undo") args.target = target(current)
         sendCommand(args)
     }
+    function askToQuit() {
+        if (!quitPrompt.visible) quitPrompt.open()
+    }
+    Sheet {
+        id: quitPrompt
+        onOpened: keepRunning.forceActiveFocus(Qt.TabFocusReason)
+        contentItem: ColumnLayout {
+            spacing: 16
+            Ink { Layout.fillWidth: true; styleName: "heading"; text: qsTr("Quit Plunder?") }
+            Ink {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Quitting stops mail sync and notifications until you reopen Plunder. If you quit now, Ctrl+Q will quit without asking next time.")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: 8
+                Tool {
+                    objectName: "confirmQuit"
+                    framed: true
+                    text: qsTr("Quit Plunder")
+                    enabled: registry.quit.available
+                    onClicked: { quitPrompt.close(); registry.confirmKeyboardQuit() }
+                }
+                Tool {
+                    id: keepRunning
+                    objectName: "keepRunning"
+                    primary: true
+                    text: qsTr("Keep running")
+                    onClicked: quitPrompt.close()
+                }
+            }
+        }
+    }
     function quitService() {
         if (disconnected) Qt.quit()
         else if (!backend.shutdown()) toast.show(qsTr("Mailbox busy. Try again."), false)
@@ -987,7 +1022,7 @@ ApplicationWindow {
         if (key.startsWith("provider:") && key !== "provider:*") return accountLabel(key.slice(9))
         return views.find(v => v.key === key)?.name ?? ""
     }
-    readonly property bool mailActive: !draftReview.visible && !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !list.popupOpen && !workspace.popupOpen
+    readonly property bool mailActive: !quitPrompt.visible && !draftReview.visible && !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !list.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
