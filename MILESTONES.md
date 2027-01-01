@@ -139,6 +139,7 @@
 - Linux Qt compared with Light Compose at 800 × 680, including the connected account selector, snippet picker and comparison sheets. The connected toolbar also includes attachment, spell and editor controls.
 - The host registers Studio, Travel and Receipts tracking commands for Follow-ups. Send guards expose no mailbox commands.
 - Follow-ups preferences offer a separate Tracking commands switch. The command list follows the active connection and bundled reminder scope.
+- Approval checks the current command definition, generation, previous label and reminder. A missing worker rolls back both writes. Tests cover removal, replay and account isolation.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

@@ -35,3 +35,35 @@ impl Profile {
         })
     }
 }
+
+#[test]
+fn review_and_apply_tracking_command() {
+    let mut p = sync::fixtures::profile();
+    p.pull("a", &mut sync::fixtures::complete("Trip")).unwrap();
+    let mut config = json!({"action":"follow-up-commands","enabled":true,"scope":Plugin::connected_reminder_scope(),"generation":p.generation("a").unwrap()});
+    p.manage("a", &config).unwrap();
+    assert!(p.commands("b").unwrap().is_empty());
+    let command = p.commands("a").unwrap()[1];
+    let mut request = json!({"action":"follow-up","scope":config["scope"],"generation":config["generation"],"id":"same",
+        "due":chrono::Utc::now().timestamp()+3600,"previous":0,"previousLabel":"","waiting":true,"command":command});
+    let row = |p: &Profile| p.browse("a", 0, "all", "", false).unwrap()["headers"][0].clone();
+    assert_eq!(p.manage("a", &request), Err(Error::Invalid));
+    request["approved"] = json!(true);
+    config["enabled"] = json!(false);
+    p.manage("a", &config).unwrap();
+    assert_eq!(p.manage("a", &request), Err(Error::Stale));
+    config["enabled"] = json!(true);
+    p.manage("a", &config).unwrap();
+    assert_eq!(p.manage("a", &request), Err(Error::Invalid)); // worker unavailable
+    assert_eq!(row(&p)["label"], "");
+    assert_eq!(row(&p)["reminder"], 0);
+    p.reminder = Some(|input| {
+        let v: Value = serde_json::from_str(input).unwrap();
+        Some(json!([{"account":"connected","thread":"selected","time":v["reminder"]["time"],"done":false}]).to_string())
+    });
+    p.manage("a", &request).unwrap();
+    assert_eq!(row(&p)["label"], "Travel");
+    assert_eq!(row(&p)["reminder"], request["due"]);
+    assert_eq!(row(&p)["waiting"], true);
+    assert_eq!(p.manage("a", &request), Err(Error::Stale));
+}

@@ -266,6 +266,30 @@ impl Profile {
         if Some(previous) != v["previous"].as_i64() {
             return Err(Error::Stale);
         }
+        if let Some(review) = v.get("command") {
+            let command = self
+                .commands(a)?
+                .iter()
+                .find(|c| json!(c) == *review)
+                .ok_or(Error::Stale)?;
+            if due == 0 || v["waiting"] != command.waiting || v["approved"] != true {
+                return Err(Error::Invalid);
+            }
+            let label: String = tx.query_row(
+                "SELECT local_label FROM mail_view WHERE owner=? AND id=?",
+                params![a, id],
+                |r| r.get(0),
+            )?;
+            if v["previousLabel"] != label {
+                return Err(Error::Stale);
+            }
+            // Roll back the label together with the reminder if authorization
+            // or the worker fails later in this transaction.
+            tx.execute(
+                "INSERT OR REPLACE INTO local_labels VALUES(?,?,?)",
+                params![a, id, command.label],
+            )?;
+        }
         if due == 0 {
             if previous == 0 {
                 return Err(Error::Stale);
