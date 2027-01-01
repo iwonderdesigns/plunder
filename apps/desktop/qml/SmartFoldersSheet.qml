@@ -10,6 +10,21 @@ Sheet {
     property string owner: ""
     property string version: ""
     property string problem: ""
+    property int serial: 0
+    property string requested: ""
+    property int matches: -1
+    readonly property string criteria: JSON.stringify([search.text.trim(), onlyUnread.checked])
+    onCriteriaChanged: matches = -1
+    function preview() {
+        if (!ready) return
+        requested = criteria
+        matches = -1
+        problem = ""
+        ++serial
+        if (!mailbox.service.browse(owner, {preview: true, token: String(serial), folder: "all",
+                offset: 0, query: search.text.trim(), unread: onlyUnread.checked}))
+            problem = qsTr("Account busy. Try again.")
+    }
     property bool writing: false
     property var removing: null
     readonly property var folders: mailbox.service?.accounts.find(a => a.account === owner)?.smartFolders ?? []
@@ -34,6 +49,8 @@ Sheet {
     }
     onOpened: name.forceActiveFocus(Qt.TabFocusReason)
     onClosed: {
+        ++serial
+        matches = -1
         name.clear()
         search.clear()
         removing = null
@@ -42,6 +59,13 @@ Sheet {
     Connections {
         target: sheet.mailbox.service
         function onMailReady(operation, account, action, result, error) {
+            if (operation === "preview-smart" && account === sheet.owner && action === String(sheet.serial)) {
+                if (sheet.requested !== sheet.criteria) return
+                if (error || result.generation !== sheet.version || result.total === undefined)
+                    sheet.problem = qsTr("Couldn’t preview. Reopen this account and try again.")
+                else sheet.matches = result.total
+                return
+            }
             if (!sheet.writing || operation !== "manage" || action !== "smart-folder") return
             sheet.writing = false
             if (account !== sheet.owner) return
@@ -119,7 +143,7 @@ Sheet {
                 id: search
                 objectName: "smartSearch"
                 Layout.fillWidth: true
-                placeholderText: qsTr("Sender, subject or body")
+                placeholderText: qsTr("Try from:, subject:, body:, file: or type:")
                 Accessible.name: placeholderText
             }
         }
@@ -135,13 +159,22 @@ Sheet {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             muted: true
-            text: sheet.problem || (sheet.folders.length >= 32 ? qsTr("Remove a folder to add another.") :
+            objectName: "smartCount"
+            text: sheet.problem || (sheet.matches >= 0 ?
+                (sheet.matches === 1 ? qsTr("Matches 1 message now") : qsTr("Matches %1 messages now").arg(sheet.matches)) :
+                sheet.folders.length >= 32 ? qsTr("Remove a folder to add another.") :
                 sheet.mailbox.query === search.text.trim() && onlyUnread.checked === sheet.mailbox.onlyUnread
                 ? (sheet.mailbox.total === 1 ? qsTr("Matches 1 message now") : qsTr("Matches %1 messages now").arg(sheet.mailbox.total))
                 : qsTr("Match all conditions"))
         }
         RowLayout {
             Layout.alignment: Qt.AlignRight
+            Tool {
+                objectName: "previewSmart"
+                text: qsTr("Preview")
+                enabled: sheet.ready && (!!search.text.trim() || onlyUnread.checked)
+                onClicked: sheet.preview()
+            }
             Tool { text: qsTr("Cancel"); framed: true; onClicked: sheet.close() }
             Tool {
                 id: create

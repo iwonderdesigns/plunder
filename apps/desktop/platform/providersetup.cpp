@@ -399,7 +399,10 @@ bool ProviderSetup::savePart(const QString &account, const QVariantMap &options)
 bool ProviderSetup::browse(const QString &account, const QVariantMap &filters) {
   if (pending || account.isEmpty())
     return false;
-  request = {"headers", account, filters.value("selection").toBool() ? "selection" : "filtered"};
+  if (filters.value("preview").toBool())
+    request = {"preview-smart", account, filters.value("token").toString()};
+  else
+    request = {"headers", account, filters.value("selection").toBool() ? "selection" : "filtered"};
   start({"provider", "browse", account},
         QJsonDocument(QJsonObject::fromVariantMap(filters)).toJson(QJsonDocument::Compact));
   return true;

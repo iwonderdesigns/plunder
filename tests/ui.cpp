@@ -5446,6 +5446,12 @@ esac
     QTRY_VERIFY(smartName->hasActiveFocus());
     smartName->setProperty("text", "Proofs");
     QCOMPARE(app.item("smartSearch")->property("text").toString(),QString("se"));
+    app.item("smartSearch")->setProperty("text","subject:proof");
+    app.click("previewSmart");
+    QTRY_COMPARE(app.item("smartCount")->property("text").toString(), QString("Matches 1 message now"));
+    QCOMPARE(field->property("text").toString(),QString("se"));
+    app.item("smartSearch")->setProperty("text","se");
+    smartName->forceActiveFocus(Qt::TabFocusReason);
     if (const auto dir=qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
       QTest::qWait(120);
       const auto center=app.win->contentItem()->boundingRect().center().toPoint();

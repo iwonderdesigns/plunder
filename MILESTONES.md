@@ -121,6 +121,7 @@
 - Synthetic arrivals cover multiple matches, empty and unread-only rules, missing matches and muted senders.
 - Connected search includes known filenames. Use file:proof or type:pdf to narrow the query without fetching remote parts.
 - Search and smart folders support from:, subject: and body:. New-mail alerts evaluate sender and subject conditions on headers. A content-only condition waits for local search.
+- Preview counts matching downloaded messages before saving a folder. Changing the query or unread filter invalidates the displayed preview.
 
 **M5.12 · External editor review**
 
