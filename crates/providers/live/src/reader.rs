@@ -31,7 +31,8 @@ impl Profile {
                     generation: field(row, "generation")?,
                     id: field(row, "id")?,
                 },
-                (false, None) => mailbox::BrowsePage::Headers,
+                (false, None) if v["preview"] == true => mailbox::BrowsePage::Headers,
+                (false, None) => mailbox::BrowsePage::Desktop,
             },
         )
     }
@@ -126,9 +127,14 @@ impl Reader {
         let result = match method {
             "desktop-read" if valid(account) => profile.desktop_read(account, input),
             "browse" if valid(account) || account == "*" => profile.desktop_browse(account, input),
-            "headers" if valid(account) || account == "*" => {
-                profile.headers(account, input.as_i64().ok_or(Error::Invalid)?)
-            }
+            "headers" if valid(account) || account == "*" => profile.browse_rows(
+                account,
+                input.as_i64().ok_or(Error::Invalid)?,
+                "all",
+                "",
+                false,
+                mailbox::BrowsePage::Desktop,
+            ),
             _ => Err(Error::Invalid),
         }?;
         if identity(dir)? != id {

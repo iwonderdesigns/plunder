@@ -15,9 +15,23 @@ After sign-in, close Preferences to see connected mail. Plunder starts in
 restores an existing tab. Select an account in the sidebar to see **All mail**
 across its cached folders. The first import starts automatically.
 Headers appear as each page arrives. Choose an account and press **Sync**
-to refresh it at any time. Opening a folder reads the local cache. The list shows up to 50 messages per page. The search field
-matches sender, subject and downloaded plain text in the current view.
-Press Return to search or use the filter button to show only unread mail.
+to refresh it at any time. Opening a folder reads the local cache. The list shows
+up to 50 messages per page. A preview uses cached plain text when available.
+Showing the list never downloads missing bodies or marks a message read.
+
+Press Return to search the current view. Try `from:maya has:attachment` or
+`subject:"Winter notes" is:unread`. The scope above the list shows where
+Plunder searched. Choose **Search all downloaded mail** to include other
+folders and accounts. With Focus on, the wider search stays within Focus.
+Escape clears the search and returns to the original mailbox. Search uses
+downloaded data, so a missing body or file can still affect the results.
+
+A number beside a message opens its conversation across cached folders in
+that account. Choose **Back** to return to the original list. The list keeps
+one row per message. Starring, moving or labeling a row affects only that
+message unless you explicitly select several. Grouping uses provider thread
+IDs or reply headers received during sync. Messages without that information,
+including older cached headers, may appear separately.
 
 Select a message or press Return to read it. Plunder downloads the body if it is missing.
 Escape cancels a download or returns to the list in narrow windows. A failed
@@ -199,7 +213,13 @@ IMAP needs a writable inbox and JMAP needs a token with write access.
 Revoke credentials at the provider to withdraw its grant. Normal sign-in
 without the explicit edit request restores read-only mode.
 
-After opening a message you can mark it unread again or change its star. Gmail supports archive, return to Inbox, trash
+Hover over a message or focus its row to reveal the checkbox and star.
+Click the star or press **S** to change it without opening the message.
+Right-click a row or press **Shift+F10** for read status, **Move to…** and
+**Local label…**. Moves sync to the account where supported. A local label
+stays on this device and also works with read-only accounts.
+
+Gmail supports archive, return to Inbox, trash
 and restore. The account view lists cached mail across labels, so a moved
 message can remain visible. JMAP moves require writable inbox and destination
 roles and a matching Email state. Standard IMAP moves require MOVE and an unambiguous
@@ -1047,9 +1067,12 @@ quiet hours still apply.
 Open an individual connected mailbox and choose **More → Smart folders…**.
 Give the search a name and enter literal text, enable **Unread only**, or use both.
 Choose **Preview** to count matches before saving. A plain search includes
-sender, subject, downloaded body, known filenames and indexed text. Use one
-prefix to narrow a query, for example `from:alex`, `subject:budget`, `body:agenda`,
-`file:invoice`, `type:pdf` or `content:Winter garden`. Sender and subject matches can
+sender, subject, downloaded body, known filenames and indexed text. Combine
+up to 16 conditions. Each must match. Supported fields include `from:alex`,
+`subject:budget`, `body:agenda`, `file:invoice`, `type:pdf`, `content:Winter garden`,
+`has:attachment`, `is:read`, `is:unread` and `is:starred`. Use double quotes
+to keep a phrase together. Saved searches appear under **Smart folders**
+in the sidebar. Sender and subject matches can
 alert immediately. For up to 24 hours after arrival, unlocked background
 checks can also alert when a cached body, filename or indexed attachment
 matches a folder that existed at arrival. Marking the message read or

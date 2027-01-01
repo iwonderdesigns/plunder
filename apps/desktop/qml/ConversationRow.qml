@@ -1,5 +1,6 @@
 import QtQuick
 import QtQuick.Layouts
+import QtQuick.Controls
 import "controls"
 
 // All layouts share the unread gutter, account identity and trailing actions.
@@ -22,6 +23,14 @@ Rectangle {
     required property bool listFocused
     required property string accountHue
     property bool selecting: false
+    property int actionIndex: -1
+    property bool canStar: false
+    property int threadCount: 0
+    readonly property bool quick: actionIndex >= 0 && !selecting && (hover.hovered || listFocused)
+    signal starRequested()
+    signal menuRequested(point pos)
+    signal conversationRequested()
+    signal checkRequested()
     // Draw bars over the scrubbed sender, subject and preview.
     property bool masked: false
     readonly property int gutter: selecting ? 36 : 24
@@ -48,6 +57,11 @@ Rectangle {
     Accessible.onPressAction: row.activated(false, false)
     HoverHandler { id: hover }
     TapHandler {
+        enabled: row.actionIndex >= 0 && !row.selecting
+        acceptedButtons: Qt.RightButton
+        onTapped: row.menuRequested(point.position)
+    }
+    TapHandler {
         id: tap
         readonly property bool additive: !!(point.modifiers & (Qt.ControlModifier | Qt.MetaModifier))
         property bool held: false
@@ -59,20 +73,40 @@ Rectangle {
         }
         onTapped: {
             if (held) return
-            const checkbox = row.selecting && mark.contains(mark.mapFromItem(row, point.position))
+            const pos = point.position
+            if (row.actionIndex >= 0 && !row.selecting) {
+                if (mark.visible && pos.x < row.gutter && Math.abs(pos.y - mark.y - mark.height / 2) <= 16) {
+                    row.checkRequested()
+                    return
+                }
+                if (thread.visible && thread.contains(thread.mapFromItem(row, pos))) {
+                    row.conversationRequested()
+                    return
+                }
+                if (star.visible && star.opacity > 0 && star.contains(star.mapFromItem(row, pos))) {
+                    if (row.canStar) row.starRequested()
+                    return
+                }
+            }
+            const checkbox = row.selecting && mark.contains(mark.mapFromItem(row, pos))
             row.activated(!!(point.modifiers & Qt.ShiftModifier), additive || checkbox)
         }
     }
     CheckMark {
         id: mark
-        visible: row.selecting
-        on: row.selected
+        visible: row.selecting || row.quick
+        objectName: "rowCheck-" + row.actionIndex
+        on: row.selecting && row.selected
+        Accessible.role: Accessible.CheckBox
+        Accessible.name: qsTr("Select message")
+        Accessible.checked: on
+        Accessible.onPressAction: row.actionIndex >= 0 ? row.checkRequested() : row.activated(false, true)
         anchors.left: parent.left
-        anchors.leftMargin: 9
+        anchors.leftMargin: row.selecting ? 9 : 3
         y: row.singleLine ? (row.height - height) / 2 : row.compact ? 9 : 11
     }
     Rectangle {
-        visible: !row.selecting && !!row.message.unread
+        visible: !mark.visible && !!row.message.unread
         anchors.left: parent.left
         anchors.leftMargin: 8
         y: row.singleLine ? (row.height - 8) / 2 : row.compact ? 14 : 16
@@ -131,12 +165,50 @@ Rectangle {
                 Layout.preferredWidth: row.columns ? 100 : -1
                 Item { visible: row.columns; Layout.fillWidth: true }
                 Glyph { name: "paperclip"; visible: !!row.message.attachment; size: 14; ink: row.quiet }
-                Glyph {
-                    name: "star"
-                    visible: !!row.message.starred
-                    size: 14
-                    filled: true
-                    ink: row.strong ? row.normal : theme.colors["status-warning"]
+                Item {
+                    id: thread
+                    objectName: "rowThread-" + row.actionIndex
+                    visible: row.threadCount > 1 && !row.selecting
+                    implicitWidth: Math.max(32, count.implicitWidth + 12)
+                    implicitHeight: 16
+                    containmentMask: Item { y: -8; width: thread.width; height: 32 }
+                    Accessible.role: Accessible.Button
+                    Accessible.name: qsTr("Show conversation, %1 messages").arg(row.threadCount)
+                    Accessible.onPressAction: row.conversationRequested()
+                    HoverHandler { id: overThread; cursorShape: Qt.PointingHandCursor }
+                    ToolTip.delay: 500
+                    ToolTip.visible: overThread.hovered
+                    ToolTip.text: Accessible.name
+                    Rectangle {
+                        anchors.centerIn: parent
+                        width: parent.width; height: 18; radius: 9
+                        color: Qt.alpha(row.normal, overThread.hovered ? 0.20 : 0.09)
+                        Ink { id: count; anchors.centerIn: parent; styleName: "small"; text: row.threadCount; color: row.normal }
+                    }
+                }
+                Item {
+                    id: star
+                    objectName: "rowStar-" + row.actionIndex
+                    visible: !!row.message.starred || (row.actionIndex >= 0 && !!row.message.writable && !row.selecting)
+                    opacity: row.message.starred || (row.quick && row.canStar) ? 1 : 0
+                    implicitWidth: row.actionIndex >= 0 ? 18 : 14
+                    implicitHeight: 14
+                    containmentMask: Item { x: -7; y: -9; width: 32; height: 32 }
+                    Accessible.ignored: !row.canStar
+                    Accessible.role: Accessible.Button
+                    Accessible.name: row.message.starred ? qsTr("Remove star") : qsTr("Star message")
+                    Accessible.onPressAction: row.starRequested()
+                    HoverHandler { id: overStar; enabled: row.canStar; cursorShape: Qt.PointingHandCursor }
+                    ToolTip.delay: 500
+                    ToolTip.visible: overStar.hovered
+                    ToolTip.text: Accessible.name
+                    Glyph {
+                        anchors.centerIn: parent
+                        name: "star"
+                        size: 14
+                        filled: !!row.message.starred
+                        ink: row.strong ? row.normal : filled ? theme.colors["status-warning"] : row.quiet
+                    }
                 }
                 Ink { text: row.message.time ?? ""; styleName: "time"; color: row.quiet }
             }

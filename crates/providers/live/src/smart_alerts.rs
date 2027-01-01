@@ -3,6 +3,13 @@
 use super::*;
 impl Profile {
     pub(super) fn install_smart_alerts(db: &Connection) -> Result<()> {
+        db.create_scalar_function(
+            "needs_content",
+            1,
+            rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC
+                | rusqlite::functions::FunctionFlags::SQLITE_UTF8,
+            |ctx| Ok(query::needs_content(ctx.get_raw(0).as_str()?)),
+        )?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS pending_matches(
             a TEXT,id TEXT,name TEXT COLLATE NOCASE,expires INTEGER NOT NULL,dirty INTEGER NOT NULL,
             PRIMARY KEY(a,id,name),
@@ -27,8 +34,7 @@ impl Profile {
     pub(super) fn defer_matches(&self, a: &str, id: &str, now: i64) -> Result<()> {
         self.db.execute(
             "INSERT OR IGNORE INTO pending_matches
-          SELECT a,?2,name,?3,0 FROM smart_folders WHERE a=?1 AND query<>'' AND
-          lower(query) NOT LIKE 'from:%' AND lower(query) NOT LIKE 'subject:%'",
+          SELECT a,?2,name,?3,0 FROM smart_folders WHERE a=?1 AND needs_content(query)",
             params![a, id, now + 86400],
         )?;
         Ok(())
@@ -98,9 +104,11 @@ impl Profile {
         )?;
         for query in q.query_map(params![a, id], |r| r.get::<_, String>(0))? {
             let query = query?;
-            let (predicate, term) = mailbox::search_predicate(&query, false);
+            let Some((predicate, term)) = query::predicate(&query, false) else {
+                continue;
+            };
             let sql = format!(
-                "SELECT EXISTS(SELECT 1 FROM mail_view h WHERE h.owner=?1 AND h.id=?2 AND ({predicate}))"
+                "SELECT EXISTS(SELECT 1 FROM mail_view h WHERE h.owner=?1 AND h.id=?2 AND ?3<>'' AND ({predicate}))"
             );
             if self
                 .db
@@ -156,6 +164,14 @@ mod tests {
     fn overlapping_matches_and_header_hits_do_not_replay() {
         for (queries, count) in [
             (["body:winter", "garden"], 1),
+            (
+                ["subject:next body:winter", "subject:missing body:garden"],
+                1,
+            ),
+            (
+                ["subject:next body:absent", "subject:missing body:winter"],
+                0,
+            ),
             (["subject:next", "garden"], 0),
         ] {
             let p = arrival(&queries);

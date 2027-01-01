@@ -25,6 +25,7 @@ mod macros;
 mod mailbox;
 mod pages;
 mod policy;
+mod query;
 mod reader;
 mod reminders;
 mod search;

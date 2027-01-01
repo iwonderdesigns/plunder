@@ -5962,6 +5962,148 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
+  void connectedDailyMail() {
+    Desktop app;
+    QVERIFY(QFile(app.dir.filePath("readonly.sqlite")).open(QIODevice::WriteOnly));
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"JS(#!/usr/bin/env node
+const fs = require('node:fs')
+process.chdir(process.env.PLUNDER_RUNTIME_DIR)
+const emit = value => console.log(JSON.stringify(value))
+const input = () => JSON.parse(fs.readFileSync(0,'utf8'))
+const account = {account:'lab', generation:'v1', writable:true, status:'connected'}
+const row = {...account,id:'one',sender:'Maya Chen',subject:'Winter field notes',received:1798472520,
+  gmail:true,inbox:true,conversationCount:2,starred:fs.existsSync('starred'),unread:true,
+  preview:'The new proofs are ready for review. Can we meet on Friday?'}
+const second = {...account,id:'two',sender:'Leo Park',subject:'Studio time',received:1798472400,gmail:true,inbox:true}
+switch(process.argv[3]){
+ case 'status': emit({...account,smartFolders:[{name:'Proofs',query:'subject:proof',unread:false}]}); break
+ case 'headers': case 'browse': {
+   const {folder,query}=process.argv[3]==='browse'?input():{folder:'all'}
+   const reply={...row,id:'three',subject:'Re: Winter field notes',inbox:false,attachment:true}
+   const headers=folder==='conversation' && JSON.parse(query).id==='one' ? [row,reply] :
+     query ? (folder==='all' && query==='from:maya has:attachment' ? [reply] : []) : [row,second]
+   emit({...account,account:process.argv[4],offset:0,total:headers.length,headers,queryError:query==='xyz:unknown'})
+   break
+ }
+ case 'desktop-read': input(); fs.writeFileSync('fetched',''); emit({text:'Body'}); break
+ case 'edit': {
+   const {ids,action}=input()
+   if(ids[0]!=='one') process.exit(1)
+   if(fs.existsSync('fail')) { fs.writeFileSync('rejected',''); process.exit(1) }
+   if(action==='star') fs.writeFileSync('starred','')
+   else if(action==='unstar') fs.unlinkSync('starred')
+   const finish=()=>fs.existsSync('hold') ? setTimeout(finish,20) : emit({updated:1,generation:'v1'})
+   finish()
+   break
+ }
+ default: process.exit(1)
+}
+)JS");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice(qEnvironmentVariable("PLUNDER_DAILY_THEME", "light"));
+    QVERIFY(app.open());
+    app.win->resize(1440, 1024);
+    auto *list = app.item("liveList");
+    auto *field = app.item("liveSearch");
+    const auto capture = [&](const QString &name) {
+      if (const auto dir = qEnvironmentVariable("PLUNDER_DAILY_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(app.win->grabWindow().save(dir + "/" + name + ".png"));
+      }
+    };
+    const auto clickRow = [&](const QString &name) {
+      QTRY_VERIFY(visualChild(list, name) && visualChild(list, name)->isVisible());
+      auto *item = visualChild(list, name);
+      QTest::mouseClick(app.win, Qt::LeftButton, {}, item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    QTRY_VERIFY(list->hasActiveFocus() && list->property("count").toInt() == 2);
+    QTRY_VERIFY(visualChild(list, "providerRow-0"));
+    QCOMPARE(visualChild(list, "providerRow-0")->height(), 96);
+    capture("inbox");
+    app.win->resize(800, 1000);
+    QTRY_VERIFY(app.win->property("narrow").toBool());
+    app.providers.serviceProgress(true, 10, false, false);
+    QVERIFY(QFile(app.dir.filePath("hold")).open(QIODevice::WriteOnly));
+    QTest::keyClick(app.win, Qt::Key_S);
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("starred")));
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    QVERIFY(QFile::remove(app.dir.filePath("hold")));
+    app.providers.serviceProgress(false, 10, false, false);
+    QTRY_VERIFY(!app.providers.busy() && !app.providers.editBusy());
+    QTest::keyClick(app.win, Qt::Key_Up);
+    clickRow("rowStar-0");
+    QTRY_VERIFY(!QFile::exists(app.dir.filePath("starred")) && !app.providers.busy() && !app.providers.editBusy());
+    QTRY_VERIFY(list->hasActiveFocus());
+    clickRow("rowCheck-0");
+    QTRY_COMPARE(app.item("liveTitle")->property("text").toString(), "1 selected");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(list->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_F10, Qt::ShiftModifier);
+    QTRY_VERIFY(app.popupVisible("rowActions"));
+    capture("menu");
+    app.click("rowMove");
+    QTRY_VERIFY(app.popupVisible("moveMessage"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("moveMessage"));
+    app.win->resize(800, 1000);
+    capture("list");
+    clickRow("rowThread-0");
+    QTRY_VERIFY(app.item("threadBack")->isVisible() && list->property("count").toInt() == 2);
+    QTRY_COMPARE(visualChild(list, "providerRow-1")->property("subject").toString(), "Re: Winter field notes");
+    capture("conversation");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.item("threadBack")->isVisible() && list->hasActiveFocus() && !app.providers.busy());
+    app.win->resize(640, 480);
+    const auto search = [&](const QString &query) {
+      field->forceActiveFocus();
+      field->setProperty("text", query);
+      QTest::keyClick(app.win, Qt::Key_Return);
+      QTRY_VERIFY(!app.providers.busy());
+    };
+    auto *empty = app.item("liveEmpty");
+    field->forceActiveFocus();
+    QTRY_VERIFY(app.item("liveScope")->isVisible() && app.item("liveScope")->width() > 240);
+    app.click("liveScope");
+    QTRY_VERIFY(app.popupVisible("liveScopeMenu"));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("liveScopeMenu"));
+    search("xyz:unknown");
+    QTRY_COMPARE(empty->property("actionText").toString(), "Edit search");
+    search("from:maya has:attachment");
+    QTRY_COMPARE(empty->property("actionText").toString(), "Search all downloaded mail");
+    capture("empty-small");
+    app.win->resize(1440, 1024);
+    capture("empty");
+    QVERIFY(QMetaObject::invokeMethod(empty, "action"));
+    QTRY_COMPARE(list->property("count").toInt(), 1);
+    QCOMPARE(field->property("text").toString(), "from:maya has:attachment");
+    capture("search");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_COMPARE(list->property("count").toInt(), 2);
+    QCOMPARE(field->property("text").toString(), "");
+    app.call("navigate", "smart:lab:Proofs");
+    QTRY_COMPARE(field->property("text").toString(), "subject:proof");
+    QTRY_COMPARE(app.item("liveTitle")->property("text").toString(), "Proofs");
+    app.call("navigate", "provider:*");
+    QTRY_VERIFY(list->hasActiveFocus() && list->property("count").toInt() == 2);
+    QVERIFY(QFile(app.dir.filePath("fail")).open(QIODevice::WriteOnly));
+    QTest::keyClick(app.win, Qt::Key_S);
+    const auto starred = [&] {
+      auto *live = app.win->property("connectedMail").value<QObject *>();
+      return live->property("current").value<QJSValue>().property("starred").toBool();
+    };
+    QVERIFY(starred());
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("rejected")) && !starred());
+    QTRY_VERIFY(!app.providers.busy() && !app.providers.editBusy());
+    QCOMPARE(list->property("currentIndex").toInt(), 0);
+    QVERIFY(!QFile::exists(app.dir.filePath("fetched")));
+    QVERIFY(app.errors.isEmpty());
+  }
+
   void connectedForwardAndArchive() {
     Desktop app;
     QVERIFY(QFile(app.dir.filePath("readonly.sqlite")).open(QIODevice::WriteOnly));
@@ -6068,7 +6210,12 @@ switch (process.argv[3]) {
     QVERIFY(gate.open(QIODevice::WriteOnly) && fail.open(QIODevice::WriteOnly));
     gate.close();
     fail.close();
-    QTRY_VERIFY(include->isEnabled());
+    // The automatic checkpoint briefly disables Include files. Exercise
+    // Tab after the edited recipient is saved, even on a slow test host.
+    auto *editor = app.win->findChild<QObject *>("draftEditor");
+    QVERIFY(editor);
+    QTRY_VERIFY(!editor->property("recovery").toString().isEmpty() &&
+                editor->property("recovery") == editor->property("wanted") && include->isEnabled());
     body->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_Tab);
     QTRY_VERIFY(include->hasActiveFocus());
@@ -6214,7 +6361,7 @@ switch (process.argv[3]) {
     QVERIFY(body->property("text").toString().contains("Review"));
     QTest::keyClick(app.win, Qt::Key_S);
     QTRY_VERIFY(app.item("liveStar")->property("filled").toBool());
-    QVERIFY(QFileInfo::exists(app.dir.filePath("starred")));
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("starred")));
     QCOMPARE(app.ids(), sample);
     app.click("liveLabel");
     QTest::keyClick(app.win, Qt::Key_Return);

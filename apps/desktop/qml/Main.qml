@@ -387,6 +387,12 @@ ApplicationWindow {
     readonly property var focusedAccount: providers?.accounts.find(a => a.focused)
     readonly property var unifiedAccounts: focusedAccount ? [focusedAccount] : providers?.accounts ?? []
     readonly property int providerUnread: unifiedAccounts.reduce((n, row) => n + (row.inboxUnread ?? row.unread ?? 0), 0)
+    readonly property var savedFolders: (providers?.accounts ?? []).reduce((folders, row) => folders.concat(
+        (row.smartFolders ?? []).map(f => ({
+            key: "smart:" + row.account + ":" + f.name, account: row.account, filter: f,
+            name: providers.accounts.length > 1 ? qsTr("%1 · %2").arg(f.name).arg(row.account) : f.name,
+            icon: "folder"
+        }))), [])
     readonly property var views: awaitingAccounts ? [] : connected ? [
         {key: "provider:*", name: focusedAccount ? qsTr("Focus · %1").arg(focusedAccount.focusSender || focusedAccount.focusLabel || focusedAccount.account) : providers.accounts.length === 1 ? qsTr("Inbox") : qsTr("Unified inbox"), icon: "inbox"},
         {key: "live:stars", name: qsTr("Starred"), icon: "star"},
@@ -405,6 +411,7 @@ ApplicationWindow {
             key: "provider:" + row.account, name: row.account, icon: "mail", hue: accountHue(row.account),
             section: i === 0 ? qsTr("Accounts") : ""
         })),
+        ...savedFolders.map((row, i) => Object.assign({section: i === 0 ? qsTr("Smart folders") : ""}, row)),
         ...labels.map((row, i) => ({key: "live:label:" + row.name, name: row.name,
             icon: row.icon, hue: row.hue, section: i === 0 ? qsTr("Local labels") : ""}))
     ] : [
@@ -441,6 +448,7 @@ ApplicationWindow {
         return m.folder === key || (m.folder !== "trash" && m.label === key)
     }
     function countFor(key) {
+        if (key.startsWith("smart:")) return ""
         if (key === "provider:*") return providerUnread ? String(providerUnread) : ""
         if (key.startsWith("provider:")) {
             const row = providers.accounts.find(a => a.account === key.slice(9))
@@ -687,7 +695,9 @@ ApplicationWindow {
         if (key.startsWith("provider:")) { openProvider(key.slice(9)); return }
         if (connected) {
             drawer.close()
-            if (key === "inbox" || key.startsWith("live:")) live.begin("*", key === "inbox" ? key : key.slice(5))
+            const saved = savedFolders.find(row => row.key === key)
+            if (saved) live.begin(saved.account, "all", [], false, Object.assign({savedKey:key}, saved.filter))
+            else if (key === "inbox" || key.startsWith("live:")) live.begin("*", key === "inbox" ? key : key.slice(5))
             return
         }
         if (agenda && agendaViews.some(v => v.key === key)) {
@@ -1019,6 +1029,7 @@ ApplicationWindow {
         return index < 0 ? "" : qsTr("Account %1").arg(index + 1)
     }
     function maskedName(key) {
+        if (key.startsWith("smart:")) return qsTr("Smart folder")
         if (key.startsWith("provider:") && key !== "provider:*") return accountLabel(key.slice(9))
         return views.find(v => v.key === key)?.name ?? ""
     }

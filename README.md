@@ -101,7 +101,9 @@ Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift
 
 Click a conversation to select it alone. Hold Shift and press Up or Down to extend or shrink the range from that conversation. Shift+click or press and hold another row to select everything between the two, including both ends. Command+click (Ctrl+click on Linux) adds or removes individual conversations. In selection mode, click a checkbox or press Space to toggle a row.
 
-With the conversation list visible, press **Command+A** (**Ctrl+A** on Linux) to select every conversation on the loaded page. In a text field, the shortcut selects the text. For connected mail with more results, choose **Select all** followed by the matching count to include up to 5,000 messages. Press **E** to archive the selected conversations. Escape or **Done** clears the selection.
+In connected mail, hover over a row or focus it to select or star a message. Right-click or press **Shift+F10** for filing options. A number opens related messages in the same account. Each row still represents one message. Search the current view with `from:maya has:attachment` or widen the scope to downloaded mail.
+
+With the list visible, press **Command+A** (**Ctrl+A** on Linux) to select every row on the loaded page. In a text field, the shortcut selects the text. For connected mail with more results, choose **Select all** followed by the matching count to include up to 5,000 messages. Press **E** to archive the selection. Escape or **Done** clears the selection.
 
 In sample mail, **Select conversations** also enters selection mode. Use the toolbar to archive, move to trash, mark read or unread, or label up to 100 messages. Undo reverses the last move as a group.
 
@@ -448,7 +450,8 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and Archive and Reply buttons on alerts (Tray-Notifications)
 - Full sender styling, clickable links, trusted sender and domain controls, and inline attachment previews (section 8, Mail content and trust)
 - In-place rich rendering, continuous spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
-- Multi-account smart folders, advanced query editing, document text results and search history
+- Multi-account smart folders, advanced query editing, document text results and search history. Connected smart folders are saved per account.
+- Arbitrary provider folders and conversation-wide actions. Connected mail shows related messages across cached folders and supports moves to provider roles such as Archive.
 - Pinned and detachable tabs, independent split views, configurable gestures and a desktop activity view. The [connected edit history](docs/read-only-alpha.md#connected-edit-history) is available through the service command
 - Inline mail result rows and provider matches in the palette (section 6, Search and command palette)
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields and real sender photos (sections 5 and 6)

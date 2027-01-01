@@ -21,6 +21,7 @@ pub struct State {
 pub struct Header {
     pub id: String,
     pub received: i64,
+    pub thread_id: String,
     pub message_id: String,
     pub references: String,
     pub sender: String,
@@ -30,6 +31,19 @@ pub struct Header {
     pub reply_to: String,
     pub recipients: String,
     pub labels: Vec<String>,
+}
+impl Header {
+    fn conversation_key(&self) -> Option<String> {
+        if !self.thread_id.is_empty() && self.thread_id.len() <= 512 {
+            return Some(format!("provider:{}", self.thread_id));
+        }
+        // References lists the root first. Never group by a common subject.
+        self.references
+            .split_ascii_whitespace()
+            .chain(std::iter::once(self.message_id.trim()))
+            .find(|v| v.starts_with('<') && v.ends_with('>') && v.contains('@') && v.len() <= 512)
+            .map(|id| format!("mid:{id}"))
+    }
 }
 // Only private desktop pipes carry the preview. Normal CLI diagnostics
 // retain the counts-only format even when the same sync code is used.
@@ -107,13 +121,10 @@ impl<'a> Alerts<'a> {
         }
         let sender = h.sender.to_ascii_lowercase();
         let subject = h.subject.to_ascii_lowercase();
-        if folders.iter().any(|q| match mailbox::search_term(q) {
-            ("from", term) => sender.contains(term),
-            ("subject", term) => subject.contains(term),
-            ("", term) => sender.contains(term) || subject.contains(term),
-            // A new header cannot establish an attachment or body match.
-            _ => false,
-        }) {
+        if folders
+            .iter()
+            .any(|q| query::matches_header(q, &sender, &subject, h))
+        {
             self.record("all", muted, h)
         }
     }
@@ -177,12 +188,13 @@ impl View {
             return None;
         }
         profile
-            .browse(
+            .browse_rows(
                 &self.account,
                 self.offset,
                 &self.folder,
                 &self.query,
                 self.unread,
+                mailbox::BrowsePage::Desktop,
             )
             .ok()
     }
@@ -530,6 +542,17 @@ impl Profile {
                     "INSERT OR REPLACE INTO reply_headers VALUES(?,?,?,?)",
                     params![a, h.id, h.reply_to, h.recipients],
                 )?;
+                if let Some(key) = h.conversation_key() {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO conversation_keys VALUES(?,?,?)",
+                        params![a, h.id, key],
+                    )?;
+                } else {
+                    tx.execute(
+                        "DELETE FROM conversation_keys WHERE a=? AND id=?",
+                        params![a, h.id],
+                    )?;
+                }
                 Self::set_star(&tx, a, &h.id, h.starred)?;
                 if h.message_id.contains("@plunder.invalid") {
                     tx.execute("UPDATE sent_actions SET anchor=? WHERE a=? AND mid=?

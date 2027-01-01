@@ -113,7 +113,7 @@ Item {
 
     readonly property Command next: Command {
         commandId: "conversation.next"
-        text: qsTr("Next conversation")
+        text: registry.app.connected ? qsTr("Next message") : qsTr("Next conversation")
         defaultSequence: "J"
         repeat: true
         enabled: registry.app.connected ? registry.app.connectedMail.canNavigate &&
@@ -123,7 +123,7 @@ Item {
     }
     readonly property Command previous: Command {
         commandId: "conversation.previous"
-        text: qsTr("Previous conversation")
+        text: registry.app.connected ? qsTr("Previous message") : qsTr("Previous conversation")
         defaultSequence: "K"
         repeat: true
         enabled: registry.app.connected ? registry.app.connectedMail.canNavigate && registry.app.connectedMail.position > 0 :
@@ -133,7 +133,7 @@ Item {
     readonly property Command open: Command {
         commandId: "conversation.open"
         scope: "list"
-        text: qsTr("Open conversation")
+        text: registry.app.connected ? qsTr("Open message") : qsTr("Open conversation")
         defaultSequence: "Enter"
         enabled: registry.app.connected ? registry.app.connectedMail.canNavigate && !!registry.mail : registry.selected
         onTriggered: registry.app.openRow(registry.app.position)
@@ -143,7 +143,7 @@ Item {
         text: registry.mail?.starred ? qsTr("Remove star") : qsTr("Star")
         description: qsTr("Star or remove star")
         defaultSequence: "S"
-        enabled: registry.selected
+        enabled: registry.app.connected ? registry.app.connectedMail.canStarTarget : registry.selected
         onTriggered: registry.app.perform("star")
     }
     readonly property Command archive: Command {
@@ -201,7 +201,7 @@ Item {
     readonly property Command label: Command {
         commandId: "message.label"
         text: registry.app.connected ? qsTr("Local label") : qsTr("Label")
-        enabled: registry.app.connected ? registry.app.connectedMail.canLabel : registry.selected && !registry.draft
+        enabled: registry.app.connected ? registry.app.connectedMail.canApplyLabel : registry.selected && !registry.draft
         onTriggered: source => registry.app.perform("label", {label: source.modelData.name})
     }
     readonly property Command removeLabel: Command {

@@ -1,49 +1,8 @@
 use super::*;
 
-pub(super) fn search_term(query: &str) -> (&str, &str) {
-    if let Some((prefix, value)) = query.split_once(':') {
-        for key in ["from", "subject", "body", "file", "type", "content"] {
-            if prefix.eq_ignore_ascii_case(key) && !value.trim().is_empty() {
-                return (key, value.trim());
-            }
-        }
-    }
-    ("", query)
-}
-
-pub(super) fn search_predicate(query: &str, attachments: bool) -> (String, &str) {
-    // Only predefined predicates enter SQL. The value stays a bound
-    // parameter for counts, page reads, anchors and bulk selections.
-    let file_name = "EXISTS(SELECT 1 FROM manifests m,json_each(m.files) f
-            WHERE m.a=h.owner AND m.id=h.id AND instr(lower(json_extract(f.value,'$.name')),lower(?3))>0)";
-    let file_type = "EXISTS(SELECT 1 FROM manifests m,json_each(m.files) f
-            WHERE m.a=h.owner AND m.id=h.id AND lower(substr(json_extract(f.value,'$.name'),-length(?3)-1))='.'||lower(?3))";
-    let body_match = "EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0)";
-    let indexed = "EXISTS(SELECT 1 FROM attachment_text t WHERE t.a=h.owner AND t.id=h.id AND instr(lower(t.content),lower(?3))>0)";
-    let general = format!(
-        "instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0 OR {file_name} OR {indexed} OR {}",
-        if attachments { "0" } else { body_match }
-    );
-    let (key, term) = search_term(query);
-    let (predicate, query) = match key {
-        "from" => ("instr(lower(h.sender),lower(?3))>0", term),
-        "subject" => ("instr(lower(h.subject),lower(?3))>0", term),
-        "body" => (body_match, term),
-        "content" => (indexed, term),
-        "file" => (file_name, term),
-        "type" => (
-            file_type,
-            term.strip_prefix('.')
-                .filter(|s| !s.is_empty())
-                .unwrap_or(term),
-        ),
-        _ => (general.as_str(), query),
-    };
-    (predicate.to_owned(), query)
-}
-
 pub(super) enum BrowsePage<'a> {
     Headers,
+    Desktop,
     Around {
         owner: &'a str,
         generation: &'a str,
@@ -98,6 +57,9 @@ impl Profile {
                 AND (coalesce(f.label,'')='' OR f.label=l.name);
             CREATE TABLE IF NOT EXISTS privacy_reports(
                 a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, generation TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS conversation_keys(a TEXT,id TEXT,thread TEXT NOT NULL,
+                PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+            CREATE INDEX IF NOT EXISTS conversation_members ON conversation_keys(a,thread);
             CREATE TABLE IF NOT EXISTS local_labels(a TEXT,id TEXT,name TEXT NOT NULL,
             PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS smart_folders(
@@ -509,6 +471,7 @@ impl Profile {
             || name.chars().count() > 48
             || query.len() > 1024
             || (query.is_empty() && !unread)
+            || (!remove && query::predicate(query, false).is_none())
             || name.chars().chain(query.chars()).any(char::is_control)
         {
             return Err(Error::Invalid);
@@ -703,6 +666,7 @@ impl Profile {
         // Both counts and pages use the same predicate. Search text stays in
         // bound parameters and never becomes a provider request or argv.
         let filter = match folder {
+            "conversation" => "1",
             "all" if query.is_empty() => "NOT inbox OR trash OR wake=0",
             "all" => "1",
             "notification" if !query.is_empty() => "1",
@@ -756,16 +720,30 @@ impl Profile {
             "SELECT h.*, EXISTS(SELECT 1 FROM waiting_messages w
                 WHERE w.a=h.owner AND w.id=h.id) AS waiting FROM mail_view h"
         };
-        let (predicate, query) = if notification {
+        let (predicate, query) = if folder == "conversation" {
+            if query.is_empty() {
+                return Err(Error::Invalid);
+            }
+            ("h.owner=json_extract(?3,'$.account') AND h.generation=json_extract(?3,'$.generation')
+              AND h.id IN (SELECT member.id FROM conversation_keys root JOIN conversation_keys member USING(a,thread)
+              WHERE root.a=json_extract(?3,'$.account') AND root.id=json_extract(?3,'$.id'))".to_owned(), query.to_owned())
+        } else if notification {
             // Use the same scoped set for paging, refresh and Select all.
             (
                 "(h.owner,h.generation,h.id) IN (SELECT json_extract(value,'$.account'),
                 json_extract(value,'$.generation'),json_extract(value,'$.id') FROM json_each(?3))"
                     .to_owned(),
-                query,
+                query.to_owned(),
             )
+        } else if let Some(parsed) = query::predicate(query, attachments) {
+            parsed
         } else {
-            search_predicate(query, attachments)
+            if selection {
+                return Err(Error::Invalid);
+            }
+            return Ok(
+                json!({"account":account,"generation":if account=="*"{None}else{Some(self.generation(account)?)},"writable":self.writable(account)?,"status":status,"total":0,"unread":0,"offset":0,"headers":[],"queryError":true}),
+            );
         };
         let source = format!("{projection} WHERE h.owner = CASE WHEN ?1='*' THEN coalesce((SELECT a FROM focused),h.owner) ELSE ?1 END
              AND (?1<>'*' OR NOT EXISTS(SELECT 1 FROM focused WHERE address<>'' OR label<>'')
@@ -835,6 +813,18 @@ impl Profile {
         let mut statement = self.db.prepare(&format!(
             "SELECT * FROM {view} ORDER BY {sort} DESC,owner,id LIMIT ?4 OFFSET ?5"
         ))?;
+        // Only private desktop pages get bounded snippets. Never fetch a body
+        // for a preview or return text in CLI headers or selection snapshots.
+        let mut details = self.db.prepare_cached(
+            "SELECT (SELECT substr(data,1,512) FROM parts WHERE a=?1 AND id=?2 AND part=0),
+             (SELECT count(*) FROM conversation_keys root JOIN conversation_keys member USING(a,thread)
+              WHERE root.a=?1 AND root.id=?2 AND (?3 OR member.id IN (SELECT id FROM focus_matches)))")?;
+        let unrestricted = account != "*"
+            || !self.db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM focused WHERE address<>'' OR label<>'')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )?;
         let rows = statement
             .query_map(params![account, unread_only, query, size, offset], |r| {
                 let mut row=json!({
@@ -865,6 +855,15 @@ impl Profile {
                         row["filenames"]=json!(r.get::<_,Option<String>>("filenames")?);
                     }
                     row["cached"]=json!(r.get::<_,bool>(5)?);
+                    if matches!(page, BrowsePage::Desktop | BrowsePage::Around { .. }) {
+                        let (snippet,count) = details.query_row(params![row["account"].as_str(),row["id"].as_str(),unrestricted],
+                            |d| Ok((d.get::<_,Option<Vec<u8>>>(0)?,d.get::<_,i64>(1)?)))?;
+                        if let Some(bytes) = snippet {
+                            let text = String::from_utf8_lossy(&bytes);
+                            row["preview"] = json!(text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(180).collect::<String>());
+                        }
+                        if count>1 {row["conversationCount"] = json!(count);}
+                    }
                 }
                 Ok(row)
             })?
@@ -1499,4 +1498,120 @@ fn notification_batches_use_exact_account_generation_and_id() {
     p.db.execute("DELETE FROM headers WHERE id='other'", [])
         .unwrap();
     assert_eq!(p.desktop_browse("*", &request).unwrap()["total"], 0);
+}
+
+#[test]
+fn desktop_queries_keep_previews_private_and_scope_conversations_to_one_account() {
+    use crate::sync::{
+        Header, Page,
+        fixtures::{Fake, profile},
+    };
+    let p = profile();
+    for account in ["a", "b"] {
+        let rows = ["root", "reply", "unrelated", "provider1", "provider2"]
+            .into_iter()
+            .enumerate()
+            .map(|(i, id)| Header {
+                id: id.into(),
+                received: 10 + i as i64,
+                subject: "Proof set".into(),
+                sender: "Maya Chen".into(),
+                unread: true,
+                message_id: format!("<{id}@example.invalid>"),
+                references: if id == "reply" {
+                    "<root@example.invalid>"
+                } else {
+                    ""
+                }
+                .into(),
+                thread_id: if i >= 3 { "shared" } else { "" }.into(),
+                labels: if id == "root" {
+                    vec![]
+                } else {
+                    vec!["INBOX".into()]
+                },
+                ..Default::default()
+            })
+            .collect();
+        p.pull(
+            account,
+            &mut Fake(
+                [Ok(Page {
+                    rows,
+                    done: true,
+                    ..Default::default()
+                })]
+                .into(),
+            ),
+        )
+        .unwrap();
+    }
+    p.db.execute(
+        "INSERT INTO parts VALUES('a','reply',0,?)",
+        [format!("Hello\n  world {}private tail", "x".repeat(600)).as_bytes()],
+    )
+    .unwrap();
+    p.db.execute(
+        "INSERT INTO manifests VALUES('a','reply',?,0)",
+        [json!([{"name":"proof.pdf","part":1}]).to_string()],
+    )
+    .unwrap();
+    let browse = |folder: &str, query: &str, selection: bool| {
+        p.desktop_browse(
+            "*",
+            &json!({"folder":folder,"query":query,"offset":0,"unread":false,"selection":selection}),
+        )
+        .unwrap()
+    };
+    let query = r#"from:"Maya Chen" has:attachment type:pdf is:unread subject:Proof set"#;
+    let page = browse("inbox", query, false);
+    assert_eq!(page["total"], 1);
+    let row = &page["headers"][0];
+    assert_eq!(row["id"], "reply");
+    assert_eq!(row["conversationCount"], 2);
+    assert!(row["preview"].as_str().unwrap().starts_with("Hello world "));
+    assert!(!page.to_string().contains("private tail"));
+    let targets = browse("inbox", query, true);
+    assert_eq!(targets["total"], 1);
+    assert!(targets["headers"][0].get("preview").is_none());
+    assert_eq!(
+        browse("inbox", "from:maya has:unknown", false)["queryError"],
+        true
+    );
+    assert_eq!(browse("inbox", "from:maya is:read", false)["total"], 0);
+    assert_eq!(browse("inbox", "has:attachment proof", false)["total"], 1);
+    assert_eq!(browse("inbox", "is:starred", false)["total"], 0);
+    assert_eq!(browse("inbox", "from:", false)["queryError"], true);
+    assert_eq!(browse("inbox", "from:\"Maya", false)["queryError"], true);
+    assert!(
+        !p.headers("a", 0)
+            .unwrap()
+            .to_string()
+            .contains("Hello world")
+    );
+    assert!(
+        p.desktop_browse(
+            "a",
+            &json!({"folder":"inbox","query":"unknown:op","offset":0,
+        "unread":false,"selection":true})
+        )
+        .is_err()
+    );
+    for id in ["reply", "provider1", "unrelated"] {
+        let target = json!({"account":"a","generation":p.generation("a").unwrap(),"id":id});
+        let group = browse("conversation", &target.to_string(), false);
+        assert_eq!(group["total"], if id == "unrelated" { 1 } else { 2 });
+        assert!(
+            group["headers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|r| r["account"] == "a")
+        );
+        let stale = json!({"account":"a","generation":"stale","id":id});
+        assert_eq!(
+            browse("conversation", &stale.to_string(), false)["total"],
+            0
+        );
+    }
 }
