@@ -25,6 +25,7 @@ mod reminders;
 mod search;
 mod submission;
 mod sync;
+mod webdav;
 use auth::{Config, Session};
 use plunder_secrets::{Secret, Service};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -541,6 +542,16 @@ impl Profile {
                 println!("{}", self.local_label(a, &input)?);
                 Ok(())
             }
+            ["review-upload", a] if valid(a) => {
+                let target = self.review_upload(a, &Self::input()?)?;
+                println!("{}", json!({"target":target.as_str()}));
+                Ok(())
+            }
+            ["upload-part", a] if valid(a) => {
+                self.upload_part(a, &Self::input()?, webdav::put)?;
+                println!("{{\"uploaded\":true}}");
+                Ok(())
+            }
             ["preview-part", a] if valid(a) => {
                 println!("{}", self.preview_part(a, &Self::input()?)?);
                 Ok(())
@@ -605,8 +616,8 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         ["desktop-reader"]
         | ["headers", _, _]
         | [
-            "browse" | "desktop-read" | "desktop-images" | "save-part" | "preview-part"
-            | "activity",
+            "browse" | "desktop-read" | "desktop-images" | "save-part" | "review-upload"
+            | "upload-part" | "preview-part" | "activity",
             _,
         ]
         | ["status", "--desktop"] => Some("readonly-reader.lock"),
