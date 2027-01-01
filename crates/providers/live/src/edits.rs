@@ -1179,6 +1179,44 @@ mod tests {
     }
 
     #[test]
+    fn approved_macro_checks_access_before_local_changes_and_confirms_imap_read() {
+        let p = profile();
+        p.db.execute_batch(r#"
+            UPDATE accounts SET config='{"Imap":{"host":"mail.invalid","port":993,"user":"lab"}}' WHERE alias='a';
+            INSERT INTO headers VALUES('a','42-7',11,'','First',1,'["INBOX"]');"#).unwrap();
+        let mut request = json!({"action":"macro-save","generation":p.generation("a").unwrap(),"id":"42-7",
+            "macro":{"source":"user","name":"Sort","steps":["studio","read"]},"previousLabel":"","approved":true});
+        p.manage_macros("a", &request).unwrap();
+        request["action"] = json!("macro");
+        request["approvedProvider"] = json!(true);
+        assert_eq!(p.edit("a", &request), Err(Error::Authorization));
+        p.access("a", true).unwrap();
+        request["generation"] = json!(p.generation("a").unwrap());
+        request["approvedProvider"] = json!(false);
+        assert_eq!(p.edit("a", &request), Err(Error::Authorization));
+        assert_eq!(p.headers("a", 0).unwrap()["headers"][0]["label"], "");
+        request["approvedProvider"] = json!(true);
+        let mut commands = Vec::new();
+        let mut session = imap_fixture(
+            "* 2 FETCH (UID 7 FLAGS ())\r\na4 OK fetch\r\na5 OK store\r\n* 2 FETCH (UID 7 FLAGS (\\Seen))\r\na6 OK fetch\r\n",
+            &mut commands,
+        );
+        p.replay("a", &request, |change| {
+            let plan = p.plan("a", change)?;
+            p.apply_edit("a", &mut session, &plan[0].0, &plan[0].1, change)
+        })
+        .unwrap();
+        drop(session);
+        assert!(
+            String::from_utf8(commands)
+                .unwrap()
+                .contains("UID STORE 7 +FLAGS.SILENT (\\Seen)")
+        );
+        let row = &p.headers("a", 0).unwrap()["headers"][0];
+        assert_eq!(row["label"], "Studio");
+        assert_eq!(row["unread"], false);
+    }
+    #[test]
     fn imap_read_verifies_seen_on_the_requested_uid() {
         for (flags, seen) in [
             (r"\Seen \Flagged", true),

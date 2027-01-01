@@ -327,3 +327,25 @@ mod tests {
         assert!(p.recordings("a").unwrap().is_empty());
     }
 }
+
+#[test]
+fn installed_commands_follow_package_identity_and_removal() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("org.test.plunder-plugin");
+    let mut pkg = json!({"format":"plunder-plugin-1","bundle":"throw Error('never evaluate')",
+        "manifest":{"apiVersion":1,"id":"org.test","permissions":["mail.headers"],"messageActions":["sort"],
+        "macros":{"sort":["travel","read"],"undeclared":["star"]}}});
+    let write = |value: &Value| std::fs::write(&path, value.to_string()).unwrap();
+    write(&pkg);
+    let before = installed(dir.path());
+    assert_eq!(before.len(), 1);
+    assert_eq!(before[0]["name"], "sort");
+    pkg["bundle"] = json!("replacement");
+    write(&pkg);
+    assert_ne!(installed(dir.path()), before);
+    pkg["manifest"]["macros"]["sort"] = json!(["archive", "read"]);
+    write(&pkg);
+    assert!(installed(dir.path()).is_empty());
+    std::fs::remove_file(path).unwrap();
+    assert!(installed(dir.path()).is_empty());
+}
