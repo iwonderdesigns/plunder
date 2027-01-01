@@ -7177,6 +7177,14 @@ esac
     QVERIFY(theme.colors()["text-muted"] != "#333333");
     theme.setChoice("os");
     QVERIFY(theme.colors() != theme.omarchy());
+#ifdef Q_OS_LINUX
+    // Shell alerts follow the desktop even with the opposite window theme.
+    auto sail = [&] {
+      return theme.notificationIcon().pixmap(QSize(128, 128), 1.0).toImage().pixelColor(48, 55);
+    };
+    theme.setChoice("light");
+    QCOMPARE(sail(), QColor("#fff5e3"));
+#endif
     theme.setChoice("omarchy");
     QCOMPARE(theme.colors(), theme.omarchy());
     // Named hues are repaired against every live surface, too.
@@ -7196,6 +7204,10 @@ esac
                  QString("#7aa2f7"));
     QVERIFY(theme.colors()["hue-blue"] != "#7aa2f7");
     QVERIFY(theme.colors()["hue-blue"] != "#0a5fe0");
+#ifdef Q_OS_LINUX
+    theme.setChoice("mac-dark");
+    QCOMPARE(sail(), QColor("#091c30"));
+#endif
     theme.setChoice("light");
     QCOMPARE(theme.colors()["scrim"].toString(), QString("#5916181d"));
     QVERIFY(theme.colors()["surface-window"] != "#010203");

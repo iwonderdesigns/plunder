@@ -29,6 +29,13 @@ function(setup_client target)
         BASE "${brand_dir}/Brand"
         FILES "${brand_dir}/Brand/ship.svg" "${brand_dir}/Brand/ship-reverse.svg"
     )
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+        qt_add_resources(${target} ${target}_notifications
+            PREFIX "/brand"
+            BASE "${brand_dir}/linux"
+            FILES "${brand_dir}/linux/ship.png" "${brand_dir}/linux/ship-reverse.png"
+        )
+    endif()
     if(TARGET Qt6::WebEngineQuick)
         qt_add_resources(${target} mail_reader PREFIX "/" FILES web/MailWebView.qml)
     endif()

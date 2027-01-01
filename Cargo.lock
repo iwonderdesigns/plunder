@@ -2281,6 +2281,7 @@ version = "0.4.0"
 dependencies = [
  "chrono",
  "dbus",
+ "image",
  "libc",
  "pdf-extract",
  "plunder-fake",

@@ -32,10 +32,7 @@ public:
   StatusTray(QQuickWindow *window, const Theme &theme);
   bool publish();
   void open();
-  void newMail(const QString &sender, const QString &subject) {
-    icon.showMessage(sender.isEmpty() ? tr("Plunder") : sender,
-                     !subject.isEmpty() ? subject : sender.isEmpty() ? tr("New mail") : tr("(No subject)"));
-  }
+  void newMail(const QString &sender, const QString &subject);
   QMenu &menu() { return actions; }
 
 private slots:
@@ -44,6 +41,7 @@ private slots:
 private:
   void invoke(const QString &command);
   QQuickWindow *window;
+  const Theme &theme;
   QMenu actions;
   QSystemTrayIcon icon;
   QIcon envelope;
