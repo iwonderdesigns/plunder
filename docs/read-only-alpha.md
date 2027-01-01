@@ -799,6 +799,29 @@ belongs to the local message. Supported IMAP archive and restore moves
 carry the note across to the new ID. Deleting the cached header, including
 when removing the account, removes the note too.
 
+## Record and run a mailbox macro
+
+Open a connected message and choose **More → Macros → Record**. Give the
+macro a name. Pick an action and choose **Record action** for each step.
+Remove a step to change the sequence. **Save macro** stores the actions in
+that account’s encrypted profile. Recording and preview leave mail unchanged.
+Use **Edit** to change the name or steps and **Remove** to delete a recording.
+
+For example, record **Label · Travel**, **Mark read** and **Archive**, then
+save the sequence. Open the message you want to file and choose **More →
+Macros**. Review the account, subject, order and destination of every step.
+Choose **Apply server changes** to run that example. For a local sequence,
+choose **Run macro**. Each run affects one message.
+
+- Local labels and snoozes work without server edit access. A snooze lasts
+  24 hours or one week from replay and needs an inbox message.
+- Read state, stars and archive require account edit access. Archive must
+  come last and cannot be combined with snooze.
+- A failed step stops replay. Earlier changes can remain. Sync and check the
+  message before retrying. Plunder does not retry the sequence automatically.
+- Installed plugin commands show the plugin ID. Reopen Macros after updating
+  or removing a package to reload the list.
+
 ## Connected Follow-ups
 
 Open a message and choose **More → Follow up**. Set a reminder for one hour, 24 hours or one week from now. This gives the bundled plugin one use of the sender, subject and date. No body, attachments or other reminders enter that action. This does not turn on automatic processing of sent mail or replies.

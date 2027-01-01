@@ -172,3 +172,27 @@ test('source archives check test syntax without executing either module', t => {
   writeFileSync(join(cwd, 'test.mjs'), 'const broken = ;')
   assert.notEqual(run('check', '.').status, 0)
 })
+
+test('packaging, installing and removing declarative commands never activates the plugin', t => {
+  const cwd = mkdtempSync(join(tmpdir(), 'plunder-macro-'))
+  t.after(() => rmSync(cwd, { recursive: true, force: true }))
+  const run = (command, path, ...args) => {
+    const result = spawnSync(process.execPath,
+      ['--input-type=module', '-e', inspect, '--', validator, '0.4.0', command, path, ...args],
+      { cwd, env: { ...process.env, HOME: cwd }, encoding: 'utf8' })
+    assert.equal(result.status, 0, result.stderr)
+    return JSON.parse(result.stdout)
+  }
+  const macros = { sortTrip: ['travel', 'read', 'archive'] }
+  const manifest = { ...JSON.parse(read('../plugins/follow-ups/manifest.json')),
+    id: 'example.trips', entry: 'bundle.js', messageActions: ['sortTrip'], macros }
+  writeFileSync(join(cwd, 'manifest.json'), JSON.stringify(manifest))
+  writeFileSync(join(cwd, 'index.mts'), "throw Error('executed')\nexport default definePlugin({})")
+  writeFileSync(join(cwd, 'test.mjs'), "throw Error('executed')")
+  const pkg = run('package', '.', '--executable')
+  assert.deepEqual(pkg.macros, macros)
+  assert.deepEqual(run('install', pkg.path, '--sha256', pkg.sha256).macros, macros)
+  assert.deepEqual(run('list', '')[0].macros, macros)
+  run('remove', manifest.id)
+  assert.deepEqual(run('list', ''), [])
+})

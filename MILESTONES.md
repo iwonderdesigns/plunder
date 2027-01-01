@@ -132,7 +132,7 @@
 - Synthetic arrivals cover filename, type, body and extracted text matches, duplicate suppression after cache replacement, expiry and rule removal.
 - Notifications and the connected-mail guide explain immediate header alerts and the 24-hour window for local content.
 
-**M5.12 · External editor review and tracking commands**
+**M5.12 · External editor review, tracking commands and mailbox macros**
 
 - Review edit compares the latest external result with its original in plain text. Restore uses the normal draft checkpoint and is available only while the result still matches.
 - The desktop fixture checks picker contents, slash expansion with two fields, restoring the original, another editor round trip and preserving the body after failure.
@@ -151,6 +151,7 @@
 - Mark read or unread, star or unstar and archive use the existing provider edit path. All steps are checked before replay. An error stops subsequent actions and leaves confirmed changes in place.
 - Synthetic IMAP verifies that denied approval leaves labels unchanged, then confirms a reviewed UID STORE and local label. Package tests cover replacement and removal.
 - The desktop identifies each step’s destination, disables unavailable actions and requests explicit approval for server changes. Failure feedback warns that earlier steps may have completed.
+- SDK tests package, install, list and remove a synthetic command without activating the plugin. The connected-mail and SDK guides document recording, review, permissions and partial failures.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
@@ -588,7 +589,7 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 | M5.9 | Account, sender and local label Focus filter unified mail and alerts. Encrypted message notes, manual tracking and an automatic Waiting for list are available in the reader. | Bundled Focus integration, plugin disable handling and independent task integration |
 | M5.10 | Connected snippets support selected text, field expansion and slash commands. The reader previews images and supports per-file WebDAV approval. The service schedules bounded series and tracks individual copies. Confirmed sends support local labels and reminders. | Live WebDAV and delivery validation, general cloud plugin integration, automation plugin scheduling and plugin-defined send actions |
 | M5.11 | Connected smart-folder alerts match headers immediately and downloaded content for 24 hours, respecting Focus and sender mutes. Preview saved searches and opt into encrypted text, PDF and image indexing with cache eviction. | Third-party extraction plugins |
-| M5.12 | Native external editing includes comparison and restore. Bundled Follow-ups supports per-account commands with preview and local execution. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | User-recorded macros, third-party command registration and provider routing |
+| M5.12 | Native external editing includes comparison and restore. Bundled Follow-ups, user recordings and installed declarative commands have desktop previews. Macros route local and server actions on a single message. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | Multi-message replay, script actions and live provider validation |
 
 ### Worker deadline checks
 

@@ -287,10 +287,43 @@ $dev plugin remove plunder.follow-ups
 ```
 
 Packaging writes an exclusive file in the current directory. Installation
-copies it into `~/.plunder-dev/plugins` and leaves the mail service unchanged.
+copies it into `~/.plunder-dev/plugins`. The desktop reads static macro declarations when you open Macros.
 Removal preserves the
 original archive and source. Checksums identify bytes and do not authenticate
 the author. Omit `--executable` for a source-only archive.
+
+### Register a mailbox command
+
+A v1 manifest can include a `macros` object. This example shows the relevant
+fields for a plugin that files travel mail. Merge them with the rest of the
+manifest and keep any other permissions and actions the plugin needs.
+
+```json
+{
+  "permissions": ["mail.headers"],
+  "messageActions": ["sortTrip"],
+  "macros": {"sortTrip": ["travel", "read", "archive"]}
+}
+```
+
+Declare up to 16 commands per package. Each key must be a declared message
+action ID of at most 60 characters. Choose at most one step from each row.
+
+| Destination | Steps |
+| --- | --- |
+| Local label | `studio`, `travel`, `receipts`, `clearLabel` |
+| Local snooze | `snoozeDay`, `snoozeWeek` |
+| Server read state | `read`, `unread` |
+| Server star | `star`, `unstar` |
+| Server filing | `archive` as the final step, incompatible with snooze |
+
+Package and install as above. In connected mail, open **More → Macros**.
+The host reads the declarations from installed executable packages without
+evaluating their JavaScript. It shows the steps for approval and rechecks the
+package digest and account access on replay. The plugin receives no message
+data from this path. Uninstalling the package invalidates pending approvals.
+See the [replay guide](../docs/read-only-alpha.md#record-and-run-a-mailbox-macro)
+for failure handling.
 
 ### Review an installed plugin upgrade
 
