@@ -858,7 +858,13 @@ Pane {
     function selectNeighbor(showReader) {
         selectOnRefill = !current && total > 0
         listSelection = current && !showReader ? targetKey(current) : ""
+        // Switch directly between messages. Clearing openedId in between
+        // hides the narrow reader and destroys its formatted document view.
         if (current && showReader) openCurrent()
+        else {
+            openedId = ""
+            body = ""
+        }
     }
     function previewMove(groups) {
         const action = groups[0].change.action
@@ -900,10 +906,6 @@ Pane {
         const fallback = editingBatch && cursor
             ? headers.slice(0, position).filter(row => !removed.has(targetKey(row))).length
             : position < 0 ? before.position : position
-        if (cursor && removed.has(targetKey(cursor))) {
-            openedId = ""
-            body = ""
-        }
         headers = before.headers.filter(row => !removed.has(targetKey(row))).map(row => {
             const patch = patches.get(targetKey(row))
             return patch ? Object.assign({}, row, patch) : row

@@ -4217,13 +4217,16 @@ esac
     QTest::newRow("reader-sync") << true << true;
     QTest::newRow("mixed-edits") << false << true;
     QTest::newRow("ten-moves") << false << true;
+    QTest::newRow("narrow-burst") << false << false;
+    QTest::newRow("narrow-burst-sync") << true << false;
   }
 
   void queuedArchives() {
     QFETCH(bool, duringSync);
     QFETCH(bool, split);
     const bool mixed = QByteArray(QTest::currentDataTag()) == "mixed-edits";
-    const bool burst = mixed || QByteArray(QTest::currentDataTag()) == "ten-moves";
+    const bool narrowBurst = QByteArray(QTest::currentDataTag()).startsWith("narrow-burst");
+    const bool burst = narrowBurst || mixed || QByteArray(QTest::currentDataTag()) == "ten-moves";
     Desktop app;
     if (burst) {
       if (mixed) {
@@ -4355,14 +4358,36 @@ if (command === 'status') {
       return;
     }
     if (burst) {
-      for (int i = 0; i < 10; ++i) QTest::keyClick(app.win, Qt::Key_E);
+      auto *article = app.item("liveArticle");
+      if (narrowBurst) {
+        QTest::keyClick(app.win, Qt::Key_Return);
+        QTRY_COMPARE(live->property("body").toString(), "lab-same");
+        QTRY_VERIFY(article->hasActiveFocus());
+      }
+      QSignalSpy visibility(article, &QQuickItem::visibleChanged);
+      QSignalSpy focus(article, &QQuickItem::activeFocusChanged);
+      for (int i = 0; i < 10; ++i) {
+        QTest::keyClick(app.win, Qt::Key_E);
+        if (duringSync && i == 4) {
+          app.providers.syncPage({{"account","*"},{"status","local"},{"total",size + 25},
+                                  {"offset",0},{"headers",stale}});
+          QCOMPARE(list->property("count").toInt(), size - 5);
+        }
+      }
       QCOMPARE(list->property("count").toInt(), 1);
       QTRY_COMPARE(live->property("body").toString(), "lab-m10");
       QTRY_COMPARE(logContents("order"), QByteArray("lab-same\n"));
       QVERIFY(first.remove());
       QTRY_COMPARE(logContents("order"), QByteArray("lab-same\nm1,m2,m3,m4,m5,m6,m7,m8,m9\n"));
-      QTRY_VERIFY(headersReady(pages, "*") && !app.providers.busy());
-      QCOMPARE(logContents("reads"), QByteArray("lab-m10\n"));
+      QTRY_VERIFY(headersReady(pages, "*") && !app.providers.editBusy());
+      if (duringSync) app.providers.serviceProgress(false, 0, false, false);
+      QCOMPARE(logContents("reads"), narrowBurst ? QByteArray("lab-same\nlab-m10\n") : QByteArray("lab-m10\n"));
+      if (narrowBurst) {
+        QCOMPARE(visibility.count(), 0);
+        QCOMPARE(focus.count(), 0);
+        QTest::keyClick(app.win, Qt::Key_Escape);
+        QTRY_VERIFY(list->hasActiveFocus());
+      }
       QCOMPARE(list->property("count").toInt(), 1);
       QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
       return;
