@@ -279,7 +279,7 @@ void ProviderSetup::start(const QStringList &args, QByteArray payload) {
     readFrame({{"method", method}, {"account", args.value(2)}, {"input", input}});
     return;
   }
-  if (method != "status" && method != "desktop-images" && method != "save-part")
+  if (method != "status" && method != "desktop-images" && method != "preview-part" && method != "save-part")
     closeReader();
   process.start(program, args);
   if (!payload.isEmpty()) {
@@ -368,6 +368,14 @@ QString ProviderSetup::pickAttachment() {
 
 QString ProviderSetup::exportPath(const QString &name) {
   return QFileDialog::getSaveFileName(nullptr, tr("Save attachment as a new file"), QFileInfo(name).fileName());
+}
+
+bool ProviderSetup::previewPart(const QString &account, const QVariantMap &options) {
+  if (pending || account.isEmpty()) return false;
+  request = {"preview-part", account, options.value("id").toString()};
+  start({"provider", "preview-part", account},
+        QJsonDocument(QJsonObject::fromVariantMap(options)).toJson(QJsonDocument::Compact));
+  return true;
 }
 
 bool ProviderSetup::savePart(const QString &account, const QVariantMap &options) {

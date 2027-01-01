@@ -4999,7 +4999,8 @@ browse)
       echo '{"account":"*","status":"local","offset":0,"total":2,"headers":[{"account":"lab","generation":"v1","id":"reply","subject":"Winter field notes","sender":"Maya Chen","received":1798362000,"completed":1798453200,"byReply":true,"previousDue":1798485600,"completionCount":1},{"account":"lab","generation":"v1","id":"done","subject":"Studio proofs","sender":"Alex Morgan","received":1798362000,"completed":1798448400,"byReply":false,"previousDue":1798452000,"completionCount":2}]}' ;;
     *) echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"later","subject":"Review notes","sender":"Maya Chen","received":1798362000,"reminder":1798485600}]}' ;;
   esac ;;
-desktop-read) cat >/dev/null; echo '{"text":"Thanks for the field notes.","files":[]}' ;;
+desktop-read) cat >/dev/null; echo '{"text":"Thanks for the field notes.","files":[{"part":1,"name":"Draft.png","size":68}]}' ;;
+preview-part) grep -q '"part":1'; echo '{"part":1,"generation":"v1","png":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}' ;;
 manage)
   data=$(cat)
   case "$data" in
@@ -5040,6 +5041,14 @@ esac
       QVERIFY(app.win->grabWindow().save(path + ".png"));
     }
     QTRY_VERIFY(!app.providers.busy());
+    auto *preview = visualChild(app.win->contentItem(), "previewPart-1");
+    QTRY_VERIFY(preview && preview->isVisible() && preview->isEnabled());
+    preview->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.popupVisible("liveAttachmentPreview"));
+    QTRY_COMPARE(app.item("attachmentThumbnail")->property("status").toInt(), 1);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("liveAttachmentPreview"));
     app.choose("livePrivateNote");
     auto *note = app.item("privateNoteText");
     QTRY_VERIFY(note && note->isVisible() && note->property("text").toString() == "Local only" && !app.providers.busy());

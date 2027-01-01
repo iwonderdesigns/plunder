@@ -362,6 +362,42 @@ Pane {
         savedPart = 0
         savingPart = 0
     }
+    Sheet {
+        id: thumbnail
+        objectName: "liveAttachmentPreview"
+        property string filename: ""
+        property int part: 0
+        function show(file) {
+            if (!live.openedId || live.app.locked || live.busy) return
+            filename = file.name
+            part = file.part
+            live.operation = "preview-part"
+            if (!live.service.previewPart(live.openedAccount, {id: live.openedId,
+                    generation: live.openedGeneration, part})) {
+                live.operation = ""
+                feedback.post(live.describe("busy"), true)
+            }
+        }
+        onClosed: photo.source = ""
+        Connections {
+            target: live.app
+            function onLockedChanged() { if (live.app.locked) thumbnail.close() }
+        }
+        contentItem: ColumnLayout {
+            spacing: 12
+            Ink { Layout.fillWidth: true; text: thumbnail.filename; styleName: "heading"; elide: Text.ElideMiddle }
+            Image {
+                id: photo
+                objectName: "attachmentThumbnail"
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(320, thumbnail.parent.height - 180)
+                fillMode: Image.PreserveAspectFit
+                cache: false
+                Accessible.name: thumbnail.filename
+            }
+            Tool { Layout.alignment: Qt.AlignRight; text: qsTr("Close"); framed: true; onClicked: thumbnail.close() }
+        }
+    }
     function saveFile(file) {
         if (!openedId || busy || picking) return
         const id = openedId, owner = openedAccount, version = openedGeneration
@@ -599,7 +635,7 @@ Pane {
             }
         }
     }
-    readonly property bool popupOpen: privateNote.visible || draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
+    readonly property bool popupOpen: thumbnail.visible || privateNote.visible || draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
     Timer {
         interval: 30000
         running: live.visible && live.app.visible && !live.app.locked
@@ -1010,6 +1046,7 @@ Pane {
     }
     function clear(keepSyncView = false) {
         draftReview.close()
+        thumbnail.close()
         if (!privateNote.dirty) privateNote.close()
         followUp.close()
         if (!keepSyncView) syncViewKey = ""
@@ -1214,7 +1251,7 @@ Pane {
                 live.service.refresh()
                 return
             }
-            const specific = action === "save-part" || action === "read" || action === "local-label" || (action === "draft" && arg === "open")
+            const specific = action === "preview-part" || action === "save-part" || action === "read" || action === "local-label" || (action === "draft" && arg === "open")
             const stale = live.restartRead || !live.visible || name !== (specific ? live.openedAccount : live.account) || action !== live.operation
             if (action === "read" && result.htmlUrl && (stale || arg !== live.openedId || error))
                 live.service.releaseHtml(result.htmlUrl)
@@ -1231,6 +1268,16 @@ Pane {
                 live.htmlUrl = result.htmlUrl
                 live.shownImages = result.shown
                 live.imageCount = result.imageCount
+                return
+            }
+            if (action === "preview-part") {
+                if (arg !== live.openedId || live.app.locked) return
+                if (error || !result.png || result.part !== thumbnail.part || result.generation !== live.openedGeneration) {
+                    feedback.post(qsTr("Preview unavailable. Save the file to open it instead."), true)
+                    return
+                }
+                photo.source = "data:image/png;base64," + result.png
+                thumbnail.open()
                 return
             }
             if (action === "save-part") {
@@ -1701,6 +1748,7 @@ Pane {
                 }
                 readonly property string text: live.editingBatch ? qsTr("Saving %1 of %2…").arg(live.confirmed + live.processed).arg(live.batchSize) :
                       live.archiving ? live.moveProgress :
+                      live.operation === "preview-part" ? qsTr("Loading preview…") :
                       live.operation === "save-part" ? (live.processed ? qsTr("Saving attachment · %1 KiB").arg(Math.ceil(live.processed / 1024)) : qsTr("Saving attachment…")) :
                       live.operation === "edit" ? qsTr("Saving…") :
                       live.loadingImages ? qsTr("Downloading images…") :
@@ -2122,6 +2170,16 @@ Pane {
                                         styleName: "small"
                                         text: live.savedPart === fileRow.modelData.part ? qsTr("Saved") :
                                             fileRow.modelData.size == null ? "" : Qt.locale().formattedDataSize(fileRow.modelData.size)
+                                    }
+                                    Tool {
+                                        objectName: "previewPart-" + fileRow.modelData.part
+                                        visible: /\.(png|jpe?g|gif|webp)$/i.test(fileRow.modelData.name) &&
+                                            (fileRow.modelData.size == null || fileRow.modelData.size <= 3145728)
+                                        enabled: !live.busy
+                                        plain: true
+                                        text: qsTr("Preview")
+                                        Accessible.name: qsTr("Preview %1").arg(fileRow.modelData.name)
+                                        onClicked: thumbnail.show(fileRow.modelData)
                                     }
                                     Tool {
                                         plain: true
