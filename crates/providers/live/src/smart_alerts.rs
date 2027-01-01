@@ -111,3 +111,100 @@ impl Profile {
         Ok(false)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sync::fixtures::*;
+    fn arrival(queries: &[&str]) -> Profile {
+        let p = profile();
+        p.pull("a", &mut complete("history")).unwrap();
+        p.db.execute("INSERT INTO alert_rules VALUES('a','smart')", [])
+            .unwrap();
+        for q in queries {
+            p.db.execute("INSERT INTO smart_folders VALUES('a',?1,?1,0)", [q])
+                .unwrap();
+        }
+        let h = sync::Header {
+            id: "new".into(),
+            received: chrono::Utc::now().timestamp(),
+            ..row("Next")
+        };
+        p.pull(
+            "a",
+            &mut Fake(
+                [Ok(sync::Page {
+                    rows: vec![h],
+                    done: true,
+                    ..Default::default()
+                })]
+                .into(),
+            ),
+        )
+        .unwrap();
+        p
+    }
+    fn body(p: &Profile) {
+        p.db.execute(
+            "INSERT OR REPLACE INTO parts VALUES('a','new',0,?)",
+            [b"Winter garden"],
+        )
+        .unwrap();
+    }
+    #[test]
+    fn overlapping_matches_and_header_hits_do_not_replay() {
+        for (queries, count) in [
+            (["body:winter", "garden"], 1),
+            (["subject:next", "garden"], 0),
+        ] {
+            let p = arrival(&queries);
+            assert!(p.claim_matches(1).unwrap().is_empty());
+            body(&p);
+            assert_eq!(p.claim_matches(1).unwrap().len(), count);
+            body(&p);
+            assert!(p.claim_matches(1).unwrap().is_empty());
+        }
+    }
+    #[test]
+    fn read_removed_disabled_and_expired_matches_are_silent() {
+        for sql in [
+            "UPDATE headers SET unread=0",
+            "DELETE FROM smart_folders",
+            "INSERT OR REPLACE INTO alert_rules VALUES('a','off')",
+            "UPDATE pending_matches SET expires=1",
+        ] {
+            let p = arrival(&["body:winter"]);
+            body(&p);
+            p.db.execute(sql, []).unwrap();
+            assert!(p.claim_matches(2).unwrap().is_empty());
+        }
+    }
+    #[test]
+    fn extracted_text_can_match_after_a_manifest_miss() {
+        for (query, early) in [
+            ("type:txt", true),
+            ("file:notes", true),
+            ("content:winter", false),
+        ] {
+            let p = arrival(&[query]);
+            p.configure_index(
+                "a",
+                &json!({"mode":1,"generation":p.generation("a").unwrap()}),
+            )
+            .unwrap();
+            p.db.execute(
+                "INSERT INTO manifests VALUES('a','new',?,0)",
+                [json!([{"part":1,"name":"Notes.txt"}]).to_string()],
+            )
+            .unwrap();
+            assert_eq!(p.claim_matches(1).unwrap().len(), usize::from(early));
+            p.db.execute(
+                "INSERT INTO parts VALUES('a','new',1,?)",
+                [b"Winter garden"],
+            )
+            .unwrap();
+            assert!(p.index_one().unwrap());
+            assert_eq!(p.claim_matches(2).unwrap().len(), usize::from(!early));
+        }
+    }
+}
