@@ -20,6 +20,9 @@ impl Profile {
                 SELECT p.a,p.id,p.part,g.generation,g.mode,lower(json_extract(j.value,'$.name')) AS filename,
                     CASE WHEN lower(substr(json_extract(j.value,'$.name'),-4)) IN ('.txt','.csv','.log')
                         OR lower(substr(json_extract(j.value,'$.name'),-3))='.md' THEN 1
+                    WHEN lower(substr(json_extract(j.value,'$.name'),-4))='.pdf' THEN 2
+                    WHEN lower(substr(json_extract(j.value,'$.name'),-4)) IN ('.jpg','.png','.gif')
+                      OR lower(substr(json_extract(j.value,'$.name'),-5)) IN ('.jpeg','.webp') THEN 3
                     ELSE 99 END AS kind
                 FROM index_grants g JOIN connections USING(a,generation)
                 JOIN parts p ON p.a=g.a JOIN manifests m ON m.a=p.a AND m.id=p.id
@@ -31,8 +34,11 @@ impl Profile {
     pub(super) fn configure_index(&self, a: &str, v: &Value) -> Result<()> {
         let mode = v["mode"]
             .as_i64()
-            .filter(|n| (0..=1).contains(n))
+            .filter(|n| (0..=3).contains(n))
             .ok_or(Error::Invalid)?;
+        if (2..=mode).any(|kind| !extract::available(kind)) {
+            return Err(Error::Missing);
+        }
         let tx = self.db.unchecked_transaction()?;
         self.check_generation(a, v)?;
         tx.execute("DELETE FROM index_grants WHERE a=?", [a])?;
@@ -72,6 +78,7 @@ impl Profile {
         // No database transaction is held during extraction.
         let text = match kind {
             1 => Some(String::from_utf8_lossy(&data[..data.len().min(TEXT_LIMIT)]).into_owned()),
+            2 | 3 => extract::extract(&a, &generation, kind, &data, TEXT_LIMIT),
             _ => None,
         };
         self.db.execute(

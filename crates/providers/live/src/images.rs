@@ -136,6 +136,11 @@ fn raster(data: &[u8], protect: bool, pixels: &mut u64) -> Option<Vec<u8>> {
     encode_png(decode(data, protect, pixels)?)
 }
 
+pub(super) fn ocr_source(data: &[u8]) -> Option<Vec<u8>> {
+    let mut budget = MAX_PIXELS;
+    raster(data, false, &mut budget)
+}
+
 pub(super) fn thumbnail(data: &[u8]) -> Option<Vec<u8>> {
     let mut budget = MAX_PIXELS;
     let image = decode(data, false, &mut budget)?;
