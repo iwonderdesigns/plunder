@@ -1,0 +1,6 @@
+{
+  "schemaVersion": 1,
+  "channel": "preview",
+  "version": "0.4.2",
+  "minimumMacOS": "26.0"
+}

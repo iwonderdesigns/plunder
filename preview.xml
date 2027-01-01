@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+  <channel>
+    <title>Plunder preview</title>
+    <sparkle:bundleIdentifier>com.iwonderdesigns.plunder.desktop</sparkle:bundleIdentifier>
+    <item>
+      <title>Plunder 0.4.2</title>
+      <link>https://github.com/iwonderdesigns/plunder/releases/tag/v0.4.2</link>
+      <sparkle:version>0.4.2</sparkle:version>
+      <sparkle:minimumSystemVersion>26.0</sparkle:minimumSystemVersion>
+      <enclosure url="https://github.com/iwonderdesigns/plunder/releases/download/v0.4.2/Plunder-0.4.2-arm64.dmg" length="325356458" type="application/octet-stream" sparkle:edSignature="lYRbph2yTtjTkPmgK0j7ALcgJLV0XdLGR3jsLE/4rYSh+/0erAlYnr9GI4isSp6FNRhDulrxCM6lUWKhF++HAg=="></enclosure>
+    </item>
+  </channel>
+</rss><!-- sparkle-signatures:
+edSignature: ywTPxHVZ8M+FXBymssuCAFmtZhASVoCXB40EjER1iQT47Xu55Y2J0MTWeiG3YD4heX9SeJVCTTGZTDRTopzTDA==
+length: 1084
+-->
