@@ -101,21 +101,21 @@ Sheet {
         if (visible && submission === "uncertain")
             cancelButton.forceActiveFocus(Qt.TabFocusReason)
     }
-    function sendAction(action, immediate = false, at = null) {
+    function sendAction(action, immediate = false, at = null, repeatAt = []) {
         if (!visible || !connectedDraft || writing || saving || discarding || app.locked || !app.visible) return
         if (action === "dispatch" && senderInterrupted) return
         if ((action === "dispatch" || action === "check-send") && !sender) return
         if (action === "queue" && (!canSave || !sender || conflict)) return
         if (action === "queue" && writingSettings?.warn !== false && !files.length &&
                 /\battach(?:ed|ing|ments?)?\b/i.test(subject.text + " " + body.text.split("\n>").shift()) &&
-                confirmedContent !== contents() + (at ?? "")) {
-            confirmedContent = contents() + (at ?? "")
+                confirmedContent !== contents() + JSON.stringify([at, repeatAt])) {
+            confirmedContent = contents() + JSON.stringify([at, repeatAt])
             sendProblem = at ? qsTr("No file attached. Attach a file or choose the same schedule again.") : qsTr("No file attached. Attach a file or press Send again to continue.")
             return
         }
         seconds = 0
         sendProblem = ""
-        saving = writeLocal(action, "", immediate, at)
+        saving = writeLocal(action, "", immediate, at, repeatAt)
         if (!saving) sendProblem = qsTr("Account busy. Reopen the draft to review its status.")
     }
     Timer {
@@ -206,9 +206,9 @@ Sheet {
             target: null, original: null})
         if (!writing) recoveryResult(false)
     }
-    function writeLocal(action, path = "", now = false, scheduleAt = null) {
+    function writeLocal(action, path = "", now = false, scheduleAt = null, repeatAt = []) {
         const d = connectedDraft
-        return app.providers.draft(fromId, {action, path, sender, now, scheduleAt, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
+        return app.providers.draft(fromId, {action, path, sender, now, scheduleAt, repeatAt, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
             content: {format, files, identity: selectedIdentity, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
     }
     Connections {
@@ -609,6 +609,7 @@ Sheet {
         clearSpelling()
         copyReview.close()
         cancelSeries.close()
+        repeatReview.close()
         savedRevision = 0
         providerCopy = null
         if (externalEditing) { externalEditing = false; app.formats.stopExternal() }
@@ -1221,6 +1222,11 @@ Sheet {
                                 onClicked: schedule.choose(custom.when)
                             }
                         }
+                        Tool {
+                            objectName: "scheduleRepeat"
+                            text: qsTr("Repeat daily or weekly…")
+                            onClicked: { schedule.close(); repeatReview.begin() }
+                        }
                         Divider {}
                         Ink {
                             Layout.fillWidth: true
@@ -1229,6 +1235,97 @@ Sheet {
                             styleName: "small"
                             text: qsTr("Plunder sends locally at the next mail check. Keep this computer awake and online with the mailbox open and unlocked. Close drafts and Preferences first.")
                         }
+                    }
+                }
+            }
+        }
+    }
+    Sheet {
+        id: repeatReview
+        objectName: "repeatReview"
+        property double openedAt: 0
+        readonly property var dates: {
+            const start = Date.fromLocaleString(Qt.locale("C"), firstDate.text, "yyyy-MM-dd HH:mm")
+            if (!firstDate.text || isNaN(start.getTime()) || Qt.formatDateTime(start, "yyyy-MM-dd HH:mm") !== firstDate.text) return []
+            const times = []
+            for (let i = 0; i < copies.currentIndex + 2; ++i) {
+                const when = new Date(start.getTime())
+                when.setDate(start.getDate() + i * (interval.currentIndex ? 7 : 1))
+                if (when.getHours() !== start.getHours() || when.getMinutes() !== start.getMinutes() ||
+                        when.getTime() - openedAt < 60000 || when.getTime() - openedAt > 366 * 86400000) return []
+                times.push(Math.floor(when.getTime() / 1000))
+            }
+            return times
+        }
+        function begin() {
+            openedAt = Date.now()
+            firstDate.text = Qt.formatDateTime(schedule.morning(1), "yyyy-MM-dd HH:mm")
+            copies.currentIndex = 0
+            interval.currentIndex = 1
+            open()
+        }
+        onOpened: firstDate.forceActiveFocus(Qt.TabFocusReason)
+        Connections {
+            target: editor.app
+            function onLockedChanged() {
+                if (editor.app.locked) {
+                    repeatReview.close()
+                    cancelSeries.close()
+                    schedule.close()
+                }
+            }
+        }
+        contentItem: ColumnLayout {
+            spacing: 10
+            Ink { styleName: "heading"; text: qsTr("Repeat delivery") }
+            Ink { Layout.fillWidth: true; text: qsTr("From %1 to %2").arg(editor.sender).arg(recipient.text); elide: Text.ElideRight }
+            Field {
+                id: firstDate
+                objectName: "repeatFirstDate"
+                Layout.fillWidth: true
+                Accessible.name: qsTr("First send in local time")
+                placeholderText: qsTr("YYYY-MM-DD HH:MM")
+            }
+            RowLayout {
+                Select {
+                    id: interval
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 90
+                    Accessible.name: qsTr("Repeat interval")
+                    model: [qsTr("Daily"), qsTr("Weekly")]
+                }
+                Select {
+                    id: copies
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 100
+                    Accessible.name: qsTr("Total sends")
+                    model: [qsTr("2 sends"), qsTr("3 sends"), qsTr("4 sends")]
+                }
+            }
+            Ink {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: repeatReview.dates.length ? repeatReview.dates.map(t => Qt.formatDateTime(new Date(t * 1000), "ddd, MMM d yyyy · h:mm AP")).join("\n") :
+                    qsTr("Choose valid local times at least a minute ahead and within one year.")
+            }
+            Ink {
+                Layout.fillWidth: true
+                muted: true
+                wrapMode: Text.Wrap
+                text: qsTr("All listed dates use the current recipients and attachments. Keep Plunder open, unlocked and online. Missed sends run at the next mail check.")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                Tool { text: qsTr("Cancel"); onClicked: repeatReview.close() }
+                Tool {
+                    primary: true
+                    objectName: "approveRepeats"
+                    text: qsTr("Schedule all")
+                    enabled: sendButton.enabled && !!editor.sender && repeatReview.dates.length >= 2
+                    onClicked: {
+                        const times = repeatReview.dates
+                        repeatReview.close()
+                        editor.sendAction("queue", false, times[0], times.slice(1))
                     }
                 }
             }

@@ -3139,6 +3139,11 @@ else if (command === 'draft') {
         if (v.sender !== 'lab@example.invalid' || v.content.recipient !== 'to@example.invalid') process.exit(1)
         result.submission=v.scheduleAt ? 'scheduled' : 'queued'
         result.scheduleAt=v.scheduleAt
+        if (v.repeatAt?.length) {
+          if (v.repeatAt.length !== 1 || v.repeatAt[0] <= v.scheduleAt) process.exit(1)
+          result.series=true
+          fs.writeFileSync('series-approved','')
+        }
       }
       if (v.action === 'check-send') {
         if (saved.submission !== 'uncertain') process.exit(1)
@@ -3411,6 +3416,24 @@ else if (command === 'draft') {
     QVERIFY(app.item("draftStatus")->property("text").toString().contains("Scheduled"));
     loseSender("scheduled");
     app.click("undoConnectedSend");
+    QTRY_VERIFY(app.item("sendConnected")->isVisible() && app.item("sendConnected")->isEnabled());
+    for (int attempt = 0; attempt < 2; ++attempt) {
+      app.click("scheduleSend");
+      QTRY_VERIFY(app.item("scheduleRepeat")->isVisible());
+      app.click("scheduleRepeat");
+      QTRY_VERIFY(app.popupVisible("repeatReview"));
+      QVERIFY(!QFileInfo::exists(app.dir.filePath("series-approved")));
+      if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(120);
+        QVERIFY(app.win->grabWindow().save(dir + "/Repeat.png"));
+      }
+      app.click("approveRepeats");
+      QTRY_VERIFY(!app.popupVisible("repeatReview"));
+    }
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("series-approved")) && !app.providers.busy());
+    app.click("undoConnectedSend");
+    QTRY_VERIFY(app.item("cancelRemaining")->isVisible());
+    app.click("cancelRemaining");
     QTRY_VERIFY(app.item("sendConnected")->isVisible() && app.item("sendConnected")->isEnabled());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("accepted")));
     app.click("sendConnected");

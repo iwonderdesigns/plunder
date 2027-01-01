@@ -375,6 +375,23 @@ will not overwrite a file. For older cached messages, check for attachments
 to retrieve the file list. Sidebar labels are local to Plunder. Sent depends
 on cached provider folders. IMAP imports Inbox and the special-use Archive on MOVE-capable servers.
 
+### Attachment previews and WebDAV
+
+Open **Attachments** to search filenames, subjects or senders from known
+file lists. **Images** selects messages with a PNG, JPEG, GIF or WebP file.
+**Cached** selects messages with at least one local attachment. A message
+can also contain files that still need downloading. Choose **Preview** in
+the reader to fetch one image and see a static thumbnail. Images over
+3 MiB or six megapixels require **Save as…** and an external viewer.
+
+**Upload…** takes an existing HTTPS WebDAV folder on the default port.
+Choose **Review** and check the host, folder and filename. Use the username
+and app password for that WebDAV service. **Upload once** downloads the
+file if necessary and sends it to that destination using HTTP Basic over
+TLS. Plunder does not save the credentials or follow redirects. The server
+must support conditional PUT with `If-None-Match: *` and return 201 on
+creation. If confirmation fails, check the destination before trying again.
+
 ### External body editor
 
 Set `PLUNDER_DRAFT_EDITOR` to an absolute path to a trusted executable
@@ -458,6 +475,13 @@ tomorrow, next Monday or a local date and time within the next year. Closing
 the editor leaves the schedule active. Open **Pending** and choose **Cancel
 schedule** to edit again before dispatch. This differs from the ordinary Undo
 countdown, which never resumes automatically.
+
+For **Repeat daily or weekly…**, set the first local date and time and
+choose two to four sends in total. Check every listed time before choosing
+**Schedule all**. The dates are fixed at approval. Changing time zones later
+does not shift them. Each copy has its own Pending entry and delivery checks.
+**Cancel schedule** can return one copy or all remaining scheduled copies
+to Drafts. Already claimed sends still require their usual delivery checks.
 
 With test sending enabled, a provider tick checks for due schedules even on
 accounts with manual mail sync. The service checks about once a minute while
