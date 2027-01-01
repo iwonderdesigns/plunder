@@ -656,9 +656,11 @@ Pane {
             }
             RowLayout {
                 visible: !followUp.command
+                Layout.fillWidth: true
                 Ink { Layout.fillWidth: true; text: qsTr("Show in Waiting for") }
                 SettingSwitch {
                     id: waiting
+                    Layout.preferredWidth: 44
                     objectName: "trackWaiting"
                     Accessible.name: qsTr("Show in Waiting for")
                 }

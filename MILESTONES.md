@@ -126,13 +126,13 @@
 - Optional Poppler and Tesseract processes use fixed paths and arguments, piped input, bounded output and an eight-second deadline. A synthetic PDF and raster both produced searchable text on Linux.
 - Privacy and security shows per-account indexing modes, eligible local files, completed extractions and failures. Retry requeues failed items only. Off clears the encrypted index.
 - Linux integration coverage verifies text-only exclusion, PDF and English OCR hits, one result per message and index removal after account reauthorization.
-
 - Mailbox searches and arrival checks can use the same parameterized predicates for downloaded content.
 - Unmatched arrivals retain eligible smart folders for 24 hours. Read receipts, removed folders and account changes cancel pending matches.
 - Unlocked checks evaluate changed content in batches of 32. The newest eligible header supplies the preview and overlapping matches share one claim.
 - Synthetic arrivals cover filename, type, body and extracted text matches, duplicate suppression after cache replacement, expiry and rule removal.
 - Notifications and the connected-mail guide explain immediate header alerts and the 24-hour window for local content.
-**M5.12 · External editor review**
+
+**M5.12 · External editor review and tracking commands**
 
 - Review edit compares the latest external result with its original in plain text. Restore uses the normal draft checkpoint and is available only while the result still matches.
 - The desktop fixture checks picker contents, slash expansion with two fields, restoring the original, another editor round trip and preserving the body after failure.
@@ -141,6 +141,7 @@
 - Follow-ups preferences offer a separate Tracking commands switch. The command list follows the active connection and bundled reminder scope.
 - Approval checks the current command definition, generation, previous label and reminder. A missing worker rolls back both writes. Tests cover removal, replay and account isolation.
 - The Follow up sheet previews label replacement and Waiting for alongside the chosen delay. Only Apply and remind submits the command.
+- Qt verifies selecting Travel has no side effects before approval and submits the reviewed local command. Linux capture confirms the full Waiting for switch label is visible.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
@@ -578,7 +579,7 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 | M5.9 | Account, sender and local label Focus filter unified mail and alerts. Encrypted message notes, manual tracking and an automatic Waiting for list are available in the reader. | Bundled Focus integration, plugin disable handling and independent task integration |
 | M5.10 | Connected snippets support selected text, field expansion and slash commands. The reader previews images and supports per-file WebDAV approval. The service schedules bounded series and tracks individual copies. Confirmed sends support local labels and reminders. | Live WebDAV and delivery validation, general cloud plugin integration, automation plugin scheduling and plugin-defined send actions |
 | M5.11 | Connected smart-folder alerts match headers immediately and downloaded content for 24 hours, respecting Focus and sender mutes. Preview saved searches and opt into encrypted text, PDF and image indexing with cache eviction. | Third-party extraction plugins |
-| M5.12 | Native external editing now includes comparison and restore. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | Plugin command registration and approved macro execution |
+| M5.12 | Native external editing includes comparison and restore. Bundled Follow-ups supports per-account commands with preview and local execution. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | User-recorded macros, third-party command registration and provider routing |
 
 ### Worker deadline checks
 

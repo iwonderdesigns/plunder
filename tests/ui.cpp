@@ -5399,7 +5399,7 @@ esac
         "test \"$1\" = provider\n"
         "case \"$2\" in\n"
         " status) while test -e hold-status; do sleep 0.05; done\n"
-        " echo '{\"account\":\"lab\",\"status\":\"connected\",\"generation\":\"v1\",\"sender\":\"lab@example.invalid\",\"identities\":[\"lab@example.invalid\",\"alias@example.invalid\"],\"reminderScope\":\"reviewed\",\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
+        " echo '{\"account\":\"lab\",\"status\":\"connected\",\"generation\":\"v1\",\"sender\":\"lab@example.invalid\",\"identities\":[\"lab@example.invalid\",\"alias@example.invalid\"],\"reminderScope\":\"reviewed\",\"followUpCommands\":[{\"id\":\"track-travel\",\"label\":\"Travel\",\"waiting\":true,\"route\":\"local\"}],\"smartFolders\":[{\"name\":\"Existing\",\"query\":\"Studio\",\"unread\":false}],\"policy\":{\"mode\":\"poll\"}}' ;;\n"
         " tick) echo '{\"headers\":42,\"arrivals\":0}' >&2; exec sleep 15 ;;\n"
         " sync) if test -e synced; then echo Offline >&2; exit 1; fi; touch synced\n"
         " test \"$PLUNDER_DESKTOP_PROGRESS\" = 1\n"
@@ -5576,6 +5576,14 @@ esac
     app.item("trackWaiting")->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_Space);
     capture("Live-Follow-Up");
+    auto *command = app.item("followUpCommand");
+    QVERIFY(command && command->isVisible());
+    command->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_COMPARE(command->property("currentIndex").toInt(), 1);
+    QTRY_VERIFY(!app.item("trackWaiting")->isVisible());
+    QVERIFY(!QFile::exists(app.dir.filePath("reminder")));
+    capture("Track-Travel");
     app.click("liveSetReminder");
     QFile reminder(app.dir.filePath("reminder"));
     QTRY_VERIFY(reminder.exists() && !app.providers.busy());
@@ -5585,6 +5593,9 @@ esac
     QVERIFY(reminder.open(QIODevice::ReadOnly));
     const auto schedule = QJsonDocument::fromJson(reminder.readAll()).object();
     QVERIFY(schedule["waiting"].toBool());
+    QVERIFY(schedule["approved"].toBool());
+    QCOMPARE(schedule["command"].toObject()["id"].toString(), QString("track-travel"));
+    QCOMPARE(schedule["command"].toObject()["route"].toString(), QString("local"));
     QCOMPARE(schedule["scope"].toString(), QString("reviewed"));
     QCOMPARE(schedule["id"].toString(), QString("remote-1"));
     QCOMPARE(schedule["generation"].toString(), QString("v1"));

@@ -805,6 +805,18 @@ Open a message and choose **More → Follow up**. Set a reminder for one hour, 2
 
 The local encrypted mailbox saves the deadline with the downloaded header. The message stays in its folder and no provider write permission is required. Removing the local header or account removes the reminder. Check **Follow-ups → Active** in the sidebar for the full list. Open a message there and use **More → Change follow-up** to reschedule or **Mark complete** to remove its reminder.
 
+### Tracking commands
+
+In **Preferences → Follow-ups**, pick a connected account and enable
+**Tracking commands**. Open a message and choose **More → Follow up**.
+Choose **Track · Studio**, **Track · Travel** or **Track · Receipts** and
+pick a reminder delay. Review the local label change and Waiting for entry.
+**Apply and remind** saves them together with the reminder. **Cancel**
+leaves the message unchanged. The command never writes to the mail server.
+
+Turning off Tracking commands removes these options for the account and
+keeps existing labels and reminders. Ordinary reminders remain available.
+
 ### Automatic reminders for connected accounts
 
 In **Preferences → Follow-ups**, pick the account and turn on **Remind me after sending**. Review the access request. The default deadline is 9 AM local time on the day after acceptance. Pick another time in half-hour increments. **Cancel when recipients reply** is on by default. Both choices apply to future sends.
