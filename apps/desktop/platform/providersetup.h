@@ -16,6 +16,7 @@ class ProviderSetup final : public QObject {
   Q_PROPERTY(bool alertError READ alertError NOTIFY alertsChanged)
   Q_PROPERTY(bool awaitingAccounts READ awaitingAccounts NOTIFY changed)
   Q_PROPERTY(bool syncing READ syncing NOTIFY changed)
+  Q_PROPERTY(bool writerBusy READ writerBusy NOTIFY changed)
   Q_PROPERTY(bool editBusy READ editBusy NOTIFY changed)
   Q_PROPERTY(bool foregroundBusy READ foregroundBusy NOTIFY changed)
   Q_PROPERTY(int checkedHeaders READ checkedHeaders NOTIFY syncProgress)
@@ -45,7 +46,12 @@ public:
   bool syncing() const { return syncPending || serviceSync; }
   int checkedHeaders() const { return processed; }
   bool foregroundBusy() const { return pending; }
-  bool editBusy() const { return pending || marking; }
+  bool writerBusy() const {
+    const auto op = request.value(0);
+    return writing || marking || (pending && op != "read" && op != "headers" &&
+        op != "preview-smart" && op != "preview-part" && op != "save-part");
+  }
+  bool editBusy() const { return pending || writing || marking; }
   bool busy() const { return editBusy() || syncing(); }
   QStringList staleAccounts() const { return stale; }
   QVariantList accounts() const { return rows; }
@@ -80,6 +86,7 @@ signals:
   void added();
   void accountsLoaded();
   void progress(int headers);
+  void editsUpdated(int count);
   void syncProgress();
   void syncPage(const QVariantMap &page);
   void syncStopped(bool failed);
@@ -103,6 +110,15 @@ private:
   void startSync(const QStringList &args, const QVariantMap &view);
   void finishSync(bool success);
   void syncReport(const QJsonObject &row);
+  // Keep edit receipts independent of cancellation and reader framing.
+  QProcess editProcess;
+  bool writing = false;
+  QString editMethod, editAccount, editGeneration;
+  int editCount = 0;
+  QVariantList editIndexes;
+  QByteArray editDiagnostics;
+  void editProgress();
+  void finishEdits(bool success);
   QProcess viewProcess;
   bool marking = false;
   QString viewAccount, viewGeneration;

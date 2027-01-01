@@ -39,6 +39,15 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
   auto syncEnv = env;
   syncEnv.insert("PLUNDER_DESKTOP_PROGRESS", "1");
   syncProcess.setProcessEnvironment(syncEnv);
+  editProcess.setProcessEnvironment(env);
+  editProcess.setReadChannel(QProcess::StandardError);
+  connect(&editProcess, &QProcess::readyReadStandardError, this, &ProviderSetup::editProgress);
+  connect(&editProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
+    finishEdits(status == QProcess::NormalExit && code == 0);
+  });
+  connect(&editProcess, &QProcess::errorOccurred, this, [this](QProcess::ProcessError e) {
+    if (e == QProcess::FailedToStart) finishEdits(false);
+  });
   viewProcess.setProcessEnvironment(env);
   connect(&viewProcess, &QProcess::finished, this, [this](int code, QProcess::ExitStatus status) {
     finishView(status == QProcess::NormalExit && code == 0);
@@ -88,6 +97,7 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
 }
 
 ProviderSetup::~ProviderSetup() {
+  editProcess.disconnect(this);
   viewProcess.disconnect(this);
   if (marking) {
     viewProcess.kill();
@@ -158,8 +168,10 @@ bool ProviderSetup::requestImages(const QString &account, const QString &id, con
 }
 
 void ProviderSetup::refresh() {
-  if (pending)
+  if (pending) {
+    if (!request.isEmpty()) refreshAfterSync = true;
     return;
+  }
   refreshAfterSync = false;
   if (!QFileInfo::exists(directory + "/readonly.sqlite")) {
     closeReader();
@@ -191,11 +203,11 @@ void ProviderSetup::add(const QString &alias, const QVariantMap &settings) {
 
 void ProviderSetup::receiveProgress(QByteArray data) {
   diagnostics.append(data);
-  if ((request.value(0) == "edit" || request.value(0) == "read" || request.value(0) == "save-part") && !canceled) {
+  if ((request.value(0) == "read" || request.value(0) == "save-part") && !canceled) {
     while (diagnostics.contains('\n')) {
       const auto end = diagnostics.indexOf('\n');
       const auto line = diagnostics.left(end);
-      const auto bytes = QJsonDocument::fromJson(line).object()[request.value(0) == "edit" ? "updated" : "receivedBytes"].toInt();
+      const auto bytes = QJsonDocument::fromJson(line).object()["receivedBytes"].toInt();
       if (bytes > 0)
         emit progress(bytes);
       else if (line != "Fetching requested part")
@@ -348,16 +360,53 @@ void ProviderSetup::finishView(bool success) {
   emit changed();
 }
 
+void ProviderSetup::editProgress() {
+  while (editProcess.canReadLine()) {
+    const auto line = editProcess.readLine();
+    const auto row = QJsonDocument::fromJson(line).object();
+    const int count = row["updated"].toInt();
+    const int index = row["index"].toInt(count - 1);
+    if (count == editIndexes.size() + 1 && index >= 0 && index < editCount && !editIndexes.contains(index)) {
+      editIndexes.append(index);
+      emit editsUpdated(count);
+    } else {
+      editDiagnostics.append(line);
+    }
+  }
+}
+
+void ProviderSetup::finishEdits(bool success) {
+  if (!writing) return;
+  editProgress();
+  const auto err = editDiagnostics + editProcess.readAllStandardError();
+  auto result = QJsonDocument::fromJson(editProcess.readAllStandardOutput()).object();
+  const auto owner = editAccount;
+  const auto version = editGeneration;
+  const auto method = editMethod;
+  const bool valid = result["generation"].toString() == version &&
+      (result.value("updated").toInt() == editCount || (method == "local-label" && editCount == 1 && !result.contains("updated")));
+  result["confirmedIndexes"] = QJsonArray::fromVariantList(editIndexes);
+  const auto problem = !success ? providerFailure(err) : valid ? QString{} : QStringLiteral("invalid");
+  writing = false;
+  emit changed();
+  emit mailReady(method, owner, version, result.toVariantMap(), problem);
+}
+
 bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
-  if (editBusy() || account.isEmpty() || account == "*")
-    return false;
-  const QString operation = change.contains("label") ? "local-label" : "edit";
+  if (writerBusy() || account.isEmpty() || account == "*") return false;
   const int count = change.contains("ids") ? change.value("ids").toList().size() : 1;
-  if (count < 1 || count > 100)
-    return false;
-  request = {operation, account, change.value("generation").toString(), QString::number(count)};
-  start({"provider", operation, account},
-        QJsonDocument(QJsonObject::fromVariantMap(change)).toJson(QJsonDocument::Compact));
+  if (count < 1 || count > 100) return false;
+  editMethod = change.contains("label") ? "local-label" : "edit";
+  editAccount = account;
+  editGeneration = change.value("generation").toString();
+  editCount = count;
+  editIndexes.clear();
+  editDiagnostics.clear();
+  writing = true;
+  emit changed();
+  editProcess.start(program, {"provider", editMethod, account});
+  editProcess.write(QJsonDocument(QJsonObject::fromVariantMap(change)).toJson(QJsonDocument::Compact));
+  editProcess.closeWriteChannel();
   return true;
 }
 
@@ -455,7 +504,7 @@ bool ProviderSetup::sync(const QString &account, const QVariantMap &view) {
 }
 
 void ProviderSetup::poll(const QVariantMap &view, bool mailOnly) {
-  if (marking || syncing() || (pending && request.value(0) != "read" && request.value(0) != "headers"))
+  if (writing || marking || syncing() || (pending && request.value(0) != "read" && request.value(0) != "headers"))
     return;
   for (const auto &row : rows) {
     const auto account = row.toMap();
@@ -527,7 +576,7 @@ void ProviderSetup::cancel() {
     closeReader();
     return;
   }
-  if (request.value(0) == "upload-part" || request.value(0) == "save-part" || request.value(0) == "draft" || request.value(0) == "edit" || (request.value(0) == "manage"
+  if (request.value(0) == "upload-part" || request.value(0) == "save-part" || request.value(0) == "draft" || (request.value(0) == "manage"
       && request.value(2) != "reauthorize" && request.value(2) != "enable-edits"))
     return;
   if (pending && (!adding.isEmpty() || !request.isEmpty())) {
@@ -577,12 +626,6 @@ void ProviderSetup::finish(bool success, QByteArray out, QByteArray err) {
                  || (completed[2] == "open" && !result["content"].isObject())) {
         failure = "invalid";
       }
-    } else if (success && completed[0] == "local-label") {
-      if (result["generation"].toString() != completed[2])
-        failure = "invalid";
-    } else if (success && completed[0] == "edit") {
-      if (result["generation"].toString() != completed[2] || result["updated"].toInt() != completed[3].toInt())
-        failure = "invalid";
     } else if (success && completed[0] == "save-part" && !result["saved"].toBool()) {
       failure = "invalid";
     } else if (success && completed[0] == "read" && !(imageRequest ? result["document"].isString() : result["text"].isString())) {

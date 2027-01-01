@@ -3988,12 +3988,24 @@ esac
     QTest::newRow("sync") << true << false;
     QTest::newRow("reader") << false << true;
     QTest::newRow("reader-sync") << true << true;
+    QTest::newRow("mixed-edits") << false << true;
+    QTest::newRow("ten-moves") << false << true;
   }
 
   void queuedArchives() {
     QFETCH(bool, duringSync);
     QFETCH(bool, split);
+    const bool mixed = QByteArray(QTest::currentDataTag()) == "mixed-edits";
+    const bool burst = mixed || QByteArray(QTest::currentDataTag()) == "ten-moves";
     Desktop app;
+    if (burst) {
+      if (mixed) {
+        QFile marker(app.dir.filePath("mixed"));
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+      }
+      QFile mode(app.dir.filePath("burst"));
+      QVERIFY(mode.open(QIODevice::WriteOnly));
+    }
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
     marker.close();
@@ -4009,6 +4021,11 @@ const rows = [['lab','same'], ['two','same'], ['lab','third'], ['two','last']]
     subject:id,received:1798454520,writable:true,inbox:true,canArchive:true,canTrash:true}))
 const syncing = fs.existsSync('syncing')
 if (syncing) rows.pop()
+const burst = fs.existsSync('burst')
+if (burst) {
+  rows.length = 1
+  for (let i=1; i<=10; i++) rows.push({...rows[0],id:'m'+i})
+}
 if (command === 'status') {
   for (const account of ['lab','two']) emit({account,generation:account+'-v1',status:'connected'})
 } else if (command === 'browse') {
@@ -4020,9 +4037,23 @@ if (command === 'status') {
   const {generation,id} = JSON.parse(fs.readFileSync(0))
   if (generation !== account+'-v1') process.exit(1)
   fs.appendFileSync('reads',account+'-'+id+'\n')
-  emit({text:account+'-'+id})
+  emit({text:account+'-'+id,files:fs.existsSync('mixed') ? [{part:1,name:'Draft.png',size:68}] : []})
+} else if (command === 'preview-part') {
+  const {generation,part} = JSON.parse(fs.readFileSync(0))
+  emit({generation,part,png:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='})
 } else if (command === 'edit') {
-  const {action,generation,ids} = JSON.parse(fs.readFileSync(0))
+  const {action,generation,ids,actions} = JSON.parse(fs.readFileSync(0))
+  if (fs.existsSync('mixed')) {
+    fs.appendFileSync('order',action+':'+ids.join(',')+':'+(actions??[]).join(',')+'\n')
+    const done = () => fs.existsSync('hold-lab-same') ? setTimeout(done,20) : emit({generation,updated:ids.length})
+    return done()
+  }
+  if (burst && ids[0] !== 'same') {
+    fs.appendFileSync('order',ids.join(',')+'\n')
+    for (const id of ids) fs.writeFileSync(account+'-'+id,'')
+    emit({generation,updated:ids.length})
+    process.exit(0)
+  }
   if (generation !== account+'-v1' || ids.length !== 1) process.exit(1)
   const key = account+'-'+ids[0]
   if (action !== 'archive' && !(key === 'two-last' && action === 'trash')) process.exit(1)
@@ -4055,7 +4086,7 @@ if (command === 'status') {
     QVERIFY(app.open());
     app.win->resize(split ? QSize(1440, 1024) : QSize(800, 1000));
     auto *list = app.item("liveList");
-    const int size = duringSync ? 3 : 4;
+    const int size = burst ? 11 : duringSync ? 3 : 4;
     QTRY_VERIFY(list->hasActiveFocus() && list->property("count").toInt() == size);
     auto *live = app.win->property("connectedMail").value<QObject *>();
     QVariantList stale;
@@ -4072,6 +4103,43 @@ if (command === 'status') {
     QVERIFY(initial && initial->property("outlined").toBool() && !initial->property("selected").toBool());
     auto *divider = initial->findChild<QQuickItem *>("rowDivider");
     QVERIFY(divider && !divider->isVisible());
+    if (mixed) {
+      const QStringList actions{"star", "read", "star", "unread", "unstar"};
+      for (int i = 0; i < actions.size(); ++i) {
+        QVERIFY(QMetaObject::invokeMethod(live, "read", Q_ARG(QVariant, i), Q_ARG(QVariant, false)));
+        QTRY_COMPARE(live->property("body").toString(), i ? QString("lab-m%1").arg(i) : QString("lab-same"));
+        QTRY_VERIFY(live->property("canEdit").toBool());
+        QVERIFY(QMetaObject::invokeMethod(live, "edit", Q_ARG(QVariant, actions[i])));
+      }
+      QTRY_COMPARE(logContents("order"), QByteArray("star:same:\n"));
+      // Attachment requests use the reader while the writer is still held.
+      auto *preview = visualChild(app.win->contentItem(), "previewPart-1");
+      QTRY_VERIFY(preview && preview->isVisible() && preview->isEnabled());
+      preview->forceActiveFocus(Qt::TabFocusReason);
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QTRY_VERIFY(app.popupVisible("liveAttachmentPreview"));
+      QTRY_COMPARE(app.item("attachmentThumbnail")->property("status").toInt(), 1);
+      QTest::keyClick(app.win, Qt::Key_Escape);
+      QTRY_VERIFY(!app.popupVisible("liveAttachmentPreview"));
+      QVERIFY(first.remove());
+      QTRY_COMPARE(logContents("order"), QByteArray("star:same:\nmixed:m1,m2,m3,m4:read,star,unread,unstar\n"));
+      QTRY_VERIFY(headersReady(pages, "*") && !app.providers.busy());
+      QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+      return;
+    }
+    if (burst) {
+      for (int i = 0; i < 10; ++i) QTest::keyClick(app.win, Qt::Key_E);
+      QCOMPARE(list->property("count").toInt(), 1);
+      QTRY_COMPARE(live->property("body").toString(), "lab-m10");
+      QTRY_COMPARE(logContents("order"), QByteArray("lab-same\n"));
+      QVERIFY(first.remove());
+      QTRY_COMPARE(logContents("order"), QByteArray("lab-same\nm1,m2,m3,m4,m5,m6,m7,m8,m9\n"));
+      QTRY_VERIFY(headersReady(pages, "*") && !app.providers.busy());
+      QCOMPARE(logContents("reads"), QByteArray("lab-m10\n"));
+      QCOMPARE(list->property("count").toInt(), 1);
+      QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+      return;
+    }
     for (int left = size - 1; left >= size - 3; --left) {
       QTest::keyClick(app.win, Qt::Key_E);
       QCOMPARE(list->property("count").toInt(), left);
@@ -4092,7 +4160,11 @@ if (command === 'status') {
       }
     }
     QTRY_COMPARE(logContents("order"), QByteArray("lab-same\n"));
-    QVERIFY(logContents("reads").isEmpty());
+    // The final selection renders while the first MOVE is still blocked.
+    if (split && !duringSync) {
+      QTRY_COMPARE(live->property("body").toString(), "two-last");
+      QCOMPARE(logContents("reads"), QByteArray("two-last\n"));
+    } else QVERIFY(logContents("reads").isEmpty());
     if (duringSync) {
       QCOMPARE(live->property("total").toInt(), 25);
       auto *range = app.item("liveRange");

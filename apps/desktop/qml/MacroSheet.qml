@@ -73,7 +73,6 @@ Sheet {
             mailbox.runningMacro = true
             if (shown.some(s => ["read", "unread", "archive"].includes(s)))
                 mailbox.pendingReadOverride = {owner: target.account, generation:target.generation, ids:[target.id]}
-            mailbox.operation = "edit"
             close()
         } else notice(qsTr("Account busy. Try again."), true)
     }

@@ -355,6 +355,7 @@ pub(super) enum SendFailure {
 }
 
 const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
+#[derive(Clone)]
 pub struct Web {
     #[cfg(test)]
     gmail_fixture: Option<String>,
@@ -365,7 +366,7 @@ pub struct Web {
     pub download: String,
 }
 impl Web {
-    fn gmail_base(&self) -> &str {
+    pub(super) fn gmail_base(&self) -> &str {
         #[cfg(test)]
         if let Some(base) = &self.gmail_fixture {
             return base;
@@ -395,8 +396,9 @@ impl Web {
             return Err(Error::Authorization);
         }
         let id = super::pages::safe_id(id)?;
-        let request = agent()
-            .post(format!("{GMAIL}/messages/{id}/{method}"))
+        let request = self
+            .agent
+            .post(format!("{}/messages/{id}/{method}", self.gmail_base()))
             .header("Authorization", self.authorization.as_str());
         response(
             if method == "modify" {
@@ -447,7 +449,8 @@ impl Web {
     }
 
     pub fn attachment(&self, url: &str) -> Result<Value> {
-        let mut r = agent()
+        let mut r = self
+            .agent
             .get(url)
             .header("Authorization", self.authorization.as_str())
             .call()
@@ -458,7 +461,7 @@ impl Web {
     }
     pub fn get(&self, url: &str) -> Result<Value> {
         response(
-            agent()
+            self.agent
                 .get(url)
                 .header("Authorization", self.authorization.as_str())
                 .call()
@@ -508,6 +511,17 @@ impl<T: Read + Write> Session<T> {
     }
 }
 impl Session {
+    // ureq Agent clones share the HTTP connection pool and the authenticated
+    // session. IMAP's selected mailbox belongs to one physical connection.
+    pub(super) fn shared_http(&self) -> Option<Self> {
+        match self {
+            Self::Gmail(web) => Some(Self::Gmail(web.clone())),
+            Self::Jmap(web, url, account) => {
+                Some(Self::Jmap(web.clone(), url.clone(), account.clone()))
+            }
+            Self::Imap(..) => None,
+        }
+    }
     pub fn login(c: &Config, s: &str) -> Result<(Self, String)> {
         match c {
             Config::Gmail => {

@@ -1290,3 +1290,51 @@ fn sender_change_stops_remaining_alias_probes() {
         ["sender@example.invalid", "other@example.invalid"]
     );
 }
+
+#[test]
+fn mailbox_workers_reuse_authenticated_http_connections() {
+    use crate::edits::{Action, MailEdits};
+    for gmail in [true, false] {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut reader = crate::auth::loopback_session(listener.local_addr().unwrap(), gmail);
+        let mut writer = reader.shared_http().unwrap();
+        let task = std::thread::spawn(move || {
+            let before = reader.flags("one").unwrap();
+            writer.change("one", &Action::Star(true), &before).unwrap();
+        });
+        // Accept once. The second worker must reuse the first worker's
+        // authenticated connection for the write.
+        let (mut stream, _) = listener.accept().unwrap();
+        drop(listener);
+        for edit in [false, true] {
+            let (line, bytes) = request(&mut stream);
+            let value = if gmail {
+                if edit {
+                    assert!(line.starts_with("POST /messages/one/modify "));
+                    assert_eq!(
+                        serde_json::from_slice::<Value>(&bytes).unwrap(),
+                        json!({"addLabelIds":["STARRED"]})
+                    );
+                } else {
+                    assert!(line.starts_with("GET /messages/one?format=minimal "));
+                }
+                json!({"id":"one"})
+            } else {
+                let (method, args) = call(&bytes);
+                let response = if edit {
+                    assert_eq!(method, "Email/set");
+                    assert_eq!(args["ifInState"], "s1");
+                    assert_eq!(args["update"]["one"]["keywords/$flagged"], true);
+                    json!({"updated":{"one":null}})
+                } else {
+                    assert_eq!(method, "Email/get");
+                    json!({"state":"s1","list":[{"id":"one","keywords":{},"mailboxIds":{"inbox":true}}]})
+                };
+                jmap(&method, response).unwrap().1
+            };
+            let body = value.to_string();
+            write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",body.len()).unwrap();
+        }
+        task.join().unwrap();
+    }
+}

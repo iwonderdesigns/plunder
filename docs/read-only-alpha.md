@@ -247,8 +247,25 @@ the matching count to include every result, up to 5,000 messages. For a larger
 set, narrow the search. New arrivals cannot join a selection in progress.
 Escape clears the selection. Apply a
 local label, mark read or unread, star, archive or trash as permissions allow.
-Plunder processes accounts separately in groups of up to 100 and stops on
-an unconfirmed change. **Stop after batch** skips groups that have not started.
+
+You can open another message while changes are being saved. In split
+view, rapid navigation skips downloads for briefly selected messages. The
+first edit starts immediately. While it runs, Plunder groups waiting edits
+to different messages on the same account and connection. A group can mix
+moves, stars and read changes. Local labels are saved separately in the
+profile database. Steps within a macro run in order.
+
+For groups of two or more messages, Plunder can use two workers. IMAP
+workers each reuse a login within the group. If the server refuses a second
+connection, the first worker can finish the group. Gmail API and JMAP
+workers share an HTTP connection pool. JMAP checks the account version and
+writes one change at a time, so confirmation reads can overlap without
+invalidating the next change. The reader and sync can use additional
+connections. Opening a message that isn't cached can still require a login.
+
+Plunder processes accounts separately in groups of up to 100. On an
+unconfirmed change, the current group stops assigning work. An edit already
+in flight can still finish. **Stop after batch** skips groups that have not started.
 Earlier changes can already be saved. Sync before retrying.
 
 After a bulk edit, the confirmation offers **Undo** for 4.5 seconds.

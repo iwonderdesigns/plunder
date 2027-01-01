@@ -1,6 +1,6 @@
 //! A pending row survives process death. Sync reads
 //! back the provider's result and never repeats the mutation.
-use super::{activity::Source, auth::GMAIL, pages::safe_id, *};
+use super::{activity::Source, pages::safe_id, *};
 
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum Action {
@@ -152,7 +152,7 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
         self.select_message(id, true)?;
         match self {
             Session::Gmail(w) => {
-                let v = w.get(&format!("{GMAIL}/messages/{id}?format=minimal"))?;
+                let v = w.get(&format!("{}/messages/{id}?format=minimal", w.gmail_base()))?;
                 if v["id"] != id {
                     return Err(Error::Stale);
                 }
@@ -392,10 +392,10 @@ impl Profile {
             self.apply_edit_as(
                 a,
                 s,
-                safe_id(&id)?,
-                &Action::Unread(false),
+                (safe_id(&id)?, &Action::Unread(false)),
                 &request,
                 Source::Core,
+                None,
             )?;
         }
         Ok(())
@@ -469,16 +469,16 @@ impl Profile {
         action: &Action,
         request: &Value,
     ) -> Result<()> {
-        self.apply_edit_as(a, s, id, action, request, Source::User)
+        self.apply_edit_as(a, s, (id, action), request, Source::User, None)
     }
     fn apply_edit_as(
         &self,
         a: &str,
         s: &mut impl MailEdits,
-        id: &str,
-        action: &Action,
+        (id, action): (&str, &Action),
         request: &Value,
         source: Source,
+        state_gate: Option<&std::sync::Mutex<()>>,
     ) -> Result<()> {
         let batch = request
             .get("batch")
@@ -491,6 +491,11 @@ impl Profile {
         if batch.is_some() && undo.is_some() {
             return Err(Error::Invalid);
         }
+        // JMAP's ifInState covers the account, even for different messages.
+        // Serialize the snapshot through Email/set, then overlap readback.
+        let state = state_gate
+            .map(|gate| gate.lock().map_err(storage))
+            .transpose()?;
         let before = s.flags(id)?;
         let generation = field(request, "generation")?;
         self.check_generation(a, request)?;
@@ -519,7 +524,10 @@ impl Profile {
         }
         // Consume the reversal before transport so a lost acknowledgement
         // goes through normal readback and cannot submit the inverse twice.
-        let tx = self.db.unchecked_transaction()?;
+        let tx = rusqlite::Transaction::new_unchecked(
+            &self.db,
+            rusqlite::TransactionBehavior::Immediate,
+        )?;
         self.check_generation(a, request)?;
         if !self.writable(a)? {
             return Err(Error::Authorization);
@@ -535,6 +543,7 @@ impl Profile {
         let seq = self.begin_edit(a, source, field(request, "action")?, batch, undo)?;
         tx.commit()?;
         let moved = s.change(id, action, &before)?;
+        drop(state);
         // A verified Gmail label change leaves the All Mail UID in place.
         // Ordinary MOVE instead requires confirmation that the source vanished.
         let after = if matches!(
@@ -561,7 +570,10 @@ impl Profile {
             }
         };
         let Some(after) = after else {
-            let tx = self.db.unchecked_transaction()?;
+            let tx = rusqlite::Transaction::new_unchecked(
+                &self.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )?;
             if let (Some(new), Action::Move { to, .. }) = (moved, action)
                 && (to == "INBOX" || request["action"] == "archive")
                 && self.policy(a)?.allows(std::slice::from_ref(to))
@@ -634,29 +646,74 @@ impl Profile {
         }
         self.edit_as(a, v, Source::User)
     }
+    // Coalesced keyboard actions retain their own action names in the
+    // journal. Validate every target before opening a network connection.
+    fn jobs(&self, a: &str, v: &Value) -> Result<Vec<(String, Action, Value)>> {
+        if v["action"] != "mixed" {
+            let plan = self.plan(a, v)?;
+            let mut request = v.clone();
+            request.as_object_mut().ok_or(Error::Invalid)?.remove("ids");
+            return Ok(plan
+                .into_iter()
+                .map(|(id, action)| (id, action, request.clone()))
+                .collect());
+        }
+        let ids = v["ids"]
+            .as_array()
+            .filter(|r| (1..=100).contains(&r.len()))
+            .ok_or(Error::Invalid)?;
+        let actions = v["actions"]
+            .as_array()
+            .filter(|r| r.len() == ids.len())
+            .ok_or(Error::Invalid)?;
+        if v.get("batch").is_some() || v.get("undoBatch").is_some() {
+            return Err(Error::Invalid);
+        }
+        let mut seen = std::collections::HashSet::new();
+        ids.iter()
+            .zip(actions)
+            .map(|(id, name)| {
+                if !seen.insert(id) {
+                    return Err(Error::Invalid);
+                }
+                let request = json!({"generation":v["generation"],"action":name,"ids":[id]});
+                let (id, action) = self.plan(a, &request)?.pop().ok_or(Error::Invalid)?;
+                Ok((id, action, request))
+            })
+            .collect()
+    }
+
     pub(super) fn edit_as(&self, a: &str, v: &Value, source: Source) -> Result<Value> {
-        let plan = self.plan(a, v)?;
+        let plan = self.jobs(a, v)?;
         self.online(a, |s| {
             s.check_access()?;
-            if let Action::Move { to, .. } = &plan[0].1 {
+            if plan
+                .iter()
+                .any(|(_, action, _)| matches!(action, Action::Move { .. }))
+            {
                 let roles = s.destinations()?;
                 if self.destinations(a)? != roles {
                     return Err(Error::Stale);
                 }
                 if roles.create_archive
-                    && to == "Archive"
+                    && plan
+                        .iter()
+                        .any(|(_, action, _)| matches!(action,Action::Move{to,..} if to=="Archive"))
                     && let Session::Imap(c, ..) = s
                 {
                     c.run_command_and_check_ok(r#"CREATE "Archive" (USE (\Archive))"#)
                         .map_err(offline)?;
                     let actual = self.refresh_imap_roles(a, s)?;
-                    if actual.create_archive || actual.archive.as_ref() != Some(to) {
+                    if actual.create_archive || actual.archive.as_deref() != Some("Archive") {
                         return Err(Error::Stale);
                     }
                 }
             }
-            for (index, (id, action)) in plan.iter().enumerate() {
-                self.apply_edit_as(a, s, id, action, v, source)?;
+            if plan.len() >= 2 && !self.namespace.is_empty() {
+                return self.pooled_edits(a, s, &plan, v, source);
+            }
+            for (index, (id, action, request)) in plan.iter().enumerate() {
+                self.apply_edit_as(a, s, (id, action), request, source, None)?;
                 if plan.len() > 1 {
                     eprintln!("{}", json!({"updated":index+1}));
                 }
@@ -667,10 +724,224 @@ impl Profile {
     }
 }
 
+// One writer process owns the edit barrier for the whole plan. Only disjoint
+// message identities may run concurrently. The queue lock never covers network or SQL.
+#[derive(Default)]
+struct EditQueue {
+    next: usize,
+    confirmed: usize,
+    stopped: bool,
+}
+
+fn drain_edits(
+    queue: &std::sync::Mutex<EditQueue>,
+    count: usize,
+    mut apply: impl FnMut(usize) -> Result<()>,
+) -> Result<()> {
+    loop {
+        let index = {
+            let mut state = queue.lock().map_err(storage)?;
+            if state.stopped || state.next >= count {
+                return Ok(());
+            }
+            let i = state.next;
+            state.next += 1;
+            i
+        };
+        let result = apply(index);
+        let mut state = queue.lock().map_err(storage)?;
+        if let Err(error) = result {
+            state.stopped = true;
+            return Err(error);
+        }
+        state.confirmed += 1;
+        // Completion order can differ from selection order. Report indexes,
+        // never mailbox IDs, so the desktop can retain confirmed edits.
+        eprintln!("{}", json!({"updated":state.confirmed,"index":index}));
+    }
+}
+
+impl Profile {
+    fn pooled_edits(
+        &self,
+        a: &str,
+        s: &mut Session,
+        plan: &[(String, Action, Value)],
+        v: &Value,
+        source: Source,
+    ) -> Result<()> {
+        let queue = std::sync::Mutex::new(EditQueue::default());
+        let directory = Path::new(&self.namespace);
+        let http = s.shared_http();
+        let state_gate = matches!(s, Session::Jmap(..)).then(|| std::sync::Mutex::new(()));
+        let run = |profile: &Profile, session: &mut Session| {
+            drain_edits(&queue, plan.len(), |i| {
+                let (id, action, request) = &plan[i];
+                profile.apply_edit_as(
+                    a,
+                    session,
+                    (id, action),
+                    request,
+                    source,
+                    state_gate.as_ref(),
+                )
+            })
+        };
+        std::thread::scope(|scope| {
+            let extra = scope.spawn(|| {
+                // A server may cap simultaneous connections. The primary
+                // session can drain every job if setup of the second fails.
+                let connect = || -> Result<(Profile, Session)> {
+                    let profile = Profile::open(directory)?;
+                    profile.check_generation(a, v)?;
+                    let mut session = match http {
+                        Some(shared) => shared,
+                        None => profile.ticket(a)?.login()?,
+                    };
+                    session.check_access()?;
+                    if plan
+                        .iter()
+                        .any(|(_, action, _)| matches!(action, Action::Move { .. }))
+                        && session.destinations()? != profile.destinations(a)?
+                    {
+                        return Err(Error::Stale);
+                    }
+                    Ok((profile, session))
+                };
+                match connect() {
+                    Ok((profile, mut session)) => run(&profile, &mut session),
+                    Err(_) => Ok(()),
+                }
+            });
+            let primary = run(self, s);
+            let secondary = extra.join().map_err(|_| Error::Storage)?;
+            primary.and(secondary)
+        })
+    }
+}
+
+#[test]
+fn edit_workers_overlap_without_reclaiming_failed_jobs() {
+    use std::sync::{Barrier, Mutex};
+    let queue = Mutex::new(EditQueue::default());
+    let both = Barrier::new(2);
+    let work = || {
+        drain_edits(&queue, 10, |i| {
+            if i < 2 {
+                both.wait();
+            }
+            if i == 0 {
+                return Err(Error::Offline);
+            }
+            while !queue.lock().unwrap().stopped {
+                std::thread::yield_now();
+            }
+            Ok(())
+        })
+    };
+    std::thread::scope(|scope| {
+        let other = scope.spawn(work);
+        let results = [work(), other.join().unwrap()];
+        assert!(results.contains(&Err(Error::Offline)));
+        assert!(results.contains(&Ok(())));
+    });
+    let state = queue.into_inner().unwrap();
+    assert_eq!((state.next, state.confirmed), (2, 1));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::sync::fixtures::*;
+    #[test]
+    fn two_journaled_moves_leave_an_independent_reader_free() {
+        use std::sync::{Mutex, mpsc};
+        use std::time::Duration;
+        struct HeldMove {
+            started: mpsc::Sender<String>,
+            release: mpsc::Receiver<()>,
+            moved: bool,
+        }
+        impl MailEdits for HeldMove {
+            fn check_write_access(&mut self) -> Result<()> {
+                Ok(())
+            }
+            fn flags(&mut self, _: &str) -> Result<Flags> {
+                if self.moved {
+                    return Err(Error::Missing);
+                }
+                Ok(Flags {
+                    labels: vec!["INBOX".into()],
+                    ..Default::default()
+                })
+            }
+            fn change(&mut self, id: &str, _: &Action, _: &Flags) -> Result<Option<String>> {
+                self.started.send(id.into()).unwrap();
+                self.release.recv_timeout(Duration::from_secs(10)).unwrap();
+                self.moved = true;
+                Ok(None)
+            }
+        }
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let open =
+            || Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[4; 32]).unwrap();
+        let reader = open();
+        reader.db.execute_batch(r#"
+            INSERT INTO accounts VALUES('a','{"Imap":{"host":"mail.invalid","port":993,"user":"lab"}}','a','connected');
+            INSERT INTO headers VALUES('a','42-7',10,'','First',1,'["INBOX"]');
+            INSERT INTO headers VALUES('a','42-8',11,'','Second',1,'["INBOX"]');
+            INSERT INTO headers VALUES('a','42-9',12,'','Read',1,'["INBOX"]');
+            INSERT INTO parts VALUES('a','42-9',0,x'48656c6c6f');"#).unwrap();
+        reader.access("a", true).unwrap();
+        let generation = reader.generation("a").unwrap();
+        let _writer = lock_profile(dir, &["edit", "a"]).unwrap();
+        let _guard = reader.edit_barrier(true).unwrap();
+        let queue = Mutex::new(EditQueue::default());
+        let (started, events) = mpsc::channel();
+        let work = |p: Profile, mut session: HeldMove| {
+            drain_edits(&queue, 2, |i| {
+                p.apply_edit(
+                    "a",
+                    &mut session,
+                    &format!("42-{}", 7 + i),
+                    &Action::Move {
+                        from: "INBOX".into(),
+                        to: "Archive".into(),
+                        gmail_labels: false,
+                    },
+                    &json!({"generation":generation,"action":"archive"}),
+                )
+            })
+            .unwrap();
+        };
+        std::thread::scope(|scope| {
+            let mut releases = vec![];
+            for _ in 0..2 {
+                let (tx, release) = mpsc::channel();
+                releases.push(tx);
+                let session = HeldMove {
+                    started: started.clone(),
+                    release,
+                    moved: false,
+                };
+                let profile = open();
+                scope.spawn(move || work(profile, session));
+            }
+            let next = || events.recv_timeout(Duration::from_secs(10)).unwrap();
+            assert_ne!(next(), next());
+            let _lock = lock_profile(dir, &["desktop-reader"]).unwrap();
+            let body = reader
+                .desktop_read("a", &json!({"generation":generation,"id":"42-9"}))
+                .unwrap();
+            assert_eq!(body["text"], "Hello");
+            for tx in releases {
+                tx.send(()).unwrap();
+            }
+        });
+        assert_eq!(reader.headers("a", 0).unwrap()["total"], 1);
+    }
+
     struct FakeMail {
         changes: usize,
         lose: bool,
@@ -901,6 +1172,46 @@ mod tests {
         assert_eq!(a.calls, 3);
     }
 
+    #[test]
+    fn mixed_edits_validate_each_provider_before_login() {
+        for config in [
+            Config::Gmail,
+            Config::Jmap {
+                host: "mail.invalid".into(),
+                basic_user: None,
+            },
+            Config::Imap {
+                host: "mail.invalid".into(),
+                port: 993,
+                user: "lab".into(),
+            },
+        ] {
+            let p = Profile::init(Connection::open_in_memory().unwrap(), String::new()).unwrap();
+            p.db.execute(
+                "INSERT INTO accounts VALUES('a',?,'a','connected')",
+                [serde_json::to_string(&config).unwrap()],
+            )
+            .unwrap();
+            p.db.execute_batch(
+                r#"INSERT INTO headers VALUES('a','42-7',10,'','First',1,'["INBOX"]');
+                INSERT INTO headers VALUES('a','42-8',11,'','Second',1,'["INBOX"]');"#,
+            )
+            .unwrap();
+            p.access("a", true).unwrap();
+            let mut v = json!({"generation":p.generation("a").unwrap(),"ids":["42-7","42-8"],"action":"mixed","actions":["star","read"]});
+            let jobs = p.jobs("a", &v).unwrap();
+            assert_eq!(jobs[0].1, Action::Star(true));
+            assert_eq!(jobs[1].1, Action::Unread(false));
+            assert_eq!(jobs[1].2["action"], "read");
+            for bad in [json!(["star"]), json!(["star", "unknown"])] {
+                v["actions"] = bad;
+                assert!(p.jobs("a", &v).is_err());
+            }
+            v["actions"] = json!(["star", "read"]);
+            v["ids"][1] = json!("42-7");
+            assert!(p.jobs("a", &v).is_err());
+        }
+    }
     #[test]
     fn validate_entire_selection_before_login() {
         let p = profile();
