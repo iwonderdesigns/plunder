@@ -5000,6 +5000,8 @@ browse)
     *) echo '{"account":"*","status":"local","offset":0,"total":1,"headers":[{"account":"lab","generation":"v1","id":"later","subject":"Review notes","sender":"Maya Chen","received":1798362000,"reminder":1798485600}]}' ;;
   esac ;;
 desktop-read) cat >/dev/null; echo '{"text":"Thanks for the field notes.","files":[{"part":1,"name":"Draft.png","size":68}]}' ;;
+review-upload) cat >/dev/null; echo '{"target":"https:\/\/cloud.example.invalid/files/Draft.png"}' ;;
+upload-part) grep -q 'approvedTarget'; touch uploaded; echo '{"uploaded":true}' ;;
 preview-part) grep -q '"part":1'; echo '{"part":1,"generation":"v1","png":"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="}' ;;
 manage)
   data=$(cat)
@@ -5049,6 +5051,19 @@ esac
     QTRY_COMPARE(app.item("attachmentThumbnail")->property("status").toInt(), 1);
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(!app.popupVisible("liveAttachmentPreview"));
+    auto *upload = visualChild(app.win->contentItem(), "uploadPart-1");
+    QVERIFY(upload);
+    upload->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(app.popupVisible("webDavSheet"));
+    app.item("webDavFolder")->setProperty("text", "https://cloud.example.invalid/files/");
+    app.click("webDavConfirm");
+    QTRY_VERIFY(app.item("webDavUser")->isVisible());
+    QVERIFY(!QFileInfo::exists(app.dir.filePath("uploaded")));
+    app.item("webDavUser")->setProperty("text", "fixture");
+    app.item("webDavPassword")->setProperty("text", "test-only");
+    app.click("webDavConfirm");
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("uploaded")) && !app.popupVisible("webDavSheet"));
     app.choose("livePrivateNote");
     auto *note = app.item("privateNoteText");
     QTRY_VERIFY(note && note->isVisible() && note->property("text").toString() == "Local only" && !app.providers.busy());

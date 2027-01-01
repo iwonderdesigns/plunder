@@ -370,6 +370,15 @@ QString ProviderSetup::exportPath(const QString &name) {
   return QFileDialog::getSaveFileName(nullptr, tr("Save attachment as a new file"), QFileInfo(name).fileName());
 }
 
+bool ProviderSetup::transferPart(const QString &account, const QVariantMap &options, bool approved) {
+  if (busy() || account.isEmpty()) return false;
+  const QString action = approved ? "upload-part" : "review-upload";
+  request = {action, account, options.value("id").toString()};
+  start({"provider", action, account},
+        QJsonDocument(QJsonObject::fromVariantMap(options)).toJson(QJsonDocument::Compact));
+  return true;
+}
+
 bool ProviderSetup::previewPart(const QString &account, const QVariantMap &options) {
   if (pending || account.isEmpty()) return false;
   request = {"preview-part", account, options.value("id").toString()};
@@ -515,7 +524,7 @@ void ProviderSetup::cancel() {
     closeReader();
     return;
   }
-  if (request.value(0) == "save-part" || request.value(0) == "draft" || request.value(0) == "edit" || (request.value(0) == "manage"
+  if (request.value(0) == "upload-part" || request.value(0) == "save-part" || request.value(0) == "draft" || request.value(0) == "edit" || (request.value(0) == "manage"
       && request.value(2) != "reauthorize" && request.value(2) != "enable-edits"))
     return;
   if (pending && (!adding.isEmpty() || !request.isEmpty())) {

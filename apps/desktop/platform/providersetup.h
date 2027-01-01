@@ -66,6 +66,7 @@ public:
   Q_INVOKABLE bool edit(const QString &account, const QVariantMap &change);
   Q_INVOKABLE QString pickAttachment();
   Q_INVOKABLE QString exportPath(const QString &name);
+  Q_INVOKABLE bool transferPart(const QString &account, const QVariantMap &options, bool approved);
   Q_INVOKABLE bool previewPart(const QString &account, const QVariantMap &options);
   Q_INVOKABLE bool savePart(const QString &account, const QVariantMap &options);
   Q_INVOKABLE bool browse(const QString &account, const QVariantMap &filters);

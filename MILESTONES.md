@@ -105,6 +105,7 @@
 - Images and Cached tabs filter linked messages using known image extensions and cached attachment parts. A cached body alone does not qualify.
 - The upload broker requires attachment read, network access to the host and a separate grant for the exact HTTPS destination. The tests cover revocation and account changes.
 - The built-in WebDAV adapter constructs the destination before transferring any bytes. A confirmed HTTPS PUT requires a new resource, follows no redirects and stores no password. Verified with an injected transport.
+- Upload… accepts a WebDAV folder and shows the resolved target. Only Upload once passes credentials and approval to the adapter. A failed transfer prompts a destination check.
 
 **M5.11 · Smart folder notifications**
 

@@ -362,6 +362,11 @@ Pane {
         savedPart = 0
         savingPart = 0
     }
+    WebDavSheet {
+        id: webDav
+        mailbox: live
+        onFinished: (message, failed) => feedback.post(message, failed)
+    }
     Sheet {
         id: thumbnail
         objectName: "liveAttachmentPreview"
@@ -636,7 +641,7 @@ Pane {
             }
         }
     }
-    readonly property bool popupOpen: thumbnail.visible || privateNote.visible || draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
+    readonly property bool popupOpen: webDav.visible || thumbnail.visible || privateNote.visible || draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
     Timer {
         interval: 30000
         running: live.visible && live.app.visible && !live.app.locked
@@ -1047,6 +1052,7 @@ Pane {
     }
     function clear(keepSyncView = false) {
         draftReview.close()
+        webDav.close()
         thumbnail.close()
         if (!privateNote.dirty) privateNote.close()
         followUp.close()
@@ -2173,6 +2179,14 @@ Pane {
                                         styleName: "small"
                                         text: live.savedPart === fileRow.modelData.part ? qsTr("Saved") :
                                             fileRow.modelData.size == null ? "" : Qt.locale().formattedDataSize(fileRow.modelData.size)
+                                    }
+                                    Tool {
+                                        objectName: "uploadPart-" + fileRow.modelData.part
+                                        enabled: !live.busy && !live.service.busy
+                                        plain: true
+                                        text: qsTr("Upload…")
+                                        Accessible.name: qsTr("Upload %1 to WebDAV").arg(fileRow.modelData.name)
+                                        onClicked: webDav.begin(fileRow.modelData)
                                     }
                                     Tool {
                                         objectName: "previewPart-" + fileRow.modelData.part
