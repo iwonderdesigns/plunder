@@ -8,9 +8,22 @@ ScrollView {
     required property var login
     required property var updates
     function focusUpdates() {
-        contentItem.contentY = Math.max(0, contentHeight - availableHeight)
         check.forceActiveFocus(Qt.TabFocusReason)
+        Qt.callLater(revealCheck)
     }
+    // Stacked rows can finish wrapping after the sheet has given focus to
+    // the button. Recheck once the viewport and its contents have settled.
+    function revealCheck() {
+        if (!visible || !check.activeFocus) return
+        const top = check.mapToItem(pane, 0, 0).y
+        if (top < 0 || top + check.height > availableHeight) {
+            const limit = Math.max(0, contentHeight - availableHeight)
+            contentItem.contentY = Math.max(0, Math.min(limit,
+                contentItem.contentY + top - availableHeight / 2))
+        }
+    }
+    onAvailableHeightChanged: Qt.callLater(revealCheck)
+    onContentHeightChanged: Qt.callLater(revealCheck)
     clip: true
     contentWidth: availableWidth
     onVisibleChanged: if (visible && login) {
@@ -111,6 +124,7 @@ ScrollView {
                 Tool {
                     id: check
                     objectName: "checkUpdates"
+                    onActiveFocusChanged: if (activeFocus) Qt.callLater(pane.revealCheck)
                     text: qsTr("Check for updates")
                     framed: true
                     enabled: pane.updates.installer?.ready ?? true

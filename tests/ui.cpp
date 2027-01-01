@@ -1481,8 +1481,17 @@ private slots:
     QVERIFY(button);
     QTRY_VERIFY(button->hasActiveFocus());
     QCOMPARE(button->height(), 36);
-    QVERIFY(button->mapToScene(QPointF(0,0)).y() >= 0);
-    QVERIFY(button->mapToScene(QPointF(0,36)).y() <= app.win->height());
+    auto visibleCheck = [&] {
+      return button->mapToScene(QPointF(0, 0)).y() >= 56 &&
+             button->mapToScene(QPointF(0, button->height())).y() <= app.win->height();
+    };
+    QTRY_VERIFY(visibleCheck());
+    // Reflow from two columns to stacked settings with the request still held.
+    app.win->resize(1100, 800);
+    QTRY_VERIFY(visibleCheck() && button->mapToScene(QPointF()).x() > 640);
+    app.win->resize(640, 480);
+    QTRY_VERIFY(visibleCheck() && button->mapToScene(QPointF()).x() < 640);
+    QVERIFY(button->hasActiveFocus());
     QCOMPARE(held.requests, 1);
     QVERIFY(updates->property("busy").toBool());
     QTest::keyClick(app.win, Qt::Key_Space);
