@@ -31,6 +31,32 @@ impl Profile {
         Ok(())
     }
 
+    pub(super) fn index_status(&self, a: &str) -> Result<Value> {
+        let mode: i64 = self
+            .db
+            .query_row(
+                "SELECT mode FROM index_grants JOIN connections USING(a,generation) WHERE a=?",
+                [a],
+                |r| r.get(0),
+            )
+            .optional()?
+            .unwrap_or(0);
+        let (total, ready, failed): (i64, i64, i64) = if mode == 0 {
+            (0, 0, 0)
+        } else {
+            self.db.query_row("SELECT count(*),count(t.content),count(t.version)-count(t.content) FROM index_candidates c
+                LEFT JOIN attachment_text t USING(a,id,part) WHERE c.a=?", [a],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?)))?
+        };
+        let max = if !extract::available(2) {
+            1
+        } else if !extract::available(3) {
+            2
+        } else {
+            3
+        };
+        Ok(json!({"mode":mode,"max":max,"total":total,"ready":ready,"failed":failed}))
+    }
+
     pub(super) fn configure_index(&self, a: &str, v: &Value) -> Result<()> {
         let mode = v["mode"]
             .as_i64()
@@ -41,6 +67,14 @@ impl Profile {
         }
         let tx = self.db.unchecked_transaction()?;
         self.check_generation(a, v)?;
+        if v["retry"] == true {
+            tx.execute(
+                "DELETE FROM attachment_text WHERE a=? AND content IS NULL",
+                [a],
+            )?;
+            tx.commit()?;
+            return Ok(());
+        }
         tx.execute("DELETE FROM index_grants WHERE a=?", [a])?;
         if mode > 0 {
             tx.execute(
@@ -123,6 +157,16 @@ fn cached_text_requires_permission_and_follows_eviction() {
     assert!(!p.index_one().unwrap());
     assert_eq!(hits("zebra"), 1);
     assert_eq!(hits("content:zebra"), 1);
+    assert_eq!(p.index_status("a").unwrap()["ready"], 1);
+    p.db.execute("UPDATE attachment_text SET content=NULL", [])
+        .unwrap();
+    assert_eq!(p.index_status("a").unwrap()["failed"], 1);
+    p.configure_index(
+        "a",
+        &json!({"mode":1,"generation":p.generation("a").unwrap(),"retry":true}),
+    )
+    .unwrap();
+    assert!(p.index_one().unwrap());
     assert_eq!(hits("body:zebra"), 0);
     cache();
     assert_eq!(hits("zebra"), 0);

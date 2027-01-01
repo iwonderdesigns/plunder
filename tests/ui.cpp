@@ -4871,6 +4871,8 @@ set -eu
 cd "$PLUNDER_RUNTIME_DIR"
 case "$2" in
 status)
+  mode=0
+  if test -f indexed; then mode=1; fi
   focus=false
   paused=false
   if test -f paused; then paused=true; fi
@@ -4881,7 +4883,7 @@ status)
   if test -f focus-label; then label=Studio; fi
   report=null
   if test -f report; then report='{"remote":4,"tracker":2}'; fi
-  echo '{"account":"lab","status":"connected","generation":"v1","sender":"alex@example.invalid","identities":["alex@example.invalid","studio@example.invalid"],"focusPaused":'"$paused"',"focused":'"$focus"',"focusSender":"'"$address"'","focusLabel":"'"$label"'","privacyReport":'"$report"'}' ;;
+  echo '{"account":"lab","status":"connected","generation":"v1","sender":"alex@example.invalid","identities":["alex@example.invalid","studio@example.invalid"],"attachmentIndex":{"mode":'"$mode"',"max":3,"total":4,"ready":2,"failed":0},"focusPaused":'"$paused"',"focused":'"$focus"',"focusSender":"'"$address"'","focusLabel":"'"$label"'","privacyReport":'"$report"'}' ;;
 headers|browse) echo '{"account":"lab","generation":"v1","status":"connected","offset":0,"total":0,"headers":[]}' ;;
 draft)
   data=$(cat)
@@ -4902,6 +4904,7 @@ draft)
   esac ;;
 manage)
   case "$(cat)" in
+    *attachment-index*) touch indexed ;;
     *privacy-report*) touch report ;;
     *pause-focus*true*) touch paused ;;
     *pause-focus*false*) mv paused resumed ;;
@@ -4955,6 +4958,12 @@ esac
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("report")) && !app.providers.busy());
     QTRY_COMPARE(app.providers.accounts().first().toMap()["privacyReport"].toMap()["tracker"].toInt(), 2);
+    auto *mode = visualChild(app.win->contentItem(), "indexMode-lab");
+    QTRY_VERIFY(mode && mode->isEnabled());
+    mode->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("indexed")) && !app.providers.busy());
+    QTRY_COMPARE(app.providers.accounts().first().toMap()["attachmentIndex"].toMap()["mode"].toInt(), 1);
     capture("Privacy");
     QVERIFY(prefs->setProperty("page", 6));
     auto *focus = app.item("focusAccount");

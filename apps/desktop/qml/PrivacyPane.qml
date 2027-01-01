@@ -20,7 +20,13 @@ ScrollView {
     Connections {
         target: pane.provider
         function onMailReady(action, name, arg, result, error) {
-            if (!pane.visible || action !== "manage" || arg !== "privacy-report" || !error) return
+            if (!pane.visible || action !== "manage" || !error) return
+            if (arg === "attachment-index") {
+                feedback.post(qsTr("Couldn’t update attachment search. Check local tools and account access."), true)
+                pane.provider.refresh()
+                return
+            }
+            if (arg !== "privacy-report") return
             feedback.post(qsTr("Couldn’t update the privacy report for %1. Try again.").arg(name), true)
             pane.provider.refresh()
         }
@@ -125,6 +131,47 @@ ScrollView {
             visible: !!pane.provider?.imagePolicyError
             text: qsTr("Couldn’t save image settings. Check profile access.")
             color: theme.colors["status-danger"]
+        }
+        Heading { visible: !!pane.provider?.accounts.length; text: qsTr("Attachment search") }
+        Repeater {
+            model: pane.provider?.accounts ?? []
+            SettingRow {
+                id: indexing
+                required property var modelData
+                readonly property var status: modelData.attachmentIndex ?? ({mode: 0, max: 1})
+                label: modelData.account
+                help: (status.mode ? qsTr("%1 of %2 indexed · %3 failed. Turn off to erase the index.")
+                    .arg(status.ready).arg(status.total).arg(status.failed) :
+                    qsTr("Index downloaded files locally. PDF uses Poppler and image OCR uses Tesseract.")) +
+                    (status.max < 3 ? qsTr(" Install missing tools for more formats.") : "")
+                function change(mode, retry) {
+                    pane.provider.manage(modelData.account, {action: "attachment-index",
+                        generation: modelData.generation, mode, retry})
+                }
+                RowLayout {
+                    Select {
+                        id: indexChoice
+                        objectName: "indexMode-" + indexing.modelData.account
+                        Accessible.name: qsTr("Attachment search for %1").arg(indexing.label)
+                        Accessible.description: indexing.help
+                        model: [qsTr("Off"), qsTr("Text"), qsTr("Text and PDF"), qsTr("Text, PDF and OCR")]
+                            .slice(0, Math.max(indexing.status.mode, indexing.status.max) + 1)
+                        currentIndex: indexing.status.mode
+                        enabled: !pane.provider.busy && !!indexing.modelData.generation
+                        onActivated: index => {
+                            currentIndex = Qt.binding(() => indexing.status.mode)
+                            if (index !== currentIndex) indexing.change(index, false)
+                        }
+                        onActiveFocusChanged: if (activeFocus) pane.reveal(this)
+                    }
+                    Tool {
+                        visible: indexing.status.failed > 0
+                        text: qsTr("Retry")
+                        enabled: !pane.provider.busy
+                        onClicked: indexing.change(indexing.status.mode, true)
+                    }
+                }
+            }
         }
         Divider {}
         SettingRow {

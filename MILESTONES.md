@@ -124,6 +124,7 @@
 - Preview counts matching downloaded messages before saving a folder. Changing the query or unread filter invalidates the displayed preview.
 - Per-account grants enable local TXT, Markdown, CSV and log indexing. The encrypted index supports content: searches. Revocation and source eviction remove indexed text.
 - Optional Poppler and Tesseract processes use fixed paths and arguments, piped input, bounded output and an eight-second deadline. A synthetic PDF and raster both produced searchable text on Linux.
+- Privacy and security shows per-account indexing modes, eligible local files, completed extractions and failures. Retry requeues failed items only. Off clears the encrypted index.
 
 **M5.12 · External editor review**
 

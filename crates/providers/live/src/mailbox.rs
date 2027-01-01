@@ -557,6 +557,7 @@ impl Profile {
                 } else {
                     None
                 };
+                let index = self.index_status(a)?;
                 let snippets = self.snippets(a)?;
                 let writing = self.writing(a)?;
                 let focused = focus.as_deref() == Some(a);
@@ -586,6 +587,7 @@ impl Profile {
                 row["focusSender"] = json!(address);
                 row["focusLabel"] = json!(label);
                 row["privacyReport"] = privacy;
+                row["attachmentIndex"] = index;
                 row["automation"] = automation;
                 row["snippets"] = json!(snippets);
                 row["writing"] = writing;
