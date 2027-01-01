@@ -157,7 +157,8 @@ Rectangle {
         }
     }
     Divider {
-        visible: !row.selected
+        objectName: "rowDivider"
+        visible: !row.selected && !row.outlined
         anchors.bottom: parent.bottom
         anchors.left: parent.left
         anchors.right: parent.right

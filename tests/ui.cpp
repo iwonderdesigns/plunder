@@ -3915,12 +3915,16 @@ esac
 
   void queuedArchives_data() {
     QTest::addColumn<bool>("duringSync");
-    QTest::newRow("rejected") << false;
-    QTest::newRow("sync") << true;
+    QTest::addColumn<bool>("split");
+    QTest::newRow("rejected") << false << false;
+    QTest::newRow("sync") << true << false;
+    QTest::newRow("reader") << false << true;
+    QTest::newRow("reader-sync") << true << true;
   }
 
   void queuedArchives() {
     QFETCH(bool, duringSync);
+    QFETCH(bool, split);
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
     QVERIFY(marker.open(QIODevice::WriteOnly));
@@ -3934,7 +3938,7 @@ const [, , , command, account] = process.argv
 const emit = value => console.log(JSON.stringify(value))
 const rows = [['lab','same'], ['two','same'], ['lab','third'], ['two','last']]
   .map(([account,id]) => ({account,id,generation:account+'-v1',sender:'Sam Rivera',
-    subject:id,received:1,writable:true,inbox:true,canArchive:true}))
+    subject:id,received:1798454520,writable:true,inbox:true,canArchive:true,canTrash:true}))
 const syncing = fs.existsSync('syncing')
 if (syncing) rows.pop()
 if (command === 'status') {
@@ -3944,10 +3948,16 @@ if (command === 'status') {
   const headers = rows.filter(m => !fs.existsSync(m.account+'-'+m.id))
   if (fs.existsSync('incoming')) headers.unshift({...rows[0],id:'new'})
   emit({account,status:'local',offset:0,total:headers.length+(syncing ? 25 : 0),headers})
+} else if (command === 'desktop-read') {
+  const {generation,id} = JSON.parse(fs.readFileSync(0))
+  if (generation !== account+'-v1') process.exit(1)
+  fs.appendFileSync('reads',account+'-'+id+'\n')
+  emit({text:account+'-'+id})
 } else if (command === 'edit') {
   const {action,generation,ids} = JSON.parse(fs.readFileSync(0))
-  if (action !== 'archive' || generation !== account+'-v1' || ids.length !== 1) process.exit(1)
+  if (generation !== account+'-v1' || ids.length !== 1) process.exit(1)
   const key = account+'-'+ids[0]
+  if (action !== 'archive' && !(key === 'two-last' && action === 'trash')) process.exit(1)
   if (syncing && key === 'two-same' && !fs.existsSync('retried')) {
     fs.writeFileSync('retried','')
     console.error('Plunder service already running')
@@ -3975,7 +3985,7 @@ if (command === 'status') {
     }
     QSignalSpy pages(&app.providers, &ProviderSetup::mailReady);
     QVERIFY(app.open());
-    app.win->resize(800, 1000);
+    app.win->resize(split ? QSize(1440, 1024) : QSize(800, 1000));
     auto *list = app.item("liveList");
     const int size = duringSync ? 3 : 4;
     QTRY_VERIFY(list->hasActiveFocus() && list->property("count").toInt() == size);
@@ -3986,15 +3996,35 @@ if (command === 'status') {
     QCOMPARE(stale.size(), size);
     pages.clear();
     if (duringSync) app.providers.serviceProgress(true, 1, false, false);
-    auto order = [&] {
-      QFile log(app.dir.filePath("order"));
+    auto logContents = [&](const QString &name) {
+      QFile log(app.dir.filePath(name));
       return log.open(QIODevice::ReadOnly) ? log.readAll() : QByteArray{};
     };
+    auto *initial = list->property("currentItem").value<QQuickItem *>();
+    QVERIFY(initial && initial->property("outlined").toBool() && !initial->property("selected").toBool());
+    auto *divider = initial->findChild<QQuickItem *>("rowDivider");
+    QVERIFY(divider && !divider->isVisible());
     for (int left = size - 1; left >= size - 3; --left) {
       QTest::keyClick(app.win, Qt::Key_E);
       QCOMPARE(list->property("count").toInt(), left);
+      // Select immediately, but don't fetch skipped bodies while the write is held.
+      QCOMPARE(live->property("messageOpen").toBool(), split && left > 0);
+      if (!left) continue;
+      auto *row = list->property("currentItem").value<QQuickItem *>();
+      QVERIFY(row && row->property("outlined").toBool());
+      QVERIFY(row->property("selected").toBool());
+      if (split) {
+        const auto next = stale.at(size - left).toMap();
+        QCOMPARE(live->property("openedId"), next["id"]);
+        QCOMPARE(live->property("openedAccount"), next["account"]);
+      }
+      if (left == size - 1) {
+        if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty())
+          QVERIFY(app.win->grabWindow().save(dir + (split ? "/neighbor-reader.png" : "/neighbor-list.png")));
+      }
     }
-    QTRY_COMPARE(order(), QByteArray("lab-same\n"));
+    QTRY_COMPARE(logContents("order"), QByteArray("lab-same\n"));
+    QVERIFY(logContents("reads").isEmpty());
     if (duringSync) {
       QCOMPARE(live->property("total").toInt(), 25);
       auto *range = app.item("liveRange");
@@ -4015,11 +4045,12 @@ if (command === 'status') {
       QCOMPARE(list->property("count").toInt(), 1);
       QCOMPARE(range->property("text").toString(), "1–1 of 26");
       QVERIFY(first.remove());
-      QTRY_COMPARE(order(), QByteArray("lab-same\ntwo-same\nlab-third\n"));
+      QTRY_COMPARE(logContents("order"), QByteArray("lab-same\ntwo-same\nlab-third\n"));
       QCOMPARE(list->property("count").toInt(), 1);
       QSignalSpy refreshed(&app.providers, &ProviderSetup::mailReady);
       QVERIFY(third.remove());
       QTRY_VERIFY(headersReady(refreshed, "*") && !app.providers.editBusy());
+      QCOMPARE(logContents("reads"), split ? QByteArray("lab-new\n") : QByteArray());
       // A delayed page from the same sync must not undo confirmed writes.
       app.providers.syncPage(page);
       QCOMPARE(list->property("count").toInt(), 1);
@@ -4031,7 +4062,7 @@ if (command === 'status') {
     QVERIFY(first.remove());
     // The rejected second move returns without disturbing the next cursor.
     const QByteArray expected("lab-same\ntwo-same\nlab-third\n");
-    QTRY_COMPARE(order(), expected);
+    QTRY_COMPARE(logContents("order"), expected);
     QCOMPARE(list->property("count").toInt(), 2);
     QCOMPARE(list->property("currentIndex").toInt(), 1);
     QVERIFY(app.item("liveProblem")->property("text").toString().contains("not confirmed"));
@@ -4040,7 +4071,24 @@ if (command === 'status') {
     QTRY_VERIFY(app.item("liveProblem")->property("text").toString().contains("not confirmed"));
     QCOMPARE(list->property("count").toInt(), 2);
     QCOMPARE(list->property("currentIndex").toInt(), 1);
-    QCOMPARE(order(), expected);
+    QCOMPARE(logContents("order"), expected);
+    QCOMPARE(logContents("reads"), split ? QByteArray("two-last\n") : QByteArray());
+    auto *last = list->property("currentItem").value<QQuickItem *>();
+    QVERIFY(last && last->property("selected").toBool());
+    // Removing the last row keeps the reader open on the preceding message.
+    if (!split) {
+      QTest::keyClick(app.win, Qt::Key_Return);
+      QTRY_COMPARE(live->property("body").toString(), "two-last");
+    }
+    pages.clear();
+    const auto *button = split ? "liveTrash" : "liveArchive";
+    QTRY_VERIFY(app.item(button)->isVisible() && app.item(button)->isEnabled());
+    app.click(button);
+    QCOMPARE(list->property("currentIndex").toInt(), 0);
+    QCOMPARE(live->property("openedId").toString(), "same");
+    QTRY_COMPARE(live->property("body").toString(), "two-same");
+    QTRY_VERIFY(headersReady(pages, "*") && !app.providers.busy());
+    QCOMPARE(list->isVisible(), split);
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
@@ -4898,7 +4946,7 @@ esac
     removed.close();
     app.providers.refresh();
     QTRY_COMPARE(list->property("count").toInt(), 1);
-    QTRY_VERIFY(body->property("text").toString().isEmpty() && !web());
+    blocked("two-v1");
     QTRY_VERIFY(!sharedView);
     denied(removedUrl);
     denied(removedUrl.resolved(QUrl("0")));

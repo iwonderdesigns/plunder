@@ -25,6 +25,8 @@ Pane {
     }
     function showDrafts(enabled) {
         if (busy || syncing) return
+        listSelection = ""
+        selectOnRefill = false
         picked = []
         field.clear()
         onlyUnread = false
@@ -174,6 +176,7 @@ Pane {
     function isPicked(row) { return picked.some(m => matches(m, row)) }
     function selectRow(index, modifiers) {
         if (busy || drafts || !headers[index]) return
+        listSelection = ""
         const target = headers[index]
         const range = modifiers & Qt.ShiftModifier
         const origin = anchorIndex < 0 ? Math.max(0, list.currentIndex) : anchorIndex
@@ -197,6 +200,7 @@ Pane {
     }
     function selectPage() {
         if (busy || drafts) return
+        listSelection = ""
         openedId = ""
         body = ""
         problem = ""
@@ -313,6 +317,7 @@ Pane {
         const index = list.currentIndex + delta
         if (index < 0 || index >= list.count) return
         if (selecting || drafts || (narrow && !openedId)) {
+            listSelection = ""
             list.currentIndex = index
             list.positionViewAtIndex(index, ListView.Contain)
             reveal()
@@ -470,6 +475,9 @@ Pane {
         })
     }
     property string openedId: ""
+    // A list-only window can select a replacement without opening its body.
+    property string listSelection: ""
+    property bool selectOnRefill: false
     readonly property var current: {
         const row = headers[list.currentIndex]
         return row?.unread && viewed(row) ? Object.assign({}, row, {unread: false}) : row ?? null
@@ -744,6 +752,7 @@ Pane {
         if (action === "headers") {
             picked = []
             anchorIndex = -1
+            if (!keepOpen) selectOnRefill = false
         }
         problem = ""
         processed = 0
@@ -786,6 +795,11 @@ Pane {
     // The provider serializes writes. Keep one page for rollback and ignore
     // sync pages until the edit settles. IMAP may assign a new destination ID.
     property var pendingMove: null
+    function selectNeighbor(showReader) {
+        selectOnRefill = !current && total > 0
+        listSelection = current && !showReader ? targetKey(current) : ""
+        if (current && showReader) openCurrent()
+    }
     function previewMove(groups) {
         const action = groups[0].change.action
         if (!["archive", "inbox", "trash", "untrash"].includes(action)) return
@@ -816,8 +830,12 @@ Pane {
             }
         }
         const cursor = current
-        const fallback = position < 0 ? before.position : position
-        if (openedId && cursor && removed.has(targetKey(cursor))) {
+        const showReader = !narrow || !!openedId
+        // A range can also remove rows above the cursor.
+        const fallback = editingBatch && cursor
+            ? headers.slice(0, position).filter(row => !removed.has(targetKey(row))).length
+            : position < 0 ? before.position : position
+        if (cursor && removed.has(targetKey(cursor))) {
             openedId = ""
             body = ""
         }
@@ -832,6 +850,7 @@ Pane {
         const index = cursor ? headers.findIndex(row => matches(row, cursor)) : -1
         list.currentIndex = index >= 0 ? index : Math.min(fallback, headers.length - 1)
         if (list.currentIndex >= 0) list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+        if ((cursor && index < 0) || selectOnRefill) selectNeighbor(showReader)
     }
     function finishMove(rollback) {
         if (!pendingMove) return
@@ -865,8 +884,9 @@ Pane {
         problem = ""
         operation = "edit"
         archiveQueue = archiveQueue.concat([group])
-        if (!body) openedId = ""
         previewMove([group])
+        // A cross-folder view may retain the row whose download was cancelled.
+        if (!body && !restartRead) openedId = ""
         if (!headers.length && total > 0) refreshDue = true
         if (cancelRead) service.cancel()
         sendArchive()
@@ -981,6 +1001,10 @@ Pane {
             return
         }
         feedback.reset()
+        openCurrent()
+    }
+    function openCurrent() {
+        listSelection = ""
         showAddress = false
         replyAddress = ""
         copies = ""
@@ -997,10 +1021,10 @@ Pane {
                 restartRead = true
                 service.cancel()
             }
-        } else if (archiving || service.foregroundBusy) {
-            // Opening Preferences refreshes accounts. Keep the scoped read
-            // queued until onChanged can start it, including policy reloads.
-            operation = "read"
+        } else if (pendingMove || archiving || service.foregroundBusy) {
+            // Only the latest selection needs a body when the worker is free.
+            // Batch replies still need their original operation until then.
+            if (!editingBatch) operation = "read"
             restartRead = true
         } else request("read", openedId)
         if (narrow) article.read()
@@ -1054,6 +1078,8 @@ Pane {
         } else clear()
     }
     function clear(keepSyncView = false) {
+        listSelection = ""
+        selectOnRefill = false
         draftReview.close()
         webDav.close()
         thumbnail.close()
@@ -1118,12 +1144,18 @@ Pane {
             return
         }
         const index = previous ? result.headers.findIndex(m => matches(m, previous)) : -1
+        const changedConnection = previous && index < 0 && result.headers.some(
+            m => m.account === previous.account && m.generation !== previous.generation)
         // A partial page cannot distinguish displacement from deletion.
         // Keep the current page until the scoped refresh resolves that row.
         if (partial && index < 0 && openedId &&
                 (operation === "read" || result.total > result.headers.length) &&
-                !result.headers.some(m => m.account === openedAccount && m.generation !== openedGeneration))
+                !changedConnection)
             return
+        // A new search, page or connection should never open its first result.
+        const replace = background && index < 0 && !changedConnection && (previous || selectOnRefill)
+        const showReader = !narrow || !!openedId
+        const fallback = replace ? Math.min(Math.max(0, position), result.headers.length - 1) : 0
         // Scrolling does not change the keyboard cursor. Anchor a background
         // update to the visible row, including its partially scrolled pixels.
         const top = background && !list.atYBeginning ? list.itemAt(1, list.contentY) : null
@@ -1134,8 +1166,10 @@ Pane {
         if (index < 0) {
             body = ""
             openedId = ""
+            listSelection = ""
         }
-        list.currentIndex = Math.max(0, index)
+        list.currentIndex = index >= 0 ? index : fallback
+        if (replace) selectNeighbor(showReader)
         if (anchor >= 0) {
             list.positionViewAtIndex(anchor, ListView.Beginning)
             list.scrollBy(inset)
@@ -1896,10 +1930,11 @@ Pane {
                         accountHue: live.app.accountHue(modelData.account)
                         objectName: "providerRow-" + index
                         selecting: live.selecting
-                        selected: selecting ? live.isPicked(modelData) : live.messageOpen &&
-                                  list.currentIndex === index && modelData.id === live.openedId &&
-                                  modelData.account === live.openedAccount &&
-                                  (modelData.generation ?? "") === live.openedGeneration
+                        selected: selecting ? live.isPicked(modelData) : list.currentIndex === index &&
+                                  (live.messageOpen ? modelData.id === live.openedId &&
+                                      modelData.account === live.openedAccount &&
+                                      (modelData.generation ?? "") === live.openedGeneration
+                                    : live.listSelection === live.targetKey(modelData))
                         listFocused: list.activeFocus && list.currentIndex === index
                         onActivated: modifiers => {
                             list.forceActiveFocus()
