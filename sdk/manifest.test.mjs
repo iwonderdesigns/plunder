@@ -71,3 +71,12 @@ test('published editor schema stays synchronized with v1 declarations', async ()
   const { manifestSchema } = await import('./manifest.mts')
   assert.deepEqual(JSON.parse(read('manifest.schema.json')), manifestSchema)
 })
+
+test('mailbox macros are ordered, declared and limited to supported actions', () => {
+  const check = macros => parseManifest(JSON.stringify({ ...manifest, messageActions: ['file'], macros }), hostVersion)
+  const steps = ['travel', 'read', 'archive']
+  assert.deepEqual(check({ file: steps }).macros.file, steps)
+  for (const invalid of [{ unknown: steps }, { file: [] }, { file: ['script'] },
+    { file: ['star', 'unstar'] }, { file: ['snoozeDay', 'archive'] }, { file: ['archive', 'read'] }])
+    assert.throws(() => check(invalid), /macros/)
+})

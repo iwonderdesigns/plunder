@@ -172,6 +172,35 @@
           }
         ]
       }
+    },
+    "macros": {
+      "type": "object",
+      "maxProperties": 16,
+      "propertyNames": {
+        "pattern": "^[a-z][a-zA-Z0-9_-]*$",
+        "maxLength": 60
+      },
+      "additionalProperties": {
+        "type": "array",
+        "uniqueItems": true,
+        "items": {
+          "enum": [
+            "studio",
+            "travel",
+            "receipts",
+            "clearLabel",
+            "snoozeDay",
+            "snoozeWeek",
+            "read",
+            "unread",
+            "star",
+            "unstar",
+            "archive"
+          ]
+        },
+        "minItems": 1,
+        "maxItems": 4
+      }
     }
   }
 }

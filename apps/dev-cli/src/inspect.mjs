@@ -80,7 +80,7 @@ function executableArchive(path, pin) {
   const manifest = parseManifest(JSON.stringify(archive.manifest), host)
   if (manifest.entry !== 'bundle.js' || manifest.resources.length) throw Error('Unsupported package contents')
   const { id, version, permissions, events, messageActions: actions, views, preferences } = manifest
-  return { payload, result: { id, version, permissions, events, actions, views, preferences,
+  return { payload, result: { id, version, permissions, events, actions, views, preferences, ...(manifest.macros && { macros: manifest.macros }),
     sha256, bundleSha256: hash(archive.bundle) } }
 }
 
@@ -114,6 +114,7 @@ function inspect(target, pin, isArchive) {
     if (check.status !== 0) throw Error('Cannot parse ' + name)
   }
   const result = { id: m.id, version: m.version, permissions: m.permissions, events: m.events,
+    ...(m.macros && { macros: m.macros }),
     sha256,
     fileSha256: Object.fromEntries(Object.keys(files).sort().map(name => [name, hash(files[name])])) }
   if (command === 'package' && executable) {

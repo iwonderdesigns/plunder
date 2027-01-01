@@ -7,6 +7,7 @@ export type Manifest = Omit<Prototype, 'activate'> & {
   minimumHost: string
   entry: string
   messageActions: string[]
+  macros?: Record<string, string[]>
   views: string[]
   strings: Record<string, Record<string, string>>
   resources: string[]
@@ -15,6 +16,10 @@ export type Manifest = Omit<Prototype, 'activate'> & {
 const events = ['beforeStartup', 'afterStartup', 'beforeSend', 'afterSend',
   'beforeReceive', 'afterReceive', 'beforeShutdown', 'afterShutdown'] satisfies Event[]
 const permissions = ['mail.headers', 'storage', 'send.cancel'] satisfies Prototype['permissions']
+const groups = [
+  ['studio', 'travel', 'receipts', 'clearLabel'], ['snoozeDay', 'snoozeWeek'],
+  ['read', 'unread'], ['star', 'unstar'], ['archive']
+]
 const identifier = /^[a-z][a-zA-Z0-9_-]*$/
 const version = /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$/
 const path = /^(?:[a-zA-Z0-9_-]+\/)*[a-zA-Z0-9_-]+(?:\.[a-zA-Z0-9_-]+)*$/
@@ -42,6 +47,7 @@ export function parseManifest(json: string, hostVersion: string): Manifest {
   record(m, 'root')
   const fields = ['apiVersion', 'id', 'name', 'version', 'author', 'minimumHost', 'entry',
     'permissions', 'events', 'preferences', 'messageActions', 'views', 'strings', 'resources']
+  if (Object.hasOwn(m, 'macros')) fields.push('macros')
   check(Object.keys(m).length === fields.length && fields.every(k => Object.hasOwn(m, k)), 'keys')
   check(m.apiVersion === 1, 'apiVersion')
   check(label(m.id) && /^[a-z][a-z0-9-]*(\.[a-z][a-z0-9-]*)+$/.test(m.id), 'id')
@@ -54,6 +60,17 @@ export function parseManifest(json: string, hostVersion: string): Manifest {
   check(label(m.entry) && path.test(m.entry) && m.entry.endsWith('.js'), 'entry')
   list(m.resources, 'resources', s => path.test(s) && s !== m.entry)
   list(m.messageActions, 'messageActions', s => identifier.test(s))
+  if (m.macros !== undefined) {
+    record(m.macros, 'macros')
+    check(Object.keys(m.macros).length <= 16, 'macros')
+    for (const [id, steps] of Object.entries(m.macros)) {
+      check(id.length <= 60 && m.messageActions.includes(id), 'macros')
+      list(steps, 'macros', s => groups.some(g => g.includes(s)))
+      const kinds = steps.map(s => groups.findIndex(g => g.includes(s)))
+      check(steps.length && new Set(kinds).size === steps.length &&
+        (!steps.includes('archive') || (steps.at(-1) === 'archive' && !kinds.includes(1))), 'macros')
+    }
+  }
   list(m.views, 'views', s => identifier.test(s))
   list(m.events, 'events', s => events.some(e => e === s))
   list(m.permissions, 'permissions', s => permissions.some(p => p === s))
@@ -104,9 +121,7 @@ const release = { type: 'string', pattern: version.source }
 const closed = (properties: Record<string, unknown>) => ({
   type: 'object', additionalProperties: false, required: Object.keys(properties), properties
 })
-export const manifestSchema = {
-  $schema: 'https://json-schema.org/draft/2020-12/schema',
-  ...closed({
+const base = closed({
     apiVersion: { const: 1 }, id: { type: 'string', pattern: '^[a-z][a-z0-9-]*(\\.[a-z][a-z0-9-]*)+$' },
     name: text, author: text, version: release, minimumHost: release,
     entry: { type: 'string', allOf: [{ pattern: path.source }, { pattern: '\\.js$' }] },
@@ -121,5 +136,12 @@ export const manifestSchema = {
         closed({ type: { const: 'time' }, label: text, default: { type: 'string', pattern: '^([01]\\d|2[0-3]):[0-5]\\d$' } })
       ]
     } }
-  } satisfies Record<keyof Manifest, unknown>)
+  } satisfies Record<Exclude<keyof Manifest, 'macros'>, unknown>)
+export const manifestSchema = {
+  $schema: 'https://json-schema.org/draft/2020-12/schema',
+  ...base,
+  properties: { ...base.properties, macros: {
+    type: 'object', maxProperties: 16, propertyNames: { pattern: identifier.source, maxLength: 60 },
+    additionalProperties: { ...strings({ enum: groups.flat() }), minItems: 1, maxItems: 4 }
+  } }
 }
