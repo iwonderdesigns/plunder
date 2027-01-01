@@ -3,6 +3,7 @@
 mod activity;
 #[cfg(test)]
 mod archive_test;
+mod attachment_index;
 mod auth;
 mod automation;
 mod body_cache;
@@ -217,6 +218,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Self::install_views(&db)?;
+        Self::install_attachment_index(&db)?;
         Self::install_send_actions(&db)?;
         Self::install_body_cache(&db)?;
         Self::install_activity(&db)?;
@@ -363,6 +365,7 @@ impl Profile {
             "privacy-report" => self.configure_privacy_report(a, v),
             "automatic-follow-ups" => self.configure_automation(a, v),
             "follow-up" => self.follow_up(a, v),
+            "attachment-index" => self.configure_index(a, v),
             "smart-folder" => self.smart_folder(a, v),
             "open-note" | "save-note" => {
                 let note = self.private_note(a, v)?;
@@ -691,6 +694,9 @@ pub fn run(
                 && matches!(dir.join("desktop.locked").symlink_metadata(), Err(e) if e.kind()==io::ErrorKind::NotFound)
                 && p.claim_due_reminders(chrono::Utc::now().timestamp())? {
                 sync::report(json!({"remindersDue":true}),None);
+            }
+            if args==["tick","--background"] && !dir.join("desktop.locked").exists() {
+                let _=p.index_one();
             }
             result
         })

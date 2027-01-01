@@ -2,7 +2,7 @@ use super::*;
 
 pub(super) fn search_term(query: &str) -> (&str, &str) {
     if let Some((prefix, value)) = query.split_once(':') {
-        for key in ["from", "subject", "body", "file", "type"] {
+        for key in ["from", "subject", "body", "file", "type", "content"] {
             if prefix.eq_ignore_ascii_case(key) && !value.trim().is_empty() {
                 return (key, value.trim());
             }
@@ -699,8 +699,9 @@ impl Profile {
         let file_type = "EXISTS(SELECT 1 FROM manifests m,json_each(m.files) f
             WHERE m.a=h.owner AND m.id=h.id AND lower(substr(json_extract(f.value,'$.name'),-length(?3)-1))='.'||lower(?3))";
         let body_match = "EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0)";
+        let indexed = "EXISTS(SELECT 1 FROM attachment_text t WHERE t.a=h.owner AND t.id=h.id AND instr(lower(t.content),lower(?3))>0)";
         let general = format!(
-            "instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0 OR {file_name} OR {}",
+            "instr(lower(h.sender),lower(?3))>0 OR instr(lower(h.subject),lower(?3))>0 OR {file_name} OR {indexed} OR {}",
             if attachments { "0" } else { body_match }
         );
         let (key, term) = search_term(query);
@@ -708,6 +709,7 @@ impl Profile {
             "from" => ("instr(lower(h.sender),lower(?3))>0", term),
             "subject" => ("instr(lower(h.subject),lower(?3))>0", term),
             "body" => (body_match, term),
+            "content" => (indexed, term),
             "file" => (file_name, term),
             "type" => (
                 file_type,
