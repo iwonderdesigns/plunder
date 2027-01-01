@@ -143,7 +143,7 @@ Sheet {
                 id: search
                 objectName: "smartSearch"
                 Layout.fillWidth: true
-                placeholderText: qsTr("Try from:, subject:, body:, file: or type:")
+                placeholderText: qsTr("from: subject: body: file: type: content:")
                 Accessible.name: placeholderText
             }
         }

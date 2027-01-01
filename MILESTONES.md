@@ -125,6 +125,7 @@
 - Per-account grants enable local TXT, Markdown, CSV and log indexing. The encrypted index supports content: searches. Revocation and source eviction remove indexed text.
 - Optional Poppler and Tesseract processes use fixed paths and arguments, piped input, bounded output and an eight-second deadline. A synthetic PDF and raster both produced searchable text on Linux.
 - Privacy and security shows per-account indexing modes, eligible local files, completed extractions and failures. Retry requeues failed items only. Off clears the encrypted index.
+- Linux integration coverage verifies text-only exclusion, PDF and English OCR hits, one result per message and index removal after account reauthorization.
 
 **M5.12 · External editor review**
 
@@ -566,8 +567,8 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 | M5.7 | Connected default aliases and opt-in remote image and tracker reports in Preferences. [Policy fixtures](sdk/privacy.mts) cover optional security findings. | Bundled plugin integration for optional security findings and approved aliases |
 | M5.8 | Native daily profile launch with a durable once-per-day claim and per-account sender mutes. [Automation fixtures](sdk/automation.test.mjs) cover scheduling, preferences and replay. | Route rules through the bundled automation plugin and verify independent plugin configurations |
 | M5.9 | Account, sender and local label Focus filter unified mail and alerts. Encrypted message notes, manual tracking and an automatic Waiting for list are available in the reader. | Bundled Focus integration, plugin disable handling and independent task integration |
-| M5.10 | Connected snippets support selected text, field expansion and slash commands. The reader previews images and supports per-file WebDAV approval. The service schedules bounded series and tracks individual copies. | Live WebDAV and delivery validation, general cloud plugin integration, automation plugin scheduling and custom send actions |
-| M5.11 | Connected smart-folder alerts match unread arrivals by sender or subject, respecting Focus and sender mutes. [Search fixtures](sdk/search.mts) cover OCR and replay. | Integrate extraction, eviction, OCR and full-content triggers with the encrypted index |
+| M5.10 | Connected snippets support selected text, field expansion and slash commands. The reader previews images and supports per-file WebDAV approval. The service schedules bounded series and tracks individual copies. Confirmed sends support local labels and reminders. | Live WebDAV and delivery validation, general cloud plugin integration, automation plugin scheduling and plugin-defined send actions |
+| M5.11 | Connected smart-folder alerts match unread arrivals by sender or subject, respecting Focus and sender mutes. Preview saved searches and opt into encrypted text, PDF and image indexing with cache eviction. | Full-content notification triggers and third-party extraction plugins |
 | M5.12 | Native external editing now includes comparison and restore. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | Plugin command registration and approved macro execution |
 
 ### Worker deadline checks

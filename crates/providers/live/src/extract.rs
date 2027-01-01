@@ -116,9 +116,55 @@ pub(super) fn extract(
 #[ignore = "requires Poppler, English Tesseract and synthetic PDF/PNG fixtures"]
 fn synthetic_extractors() {
     let dir = std::env::var("PLUNDER_TEST_EXTRACT").unwrap();
-    for (kind, file) in [(2, "fixture.pdf"), (3, "fixture.png")] {
+    let p = sync::fixtures::profile();
+    p.pull("a", &mut sync::fixtures::complete("Project"))
+        .unwrap();
+    let files = json!([{"part":1,"name":"Fixture.pdf"},{"part":2,"name":"Fixture.png"}]);
+    p.db.execute(
+        "INSERT INTO manifests VALUES('a','same',?,0)",
+        [files.to_string()],
+    )
+    .unwrap();
+    for (part, file) in [(1, "fixture.pdf"), (2, "fixture.png")] {
         let bytes = std::fs::read(Path::new(&dir).join(file)).unwrap();
-        let text = extract("test", "one", kind, &bytes, 128 * 1024).unwrap();
-        assert!(text.contains("Winter garden"));
+        p.db.execute(
+            "INSERT INTO parts VALUES('a','same',?,?)",
+            params![part, bytes],
+        )
+        .unwrap();
     }
+    let mode = |n| {
+        p.configure_index(
+            "a",
+            &json!({"mode":n,"generation":p.generation("a").unwrap()}),
+        )
+        .unwrap()
+    };
+    let hits = || {
+        p.browse("*", 0, "all", "content:Winter garden", false)
+            .unwrap()["total"]
+            .clone()
+    };
+    mode(1);
+    assert!(!p.index_one().unwrap());
+    mode(2);
+    assert!(p.index_one().unwrap());
+    assert!(!p.index_one().unwrap());
+    assert_eq!(hits(), 1);
+    mode(3);
+    while p.index_one().unwrap() {}
+    assert_eq!(
+        p.db.query_row(
+            "SELECT count(*) FROM attachment_text WHERE instr(content,'Winter garden')>0",
+            [],
+            |r| r.get::<_, i64>(0)
+        )
+        .unwrap(),
+        2
+    );
+    assert_eq!(hits(), 1);
+    p.db.execute("UPDATE connections SET generation='next' WHERE a='a'", [])
+        .unwrap();
+    assert_eq!(hits(), 0);
+    assert_eq!(p.index_status("a").unwrap()["mode"], 0);
 }

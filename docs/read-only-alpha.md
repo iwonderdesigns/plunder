@@ -491,6 +491,15 @@ Changed account permissions require canceling and scheduling again.
 An interrupted submission requires review in **Pending** and is never retried
 automatically after the transport starts.
 
+### After sending
+
+Choose a default under **Preferences → Composing** for each account, or
+override it beside Send for an immediate or scheduled message. Choose a
+local Studio, Travel or Receipts label, a reminder in one day or one week,
+or no action. Undo cancels the action. Plunder waits for confirmed acceptance
+and a matching Sent copy. If your provider saves that copy later, sync the
+account. Retrying the local action never sends another message.
+
 ### Connected acceptance journal
 
 When the provider confirms a send directly or **Check Sent** finds an exact
@@ -943,6 +952,25 @@ quiet hours still apply.
 
 Open an individual connected mailbox and choose **More → Smart folders…**.
 Give the search a name and enter literal text, enable **Unread only**, or use both.
-Plunder matches the sender, subject or downloaded body. The account can hold
+Choose **Preview** to count matches before saving. A plain search includes
+sender, subject, downloaded body, known filenames and indexed text. Use one
+prefix to narrow a query, for example `from:alex`, `subject:budget`, `body:agenda`,
+`file:invoice`, `type:pdf` or `content:Winter garden`. Only sender and subject
+matches can trigger text-based arrival alerts. The account can hold
 up to 32 named searches in encrypted storage. Opening a folder runs the search
 again against the current cache. Removing it leaves messages unchanged.
+
+### Search inside downloaded attachments
+
+In **Preferences → Privacy and security**, enable indexing separately for each
+account. It starts off. Text includes TXT, Markdown, CSV and log files. PDF
+adds the first 25 pages using Poppler's `pdftotext`. Image OCR also requires
+Tesseract with English language data. Plunder looks for these tools in
+`/usr/bin`, `/opt/homebrew/bin` and `/usr/local/bin`.
+
+Each unlocked background check processes one eligible cached file. Search
+never downloads attachments to index them. Files over 16 MiB are excluded,
+with tighter limits for images. Text extraction uses a 128 KiB budget.
+Review progress in Privacy and security and retry failures there after
+fixing a missing dependency. Removing a cached file removes its indexed text.
+Switching indexing off clears that account's extracted text.
