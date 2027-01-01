@@ -2126,7 +2126,7 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plunder"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "plunder-domain",
  "plunder-ipc",
@@ -2138,7 +2138,7 @@ dependencies = [
 
 [[package]]
 name = "plunder-core"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "plunder-domain",
  "plunder-fake",
@@ -2148,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "plunder-dev"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "plunder-plugin-host",
  "rquickjs",
@@ -2158,14 +2158,14 @@ dependencies = [
 
 [[package]]
 name = "plunder-domain"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "plunder-fake"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "plunder-mail",
  "serde_json",
@@ -2173,7 +2173,7 @@ dependencies = [
 
 [[package]]
 name = "plunder-ipc"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "plunder-domain",
  "rustix",
@@ -2184,7 +2184,7 @@ dependencies = [
 
 [[package]]
 name = "plunder-live"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",
@@ -2210,7 +2210,7 @@ dependencies = [
 
 [[package]]
 name = "plunder-mail"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "plunder-domain",
  "scraper",
@@ -2220,7 +2220,7 @@ dependencies = [
 
 [[package]]
 name = "plunder-plugin-host"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "email_address",
  "serde",
@@ -2230,7 +2230,7 @@ dependencies = [
 
 [[package]]
 name = "plunder-secrets"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "keyring",
  "zeroize",
@@ -2238,7 +2238,7 @@ dependencies = [
 
 [[package]]
 name = "plunder-store"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "getrandom 0.3.4",
@@ -2263,7 +2263,7 @@ dependencies = [
 
 [[package]]
 name = "plunder-updates"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "semver",
  "serde",
@@ -2273,7 +2273,7 @@ dependencies = [
 
 [[package]]
 name = "plunder_bridge"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "cxx",
  "cxx-qt",
@@ -2289,7 +2289,7 @@ dependencies = [
 
 [[package]]
 name = "plunderd"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "chrono",
  "dbus",
