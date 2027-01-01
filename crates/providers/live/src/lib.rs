@@ -23,6 +23,7 @@ mod policy;
 mod reader;
 mod reminders;
 mod search;
+mod send_actions;
 mod submission;
 mod sync;
 mod webdav;
@@ -216,6 +217,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         Self::install_views(&db)?;
+        Self::install_send_actions(&db)?;
         Self::install_body_cache(&db)?;
         Self::install_activity(&db)?;
         Ok(Self {
@@ -680,6 +682,7 @@ pub fn run(
             // Delivery is separate from the committed provider result. Never
             // turn a worker failure into a request to resend a message.
             if matches!(args.as_slice(),["tick"|"sync"|"poll",..]|["draft",_]) {
+                let _=p.apply_sent_actions();
                 let _=p.deliver_follow_ups();
             }
             if args==["tick","--background"]

@@ -615,6 +615,18 @@ impl Profile {
                 state
             ],
         )?;
+        if let Some(value) = v.get("afterSend") {
+            let action = value
+                .as_str()
+                .filter(|s| send_actions::valid(s))
+                .ok_or(Error::Invalid)?;
+            if !action.is_empty() {
+                self.db.execute(
+                    "INSERT INTO queued_actions VALUES(?,?,?)",
+                    params![a, id, action],
+                )?;
+            }
+        }
         Ok(())
     }
     pub(super) fn scheduled_at(&self, a: &str, id: &str) -> Result<Option<i64>> {
@@ -1096,6 +1108,11 @@ impl Profile {
                 params![a, id, receipt],
             )?;
         }
+        tx.execute(
+            "INSERT INTO sent_actions SELECT s.a,s.mid,?,q.action FROM submissions s
+            JOIN queued_actions q USING(a,id) WHERE s.a=? AND s.id=?",
+            params![anchor, a, id],
+        )?;
         self.track_acceptance(a, id, &anchor)?;
         tx.execute("DELETE FROM submissions WHERE a=? AND id=?", params![a, id])?;
         if tx.execute(
@@ -1491,6 +1508,45 @@ mod tests {
         assert_eq!(p.draft("a", &v), Err(Error::Stale));
         v["action"] = json!("undo-send");
         p.draft("a", &v).unwrap();
+    }
+
+    #[test]
+    fn local_actions_wait_for_acceptance_and_run_only_once() {
+        for action in ["Travel", "day"] {
+            let (p, mut v) = setup();
+            v["afterSend"] = json!(action);
+            p.draft("a", &v).unwrap();
+            p.draft("a",&json!({"action":"undo-send","generation":v["generation"],"revision":1,"id":"draft"})).unwrap();
+            assert_eq!(
+                p.db.query_row("SELECT count(*) FROM queued_actions", [], |r| r
+                    .get::<_, i64>(0))
+                    .unwrap(),
+                0
+            );
+            v["revision"] = json!(1);
+            p.draft("a", &v).unwrap();
+            p.dispatch_once("a", "draft", 2, || Ok("sent".into()))
+                .unwrap();
+            p.apply_sent_actions().unwrap();
+            let mut page = sync::fixtures::complete("Test");
+            let row = &mut page.0[0].as_mut().unwrap().rows[0];
+            row.id = "sent".into();
+            row.labels = vec!["SENT".into()];
+            p.pull("a", &mut page).unwrap();
+            let folder = if action == "day" {
+                "follow-ups"
+            } else {
+                "label:Travel"
+            };
+            let count = || p.browse("*", 0, folder, "", false).unwrap()["total"].clone();
+            assert_eq!(count(), 0);
+            p.apply_sent_actions().unwrap();
+            assert_eq!(count(), 1);
+            p.db.execute_batch("DELETE FROM local_labels;DELETE FROM follow_up_reminders;")
+                .unwrap();
+            p.apply_sent_actions().unwrap();
+            assert_eq!(count(), 0);
+        }
     }
 
     #[test]

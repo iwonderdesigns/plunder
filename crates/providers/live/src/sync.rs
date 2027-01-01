@@ -504,6 +504,12 @@ impl Profile {
                     params![a, h.id, h.reply_to, h.recipients],
                 )?;
                 Self::set_star(&tx, a, &h.id, h.starred)?;
+                if h.message_id.contains("@plunder.invalid") {
+                    tx.execute("UPDATE sent_actions SET anchor=? WHERE a=? AND mid=?
+                        AND NOT EXISTS(SELECT 1 FROM local_sent WHERE a=sent_actions.a AND id=anchor)
+                        AND EXISTS(SELECT 1 FROM mail_view WHERE owner=? AND id=? AND sent)",
+                        params![h.id,a,h.message_id.trim(),a,h.id])?;
+                }
                 if tracking {
                     self.observe_follow_up(a, h, new && incoming)?;
                 }
