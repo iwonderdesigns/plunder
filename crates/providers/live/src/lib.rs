@@ -20,6 +20,7 @@ mod imap_gmail;
 mod imap_sent;
 #[cfg(test)]
 mod latency;
+mod macros;
 mod mailbox;
 mod pages;
 mod policy;
@@ -224,6 +225,7 @@ impl Profile {
         Self::install_views(&db)?;
         Self::install_attachment_index(&db)?;
         Self::install_smart_alerts(&db)?;
+        Self::install_macros(&db)?;
         Self::install_send_actions(&db)?;
         Self::install_body_cache(&db)?;
         Self::install_activity(&db)?;
@@ -369,6 +371,10 @@ impl Profile {
             "snooze" => self.snooze(a, v),
             "privacy-report" => self.configure_privacy_report(a, v),
             "automatic-follow-ups" => self.configure_automation(a, v),
+            "macro-list" | "macro-save" | "macro-remove" => {
+                println!("{}", self.manage_macros(a, v)?);
+                Ok(())
+            }
             "follow-up-commands" => self.configure_commands(a, v),
             "follow-up" => self.follow_up(a, v),
             "attachment-index" => self.configure_index(a, v),
