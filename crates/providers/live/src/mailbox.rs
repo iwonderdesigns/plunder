@@ -633,6 +633,16 @@ impl Profile {
             "all" => "1",
             "inbox" => "inbox AND NOT trash AND wake=0",
             "attachments" => "has_file AND NOT trash",
+            "attachments-local" => {
+                "has_file AND NOT trash AND (owner,id) IN
+                (SELECT a,id FROM parts WHERE part>0)"
+            }
+            "attachments-images" => {
+                "has_file AND NOT trash AND (owner,id) IN
+                (SELECT manifests.a,manifests.id FROM manifests,json_each(files) AS item WHERE
+                lower(substr(json_extract(item.value,'$.name'),-4)) IN ('.jpg','.png','.gif')
+                OR lower(substr(json_extract(item.value,'$.name'),-5)) IN ('.jpeg','.webp'))"
+            }
             "notes" => "(owner,id) IN (SELECT a,id FROM private_notes)",
             "tasks" => "(owner,id) IN (SELECT a,id FROM note_tasks WHERE state='open')",
             "tasks-done" => "(owner,id) IN (SELECT a,id FROM note_tasks WHERE state='done')",
@@ -652,7 +662,11 @@ impl Profile {
         // Keep the ordinary inbox query unchanged. Group repeat completions
         // by message so reader anchors and bulk actions retain unique targets.
         let history = folder == "follow-ups-completed";
-        let projection = if folder == "attachments" {
+        let attachments = matches!(
+            folder,
+            "attachments" | "attachments-local" | "attachments-images"
+        );
+        let projection = if attachments {
             "SELECT h.*, EXISTS(SELECT 1 FROM waiting_messages w
                 WHERE w.a=h.owner AND w.id=h.id) AS waiting,
                 (SELECT substr(group_concat(json_extract(value,'$.name'),', '),1,512)
@@ -667,7 +681,7 @@ impl Profile {
             "SELECT h.*, EXISTS(SELECT 1 FROM waiting_messages w
                 WHERE w.a=h.owner AND w.id=h.id) AS waiting FROM mail_view h"
         };
-        let content_match = if folder == "attachments" {
+        let content_match = if attachments {
             "EXISTS(SELECT 1 FROM json_each(f.files) WHERE instr(lower(json_extract(value,'$.name')),lower(?3))>0)"
         } else {
             "EXISTS(SELECT 1 FROM parts b WHERE b.a=h.owner AND b.id=h.id AND b.part=0 AND instr(lower(cast(b.data AS TEXT)),lower(?3))>0)"
@@ -767,7 +781,7 @@ impl Profile {
                     }
                     row["wake"]=json!(r.get::<_,i64>(21)?);
                     row["attachment"]=json!(r.get::<_,bool>(20)?);
-                    if folder == "attachments" {
+                    if attachments {
                         row["filenames"]=json!(r.get::<_,Option<String>>("filenames")?);
                     }
                     row["cached"]=json!(r.get::<_,bool>(5)?);
@@ -1352,6 +1366,18 @@ fn attachment_browser_matches_local_filenames_once_per_message() {
     );
     assert_eq!(browse("Documents")["headers"][0]["account"], "a");
     assert_eq!(browse("missing")["total"], 0);
+    let count = |folder| p.browse("*", 0, folder, "", false).unwrap()["total"].clone();
+    assert_eq!(count("attachments-images"), 0);
+    assert_eq!(count("attachments-local"), 0);
+    p.db.execute("INSERT INTO parts VALUES('a','same',1,x'01')", [])
+        .unwrap();
+    p.db.execute(
+        "UPDATE manifests SET files=json_set(files,'$[1].name','Proof.JPEG')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(count("attachments-images"), 1);
+    assert_eq!(count("attachments-local"), 1);
     assert_eq!(
         p.browse("*", 0, "all", "Proof.pdf", false).unwrap()["total"],
         0

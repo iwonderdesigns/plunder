@@ -535,7 +535,8 @@ Pane {
     readonly property bool completedView: folder === "follow-ups-completed"
     readonly property bool waitingView: folder === "waiting-for"
     readonly property bool notesView: ["notes", "tasks", "tasks-done"].includes(folder)
-    readonly property string route: notesView ? "live:notes" : completedView || waitingView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
+    readonly property bool attachmentView: ["attachments","attachments-images","attachments-local"].includes(folder)
+    readonly property string route: attachmentView ? "live:attachments" : notesView ? "live:notes" : completedView || waitingView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
     readonly property bool canEdit: !service?.editBusy && !!openedId && !!current?.writable && !current.pending && !busy &&
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     readonly property bool canArchive: !!archiveTarget?.writable && !archiveTarget.pending &&
@@ -1693,7 +1694,7 @@ Pane {
                     Layout.maximumWidth: 240
                     Layout.minimumWidth: 96
                     glyph: "search"
-                    placeholderText: live.folder === "attachments" ? qsTr("File, sender or subject") : qsTr("Search downloaded mail")
+                    placeholderText: live.attachmentView ? qsTr("File, sender or subject") : qsTr("Search downloaded mail")
                     Accessible.name: placeholderText
                     onAccepted: live.filter(live.onlyUnread)
                 }
@@ -1777,18 +1778,18 @@ Pane {
                 visible: live.listShown
                 spacing: 0
                 RowLayout {
-                    visible: live.notesView
+                    visible: live.notesView || live.attachmentView
                     enabled: !live.selecting && !live.busy && !live.localEditor
                     Layout.fillWidth: true
                     Layout.margins: 8
                     spacing: 4
                     Repeater {
-                        model: ["notes", "tasks", "tasks-done"]
+                        model: live.attachmentView ? ["attachments", "attachments-images", "attachments-local"] : ["notes", "tasks", "tasks-done"]
                         Tool {
                             required property string modelData
                             required property int index
                             objectName: "notesTab-" + modelData
-                            text: [qsTr("All notes"), qsTr("Tasks"), qsTr("Completed")][index]
+                            text: live.attachmentView ? [qsTr("All files"), qsTr("Images"), qsTr("Cached")][index] : [qsTr("All notes"), qsTr("Tasks"), qsTr("Completed")][index]
                             current: live.folder === modelData
                             Accessible.selected: current
                             onClicked: if (!current) live.begin("*", modelData)
@@ -1796,7 +1797,7 @@ Pane {
                     }
                     Item { Layout.fillWidth: true }
                 }
-                Divider { visible: live.notesView }
+                Divider { visible: live.notesView || live.attachmentView }
                 RowLayout {
                     id: reminderViews
                     visible: live.folder === "follow-ups" || live.completedView || live.waitingView
@@ -1903,6 +1904,8 @@ Pane {
                         visible: !list.count && !live.busy && (!live.syncing || live.syncViewKey !== JSON.stringify(live.syncView()))
                         glyph: "inbox"
                         title: live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") :
+                            live.folder === "attachments-images" ? qsTr("No messages with known image attachments.") :
+                            live.folder === "attachments-local" ? qsTr("No messages with cached files.") :
                             live.folder === "attachments" ? qsTr("Open messages to discover their attachments.") :
                             live.folder === "notes" ? qsTr("Add a private note from the message’s More menu.") :
                             live.folder === "tasks" ? qsTr("No open tasks.") :

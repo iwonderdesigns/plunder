@@ -102,6 +102,7 @@
 - Attachments in the connected sidebar shows cached filenames. Use search or the unread filter, then open a message to download its files on demand.
 - Preview requests validate the connection and attachment number, reuse encrypted cached parts and return a static PNG up to 480 × 320. The reader decoder limits previews to 3 MiB and six megapixels.
 - Preview opens a keyboard-dismissible sheet for supported images, clears the image on close and leaves Save as available.
+- Images and Cached tabs filter linked messages using known image extensions and cached attachment parts. A cached body alone does not qualify.
 
 **M5.11 · Smart folder notifications**
 
