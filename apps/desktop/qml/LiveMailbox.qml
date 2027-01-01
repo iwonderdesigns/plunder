@@ -565,21 +565,28 @@ Pane {
         localEditor = true
         composer.local(sender.account, sender.generation, null)
     }
-    readonly property string reminderScope: service?.accounts.find(a =>
-        a.account === openedAccount && a.generation === openedGeneration)?.reminderScope ?? ""
+    readonly property var reminderAccount: service?.accounts.find(a =>
+        a.account === openedAccount && a.generation === openedGeneration)
+    readonly property string reminderScope: reminderAccount?.reminderScope ?? ""
     property var announcedReminders: []
     Sheet {
         id: followUp
         objectName: "liveFollowUpSheet"
+        property var commands: []
+        readonly property var command: commands[tracking.currentIndex - 1] ?? null
         property var message: null
         property string scope: ""
         readonly property bool ready: !!message && live.canLabel && !live.service.busy &&
             live.matches(live.current, message) && live.reminderScope === scope &&
-            live.current.reminder === message.reminder && !live.app.locked && live.visible
+            live.current.reminder === message.reminder && !live.app.locked && live.visible &&
+            (!command || (live.current.label === message.label && live.reminderAccount?.followUpCommands?.some(
+                c => c.id === command.id && c.label === command.label && c.waiting === command.waiting && c.route === command.route)))
         function begin() {
             if (!live.canLabel || !live.reminderScope) return
             message = live.current
             scope = live.reminderScope
+            commands = live.reminderAccount?.followUpCommands ?? []
+            tracking.currentIndex = 0
             waiting.checked = !!message.waiting
             delay.currentIndex = 0
             open()
@@ -588,6 +595,12 @@ Pane {
             if (!ready) return
             const request = {action:"follow-up", generation:message.generation, id:message.id,
                 scope, waiting:waiting.checked, previous:message.reminder ?? 0, due:seconds ? Math.floor(Date.now()/1000)+seconds : 0}
+            if (command && seconds) {
+                request.command = command
+                request.previousLabel = message.label ?? ""
+                request.waiting = command.waiting
+                request.approved = true
+            }
             close()
             live.operation = "manage"
             live.service.manage(live.openedAccount, request)
@@ -620,12 +633,29 @@ Pane {
                 text: qsTr("Current reminder · %1").arg(Qt.formatDateTime(new Date((followUp.message?.reminder ?? 0)*1000),"MMM d, h:mm AP"))
             }
             Select {
+                id: tracking
+                objectName: "followUpCommand"
+                visible: followUp.commands.length > 0
+                Accessible.name: qsTr("Tracking command")
+                Layout.fillWidth: true
+                model: [qsTr("Reminder only")].concat(followUp.commands.map(c => qsTr("Track · %1").arg(c.label)))
+            }
+            Select {
                 id: delay
                 Accessible.name: qsTr("Remind me")
                 Layout.fillWidth: true
                 model: [qsTr("In one hour"), qsTr("In 24 hours"), qsTr("In one week")]
             }
+            Ink {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                visible: !!followUp.command
+                text: visible && followUp.command ? (followUp.message?.label
+                    ? qsTr("Replace %1 with %2 and add to Waiting for on this computer.").arg(followUp.message.label).arg(followUp.command.label)
+                    : qsTr("Apply %1 and add to Waiting for on this computer.").arg(followUp.command.label)) : ""
+            }
             RowLayout {
+                visible: !followUp.command
                 Ink { Layout.fillWidth: true; text: qsTr("Show in Waiting for") }
                 SettingSwitch {
                     id: waiting
@@ -635,7 +665,7 @@ Pane {
             }
             RowLayout {
                 Tool {
-                    visible: !!followUp.message?.reminder
+                    visible: !!followUp.message?.reminder && !followUp.command
                     enabled: followUp.ready
                     text: qsTr("Mark complete")
                     onClicked: followUp.save(0)
@@ -646,7 +676,7 @@ Pane {
                     objectName: "liveSetReminder"
                     primary: true
                     enabled: followUp.ready
-                    text: qsTr("Set reminder")
+                    text: followUp.command ? qsTr("Apply and remind") : qsTr("Set reminder")
                     onClicked: followUp.save([3600,86400,604800][delay.currentIndex])
                 }
             }

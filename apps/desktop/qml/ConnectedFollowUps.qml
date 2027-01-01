@@ -67,23 +67,6 @@ Item {
                 }
             }
             Divider {}
-            SettingRow {
-                label: qsTr("Tracking commands")
-                help: qsTr("Show label and reminder shortcuts in Follow up. Review each change before applying it.")
-                SettingSwitch {
-                    objectName: "trackingCommands"
-                    Accessible.name: parent.label
-                    Accessible.description: parent.help
-                    enabled: pane.ready && pane.row?.status === "connected" && !!pane.row?.reminderScope
-                    checked: !!pane.row?.followUpCommands?.length
-                    onToggled: {
-                        const enable = checked
-                        checked = Qt.binding(() => !!pane.row?.followUpCommands?.length)
-                        pane.service.manage(pane.row.account, {action: "follow-up-commands", generation: pane.row.generation,
-                            scope: pane.row.reminderScope, enabled: enable})
-                    }
-                }
-            }
             Ink { styleName: "heading"; Layout.topMargin: 16; text: qsTr("Reminders") }
             SettingRow {
                 label: qsTr("Remind me after sending")
@@ -138,6 +121,23 @@ Item {
                     onToggled: {
                         pane.save(true, pane.rule.time, checked)
                         checked = Qt.binding(() => pane.rule?.cancel ?? true)
+                    }
+                }
+            }
+            SettingRow {
+                label: qsTr("Tracking commands")
+                help: qsTr("Show label and reminder shortcuts in Follow up. Review each change before applying it.")
+                SettingSwitch {
+                    objectName: "trackingCommands"
+                    Accessible.name: parent.label
+                    Accessible.description: parent.help
+                    enabled: pane.ready && pane.row?.status === "connected" && !!pane.row?.reminderScope
+                    checked: !!pane.row?.followUpCommands?.length
+                    onToggled: {
+                        const enable = checked
+                        checked = Qt.binding(() => !!pane.row?.followUpCommands?.length)
+                        pane.service.manage(pane.row.account, {action: "follow-up-commands", generation: pane.row.generation,
+                            scope: pane.row.reminderScope, enabled: enable})
                     }
                 }
             }
