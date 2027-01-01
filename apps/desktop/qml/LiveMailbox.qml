@@ -822,6 +822,7 @@ Pane {
     }
     // A completed move can invalidate the source UID. Explicit read state
     // also takes precedence over any automatic read queued during sync.
+    property bool runningMacro: false
     property var pendingReadOverride: null
     function submitEdit(owner, change) {
         if (!service.edit(owner, change)) return false
@@ -1299,6 +1300,8 @@ Pane {
                 Qt.callLater(live.sendArchive)
                 return
             }
+            const macroFinished = action === "edit" && live.runningMacro
+            if (macroFinished) live.runningMacro = false
             if (action === "edit" && live.pendingReadOverride) {
                 const edit = live.pendingReadOverride
                 live.pendingReadOverride = null
@@ -1339,7 +1342,9 @@ Pane {
                         arg !== (group?.change.generation ?? live.openedGeneration)) return
                 live.finishMove(!!error)
                 if (live.operation === "edit") live.operation = ""
-                live.editError = error ? qsTr("Change not confirmed. Sync the account to check the result.") : ""
+                live.editError = error ? (macroFinished ? qsTr("Macro stopped. Check the message before retrying. Earlier steps may have completed.")
+                    : qsTr("Change not confirmed. Sync the account to check the result.")) : ""
+                if (macroFinished && !error) feedback.post(qsTr("Macro applied"), false)
                 live.refreshDue = true
                 live.service.refresh()
                 return

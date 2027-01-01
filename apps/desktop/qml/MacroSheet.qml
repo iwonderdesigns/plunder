@@ -14,10 +14,19 @@ Sheet {
     property bool recording: false
     property string pending: ""
     readonly property var selected: items[picker.currentIndex] ?? null
-    readonly property var choices: ["studio","travel","receipts","clearLabel","snoozeDay","snoozeWeek"]
+    readonly property var choices: ["studio","travel","receipts","clearLabel","snoozeDay","snoozeWeek",
+        "read","unread","star","unstar","archive"]
     readonly property var titles: [qsTr("Label · Studio"),qsTr("Label · Travel"),qsTr("Label · Receipts"),
-        qsTr("Remove local label"),qsTr("Snooze for 24 hours"),qsTr("Snooze for a week")]
+        qsTr("Remove local label"),qsTr("Snooze for 24 hours"),qsTr("Snooze for a week"),
+        qsTr("Mark read"),qsTr("Mark unread"),qsTr("Star"),qsTr("Unstar"),qsTr("Archive")]
     readonly property var shown: recording ? steps : selected?.steps ?? []
+    readonly property var groups: ["label","label","label","label","snooze","snooze","read","read","star","star","archive"]
+    function group(step) { return groups[choices.indexOf(step)] }
+    function remote(step) { return choices.indexOf(step) >= 6 }
+    readonly property bool server: shown.some(s => remote(s))
+    readonly property bool allowed: (!server || mailbox.canEdit) &&
+        (!shown.includes("archive") || (mailbox.canArchive && !!target?.inbox)) &&
+        (!shown.some(s => group(s) === "snooze") || (!!target?.inbox && !target?.trash))
     readonly property bool ready: !!target && !pending && mailbox.canLabel && !mailbox.service.busy &&
         mailbox.matches(mailbox.current, target) && !mailbox.app.locked
     function begin() {
@@ -41,7 +50,11 @@ Sheet {
     }
     function add() {
         const step = choices[actionPicker.currentIndex]
-        if (steps.some(s => s.startsWith("snooze") === step.startsWith("snooze"))) {
+        if (steps.includes("archive") || (step === "archive" && steps.some(s => group(s) === "snooze"))) {
+            notice(qsTr("Archive must be last and can’t be combined with snooze."), true)
+            return
+        }
+        if (steps.some(s => group(s) === group(step))) {
             notice(qsTr("Remove the existing action of this kind first."), true)
             return
         }
@@ -53,13 +66,16 @@ Sheet {
         request("macro-save", data)
     }
     function run() {
-        if (!ready || !selected) return
-        const requestData = {action:"macro", macro:selected, approved:true, id:target.id, generation:target.generation,
+        if (!ready || !selected || !allowed) return
+        const requestData = {action:"macro", macro:selected, approved:true, approvedProvider:server, id:target.id, generation:target.generation,
             previousLabel:target.label ?? "", previousWake:target.wake ?? 0}
         if (mailbox.service.edit(target.account, requestData)) {
+            mailbox.runningMacro = true
+            if (shown.some(s => ["read", "unread", "archive"].includes(s)))
+                mailbox.pendingReadOverride = {owner: target.account, generation:target.generation, ids:[target.id]}
             mailbox.operation = "edit"
             close()
-        }
+        } else notice(qsTr("Account busy. Try again."), true)
     }
     onClosed: { target = null; pending = ""; items = []; steps = []; original = null; titleField.clear() }
     Connections {
@@ -119,6 +135,8 @@ Sheet {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: sheet.recording ? qsTr("Actions are saved in order. Recording leaves mail unchanged.")
+                : sheet.selected && !sheet.allowed ? qsTr("This message can’t use all these actions. Check the folder and account edit permissions.")
+                : sheet.server ? qsTr("Server changes affect other devices. If a step fails, earlier changes may remain.")
                 : sheet.selected ? qsTr("Review changes on this computer before running.") : sheet.pending ? qsTr("Loading…") : qsTr("Record a sequence of actions for this account.")
         }
         Repeater {
@@ -127,6 +145,7 @@ Sheet {
                 required property string modelData
                 required property int index
                 Ink { Layout.fillWidth: true; text: (parent.index + 1) + ". " + sheet.titles[sheet.choices.indexOf(parent.modelData)] }
+                Ink { muted: true; text: sheet.remote(parent.modelData) ? qsTr("Mail server") : qsTr("Local") }
                 Tool { visible: sheet.recording; text: qsTr("Remove"); onClicked: sheet.steps = sheet.steps.filter((_, i) => i !== parent.index) }
             }
         }
@@ -144,9 +163,9 @@ Sheet {
             Tool {
                 objectName: "macroRun"
                 visible: !sheet.recording && !!sheet.selected
-                enabled: sheet.ready && (!sheet.shown.some(s => s.startsWith("snooze")) || (!!sheet.target?.inbox && !sheet.target?.trash))
+                enabled: sheet.ready && sheet.allowed
                 primary: true
-                text: qsTr("Run macro")
+                text: sheet.server ? qsTr("Apply server changes") : qsTr("Run macro")
                 onClicked: sheet.run()
             }
         }
