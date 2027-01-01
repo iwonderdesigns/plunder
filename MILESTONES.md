@@ -103,6 +103,7 @@
 - Preview requests validate the connection and attachment number, reuse encrypted cached parts and return a static PNG up to 480 × 320. The reader decoder limits previews to 3 MiB and six megapixels.
 - Preview opens a keyboard-dismissible sheet for supported images, clears the image on close and leaves Save as available.
 - Images and Cached tabs filter linked messages using known image extensions and cached attachment parts. A cached body alone does not qualify.
+- The upload broker requires attachment read, network access to the host and a separate grant for the exact HTTPS destination. The tests cover revocation and account changes.
 
 **M5.11 · Smart folder notifications**
 

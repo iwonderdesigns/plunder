@@ -25,6 +25,8 @@ pub enum Permission {
     },
     #[serde(rename = "network")]
     Network { domain: String },
+    #[serde(rename = "attachments.upload")]
+    Upload { destination: String },
     #[serde(rename = "draft.read")]
     DraftRead,
     #[serde(rename = "draft.write")]
@@ -59,6 +61,18 @@ impl Permission {
                     && args.iter().all(|a| !a.contains('\0'))
             }
             Self::Network { domain } => dns_name(domain),
+            Self::Upload { destination } => {
+                valid(destination)
+                    && url::Url::parse(destination).is_ok_and(|u| {
+                        u.scheme() == "https"
+                            && u.domain().is_some_and(dns_name)
+                            && u.username().is_empty()
+                            && u.password().is_none()
+                            && u.port().is_none()
+                            && u.query().is_none()
+                            && u.fragment().is_none()
+                    })
+            }
             Self::DraftWrite { action } => valid(action),
             Self::DraftRead | Self::AttachmentRead | Self::DecryptedContent => true,
         }
@@ -215,6 +229,26 @@ fn dns_name(name: &str) -> bool {
 }
 
 impl Broker {
+    /// An upload needs file access, the exact reviewed target and its host grant.
+    pub fn upload_target(
+        &self,
+        caller: &Principal,
+        target: &str,
+        decrypted: bool,
+    ) -> Option<url::Url> {
+        if !self.read_attachment(caller, decrypted)
+            || !self.permits(
+                caller,
+                &Permission::Upload {
+                    destination: target.into(),
+                },
+            )
+        {
+            return None;
+        }
+        self.destination(caller, &[target])
+    }
+
     /// Call before the initial request and again before following each redirect.
     /// Only the returned parsed URL is approved. Automatic redirects must be off.
     pub fn destination(&self, caller: &Principal, hops: &[&str]) -> Option<url::Url> {
@@ -545,4 +579,38 @@ fn connected_identity_needs_both_approval_and_an_enabled_alias() {
         alias,
         &addresses
     ));
+}
+
+#[test]
+fn upload_approval_is_bound_to_one_destination_and_account() {
+    let mut broker = Broker::default();
+    let target = "https://cloud.example.invalid/files/plan.pdf";
+    let permissions = [
+        Permission::AttachmentRead,
+        Permission::Network {
+            domain: "cloud.example.invalid".into(),
+        },
+        Permission::Upload {
+            destination: target.into(),
+        },
+    ];
+    assert!(broker.approve(work(), &permissions[..2], &permissions[..2]));
+    assert!(broker.upload_target(&work(), target, false).is_none());
+    assert!(broker.approve(work(), &permissions, &permissions));
+    assert!(broker.upload_target(&work(), target, false).is_some());
+    assert!(broker.upload_target(&work(), target, true).is_none());
+    assert!(
+        broker
+            .upload_target(
+                &work(),
+                "https://cloud.example.invalid/files/other.pdf",
+                false
+            )
+            .is_none()
+    );
+    let mut other = work();
+    other.account = "other".into();
+    assert!(broker.upload_target(&other, target, false).is_none());
+    broker.revoke();
+    assert!(broker.upload_target(&work(), target, false).is_none());
 }
