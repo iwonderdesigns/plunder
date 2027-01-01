@@ -18,6 +18,9 @@ enum Step {
     Archive,
 }
 impl Step {
+    fn request(self, v: &Value) -> Value {
+        json!({"action":self,"ids":[v["id"]],"generation":v["generation"]})
+    }
     fn group(self) -> u8 {
         use Step::*;
         match self {
@@ -148,7 +151,15 @@ impl Profile {
             match step.group() {
                 1 if v["previousLabel"] != label => return Err(Error::Stale),
                 2 if !inbox || v["previousWake"] != wake => return Err(Error::Stale),
-                3..=5 => return Err(Error::Invalid),
+                3..=5 => {
+                    if v["approvedProvider"] != true {
+                        return Err(Error::Authorization);
+                    }
+                    if *step == Step::Archive && !inbox {
+                        return Err(Error::Stale);
+                    }
+                    self.plan(a, &step.request(v))?;
+                }
                 _ => {}
             }
         }
@@ -156,6 +167,16 @@ impl Profile {
     }
 
     pub(super) fn run_macro(&self, a: &str, v: &Value) -> Result<Value> {
+        self.replay(a, v, |change| {
+            self.edit_as(a, change, activity::Source::User).map(|_| ())
+        })
+    }
+    pub(super) fn replay(
+        &self,
+        a: &str,
+        v: &Value,
+        mut provider: impl FnMut(&Value) -> Result<()>,
+    ) -> Result<Value> {
         let m = self.reviewed_macro(a, v)?;
         let id = field(v, "id")?;
         for step in m.steps {
@@ -181,7 +202,7 @@ impl Profile {
                         "due":chrono::Utc::now().timestamp()+days*86400}),
                     )?;
                 }
-                _ => return Err(Error::Invalid),
+                Read | Unread | Star | Unstar | Archive => provider(&step.request(v))?,
             }
         }
         Ok(json!({"updated":1,"generation":v["generation"]}))

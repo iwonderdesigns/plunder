@@ -148,6 +148,7 @@
 - More → Macros records and replays against one selected message. The Qt fixture checks that saving does not dispatch an edit.
 - Plugin authors can associate a declared message action with an ordered macro. SDK checks and the editor schema restrict available actions and surface package declarations.
 - Macros lists declarative commands from the developer plugin library without loading JavaScript. Removed or replaced packages invalidate open reviews.
+- Mark read or unread, star or unstar and archive use the existing provider edit path. All steps are checked before replay. An error stops subsequent actions and leaves confirmed changes in place.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

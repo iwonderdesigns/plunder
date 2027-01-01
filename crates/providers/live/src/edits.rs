@@ -401,7 +401,7 @@ impl Profile {
         Ok(())
     }
 
-    fn plan(&self, a: &str, v: &Value) -> Result<Vec<(String, Action)>> {
+    pub(super) fn plan(&self, a: &str, v: &Value) -> Result<Vec<(String, Action)>> {
         self.check_generation(a, v)?;
         if !self.writable(a)? {
             return Err(Error::Authorization);
@@ -628,10 +628,10 @@ impl Profile {
         Ok(())
     }
     pub fn edit(&self, a: &str, v: &Value) -> Result<Value> {
+        let _guard = self.edit_barrier(true)?;
         if v["action"] == "macro" {
             return self.run_macro(a, v);
         }
-        let _guard = self.edit_barrier(true)?;
         self.edit_as(a, v, Source::User)
     }
     pub(super) fn edit_as(&self, a: &str, v: &Value, source: Source) -> Result<Value> {
