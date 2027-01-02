@@ -155,6 +155,7 @@
 - Local macros check the entire group for duplicate IDs and stale label or snooze state before applying changes.
 - Server steps preflight all selected messages and reuse grouped or pooled provider edits. A failed step stops later actions.
 - Intermediate server steps retain pooled execution and user activity history without inflating desktop progress.
+- A single reversible server action can share one undo token across groups. Multi-step macros reject partial undo tokens.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.

@@ -20,7 +20,11 @@ enum Step {
 impl Step {
     fn request(self, v: &Value) -> Value {
         let ids = v.get("ids").cloned().unwrap_or_else(|| json!([v["id"]]));
-        json!({"action":self,"ids":ids,"generation":v["generation"]})
+        let mut change = json!({"action":self,"ids":ids,"generation":v["generation"]});
+        if let Some(token) = v.get("batch") {
+            change["batch"] = token.clone();
+        }
+        change
     }
     fn group(self) -> u8 {
         use Step::*;
@@ -137,6 +141,13 @@ impl Profile {
         };
         if v["approved"] != true || !catalog.contains(&v["macro"]) {
             return Err(Error::Stale);
+        }
+        // A bulk undo receipt describes exactly one inverse action.
+        if v.get("batch").is_some() {
+            if m.steps.len() != 1 || m.steps[0].group() < 3 {
+                return Err(Error::Invalid);
+            }
+            pages::safe_id(field(v, "batch")?)?;
         }
         let targets = match v.get("targets") {
             None if v.get("ids").is_none() => std::slice::from_ref(v),
@@ -374,6 +385,20 @@ mod tests {
         v["action"] = json!("macro");
         assert_eq!(p.edit("a", &v), Err(Error::Authorization));
         v["approvedProvider"] = json!(true);
+        v["batch"] = json!("undo1");
+        assert_eq!(p.edit("a", &v), Err(Error::Invalid));
+        let mut single = v.clone();
+        single["macro"] = json!({"name":"Flag","source":"user","steps":["star"]});
+        single["action"] = json!("macro-save");
+        p.manage_macros("a", &single).unwrap();
+        single["action"] = json!("macro");
+        p.replay("a", &single, |change, last| {
+            assert!(last);
+            assert_eq!(change["batch"], "undo1");
+            Ok(())
+        })
+        .unwrap();
+        v.as_object_mut().unwrap().remove("batch");
         let mut calls = vec![];
         let result = p.replay("a", &v, |change, last| {
             assert!(!last);
