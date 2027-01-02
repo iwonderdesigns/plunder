@@ -4,6 +4,8 @@ Plunder uses **one encrypted mail database per persistent profile** and two ways
 
 This guide describes the implementation. See the [decision records](docs/decisions/README.md) for rationale, [product decisions](DECISIONS.md) for defaults, and the [engineering plan](PLAN.md) for proposed work. The [repository map](README.md#monorepo-layout) lists build targets and checks.
 
+See [OS SDKs and compatibility](docs/platform-sdks.md) for native dependencies, deployment targets and older-system constraints.
+
 ## Processes and ownership
 
 ```mermaid
@@ -127,6 +129,8 @@ This sequence shows a desktop sync. A background tick reports through the servic
 - **Send or recover.** Saving a local draft does not submit it. Sending requires a writable account and sender setup. When acceptance is uncertain, check Sent for an unambiguous Message-ID match before deciding whether to retry. See [controlled sending](docs/read-only-alpha.md#controlled-sending).
 
 ## Plugin execution
+
+[Plugin architecture and hooks](docs/plugin-architecture.md) maps the simulator contract to live operations and walks through a first plugin.
 
 The [Rust host](crates/plugin-host/src/lib.rs) chooses operations and capabilities. [Worker supervision](apps/server/src/plugin_worker.rs) launches selected bundled scripts in disposable QuickJS processes. On macOS the [signed helper](apps/server/src/plugin_worker/macos.rs) starts in App Sandbox, checks its entitlement and network denial, and restricts new descriptors and processes before accepting input. A missing or unconfined helper fails the callback. See [ADR 0004](docs/decisions/0004-macos-workers.md). Linux uses a `plunderd` child with a [seccomp filter](apps/server/src/plugin_worker/linux.rs). QuickJS has a 64 MiB memory limit and a 250 ms execution deadline. The supervisor checks readiness, bounds input and output, and validates replies. The parent owns persistence and mail operations. A subject guard can allow or cancel a send. Follow-ups uses durable events and acknowledgments so a worker retry need not resend mail.
 

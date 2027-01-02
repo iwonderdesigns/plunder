@@ -2,6 +2,8 @@
 
 This is an experimental TypeScript contract and a single-plugin simulator. Use Node 24+ with trusted code and fictional headers only. The simulator imports modules with normal Node privileges. Permission checks here catch author mistakes. They cannot contain untrusted code.
 
+Start with [plugin architecture and hooks](../docs/plugin-architecture.md) for a tested send guard example and the boundary between the simulator, installed commands and live callbacks.
+
 ## Scaffold and test a plugin
 
 After `bin/build`, run these commands from the repository root. The final segment of the plugin ID supplies the directory name. Creation refuses to overwrite an existing directory.

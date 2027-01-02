@@ -14,6 +14,8 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 | `plunder-X.Y.Z-1-aarch64.pkg.tar.zst` | Arch Linux ARM and Omarchy |
 | `SHA256SUMS` | Checksums for the files above |
 
+See [OS SDKs and compatibility](platform-sdks.md) for the native features and dependencies to check before changing a supported platform.
+
 ## macOS build environment
 
 Release pushes and manual runs on main build on the Apple Silicon Mac mini
