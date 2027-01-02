@@ -8,6 +8,7 @@
 #include "profiles.h"
 #include "autolock.h"
 #include "applock.h"
+#include "captureshortcut.h"
 #include "providersetup.h"
 #include "draftformats.h"
 #include "login.h"
@@ -2049,6 +2050,25 @@ esac
     QCOMPARE(registry->property("quit").value<QObject *>()->property("sequence").toString(), "");
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
     QVERIFY2(reopened.errors.isEmpty(), qPrintable(reopened.errors.join('\n')));
+  }
+
+  void captureShortcuts() {
+    Desktop app;
+    QVERIFY(app.open());
+    auto *commands = app.win->property("commands").value<QObject *>();
+    QVERIFY(commands->setProperty("preset", 1)); // Gmail binds Trash to # and Shift+#.
+    const auto initial = app.ids();
+    const QKeySequence privacy("Ctrl+Shift+P");
+    const QKeySequence trash("Shift+#");
+    QVERIFY(activateCaptureShortcut(app.win, privacy));
+    QTRY_VERIFY(app.popupVisible("privacyMask"));
+    QVERIFY(!activateCaptureShortcut(app.win, trash));
+    QCOMPARE(app.ids(), initial);
+    QVERIFY(activateCaptureShortcut(app.win, privacy));
+    QTRY_VERIFY(app.win->property("navigating").toBool());
+    QVERIFY(activateCaptureShortcut(app.win, trash));
+    QTRY_COMPARE(app.ids(), initial.mid(1));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
   void quitStopsService() {
@@ -6199,7 +6219,11 @@ switch(process.argv[3]){
    const reply={...row,id:'three',subject:'Re: Winter field notes',inbox:false,attachment:true}
    const headers=folder==='conversation' && JSON.parse(query).id==='one' ? [row,reply] :
      query ? (folder==='all' && query==='from:maya has:attachment' ? [reply] : []) : [row,second]
-   emit({...account,account:process.argv[4],offset:0,total:headers.length,headers,queryError:query==='xyz:unknown'})
+   const held=()=>folder==='inbox' && fs.existsSync('hold-refresh')
+   if(held()) fs.writeFileSync('refresh-started','')
+   const finish=()=>held() ? setTimeout(finish,20) :
+     emit({...account,account:process.argv[4],offset:0,total:headers.length,headers,queryError:query==='xyz:unknown'})
+   finish()
    break
  }
  case 'desktop-read': input(); fs.writeFileSync('fetched',''); emit({text:'Body'}); break
@@ -6264,12 +6288,33 @@ switch(process.argv[3]){
     QTRY_VERIFY(app.popupVisible("moveMessage"));
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(!app.popupVisible("moveMessage"));
-    app.win->resize(800, 1000);
     capture("list");
+    // A refresh of the current inbox must yield to the clicked conversation.
+    QVERIFY(QFile(app.dir.filePath("hold-refresh")).open(QIODevice::WriteOnly));
+    app.providers.serviceProgress(true, 11, false, false);
+    app.providers.refresh();
+    QTRY_VERIFY(QFile::exists(app.dir.filePath("refresh-started")));
     clickRow("rowThread-0");
-    QTRY_VERIFY(app.item("threadBack")->isVisible() && list->property("count").toInt() == 2);
+    QTRY_VERIFY(app.item("threadBack")->isVisible());
+    QTRY_COMPARE(list->property("count").toInt(), 2);
     QTRY_COMPARE(visualChild(list, "providerRow-1")->property("subject").toString(), "Re: Winter field notes");
+    QVERIFY(QFile::remove(app.dir.filePath("hold-refresh")));
+    app.providers.serviceProgress(false, 11, false, false);
     capture("conversation");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.item("threadBack")->isVisible() && list->hasActiveFocus() && !app.providers.busy());
+    QTRY_COMPARE(list->property("currentIndex").toInt(), 0);
+    // With the inbox idle, open the same conversation from the row menu.
+    QTest::keyClick(app.win, Qt::Key_F10, Qt::ShiftModifier);
+    QTRY_VERIFY(app.popupVisible("rowActions"));
+    auto *conversation = app.item("rowConversation");
+    QVERIFY(conversation && conversation->isEnabled());
+    const int items = app.win->findChild<QObject *>("rowActions")->property("count").toInt();
+    for (int i = 0; i < items && !conversation->property("highlighted").toBool(); ++i)
+      QTest::keyClick(app.win, Qt::Key_Down);
+    QVERIFY(conversation->property("highlighted").toBool());
+    QTest::keyClick(app.win, Qt::Key_Return);
+    QTRY_VERIFY(app.item("threadBack")->isVisible() && list->property("count").toInt() == 2);
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(!app.item("threadBack")->isVisible() && list->hasActiveFocus() && !app.providers.busy());
     app.win->resize(640, 480);

@@ -8,7 +8,6 @@
 #include <QIcon>
 #include <QFileInfo>
 #include <QStandardPaths>
-#include <QKeySequence>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
@@ -17,6 +16,7 @@
 #include <QUrl>
 
 #include "applock.h"
+#include "captureshortcut.h"
 #include "providersetup.h"
 #include "profiles.h"
 #include "draftformats.h"
@@ -195,17 +195,7 @@ int main(int argc, char *argv[]) {
     for (int i = 0; i < keys.size(); ++i) {
       QTimer::singleShot(
           800 + i * 300, &app, [&engine, key = QKeySequence(keys[i])] {
-            for (QObject *shortcut :
-                 engine.rootObjects().constFirst()->findChildren<QObject *>()) {
-              if (qstrcmp(shortcut->metaObject()->className(),
-                          "QQuickShortcut") == 0 &&
-                  shortcut->property("enabled").toBool() &&
-                  QKeySequence(shortcut->property("sequence").toString()) ==
-                      key) {
-                QMetaObject::invokeMethod(shortcut, "activated");
-                break;
-              }
-            }
+            activateCaptureShortcut(engine.rootObjects().constFirst(), key);
           });
     }
     const int delay =

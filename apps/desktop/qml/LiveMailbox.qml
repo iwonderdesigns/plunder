@@ -628,8 +628,12 @@ Pane {
         }
         reveal()
     }
+    // begin() cancels a refresh of this page. A new filter or page, however,
+    // is replacing the rows and must finish before they can be used.
+    readonly property bool canOpenConversation: !inThread && !activeWriter && !selecting &&
+        (canNavigate || (operation === "headers" && refreshingPage))
     function conversation(row) {
-        if (inThread || !row || !canNavigate || activeWriter || selecting) return
+        if (!row || !canOpenConversation) return
         const origin = currentLocation()
         origin.cursor = identity(row)
         begin(account, "conversation", [], false, {source:identity(row), threadOrigin:origin})
@@ -686,10 +690,11 @@ Pane {
             onTriggered: rowLabels.popup(rowActions.x, rowActions.y)
         }
         ActionItem {
+            objectName: "rowConversation"
             text: qsTr("Show conversation")
             visible: !live.inThread && (live.menuRow?.conversationCount ?? 0) > 1
             height: visible ? implicitHeight : 0
-            enabled: visible && live.canNavigate && !live.activeWriter
+            enabled: visible && live.canOpenConversation
             onTriggered: live.conversation(live.menuRow)
         }
     }
