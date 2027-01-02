@@ -513,12 +513,19 @@ before taking further action. There is no automatic two-way sync.
 
 ## Controlled sending
 
-**The standard `bin/run` preset builds Release and keeps sending disabled.**
-For approved test mailboxes only, use a desktop build with a debug Rust
-service and set `PLUNDER_TEST_SEND=1` at launch. Choose a writable account
-under **Preferences → Accounts → More → Set up sending** and confirm the
-test address. IMAP needs a separate SMTP login with implicit TLS on port 465.
+The standard `bin/run` preset builds Release. In **Preferences → Accounts**,
+choose a writable account, open **More → Set up sending**, confirm the
+address and choose **Enable sending**. Read-only accounts can save local
+drafts. Choose **Allow edits** and complete authorization before setting up
+sending. You can turn sending off again under **More → Disable sending**.
+
+IMAP needs a separate SMTP login with implicit TLS on port 465.
 Gmail uses the connected identity and JMAP accepts up to ten comma-separated submission identities. Each address must match a provider identity. The first is the default. Choosing another address in From saves it with the draft.
+
+On the first upgrade to a Release build with sending, Plunder holds any
+queued or scheduled development messages for review in **Pending**. Choose
+**Edit draft** to review and send or schedule them again. New schedules
+survive restarts. Debug services still require `PLUNDER_TEST_SEND=1` at launch.
 
 **Send contacts the provider after the countdown.** Undo returns to editing.
 **Send now** skips the remaining delay. Closing the editor during the countdown
@@ -562,7 +569,7 @@ does not shift them. Each copy has its own Pending entry and delivery checks.
 **Cancel schedule** can return one copy or all remaining scheduled copies
 to Drafts. Already claimed sends still require their usual delivery checks.
 
-With test sending enabled, a provider tick checks for due schedules even on
+With sending enabled, a provider tick checks for due schedules even on
 accounts with manual mail sync. The service checks about once a minute while
 the profile is unlocked, even without an open window. Keep the computer
 awake and online and leave the service running. Missed times run on the next eligible check.
@@ -593,8 +600,7 @@ Plunder does not deliver these events to plugins yet.
 
 ### Optional IMAP Sent copies
 
-Leave this off when the provider saves outgoing mail. In a sending-enabled
-test build with SMTP configured, open **Preferences → Accounts → More →
+Leave this off when the provider saves outgoing mail. With SMTP configured, open **Preferences → Accounts → More →
 Save IMAP Sent copies**. Review the sending address and account, then
 choose **Save copies**. The setting allows Plunder to upload the sent
 message and attachments to that account's IMAP server. It excludes the
@@ -733,7 +739,7 @@ Run `build/plunderd --check-send-guard` to test the supervised worker with two
 fixed synthetic subjects. This opens no profile, sends no mail and fails in
 safe mode. It verifies worker availability independently of account consent.
 
-In a sending-enabled test build, open **Preferences → Accounts → More →
+Open **Preferences → Accounts → More →
 Require a subject check** on a writable account. The bundled plugin requests
 `mail.headers` to read only the saved subject and `send.cancel` to block a
 blank one. It receives no addresses, body or attachments. The editor already
@@ -768,7 +774,7 @@ Subject check. Each guard receives only the saved subject, with its own
 approval for the account, connection and bundled code. Neither can edit mail.
 
 Run `build/plunderd --check-send-guards` for an offline probe. To manage
-guards in a sending-enabled development profile, read `provider status`.
+guards in a development profile, read `provider status`.
 The account’s `sendGuards` entries give the plugin ID, requested permissions,
 status, approval and last decision. Choose the relevant entry and pass a
 JSON object like this to `provider manage ALIAS` on stdin. Replace
@@ -923,7 +929,7 @@ keeps existing labels and reminders. Ordinary reminders remain available.
 
 In **Preferences → Follow-ups**, pick the account and turn on **Remind me after sending**. Review the access request. The default deadline is 9 AM local time on the day after acceptance. Pick another time in half-hour increments. **Cancel when recipients reply** is on by default. Both choices apply to future sends.
 
-- Only confirmed Plunder submissions create reminders. Sending still needs a sending-enabled test build, edit access and a configured sender. A scheduled draft starts tracking when accepted. A send confirmed through Check Sent also qualifies. Importing Sent mail from another client does not start tracking.
+- Only confirmed Plunder submissions create reminders. Sending requires edit access and a configured sender. A scheduled draft starts tracking when accepted. A send confirmed through Check Sent also qualifies. Importing Sent mail from another client does not start tracking.
 - Plunder tracks To and Cc separately, excluding configured sending identities. The plugin gets one recipient at a time, the sent subject and timing information. It never receives Bcc or the body. The list groups outstanding recipients under one message. SMTP uses the local Sent copy. Gmail and JMAP need their Sent header downloaded and included by sync policy.
 - A new reply must come from a tracked address in the same account, arrive after acceptance and reference the original Message-ID in In-Reply-To or References. A message already read on another device can qualify. The first import is ignored. A missing or rewritten Message-ID can prevent matching.
 - A manual reschedule replaces automatic tracking for that message. Marking complete closes it for all recipients. Turning off automation or changing the connection generation clears automatic tracking for the account. Manual reminders remain separate.

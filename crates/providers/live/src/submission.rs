@@ -1,4 +1,4 @@
-//! Explicit development-only delivery. A persisted dispatch fence is written
+//! Delivery requires a writable account and an explicitly configured sender. A persisted dispatch fence is written
 //! before transport I/O. Losing a reply must never cause automatic replay.
 use super::*;
 use lettre::{
@@ -15,8 +15,30 @@ use lettre::{
 use plunder_plugin_host::{Capability, Grant, Operation, Plugin};
 
 pub(super) fn enabled() -> bool {
-    cfg!(test)
-        || (cfg!(debug_assertions) && std::env::var("PLUNDER_TEST_SEND").as_deref() == Ok("1"))
+    // Development builds still need an explicit opt-in. Release builds
+    // expose sender setup without any environment configuration.
+    !cfg!(debug_assertions)
+        || cfg!(test)
+        || std::env::var("PLUNDER_TEST_SEND").as_deref() == Ok("1")
+}
+
+// Before the first sending-capable release, only development builds could
+// queue mail. Never let an upgrade dispatch old test schedules. Mark the
+// migration in the same transaction so later opens preserve new schedules.
+pub(super) fn migrate_release_outbox(db: &Connection) -> Result<()> {
+    if db.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? != 0 {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(db, rusqlite::TransactionBehavior::Immediate)?;
+    if tx.pragma_query_value(None, "user_version", |r| r.get::<_, i64>(0))? == 0 {
+        tx.execute(
+            "UPDATE submissions SET state='held' WHERE state IN ('scheduled','queued','checking')",
+            [],
+        )?;
+        tx.pragma_update(None, "user_version", 1)?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 pub(super) fn recipients(value: &str) -> Result<Vec<Mailbox>> {
@@ -1146,6 +1168,42 @@ mod tests {
             "content":{"format":"plain","recipient":"Test <to@example.invalid>","cc":"cc@example.invalid","bcc":"blind@example.invalid","subject":"Résumé","body":"Hello"}});
         (p, v)
     }
+    #[test]
+    fn release_upgrade_holds_test_mail_once_and_preserves_uncertain_delivery() {
+        let (p, mut draft) = setup();
+        p.db.pragma_update(None, "user_version", 0).unwrap();
+        for id in ["queued", "uncertain", "checking", "scheduled"] {
+            draft["id"] = json!(id);
+            if id == "scheduled" {
+                draft["scheduleAt"] = json!(chrono::Utc::now().timestamp() + 3600);
+            }
+            p.draft("a", &draft).unwrap();
+        }
+        p.db.execute("UPDATE submissions SET state=id,due=0", [])
+            .unwrap();
+        migrate_release_outbox(&p.db).unwrap();
+        assert!(p.due_schedules().unwrap().is_empty());
+        for id in ["queued", "checking", "scheduled"] {
+            assert_eq!(
+                p.submission_state("a", id).unwrap().as_deref(),
+                Some("held")
+            );
+        }
+        assert_eq!(
+            p.submission_state("a", "uncertain").unwrap().as_deref(),
+            Some("uncertain")
+        );
+        draft["id"] = json!("new");
+        p.draft("a", &draft).unwrap();
+        p.db.execute("UPDATE submissions SET due=0 WHERE id='new'", [])
+            .unwrap();
+        migrate_release_outbox(&p.db).unwrap();
+        assert_eq!(
+            p.due_schedules().unwrap(),
+            vec![("a".into(), "new".into(), 1)]
+        );
+    }
+
     #[test]
     fn only_accepted_visible_nonself_recipients_are_tracked() {
         let (p, mut draft) = setup();

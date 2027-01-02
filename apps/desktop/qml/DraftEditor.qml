@@ -84,6 +84,15 @@ Sheet {
         row.account === fromId && row.generation === connectedDraft.generation) : null
     readonly property var identities: sourceAccount?.identities ?? (sourceAccount?.sender ? [sourceAccount.sender] : [])
     readonly property string sender: identities.includes(selectedIdentity) ? selectedIdentity : ""
+    readonly property string senderHelp: {
+        if (!connectedDraft || sender || frozen) return ""
+        if (!sourceAccount || ["disconnected", "revoked"].includes(sourceAccount.status))
+            return qsTr("Reconnect this account in Preferences to send.")
+        if (identities.length) return qsTr("Choose a From address to send.")
+        if (!sourceAccount.writable) return qsTr("Read-only account. Allow edits in Preferences → Accounts to send.")
+        if (!sourceAccount.sendSetup) return qsTr("Sending is unavailable in this build.")
+        return qsTr("Preferences → Accounts → More → Set up sending")
+    }
     readonly property var writingSettings: connectedDraft ? app.providers.accounts.find(row =>
         row.account === fromId && row.generation === connectedDraft.generation)?.writing : null
     property int savedRevision: 0
@@ -1193,7 +1202,9 @@ Sheet {
                     : editor.saving || editor.writing ? qsTr("Saving…")
                     : editor.originalFiles && !editor.originalFiles.files.length ? qsTr("Check for files in the original message or leave them out.")
                     : editor.originalFiles ? qsTr("Review original files before sending.")
-                    : editor.dirty && editor.recovery === editor.wanted ? qsTr("Recovery copy saved")
+                    : editor.dirty && editor.recovery === editor.wanted ? (editor.senderHelp ?
+                        qsTr("Recovery copy saved. %1").arg(editor.senderHelp) : qsTr("Recovery copy saved"))
+                    : editor.senderHelp ? editor.senderHelp
                     : editor.sender ? qsTr("From %1").arg(editor.sender)
                     : qsTr("Drafts stay on this device. No mail will be sent.")))
             }
@@ -1247,15 +1258,18 @@ Sheet {
             Tool {
                 id: sendButton
                 objectName: "sendConnected"
-                visible: !!editor.sender && !editor.frozen
-                enabled: editor.canSave && !editor.originalFiles && !editor.conflict && !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
-                primary: true
+                visible: !!editor.connectedDraft && !editor.frozen
+                enabled: !!editor.sender && editor.canSave && !editor.originalFiles && !editor.conflict &&
+                    !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
+                Accessible.description: editor.senderHelp
+                primary: !!editor.sender
+                framed: !editor.sender
                 glyph: "send"
                 text: qsTr("Send")
                 onClicked: editor.sendAction("queue")
             }
             Tool {
-                visible: sendButton.visible
+                visible: sendButton.visible && !!editor.sender
                 enabled: sendButton.enabled
                 objectName: "scheduleSend"
                 glyph: "chevron-down"

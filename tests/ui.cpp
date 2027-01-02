@@ -2733,6 +2733,65 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void connectedSendAvailability_data() {
+    QTest::addColumn<bool>("writable");
+    QTest::addColumn<bool>("configured");
+    QTest::newRow("read-only") << false << false;
+    QTest::newRow("setup") << true << false;
+    QTest::newRow("ready") << true << true;
+  }
+
+  void connectedSendAvailability() {
+    QFETCH(bool, writable);
+    QFETCH(bool, configured);
+    Desktop app;
+    QVERIFY(QFile(app.dir.filePath("readonly.sqlite")).open(QIODevice::WriteOnly));
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    QJsonObject account{{"account","lab"}, {"generation","v1"}, {"provider","gmail"},
+                        {"status","connected"}, {"sendSetup",true}, {"writable",writable}};
+    if (configured) account.insert("sender", "lab@example.invalid");
+    runner.write("#!/bin/sh\ncase \"$2\" in\nstatus) echo '");
+    runner.write(QJsonDocument(account).toJson(QJsonDocument::Compact));
+    runner.write(R"SH(' ;;
+browse|headers) echo '{"account":"lab","generation":"v1","status":"connected","headers":[],"offset":0,"total":0}' ;;
+draft) cat >/dev/null; echo '{"revision":1}' ;;
+*) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    app.win->resize(1440, 1024);
+    QTRY_VERIFY(app.item("liveList")->hasActiveFocus() && !app.providers.busy());
+    app.call("compose", false);
+    QTRY_VERIFY(app.item("draftTo")->hasActiveFocus());
+    auto *send = app.item("sendConnected");
+    QVERIFY(send->isVisible() && !send->isEnabled());
+    QCOMPARE(send->height(), 36.);
+    QCOMPARE(app.item("scheduleSend")->isVisible(), configured);
+    auto *status = app.item("draftStatus");
+    if (!configured)
+      QVERIFY(status->property("text").toString().contains(writable ? "Set up sending" : "Read-only"));
+    app.item("draftTo")->setProperty("text", "to@example.invalid");
+    app.item("draftSubject")->setProperty("text", "Winter field notes");
+    app.item("draftBody")->setProperty("text", "Please review the proofs.");
+    QTRY_VERIFY(app.item("saveDraft")->isEnabled());
+    QCOMPARE(send->isEnabled(), configured);
+    const auto capture = [&](const QString &size) {
+      if (const auto dir = qEnvironmentVariable("PLUNDER_SEND_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(app.win->grabWindow().save(dir + "/" + QTest::currentDataTag() + size + ".png"));
+      }
+    };
+    capture("-wide");
+    app.win->resize(640, 480);
+    QTRY_VERIFY(send->mapToScene({}).x() + send->width() <= 640 && status->width() > 0);
+    capture("-small");
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void staleSenderSetup_data() {
     QTest::addColumn<bool>("smtp");
     QTest::addColumn<QString>("refreshFailure");
@@ -2817,6 +2876,10 @@ esac
     const auto fields = {"senderAddress", "smtpHost", "smtpLogin", "smtpSecret"};
     if (smtp) {
       QTRY_VERIFY(app.item("senderAddress")->hasActiveFocus());
+      if (const auto dir = qEnvironmentVariable("PLUNDER_SEND_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(app.win->grabWindow().save(dir + "/setup-smtp.png"));
+      }
       for (auto field : fields) app.item(field)->setProperty("text", "synthetic");
     }
     confirm->forceActiveFocus(Qt::TabFocusReason);

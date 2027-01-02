@@ -70,7 +70,7 @@ Item {
             Ink { styleName: "heading"; Layout.topMargin: 16; text: qsTr("Reminders") }
             SettingRow {
                 label: qsTr("Remind me after sending")
-                help: !pane.row?.sendSetup ? qsTr("Tracking starts when you send from a sending-enabled Plunder test build.")
+                help: !pane.row?.sendSetup ? qsTr("Sending is unavailable in this build.")
                     : !pane.row?.sender ? qsTr("Set up sending in Accounts to start tracking future mail.")
                     : qsTr("Track future mail sent through Plunder in this account.")
                 RowLayout {
