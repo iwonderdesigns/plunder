@@ -79,7 +79,7 @@ or enabling stricter pixel protection can also make an entry unavailable.
 When blocking is on, a cache miss requires another explicit request.
 Automatic requests made with blocking off do not populate this cache.
 The shield opens the two independent settings in Privacy and security. Both protections default
-to on. Only these two booleans are stored in the profile's reading.json file. Loading an ordinary
+to on. The profile’s `settings.toml` stores these two booleans under `[reading]`. Loading an ordinary
 image may identify the reader. The pixel filter skips obvious tiny or hidden images and likely
 tracking URLs before requesting them. A size check after decoding cannot undo a request.
 

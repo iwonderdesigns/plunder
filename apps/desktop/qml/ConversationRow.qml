@@ -33,7 +33,10 @@ Rectangle {
     signal checkRequested()
     // Draw bars over the scrubbed sender, subject and preview.
     property bool masked: false
-    readonly property int gutter: selecting ? 36 : 24
+    property string iconSource: ""
+    readonly property bool hasAvatar: app.senderPhotos
+    readonly property int gutter: selecting && !hasAvatar ? 36 : 24
+    readonly property int textInset: gutter + (hasAvatar ? avatar.width + 8 : 0)
     signal activated(bool range, bool toggle)
     // Checkboxes need contrast, so multi-selection keeps the quiet fill and
     // shows the keyboard position as an outline, even on an unchecked row.
@@ -74,8 +77,12 @@ Rectangle {
         onTapped: {
             if (held) return
             const pos = point.position
+            const hit = mark.mapFromItem(row, pos)
+            const target = row.hasAvatar ? Math.max(32, avatar.width) : 32
+            const checkbox = mark.visible && Math.abs(hit.x - mark.width / 2) <= target / 2 &&
+                Math.abs(hit.y - mark.height / 2) <= target / 2
             if (row.actionIndex >= 0 && !row.selecting) {
-                if (mark.visible && pos.x < row.gutter && Math.abs(pos.y - mark.y - mark.height / 2) <= 16) {
+                if (checkbox) {
                     row.checkRequested()
                     return
                 }
@@ -88,13 +95,12 @@ Rectangle {
                     return
                 }
             }
-            const checkbox = row.selecting && mark.contains(mark.mapFromItem(row, pos))
             row.activated(!!(point.modifiers & Qt.ShiftModifier), additive || checkbox)
         }
     }
     CheckMark {
         id: mark
-        visible: row.selecting || row.quick
+        visible: row.selecting || (row.quick && (!row.hasAvatar || hover.hovered))
         objectName: "rowCheck-" + row.actionIndex
         on: row.selecting && row.selected
         Accessible.role: Accessible.CheckBox
@@ -102,11 +108,12 @@ Rectangle {
         Accessible.checked: on
         Accessible.onPressAction: row.actionIndex >= 0 ? row.checkRequested() : row.activated(false, true)
         anchors.left: parent.left
-        anchors.leftMargin: row.selecting ? 9 : 3
-        y: row.singleLine ? (row.height - height) / 2 : row.compact ? 9 : 11
+        anchors.leftMargin: row.hasAvatar ? row.gutter + (avatar.width - width) / 2 : row.selecting ? 9 : 3
+        y: row.hasAvatar ? avatar.y + (avatar.height - height) / 2
+           : row.singleLine ? (row.height - height) / 2 : row.compact ? 9 : 11
     }
     Rectangle {
-        visible: !mark.visible && !!row.message.unread
+        visible: (!mark.visible || row.hasAvatar) && !!row.message.unread
         anchors.left: parent.left
         anchors.leftMargin: 8
         y: row.singleLine ? (row.height - 8) / 2 : row.compact ? 14 : 16
@@ -115,7 +122,9 @@ Rectangle {
     }
     Avatar {
         id: avatar
-        visible: row.app.senderPhotos
+        objectName: "rowAvatar"
+        visible: row.hasAvatar && !mark.visible
+        iconSource: row.masked ? "" : row.iconSource
         name: row.masked ? "" : row.message.sender ?? ""
         anchors.left: parent.left
         anchors.leftMargin: row.gutter
@@ -125,7 +134,7 @@ Rectangle {
     }
     ColumnLayout {
         anchors.fill: parent
-        anchors.leftMargin: row.gutter + (avatar.visible ? avatar.width + 8 : 0)
+        anchors.leftMargin: row.textInset
         anchors.rightMargin: 12
         anchors.topMargin: row.singleLine ? 0 : row.compact ? 8 : 10
         anchors.bottomMargin: anchors.topMargin

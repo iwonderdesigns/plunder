@@ -22,6 +22,12 @@ This log records product choices for the [implementation plan](PLAN.md). Confirm
 | P09 | Show messages as they arrive during sync, especially the first sync. | Display the newest inbox page as soon as it is stored. Update the list as more headers arrive while sync continues. Fetch recent inbox bodies after headers under P03. Keep attachments on demand. |
 | P10 | Keep everyday interactions fast, even during first sync and other background work. | Show useful local results immediately. Reuse encrypted cached data within disk and retention limits (P03, S01–S03). Run routine updates at low priority and yield to user actions. |
 
+## Confirmed by the owner · 2 January 2027
+
+| ID | Decision | Implication |
+| --- | --- | --- |
+| P11 | Offer circular sender avatars in the message list. Use a sender domain’s favicon when available and initials otherwise. | Cache icons on disk under P02 and S03. In selection mode the checkbox replaces the avatar. |
+
 ## Round 1 · Background behavior
 
 | ID | Decision | Expected behavior |
@@ -269,6 +275,7 @@ These choices define product capabilities. They do not authorize sharing actual 
 | U12 | Share configuration bundles via archives and Git repositories with selective import, dependency resolution and permission review. |
 | U13 | Expose an inspector in the application and CLI with machine-readable output for coding agents. |
 | U14 | Leave out the Relaxed density shown in the Appearance mockup for now. The U09 layouts cover density. |
+| U15 | Persist all desktop preferences across restarts using the same per-profile settings store. Keep account data protected under S03. |
 
 SingleStream is the working name for the layout showing sender, subject and a two-line preview.
 

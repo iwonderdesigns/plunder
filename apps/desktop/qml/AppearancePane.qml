@@ -9,7 +9,7 @@ ScrollView {
     readonly property var palettes: theme.assets.palettes
     readonly property bool live: Object.keys(theme.omarchy).length > 0
     readonly property string activeTheme: theme.choice === "system" ? (live ? "omarchy" : "os") : theme.choice
-    readonly property var layouts: ["SingleStream", "Compact", "Dense", "Traditional", "Custom"]
+    readonly property var layouts: app.listLayouts
     readonly property bool hasPreview: app.listLayout === "SingleStream" || app.listLayout === "Custom"
     clip: true
     contentWidth: availableWidth
@@ -43,20 +43,20 @@ ScrollView {
                 text: qsTr("System")
                 colors: pane.palettes[theme.systemPalette]
                 checked: pane.activeTheme === "os"
-                onClicked: theme.choice = "os"
+                onClicked: pane.app.chooseTheme("os")
             }
             ThemeChoice {
                 text: qsTr("Light")
                 colors: pane.palettes.light
                 checked: pane.activeTheme === "light"
-                onClicked: theme.choice = "light"
+                onClicked: pane.app.chooseTheme("light")
             }
             ThemeChoice {
                 objectName: "darkTheme"
                 text: qsTr("Dark")
                 colors: pane.palettes["mac-dark"]
                 checked: pane.activeTheme === "mac-dark"
-                onClicked: theme.choice = "mac-dark"
+                onClicked: pane.app.chooseTheme("mac-dark")
             }
             ThemeChoice {
                 objectName: "followTheme"
@@ -64,7 +64,7 @@ ScrollView {
                 enabled: pane.live
                 colors: pane.live ? theme.omarchy : pane.palettes["tokyo-night"]
                 checked: pane.activeTheme === "omarchy"
-                onClicked: theme.choice = "omarchy"
+                onClicked: pane.app.chooseTheme("omarchy")
             }
         }
         RowLayout {
@@ -85,7 +85,7 @@ ScrollView {
                     ...(pane.live ? [{key: "omarchy", name: qsTr("Follow Omarchy")}] : [])
                 ]
                 currentIndex: model.findIndex(item => item.key === pane.activeTheme)
-                onActivated: index => theme.choice = model[index].key
+                onActivated: index => pane.app.chooseTheme(model[index].key)
             }
             Item { Layout.fillWidth: true }
             Tool { framed: true; enabled: false; text: qsTr("Edit theme…") }
@@ -114,6 +114,7 @@ ScrollView {
             visible: pane.app.listLayout === "Custom"
             label: qsTr("Subject before sender")
             SettingSwitch {
+                objectName: "subjectFirst"
                 text: qsTr("Subject before sender")
                 checked: pane.app.subjectFirst
                 onToggled: pane.app.subjectFirst = checked
@@ -132,12 +133,25 @@ ScrollView {
         }
         Divider {}
         SettingRow {
-            label: qsTr("Show sender photos")
+            label: qsTr("Show sender avatars")
             SettingSwitch {
                 objectName: "senderPhotos"
-                text: qsTr("Show sender photos")
+                text: qsTr("Show sender avatars")
                 checked: pane.app.senderPhotos
                 onToggled: pane.app.senderPhotos = checked
+            }
+        }
+        Divider { visible: pane.app.senderPhotos && pane.app.hasConnections }
+        SettingRow {
+            visible: pane.app.senderPhotos && pane.app.hasConnections
+            label: qsTr("Use sender website icons")
+            help: qsTr("Contacts sender websites, which can see your IP address. Uses initials when no icon is available.")
+            SettingSwitch {
+                objectName: "senderIcons"
+                Accessible.name: parent.label
+                Accessible.description: parent.help
+                checked: pane.app.senderIcons
+                onToggled: pane.app.senderIcons = checked
             }
         }
         Divider { Layout.topMargin: 13 }
@@ -157,7 +171,7 @@ ScrollView {
             label: qsTr("Message text size")
             Choice {
                 objectName: "messageSize"
-                readonly property var sizes: [12, 14, 16, 18, 20, 24]
+                readonly property var sizes: pane.app.messageSizes
                 model: sizes.map(size => qsTr("%1 px").arg(size))
                 currentIndex: sizes.indexOf(pane.app.messageSize)
                 onActivated: index => pane.app.messageSize = sizes[index]

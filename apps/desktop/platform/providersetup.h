@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QCache>
+#include <QDeadlineTimer>
 #include <QPointF>
 #include <QProcess>
 #include <QTimer>
@@ -8,6 +10,7 @@
 // Only the bundled service handles provider connections and keyring access.
 class ProviderSetup final : public QObject {
   Q_OBJECT
+  Q_PROPERTY(QVariantMap favicons READ favicons NOTIFY faviconsChanged)
   Q_PROPERTY(bool imageSupport READ imageSupport CONSTANT)
   Q_PROPERTY(bool blockImages READ blockImages NOTIFY imagePolicyChanged)
   Q_PROPERTY(bool blockPixels READ blockPixels NOTIFY imagePolicyChanged)
@@ -27,6 +30,8 @@ class ProviderSetup final : public QObject {
   Q_PROPERTY(QString error READ error NOTIFY changed)
 
 public:
+  QVariantMap favicons() const { return visibleIcons; }
+  Q_INVOKABLE void setFaviconDomains(const QVariantMap &domains);
   bool imageSupport() const;
   bool blockImages() const { return blockRemote; }
   bool blockPixels() const { return protectPixels; }
@@ -81,6 +86,7 @@ public:
 
 signals:
   void viewSaved(const QString &error);
+  void faviconsChanged();
   void imagePolicyChanged();
   void alertsChanged();
   void changed();
@@ -95,6 +101,15 @@ signals:
                  const QString &argument, const QVariantMap &result, const QString &error);
 
 private:
+  struct IconEntry {
+    QString source;
+    QDeadlineTimer expiry;
+  };
+  QCache<QString, IconEntry> iconCache{256};
+  QProcess *iconWorker = nullptr;
+  QVariantMap iconDomains, visibleIcons;
+  void updateFavicons();
+  void fetchFavicons(const QVariantMap &batch);
   bool blockRemote = true, protectPixels = true, imageSaveFailed = false;
   class MailRenderer *renderer = nullptr;
   void start(const QStringList &args, QByteArray payload = {});

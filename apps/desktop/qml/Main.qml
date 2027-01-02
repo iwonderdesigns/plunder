@@ -10,7 +10,14 @@ ApplicationWindow {
     height: 1024
     minimumWidth: 640
     minimumHeight: 480
-    property url layoutFile
+    property var profileSettings: null
+    readonly property var saved: profileSettings?.initial ?? ({})
+    function saveSettings(group, changes) {
+        if (!profileSettings || !initialized) return true
+        if (profileSettings.save(group, changes)) return true
+        settingsError.show(qsTr("Couldn’t save preferences. Try again or check your profile folder."), false)
+        return false
+    }
     property var formats: null
     property var profiles: null
     property var providers: null
@@ -41,6 +48,13 @@ ApplicationWindow {
                 drawer.topPadding = 0
             }
         }
+        const appearance = saved.appearance ?? {}
+        if (typeof appearance.theme === "string") theme.restoreChoice(appearance.theme)
+        if (listLayouts.includes(appearance.listLayout)) listLayout = appearance.listLayout
+        if (messageSizes.includes(appearance.messageSize)) messageSize = appearance.messageSize
+        if ([0, 1, 2, 3].includes(appearance.previewLines)) previewLines = appearance.previewLines
+        for (const key of ["subjectFirst", "senderPhotos", "senderIcons", "collapseSidebar"])
+            if (typeof appearance[key] === "boolean") win[key] = appearance[key]
         initialized = true
         if (!startHidden) {
             if (locked) shield.present()
@@ -170,11 +184,24 @@ ApplicationWindow {
     palette.toolTipBase: theme.colors["surface-raised"]
     palette.toolTipText: theme.colors["text-primary"]
     font.pixelSize: theme.assets.type.ui.size
-    // Appearance overrides last for this window's lifetime.
+    readonly property var listLayouts: ["SingleStream", "Compact", "Dense", "Traditional", "Custom"]
+    readonly property var messageSizes: [12, 14, 16, 18, 20, 24]
+    function chooseTheme(name) {
+        theme.choice = name
+        saveSettings("appearance", {theme: name})
+    }
+    onListLayoutChanged: saveSettings("appearance", {listLayout})
+    onSubjectFirstChanged: saveSettings("appearance", {subjectFirst})
+    onPreviewLinesChanged: saveSettings("appearance", {previewLines})
+    onSenderPhotosChanged: saveSettings("appearance", {senderPhotos})
+    onSenderIconsChanged: saveSettings("appearance", {senderIcons})
+    onMessageSizeChanged: saveSettings("appearance", {messageSize})
+    onCollapseSidebarChanged: saveSettings("appearance", {collapseSidebar})
     property string listLayout: "SingleStream"
     property bool subjectFirst: true
     property int previewLines: 2
     property bool senderPhotos: false
+    property bool senderIcons: false
     property int messageSize: theme.assets.type.reading.size
     property string readerPosition: "right"
     property bool collapseSidebar: true
@@ -1214,6 +1241,18 @@ ApplicationWindow {
                 framed: true
             }
         }
+    }
+    Toast {
+        id: settingsError
+        objectName: "settingsError"
+        parent: prefs.visible ? prefs.contentItem.parent : win.contentItem
+        anchors.horizontalCenter: parent.horizontalCenter
+        anchors.bottom: parent.bottom
+        anchors.bottomMargin: 16
+        width: Math.min(implicitWidth, parent.width - 32)
+        z: 1
+        multiline: true
+        warning: true
     }
     Toast {
         id: toast

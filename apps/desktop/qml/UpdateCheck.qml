@@ -1,5 +1,4 @@
 import QtQuick
-import QtCore
 
 Item {
     id: updates
@@ -11,7 +10,9 @@ Item {
     property bool failed: false
     property bool manual: false
     property string announced: ""
-    readonly property bool automatic: installer ? installer.automatic : preferences.item?.automatic ?? false
+    readonly property var preferences: app.saved.updates ?? {}
+    property bool automaticChecks: typeof preferences.automatic === "boolean" ? preferences.automatic : app.packagedUpdates
+    readonly property bool automatic: installer ? installer.automatic : automaticChecks
     readonly property string version: result.installed ?? Qt.application.version
     readonly property string channel: version.startsWith("0.") ? qsTr("Preview") : qsTr("Stable")
     readonly property string summary: failed ? qsTr("Couldn’t check for updates. Try again.")
@@ -20,20 +21,18 @@ Item {
         : result.checked ? qsTr("No newer release at the last check.") : qsTr("Check for new releases on GitHub.")
     visible: false
 
-    Loader {
-        id: preferences
-        active: !!updates.app.layoutFile.toString() && !updates.installer
-        sourceComponent: Component {
-            Settings {
-                location: updates.app.layoutFile
-                category: "updates"
-                property bool automatic: updates.app.packagedUpdates
-            }
-        }
+    onInstallerChanged: {
+        if (!installer) return
+        if (typeof preferences.automatic === "boolean") installer.automatic = preferences.automatic
+        if (typeof preferences.downloads === "boolean") installer.downloads = preferences.downloads
     }
     function setAutomatic(value) {
+        if (!app.saveSettings("updates", {automatic: value})) return
         if (installer) installer.automatic = value
-        else if (preferences.item) preferences.item.automatic = value
+        else automaticChecks = value
+    }
+    function setDownloads(value) {
+        if (app.saveSettings("updates", {downloads: value})) installer.downloads = value
     }
     function check(explicit) {
         if (installer) {

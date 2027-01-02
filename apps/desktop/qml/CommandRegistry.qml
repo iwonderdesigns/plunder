@@ -1,6 +1,5 @@
 import QtQuick
 import QtQuick.Controls
-import QtCore
 
 // Each window owns its actions. Keep shortcut focus rules separate from action
 // availability: a menu must be able to invoke its actions while it owns focus.
@@ -42,39 +41,20 @@ Item {
             "message.archive": mac ? "Meta+Ctrl+A" : "Ctrl+Alt+A", "message.trash": "Backspace",
             "plugin.follow-ups.remind": ""}
     })
-    Loader {
-        id: shortcutStorage
-        readonly property Settings settings: item as Settings
-        active: !!registry.app.layoutFile.toString()
-        sourceComponent: Component { Settings { location: registry.app.layoutFile; category: "shortcuts" } }
-        onLoaded: {
-            const index = registry.presetNames.indexOf(settings.value("preset", "Plunder"))
-            registry.preset = Math.max(0, index)
-            registry.singleKeys = settings.value("singleKeys", true)
-            try {
-                const saved = JSON.parse(settings.value("overrides", "{}"))
-                const bindings = {}
-                for (const [id, keys] of Object.entries(saved)) {
-                    if (typeof keys === "string" && registry.configurable.some(c => c.commandId === id))
-                        bindings[id] = keys
-                }
-                registry.overrides = bindings
-            } catch (_) {
-                registry.overrides = {}
-            }
+    Component.onCompleted: {
+        const settings = app.saved.shortcuts ?? {}
+        preset = Math.max(0, presetNames.indexOf(settings.preset))
+        singleKeys = settings.singleKeys !== false
+        const bindings = {}
+        for (const [id, keys] of Object.entries(settings.overrides ?? {})) {
+            if (typeof keys === "string" && configurable.some(c => c.commandId === id))
+                bindings[id] = keys
         }
-    }
-    function persist() {
-        const settings = shortcutStorage.settings
-        if (!settings) return
-        settings.setValue("preset", presetName)
-        settings.setValue("singleKeys", singleKeys)
-        settings.setValue("overrides", JSON.stringify(overrides))
-        settings.sync()
+        overrides = bindings
     }
     function toggleSingleKeys(enabled) {
         singleKeys = enabled
-        persist()
+        app.saveSettings("shortcuts", {singleKeys})
     }
     function keyLabels(sequence) {
         const labels = sequence.split(", ").map(key => key.split("+").join(" ")).join(" → ")
@@ -96,23 +76,22 @@ Item {
         if (sequence === target.standard) delete next[target.commandId]
         else next[target.commandId] = sequence
         overrides = next
-        persist()
+        app.saveSettings("shortcuts", {overrides})
         return true
     }
     function restore(index, resetSingleKeys = false) {
         overrides = {}
         preset = index
         if (resetSingleKeys) singleKeys = true
-        persist()
+        app.saveSettings("shortcuts", {preset: presetName, overrides, singleKeys})
     }
     function keyboardQuit() {
-        if (Qt.platform.os === "linux" && shortcutStorage.settings?.value("keyboardQuit") !== "confirmed")
+        if (Qt.platform.os === "linux" && app.saved.shortcuts?.keyboardQuit !== "confirmed")
             app.askToQuit()
         else quit.trigger()
     }
     function confirmKeyboardQuit() {
-        shortcutStorage.settings?.setValue("keyboardQuit", "confirmed")
-        shortcutStorage.settings?.sync()
+        app.saveSettings("shortcuts", {keyboardQuit: "confirmed"})
         quit.trigger()
     }
 

@@ -103,7 +103,7 @@ Both copies of `plunderd` use the same signature. The build caches the signed he
 
 Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. The layout stays in place with bars over names, subjects and text, and connected accounts are numbered. Times, labels and unread counts stay visible. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
 
-Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. With the Outlook preset on Mac, **Option+Command+T** opens a new tab. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
+Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. With the Outlook preset on Mac, **Option+Command+T** opens a new tab. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `settings.toml`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
 
 Click a conversation to select it alone. Hold Shift and press Up or Down to extend or shrink the range from that conversation. Shift+click or press and hold another row to select everything between the two, including both ends. Command+click (Ctrl+click on Linux) adds or removes individual conversations. In selection mode, click a checkbox or press Space to toggle a row.
 
@@ -139,7 +139,13 @@ Select a binding to record a letter, number, slash, a supported modified key or 
 
 Below 1120 pixels, mailboxes move into a drawer by default. Below 900 pixels, the list and reader share one pane. In **Preferences → Accounts**, rename or recolor either sample account, choose the default sender for new messages or change which accounts appear in the unified inbox and CLI list. The service restores these choices on restart. Replies and saved drafts keep their sender.
 
-Use **Preferences → Appearance** to compare list layouts, change preview lines, show sender initials, adjust message text size or move the reader to the bottom. Hidden opens messages one at a time. Turn off automatic sidebar collapse to keep it visible down to 960 pixels. These choices last for the window's lifetime.
+Use **Preferences → Appearance** to compare list layouts, change preview lines, adjust message text size or move the reader to the bottom. Hidden opens messages one at a time. Turn off automatic sidebar collapse to keep it visible down to 960 pixels. These choices persist across restarts. Reader position is saved per tab.
+
+Plunder saves appearance, tabs, shortcuts, update choices, image privacy, notifications, automatic locking and scheduled profile openings together in `settings.toml` in your profile directory. The first save imports your previous desktop preferences. Other windows pick up changes when reopened. Account settings and plugin permissions stay in the encrypted database. Start at login follows the operating system’s login entry.
+
+Under **Appearance → Message list**, turn on **Show sender avatars** for initials. Selection checkboxes take their place without moving the text. For connected mail, **Use sender website icons** also lets Plunder request `/favicon.ico` over HTTPS from visible senders’ domains. This can reveal your IP address and when you browse the list. Both switches start off and remember your choice for this profile. They are independent of images inside messages.
+
+Icons are decorative and do not verify a sender’s identity. Initials stay visible during loading and on failure. Plunder caches icons for seven days in the profile’s encrypted database and remembers failed lookups for one hour. The cache holds up to 1,024 domains and 8 MiB of image data.
 
 The default follows Omarchy when available and otherwise follows the OS. Choose **System** to follow only the OS or **Follow Omarchy** to use a detected theme. The current theme menu also offers fixed palettes. Set `PLUNDER_THEME` to `light`, `mac-dark`, `tokyo-night`, `catppuccin-latte` or `vantablack` to preview a specific palette at launch.
 
@@ -473,11 +479,11 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Arbitrary provider folders and conversation-wide actions. Connected mail shows related messages across cached folders and supports moves to provider roles such as Archive.
 - Pinned and detachable tabs, independent split views, configurable gestures and a desktop activity view. The [connected edit history](docs/read-only-alpha.md#connected-edit-history) is available through the service command
 - Inline mail result rows and provider matches in the palette (section 6, Search and command palette)
-- Configurable Traditional columns, arbitrary Custom fields including plugin fields and real sender photos (sections 5 and 6)
+- Configurable Traditional columns, arbitrary Custom fields including plugin fields and contact photos beyond website icons and initials (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
 - Choosing a color for a connected account. Colors are currently assigned in account order (section 3)
-- A separate Preferences window, additional account settings, a theme editor and saved appearance preferences (section 2)
+- A separate Preferences window, additional account settings and a theme editor (section 2)
 
 Update this list when you build one of them.
 

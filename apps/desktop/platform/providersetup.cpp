@@ -3,7 +3,7 @@
 #include <QCoreApplication>
 #include <QFileInfo>
 #include <QFileDialog>
-#include <QSaveFile>
+#include "profilesettings.h"
 #include <QDateTime>
 #include <QUuid>
 #include <QJsonArray>
@@ -13,16 +13,12 @@
 
 ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mode)
     : readerMode(mode), directory(std::move(profile)), program(std::move(executable)) {
-  QFile reading(directory + "/reading.json");
-  if (reading.open(QIODevice::ReadOnly)) {
-    const auto data = QJsonDocument::fromJson(reading.read(1024)).object();
-    blockRemote = data["blockImages"].toBool(true);
-    protectPixels = data["blockPixels"].toBool(true);
-  }
-  QFile saved(directory + "/notifications.json");
-  if (saved.exists()) {
-    const auto data = saved.open(QIODevice::ReadOnly)
-        ? QJsonDocument::fromJson(saved.read(1024)).object() : QJsonObject{};
+  const auto settings = ProfileSettings::read(directory);
+  const auto reading = settings.value("reading").toObject();
+  blockRemote = reading["blockImages"].toBool(true);
+  protectPixels = reading["blockPixels"].toBool(true);
+  if (settings.contains("notifications")) {
+    const auto data = settings.value("notifications").toObject();
     failedSave = !data["enabled"].isBool() || !data["quiet"].isBool();
     options["enabled"] = !failedSave && data["enabled"].toBool();
     options["quiet"] = data["quiet"].toBool();
@@ -124,20 +120,80 @@ void ProviderSetup::syncReport(const QJsonObject &row) {
 }
 
 void ProviderSetup::setAlerts(bool enabled, bool quiet, bool details) {
-  QSaveFile file(directory + "/notifications.json");
   const QJsonObject next{{"enabled", enabled}, {"quiet", quiet}, {"details", details}};
-  const auto data = QJsonDocument(next).toJson(QJsonDocument::Compact);
-  failedSave = !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit();
+  failedSave = !ProfileSettings::update(directory, "notifications", next);
   if (!failedSave)
     options = next.toVariantMap();
   emit alertsChanged();
 }
 
+// Cache recent replies for scrolling. The provider owns the disk cache.
+void ProviderSetup::setFaviconDomains(const QVariantMap &domains) {
+  iconDomains = domains;
+  if (iconWorker && domains.isEmpty()) {
+    iconWorker->disconnect(this);
+    connect(iconWorker, &QProcess::finished, iconWorker, &QObject::deleteLater);
+    iconWorker->kill();
+    iconWorker = nullptr;
+  }
+  updateFavicons();
+}
+
+void ProviderSetup::updateFavicons() {
+  QVariantMap next, missing;
+  for (auto it = iconDomains.cbegin(); it != iconDomains.cend(); ++it) {
+    if (auto *entry = iconCache.object(it.key()); entry && !entry->expiry.hasExpired()) {
+      if (!entry->source.isEmpty()) next.insert(it.key(), entry->source);
+    } else {
+      missing.insert(it.key(), it.value());
+    }
+  }
+  if (visibleIcons != next) {
+    visibleIcons = next;
+    emit faviconsChanged();
+  }
+  if (!iconWorker && !missing.isEmpty()) fetchFavicons(missing);
+}
+
+void ProviderSetup::fetchFavicons(const QVariantMap &batch) {
+  // Never occupy the foreground reader or make the mailbox busy.
+  auto *worker = new QProcess(this);
+  iconWorker = worker;
+  worker->setProcessEnvironment(process.processEnvironment());
+  connect(worker, &QProcess::readyReadStandardOutput, this, [this, worker, batch] {
+    while (worker->canReadLine()) {
+      const auto reply = QJsonDocument::fromJson(worker->readLine()).object();
+      const auto domain = reply["domain"].toString();
+      if (!batch.contains(domain)) continue;
+      const auto png = reply["png"].toString();
+      const auto source = png.isEmpty() ? QString{} : "data:image/png;base64," + png;
+      iconCache.insert(domain, new IconEntry{source, QDeadlineTimer(300000)});
+    }
+    updateFavicons();
+  });
+  const auto finish = [this, worker, batch] {
+    worker->disconnect(this);
+    worker->deleteLater();
+    iconWorker = nullptr;
+    // Back off on an unavailable profile or a failed helper.
+    for (auto it = batch.cbegin(); it != batch.cend(); ++it) {
+      if (auto *entry = iconCache.object(it.key()); !entry || entry->expiry.hasExpired())
+        iconCache.insert(it.key(), new IconEntry{{}, QDeadlineTimer(30000)});
+    }
+    updateFavicons();
+  };
+  connect(worker, &QProcess::finished, this, finish);
+  connect(worker, &QProcess::errorOccurred, this, [finish](QProcess::ProcessError error) {
+    if (error == QProcess::FailedToStart) finish();
+  });
+  worker->start(program, {"provider", "desktop-favicons"});
+  worker->write(QJsonDocument::fromVariant(batch).toJson(QJsonDocument::Compact));
+  worker->closeWriteChannel();
+}
+
 void ProviderSetup::setImagePolicy(bool block, bool protect) {
-  QSaveFile file(directory + "/reading.json");
   const QJsonObject next{{"blockImages", block}, {"blockPixels", protect}};
-  const auto data = QJsonDocument(next).toJson(QJsonDocument::Compact);
-  imageSaveFailed = !file.open(QIODevice::WriteOnly) || file.write(data) != data.size() || !file.commit();
+  imageSaveFailed = !ProfileSettings::update(directory, "reading", next);
   if (!imageSaveFailed) {
     blockRemote = block;
     protectPixels = protect;
@@ -374,6 +430,8 @@ void ProviderSetup::viewResult(bool success, const QJsonObject &result, const QB
 }
 
 void ProviderSetup::closeReader() {
+  setFaviconDomains({});
+  iconCache.clear();
   // The window calls this on lock or service loss. Close the input pipe so
   // an already dispatched edit can finish, but never reuse its session.
   retireReader();

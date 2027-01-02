@@ -191,7 +191,7 @@ The Linux check used a temporary Fedora 45 aarch64 container with Qt 6.12.1, PAM
 
 ## Automatic locking
 
-The desktop saves the opt-in flag, timeout and two system triggers in `auto-lock.json` beside the lock marker. Changes use atomic replacement. An unreadable settings file selects the enabled defaults and displays an error. Keyboard, pointer, touch and wheel input in Plunder restart the idle timer. Incoming mail does not. A lock during authentication invalidates that attempt. Locking a hidden desktop keeps it hidden. A failed marker write still hides this session but cannot guarantee a locked restart.
+The desktop originally saved the opt-in flag, timeout and two system triggers in `auto-lock.json` beside the lock marker. [ADR 0005](0005-profile-preferences.md) moves these options into the profile’s `settings.toml`. Changes use atomic replacement. An unreadable settings file selects the enabled defaults and displays an error. Keyboard, pointer, touch and wheel input in Plunder restart the idle timer. Incoming mail does not. A lock during authentication invalidates that attempt. Locking a hidden desktop keeps it hidden. A failed marker write still hides this session but cannot guarantee a locked restart.
 
 On macOS the observer uses the distributed screen-lock notification, workspace session deactivation and impending sleep. Linux listens for [logind](https://www.freedesktop.org/software/systemd/man/latest/org.freedesktop.login1.html) lock and locked-state changes for the current session, system sleep preparation and the desktop screen saver. Delivery varies by desktop and locker. No signal unlocks the app.
 

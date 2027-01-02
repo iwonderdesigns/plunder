@@ -6,6 +6,8 @@
 #include <QtTest/qtestwheel.h>
 #include <QApplication>
 #include "profiles.h"
+#include "profilesettings.h"
+#include <QSettings>
 #include "autolock.h"
 #include "applock.h"
 #include "captureshortcut.h"
@@ -27,6 +29,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQmlProperty>
+#include <QPainter>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -76,7 +79,8 @@ struct FixtureFormats final : DraftFormats {
 struct Desktop {
   QTemporaryDir dir;
   Theme theme{dir.path()};
-  QString layoutPath = dir.filePath("mail-layout.ini");
+  QString settingsPath = dir.filePath("settings.toml");
+  std::optional<ProfileSettings> settings;
   FixtureFormats formats{dir.filePath("draft-editor")};
   // Existing command fixtures read until EOF. The session fixture below
   // explicitly uses the same persistent pipe as the bundled provider.
@@ -100,7 +104,8 @@ struct Desktop {
                          errors.append(warning.toString());
                      });
     engine.rootContext()->setContextProperty("theme", &theme);
-    engine.setInitialProperties({{"layoutFile", QUrl::fromLocalFile(layoutPath)},
+    settings.emplace(QFileInfo(settingsPath).absolutePath());
+    engine.setInitialProperties({{"profileSettings", QVariant::fromValue(&*settings)},
                                {"profiles", QVariant::fromValue(profiles)},
                                {"formats", QVariant::fromValue<DraftFormats *>(&formats)},
                                {"providers", QVariant::fromValue(&providers)},
@@ -1502,6 +1507,13 @@ private slots:
     QCOMPARE(held.requests, 1);
     QVERIFY(updates->property("busy").toBool());
     QTest::keyClick(app.win, Qt::Key_Space);
+    auto *automatic = app.item("automaticUpdates");
+    automatic->forceActiveFocus();
+    for (bool enabled : {true, false}) {
+      QTest::keyClick(app.win, Qt::Key_Space);
+      QCOMPARE(updates->property("automatic").toBool(), enabled);
+      QCOMPARE(ProfileSettings::read(app.dir.path())["updates"].toObject()["automatic"], QJsonValue(enabled));
+    }
     QCOMPARE(held.requests, 1);
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(app.win->property("navigating").toBool());
@@ -1575,7 +1587,7 @@ private slots:
     QTRY_COMPARE(app.current("accountId").toString(), QString("personal"));
     QTRY_COMPARE(app.current("id").toInt(), 3);
     QTRY_VERIFY(app.win->property("reading").toBool());
-    QFile savedTab(app.layoutPath);
+    QFile savedTab(app.settingsPath);
     QVERIFY(savedTab.open(QIODevice::ReadOnly));
     QVERIFY(savedTab.readAll().contains("account:personal"));
     QTest::keyClick(app.win, Qt::Key_Escape);
@@ -2004,7 +2016,7 @@ esac
     QTest::keyClick(app.win, Qt::Key_U, Qt::ControlModifier | Qt::ShiftModifier);
     QTRY_VERIFY(app.current("unread") != unread);
     Desktop reopened;
-    reopened.layoutPath = app.layoutPath;
+    reopened.settingsPath = app.settingsPath;
     QVERIFY(reopened.open());
     QCOMPARE(reopened.win->property("commands").value<QObject *>()->property("presetName").toString(), "Apple Mail");
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
@@ -2043,7 +2055,7 @@ esac
     QVERIFY(!app.current("unread").toBool());
     QVERIFY(!app.item("keepRunning")->isVisible());
     Desktop reopened;
-    reopened.layoutPath = app.layoutPath;
+    reopened.settingsPath = app.settingsPath;
     QVERIFY(reopened.open());
     auto *registry = reopened.win->property("commands").value<QObject *>();
     QCOMPARE(registry->property("markRead").value<QObject *>()->property("sequence").toString(), "Ctrl+Q");
@@ -2501,7 +2513,7 @@ esac
     QTRY_COMPARE(sequence("star"), QString("G, S"));
     {
       Desktop other;
-      other.layoutPath = app.layoutPath;
+      other.settingsPath = app.settingsPath;
       QVERIFY(other.open(false, nullptr, true));
       auto *saved = other.win->property("commands").value<QObject *>();
       QCOMPARE(saved->property("star").value<QObject *>()->property("sequence").toString(), "G, S");
@@ -2542,7 +2554,7 @@ esac
     QCOMPARE(app.ids(), initial);
     {
       Desktop other;
-      other.layoutPath = app.layoutPath;
+      other.settingsPath = app.settingsPath;
       QVERIFY(other.open(false, nullptr, true));
       auto *saved = other.win->property("commands").value<QObject *>();
       QVERIFY(!saved->property("singleKeys").toBool());
@@ -2572,6 +2584,168 @@ esac
     key(Qt::Key_Escape);
     QTRY_VERIFY(app.win->property("navigating").toBool());
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
+  void unifiedProfileSettings() {
+    QTemporaryDir profile;
+    const auto write = [&](const QString &name, const QByteArray &bytes) {
+      QFile file(profile.filePath(name));
+      QVERIFY(file.open(QIODevice::WriteOnly));
+      QCOMPARE(file.write(bytes), bytes.size());
+    };
+    write("notifications.json", R"({"enabled":true,"quiet":true,"details":false})");
+    write("reading.json", R"({"blockImages":false,"blockPixels":true})");
+    write("auto-lock.json", R"({"enabled":true,"minutes":5,"desktop":true,"sleep":false})");
+    write("profile-schedule.json", R"({"target":"studio","time":"09:30","next":"2027-01-03"})");
+    {
+      QSettings ini(profile.filePath("mail-layout.ini"), QSettings::IniFormat);
+      ini.setValue("shortcuts/preset", "Vim");
+      ini.setValue("shortcuts/singleKeys", "false");
+      ini.setValue("shortcuts/overrides", R"({"message.star":"G, S"})");
+      ini.setValue("shortcuts/keyboardQuit", "confirmed");
+      ini.setValue("updates/automatic", "false");
+      ini.setValue("session", R"({"active":0,"pages":[{"view":"inbox","pane":"bottom"}]})");
+    }
+    Desktop app;
+    app.settingsPath = profile.filePath("settings.toml");
+    QVERIFY(app.open());
+    QTRY_COMPARE(app.win->property("readerPosition").toString(), "bottom");
+    app.win->setProperty("senderPhotos", true);
+    QVERIFY(QFile::exists(app.settingsPath));
+    auto *commands = app.win->property("commands").value<QObject *>();
+    QCOMPARE(commands->property("presetName").toString(), "Vim");
+    QVERIFY(!commands->property("singleKeys").toBool());
+    const auto saved = ProfileSettings::read(profile.path());
+    QCOMPARE(saved["shortcuts"].toObject()["keyboardQuit"].toString(), "confirmed");
+    QCOMPARE(saved["shortcuts"].toObject()["overrides"].toObject()["message.star"].toString(), "G, S");
+    QCOMPARE(saved["updates"].toObject()["automatic"], QJsonValue(false));
+    QCOMPARE(saved["appearance"].toObject()["senderPhotos"], QJsonValue(true));
+    Profiles profiles(profile.path());
+    QCOMPARE(profiles.schedule()["target"].toString(), "studio");
+    AppLock guard(profile.path(), [](auto finish) { finish(true); });
+    AutoLock automatic(profile.path(), guard);
+    QCOMPARE(automatic.settings()["minutes"].toInt(), 5);
+    // A stale file from the previous version cannot override current privacy choices.
+    write("notifications.json", R"({"enabled":true,"quiet":false,"details":true})");
+    ProviderSetup provider(profile.path());
+    QVERIFY(!provider.alerts()["details"].toBool());
+    QVERIFY(provider.alerts()["quiet"].toBool());
+    QVERIFY(!provider.blockImages() && provider.blockPixels());
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    auto *preview = app.item("previewLines");
+    QTRY_VERIFY(preview && preview->isVisible());
+    preview->forceActiveFocus();
+    QLockFile busy(app.settingsPath + ".lock");
+    QVERIFY(busy.tryLock());
+    provider.setImagePolicy(true, true);
+    QVERIFY(provider.imagePolicyError() && !provider.blockImages());
+    QTest::keyClick(app.win, Qt::Key_Up);
+    QCOMPARE(app.win->property("previewLines").toInt(), 1);
+    QTRY_VERIFY(app.item("settingsError")->isVisible());
+    QVERIFY(preview->hasActiveFocus());
+    busy.unlock();
+    provider.setImagePolicy(true, true);
+    QVERIFY(!provider.imagePolicyError() && provider.blockImages());
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    const auto next = ProfileSettings::read(profile.path());
+    QCOMPARE(next["appearance"].toObject()["previewLines"].toInt(), 3);
+    QCOMPARE(next["reading"].toObject()["blockImages"], QJsonValue(true));
+    QCOMPARE(next["notifications"], saved["notifications"]);
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+
+    write("settings.toml", "[broken");
+    ProviderSetup closed(profile.path());
+    QVERIFY(closed.alertError() && !closed.alerts()["enabled"].toBool());
+    QVERIFY(closed.blockImages() && closed.blockPixels());
+    AutoLock safe(profile.path(), guard);
+    QVERIFY(safe.settings()["enabled"].toBool() && !safe.error().isEmpty());
+    QVERIFY(!app.settings->save("appearance", {{"senderIcons", true}}));
+    QFile file(app.settingsPath);
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    QCOMPARE(file.readAll(), "[broken");
+  }
+
+  void appearanceSurvivesRestart() {
+    // Use another process so a shared QSettings cache cannot hide a missing
+    // disk write or an INI boolean that reopens as the string "false".
+    const auto saved = qEnvironmentVariable("PLUNDER_TEST_APPEARANCE");
+    if (!saved.isEmpty()) {
+      QQuickStyle::setStyle("Basic");
+      Desktop restored;
+      restored.settingsPath = saved;
+      QVERIFY(restored.open());
+      QCOMPARE(restored.theme.choice(), "tokyo-night");
+      QCOMPARE(restored.win->property("listLayout").toString(), "Custom");
+      QVERIFY(!restored.win->property("subjectFirst").toBool());
+      QCOMPARE(restored.win->property("previewLines").toInt(), 0);
+      QVERIFY(restored.win->property("senderPhotos").toBool());
+      QVERIFY(restored.win->property("senderIcons").toBool());
+      QCOMPARE(restored.win->property("messageSize").toInt(), 18);
+      QVERIFY(!restored.win->property("collapseSidebar").toBool());
+      QTRY_COMPARE(restored.win->property("readerPosition").toString(), "bottom");
+      QTRY_VERIFY(visualChild(restored.item("conversations"), "rowAvatar"));
+      QVERIFY(!restored.win->property("commands").value<QObject *>()->property("singleKeys").toBool());
+      QVERIFY2(restored.errors.isEmpty(), qPrintable(restored.errors.join('\n')));
+      restored.win->setProperty("senderIcons", false);
+      return;
+    }
+
+    Desktop app;
+    QVERIFY(app.open());
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("listLayout")->isVisible());
+    const auto change = [&](const char *name, Qt::Key key) {
+      auto *item = app.item(name);
+      QVERIFY(item && item->isVisible());
+      item->forceActiveFocus();
+      QTest::keyClick(app.win, key);
+    };
+    app.click("darkTheme");
+    change("themeChooser", Qt::Key_Down);
+    QCOMPARE(app.theme.choice(), "tokyo-night");
+    for (int i = 0; i < 4; ++i) change("listLayout", Qt::Key_Down);
+    change("subjectFirst", Qt::Key_Space);
+    change("previewLines", Qt::Key_Up);
+    change("previewLines", Qt::Key_Up);
+    change("senderPhotos", Qt::Key_Space);
+    // The website switch is only shown with a connected account.
+    app.win->setProperty("senderIcons", true);
+    change("messageSize", Qt::Key_Down);
+    change("collapseSidebar", Qt::Key_Space);
+    change("readerPosition", Qt::Key_Down);
+    auto *commands = app.win->property("commands").value<QObject *>();
+    QVERIFY(QMetaObject::invokeMethod(commands, "toggleSingleKeys", Q_ARG(QVariant, false)));
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+
+    QProcess child;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.remove("PLUNDER_THEME");
+    env.insert("PLUNDER_TEST_APPEARANCE", app.settingsPath);
+    env.insert("QT_QPA_PLATFORM", "offscreen");
+    child.setProcessEnvironment(env);
+    child.setProcessChannelMode(QProcess::MergedChannels);
+    child.start(QCoreApplication::applicationFilePath(), {"appearanceSurvivesRestart"});
+    QVERIFY(child.waitForFinished(20000));
+    QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0, child.readAll().constData());
+
+    // A second window changing a different choice must not undo the opt-out.
+    app.win->setProperty("messageSize", 20);
+    Desktop next;
+    next.settingsPath = app.settingsPath;
+    QVERIFY(next.open());
+    QVERIFY(next.win->property("senderPhotos").toBool());
+    QVERIFY(!next.win->property("senderIcons").toBool());
+    QCOMPARE(next.win->property("messageSize").toInt(), 20);
+    Desktop isolated;
+    QVERIFY(isolated.open());
+    QVERIFY(!isolated.win->property("senderPhotos").toBool());
+    QVERIFY(!isolated.win->property("senderIcons").toBool());
+    QCOMPARE(isolated.win->property("listLayout").toString(), "SingleStream");
   }
 
   void appearancePreferences() {
@@ -2613,6 +2787,10 @@ esac
     for (const double height : {56., 32., 40., 78.}) {
       change("listLayout");
       QTRY_COMPARE(row()->height(), height);
+      auto *avatar = visualChild(row(), "rowAvatar");
+      QVERIFY(avatar);
+      QCOMPARE(avatar->width(), qMin(40., height - 8));
+      QCOMPARE(avatar->height(), avatar->width());
       QCOMPARE(app.win->property("selectedContent"), key);
     }
     QVERIFY(row()->property("swap").toBool());
@@ -5085,13 +5263,13 @@ two {"action":"archive","generation":"v2","ids":["same","offpage"]}
     QTest::keyClick(app.win,Qt::Key_Tab,Qt::ControlModifier);
     QTRY_COMPARE(app.win->property("activeView").toString(),QString("provider:*"));
     QTRY_VERIFY(!app.providers.busy() && list->width()>800);
-    QFile layout(app.layoutPath);
+    QFile layout(app.settingsPath);
     QVERIFY(layout.open(QIODevice::ReadOnly));
     const auto data=layout.readAll();
     QVERIFY(data.contains("live:stars") && !data.contains("same") && !data.contains("Maya"));
     {
       Desktop other;
-      other.layoutPath=app.layoutPath;
+      other.settingsPath=app.settingsPath;
       QVERIFY(QFile::copy(marker.fileName(),other.dir.filePath("readonly.sqlite")));
       QVERIFY(QFile::copy(runner.fileName(),other.dir.filePath("provider-test")));
       QVERIFY(other.open());
@@ -6338,6 +6516,135 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join("\n")));
   }
 
+  void senderAvatars() {
+    Desktop app;
+    QVERIFY(QFile(app.dir.filePath("readonly.sqlite")).open(QIODevice::WriteOnly));
+    // A synthetic site icon with transparent corners, served by the fixture.
+    QImage icon(64, 64, QImage::Format_ARGB32_Premultiplied);
+    icon.fill(Qt::transparent);
+    QPainter art(&icon);
+    art.setRenderHint(QPainter::Antialiasing);
+    art.setPen(Qt::NoPen);
+    art.setBrush(QColor("#263457"));
+    art.drawRoundedRect(icon.rect(), 14, 14);
+    art.setBrush(QColor("#ffd37a"));
+    art.drawEllipse(QPoint(45, 18), 8, 8);
+    art.setBrush(Qt::white);
+    art.drawPolygon(QPolygon{{5, 51}, {25, 16}, {39, 39}, {46, 30}, {59, 51}});
+    art.end();
+    QVERIFY(icon.save(app.dir.filePath("site.png")));
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"JS(#!/usr/bin/env node
+const fs = require('node:fs')
+process.chdir(process.env.PLUNDER_RUNTIME_DIR)
+const emit = value => console.log(JSON.stringify(value))
+const account = {account:'lab',generation:'v1',status:'connected'}
+const row = {...account,senderDomain:'studio.example.org',received:1798472520,inbox:true,unread:true}
+switch(process.argv[3]) {
+ case 'status': emit(account); break
+ case 'headers': case 'browse':
+   emit({...account,account:process.argv[4],offset:0,total:3,headers:[
+     {...row,id:'one',sender:'Maya Chen <maya@Studio.Example.org>',subject:'Winter field notes',attachment:true,
+       preview:'The first proofs are in. I tried a quieter cover this time, with more room for the landscape.'},
+     {...row,id:'two',sender:'Leo Park <leo@studio.example.org>',subject:'Studio time',unread:false,
+       preview:'The studio is free on Friday morning. Does ten work for you?'},
+     {...row,id:'three',sender:'rosa.rivera@news.example.org',senderDomain:'news.example.org',subject:'The winter issue',starred:true,
+       preview:'Our new issue is ready, with a field guide to the coast and an interview with the illustrator.'}
+   ]}); break
+ case 'desktop-favicons': {
+   const batch = JSON.parse(fs.readFileSync(0,'utf8'))
+   fs.appendFileSync('lookups',Object.keys(batch).sort().join(',')+'\n')
+   const finish = () => {
+     if (!fs.existsSync('release')) return setTimeout(finish,20)
+     emit({domain:'news.example.org',png:''})
+     emit({domain:'studio.example.org',png:fs.readFileSync('site.png').toString('base64')})
+   }
+   finish(); break
+ }
+ default: process.exit(1)
+}
+)JS");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    QVERIFY(app.open());
+    const auto capture = [&](const QString &name) {
+      if (const auto dir = qEnvironmentVariable("PLUNDER_AVATAR_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(app.win->grabWindow().save(dir + "/" + name + ".png"));
+      }
+    };
+    auto *list = app.item("liveList");
+    auto row = [&](int i) { return visualChild(list, "providerRow-" + QString::number(i)); };
+    auto avatar = [&](int i) { return row(i) ? visualChild(row(i), "rowAvatar") : nullptr; };
+    QTRY_VERIFY(list->hasActiveFocus() && row(2));
+    QVERIFY(!avatar(0));
+    app.win->resize(1100, 800);
+    app.call("preferences");
+    QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+    QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("senderPhotos")->isVisible());
+    app.item("senderPhotos")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(avatar(0));
+    QCOMPARE(avatar(0)->property("initials").toString(), "MC");
+    QCOMPARE(avatar(2)->property("initials").toString(), "RR");
+    QCOMPARE(avatar(0)->width(), 40);
+    QCOMPARE(avatar(0)->height(), 40);
+    QCOMPARE(avatar(0)->property("radius").toInt(), 20);
+    QFile lookups(app.dir.filePath("lookups"));
+    QVERIFY(!lookups.exists());
+    app.item("senderIcons")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_Space);
+    capture("Prefs-Appearance");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(list->hasActiveFocus() && lookups.exists());
+    app.win->resize(800, 1000);
+    QTRY_VERIFY(app.win->property("narrow").toBool() && avatar(0));
+    QVERIFY(!avatar(0)->property("hasIcon").toBool());
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QCOMPARE(list->property("currentIndex").toInt(), 1);
+    app.providers.serviceProgress(true, 10, false, false);
+    QTest::keyClick(app.win, Qt::Key_Down);
+    QCOMPARE(list->property("currentIndex").toInt(), 2);
+    QVERIFY(!app.providers.foregroundBusy());
+    QVERIFY(QFile(app.dir.filePath("release")).open(QIODevice::WriteOnly));
+    QTRY_VERIFY(avatar(0)->property("hasIcon").toBool() && avatar(1)->property("hasIcon").toBool());
+    QTRY_VERIFY(avatar(0)->isVisible());
+    QVERIFY(!avatar(2)->property("hasIcon").toBool());
+    QCOMPARE(list->property("currentIndex").toInt(), 2);
+    app.providers.serviceProgress(false, 10, false, false);
+    QTRY_VERIFY(avatar(0));
+    capture("icons");
+    if (const auto dir = qEnvironmentVariable("PLUNDER_AVATAR_CAPTURE"); !dir.isEmpty()) {
+      app.win->resize(640, 480);
+      capture("avatars-on");
+    }
+    const auto inset = row(0)->property("textInset");
+    const auto center = avatar(0)->mapToScene(avatar(0)->boundingRect().center());
+    QTest::keyClick(app.win, Qt::Key_Space);
+    QTRY_VERIFY(visualChild(list, "rowCheck-0"));
+    QVERIFY(!avatar(0) && !avatar(2));
+    QCOMPARE(row(0)->property("textInset"), inset);
+    auto *box = visualChild(list, "rowCheck-0");
+    QCOMPARE(box->mapToScene(box->boundingRect().center()), center);
+    QTest::mouseClick(app.win, Qt::LeftButton, {}, center.toPoint());
+    QTRY_COMPARE(app.item("liveTitle")->property("text").toString(), "2 selected");
+    capture("checks");
+    QTest::mouseMove(app.win, QPoint(5, 5));
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(avatar(0) && avatar(0)->property("hasIcon").toBool());
+    if (const auto dir = qEnvironmentVariable("PLUNDER_AVATAR_CAPTURE"); !dir.isEmpty()) {
+      app.theme.setChoice("mac-dark");
+      capture("avatars-dark");
+    }
+    QVERIFY(lookups.open(QIODevice::ReadOnly));
+    QCOMPARE(lookups.readAll(), "news.example.org,studio.example.org\n");
+    app.win->setProperty("senderIcons", false);
+    QTRY_VERIFY(!avatar(0)->property("hasIcon").toBool());
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+  }
+
   void connectedDailyMail() {
     Desktop app;
     QVERIFY(QFile(app.dir.filePath("readonly.sqlite")).open(QIODevice::WriteOnly));
@@ -7446,11 +7753,11 @@ switch (process.argv[3]) {
     QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
     QTRY_COMPARE(app.win->property("view").toString(), "inbox");
     QCOMPARE(app.win->property("readerPosition").toString(), "bottom");
-    QFile file(app.layoutPath);
+    QFile file(app.settingsPath);
     QVERIFY(file.open(QIODevice::ReadOnly));
     QVERIFY(!file.readAll().contains("private query"));
     Desktop other;
-    other.layoutPath = app.layoutPath;
+    other.settingsPath = app.settingsPath;
     QVERIFY(other.open());
     QTRY_COMPARE(other.win->property("readerPosition").toString(), "bottom");
     QTest::keyClick(other.win, Qt::Key_Tab, Qt::ControlModifier);
@@ -8226,6 +8533,12 @@ switch (process.argv[3]) {
     QTRY_COMPARE(other.ids(), original);
     win->setProperty("unified", true);
     win->setProperty("buttonClearance", 79);
+    win->setProperty("senderPhotos", true);
+    QTRY_VERIFY(visualChild(list, "rowAvatar"));
+    if (const auto path = qEnvironmentVariable("PLUNDER_SAMPLE_CAPTURE"); !path.isEmpty()) {
+      QTest::qWait(100);
+      QVERIFY(win->grabWindow().save(path + "/Initials.png"));
+    }
     QTRY_VERIFY(app.item("sampleSelect")->isVisible());
     app.click("sampleSelect");
     QTRY_VERIFY(list->hasActiveFocus());
@@ -8236,6 +8549,8 @@ switch (process.argv[3]) {
     auto *first = visualChild(list, "conversation-0");
     auto *cursor = visualChild(list, "conversation-2");
     QVERIFY(first && cursor && first->property("selected").toBool());
+    QVERIFY(!visualChild(list, "rowAvatar"));
+    QVERIFY(visualChild(first, "rowCheck--1"));
     QVERIFY(!first->property("outlined").toBool() && cursor->property("outlined").toBool());
     auto *archive = visualChild(win->contentItem(), "sampleArchive");
     QVERIFY(archive && archive->isEnabled());
@@ -8509,6 +8824,16 @@ switch (process.argv[3]) {
     auto left = [&](QQuickItem *item) { return item->mapToScene({0, 0}).x(); };
     // The list leads from the right, and the toast trails on the left.
     QTRY_VERIFY(left(app.item("conversations")) > 500);
+    app.win->setProperty("senderPhotos", true);
+    auto *list = app.item("conversations");
+    QTRY_VERIFY(visualChild(list, "rowAvatar"));
+    const auto x = left(visualChild(list, "rowAvatar"));
+    QCOMPARE(x, left(list) + list->width() - 64);
+    app.click("sampleSelect");
+    QTRY_VERIFY(visualChild(list, "rowCheck--1"));
+    QCOMPARE(left(visualChild(list, "rowCheck--1")), x + 11);
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(visualChild(list, "rowAvatar"));
     QTest::keyClick(app.win, Qt::Key_E);
     auto *toast = app.item("moveToast");
     QTRY_VERIFY(toast->isVisible());

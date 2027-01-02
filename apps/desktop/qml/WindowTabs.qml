@@ -1,5 +1,4 @@
 import QtQuick
-import QtCore
 import "controls"
 
 // Only built-in routes and pane positions go to disk. Search terms,
@@ -22,19 +21,16 @@ Item {
         (connectedTabs ? !app.awaitingAccounts && !app.connectedMail.busy && !app.providers.foregroundBusy : app.ready && !app.inAgenda)
     visible: app.connected === connectedTabs && pages.length > 1 && !app.locked
     height: 40
-    Loader {
-        id: storage
-        active: !!tabs.app.layoutFile.toString()
-        sourceComponent: Component { Settings { location: tabs.app.layoutFile } }
-    }
     function restore() {
         if (!restoring || app.connected !== connectedTabs) return false
-        let data = null
-        try { data = JSON.parse(storage.item?.value(sessionKey, "") ?? "") } catch (error) { data = null }
-        if (Array.isArray(data?.pages) && data.pages.length > 0 && data.pages.length <= 8 &&
-                data.pages.every(p => routes.includes(p?.view) && ["right", "bottom", "hidden"].includes(p.pane)) &&
-                Number.isInteger(data.active) && data.active >= 0 && data.active < data.pages.length) {
-            pages = data.pages.map(p => ({view: p.view, pane: p.pane}))
+        const data = app.saved.tabs?.[sessionKey]
+        // Qt exposes a QVariantList as a sequence. Copy it into a JS array
+        // before validating routes and editing the list of open tabs.
+        const rows = data?.pages
+        const restored = rows?.length > 0 && rows.length <= 8 ? Array.from(rows) : []
+        if (restored.length && restored.every(p => routes.includes(p?.view) && ["right", "bottom", "hidden"].includes(p.pane)) &&
+                Number.isInteger(data.active) && data.active >= 0 && data.active < restored.length) {
+            pages = restored.map(p => ({view: p.view, pane: p.pane}))
             activate(data.active)
             return true
         } else {
@@ -49,12 +45,10 @@ Item {
         const next = pages.slice()
         next[active] = {view: route, pane: app.readerPosition}
         pages = next
-        if (!storage.item) return
         // Account aliases can contain private information. Only persist
         // built-in routes and restore account-specific tabs to unified mail.
         const safe = next.map(p => ({view: routes.includes(p.view) ? p.view : home, pane: p.pane}))
-        storage.item.setValue(sessionKey, JSON.stringify({pages: safe, active: active}))
-        storage.item.sync()
+        app.saveSettings("tabs", {[sessionKey]: {pages: safe, active: active}})
     }
     function activate(index) {
         if (index < 0 || index >= pages.length) return

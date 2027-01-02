@@ -27,7 +27,7 @@ mailparse = "0.16"
 chrono = "0.4"
 rusqlite = { version = "0.32.1", features = ["bundled-sqlcipher", "functions"] }
 lettre = { version = "0.11", default-features = false, features = ["builder", "smtp-transport", "native-tls", "hostname"] }
-image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "gif", "webp", "ico"] }
 
 [dev-dependencies]
 tempfile = "3"

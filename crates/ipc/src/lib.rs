@@ -1,5 +1,6 @@
 //! Versioned local preview protocol. A connection carries one request and a
 //! reply, or a stream of revisioned updates for a subscription.
+pub mod settings;
 mod upgrade;
 pub use plunder_domain::{AccountId, Command, MailEdit, MessageKey, Offline, Outbox, Simulation};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

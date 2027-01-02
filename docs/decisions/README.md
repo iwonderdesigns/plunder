@@ -8,6 +8,7 @@
 | [0002 · Use one encrypted mail database per profile](0002-profile-database.md) | Accepted | Shared storage, credential ownership, upgrade safety and sample backup isolation. Replaces the split storage layout in 0001. |
 | [0003 · Coordinate account changes with each active connection](0003-account-sync.md) | Accepted | Account changes, sync checkpoints and desktop progress. |
 | [0004 · Sign macOS plugin workers separately](0004-macos-workers.md) | Accepted | App Sandbox, deployment targets and runtime coverage. |
+| [0005 · Keep desktop preferences together per profile](0005-profile-preferences.md) | Accepted | Shared TOML format, migration and notification policy. Updates automatic lock storage in 0001. |
 
 ## When to write a record
 

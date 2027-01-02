@@ -2,10 +2,7 @@
 #include "applock.h"
 #include <QCoreApplication>
 #include <QEvent>
-#include <QFile>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QSaveFile>
+#include "profilesettings.h"
 
 namespace {
 bool valid(int minutes) {
@@ -15,25 +12,21 @@ bool valid(int minutes) {
 }
 
 AutoLock::AutoLock(const QString &profile, AppLock &guard)
-    : path(profile + "/auto-lock.json"), guard(guard), idle(this),
+    : path(profile), guard(guard), idle(this),
       options{{"enabled", false}, {"minutes", 10}, {"desktop", true}, {"sleep", true}} {
-  QFile file(path);
-  if (file.exists()) {
-    if (file.open(QIODevice::ReadOnly)) {
-      const auto saved = QJsonDocument::fromJson(file.read(1024)).object();
-      const int minutes = saved.value("minutes").toInt(-1);
-      if (valid(minutes) && saved.value("enabled").isBool() && saved.value("desktop").isBool()
-          && saved.value("sleep").isBool() &&
-          (!saved.value("enabled").toBool() || minutes || saved.value("desktop").toBool()
-           || saved.value("sleep").toBool()))
-        options = saved.toVariantMap();
-      else
-        message = tr("Couldn’t read automatic lock settings.");
+  const auto settings = ProfileSettings::read(profile);
+  if (settings.contains("auto-lock")) {
+    const auto saved = settings.value("auto-lock").toObject();
+    const int minutes = saved.value("minutes").toInt(-1);
+    if (valid(minutes) && saved.value("enabled").isBool() && saved.value("desktop").isBool()
+        && saved.value("sleep").isBool() &&
+        (!saved.value("enabled").toBool() || minutes || saved.value("desktop").toBool()
+         || saved.value("sleep").toBool())) {
+      options = saved.toVariantMap();
     } else {
-      message = tr("Couldn’t open automatic lock settings.");
-    }
-    if (!message.isEmpty())
+      message = tr("Couldn’t read automatic lock settings.");
       options["enabled"] = true;
+    }
   }
   idle.setTimerType(Qt::PreciseTimer);
   idle.setSingleShot(true);
@@ -49,9 +42,7 @@ void AutoLock::configure(bool enabled, int minutes, bool desktop, bool sleep) {
   } else {
     const QVariantMap next{{"enabled", enabled}, {"minutes", minutes},
                            {"desktop", desktop}, {"sleep", sleep}};
-    QSaveFile file(path);
-    const auto data = QJsonDocument::fromVariant(next).toJson(QJsonDocument::Compact);
-    if (file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit()) {
+    if (ProfileSettings::update(path, "auto-lock", QJsonObject::fromVariantMap(next))) {
       options = next;
       message.clear();
       schedule();

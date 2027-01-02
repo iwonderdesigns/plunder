@@ -19,6 +19,7 @@
 #include "captureshortcut.h"
 #include "providersetup.h"
 #include "profiles.h"
+#include "profilesettings.h"
 #include "draftformats.h"
 #include "autolock.h"
 #include "login.h"
@@ -109,6 +110,7 @@ int main(int argc, char *argv[]) {
     watchDesktop(*automatic);
   }
   DraftFormats formats;
+  ProfileSettings settings(profile);
   ProviderSetup providers(profile);
   Profiles profiles(profile,qEnvironmentVariable("PLUNDER_PROFILE_BASE"));
   auto login = LoginStartup::current();
@@ -137,7 +139,7 @@ int main(int argc, char *argv[]) {
                     !QFileInfo::exists(app.applicationDirPath() + "/../Frameworks/Sparkle.framework");
 #endif
   engine.setInitialProperties({{"packagedUpdates", packagedUpdates},
-                               {"layoutFile", QUrl::fromLocalFile(profile + "/mail-layout.ini")},
+                               {"profileSettings", QVariant::fromValue(&settings)},
                                {"profiles", QVariant::fromValue(&profiles)},
                                {"formats", QVariant::fromValue(&formats)},
                                {"providers", QVariant::fromValue(&providers)},

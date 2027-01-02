@@ -12,6 +12,11 @@ mod ffi {
         type QString = cxx_qt_lib::QString;
     }
 
+    extern "Rust" {
+        fn parse_profile_settings(source: &QString) -> QString;
+        fn patch_profile_settings(source: &QString, changes: &QString) -> QString;
+    }
+
     impl cxx_qt::Threading for Mailbox {}
 
     extern "RustQt" {
@@ -689,4 +694,18 @@ impl ffi::Mailbox {
             .as_ref()
             .is_some_and(|tx| tx.try_send(Operation::Shutdown).is_ok())
     }
+}
+
+fn parse_profile_settings(source: &QString) -> QString {
+    ipc::settings::parse(&source.to_string())
+        .map(|data| QString::from(&data.to_string()))
+        .unwrap_or_default()
+}
+
+fn patch_profile_settings(source: &QString, changes: &QString) -> QString {
+    serde_json::from_str(&changes.to_string())
+        .ok()
+        .and_then(|patch| ipc::settings::patch(&source.to_string(), &patch))
+        .map(|text| QString::from(&text))
+        .unwrap_or_default()
 }

@@ -19,6 +19,7 @@ mod draft_review;
 mod drafts;
 mod edits;
 mod extract;
+mod favicons;
 mod images;
 mod imap_delta;
 mod imap_gmail;
@@ -220,6 +221,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS arrivals(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_images(a TEXT,id TEXT,refs TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS sender_icons(domain TEXT PRIMARY KEY,a TEXT NOT NULL REFERENCES accounts ON DELETE CASCADE,expires INTEGER NOT NULL,png BLOB NOT NULL);
  CREATE TABLE IF NOT EXISTS reader_rasters(a TEXT,id TEXT,generation TEXT NOT NULL,protected INTEGER NOT NULL,data BLOB NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES reader_images ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_html(a TEXT,id TEXT,document TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_sheets(a TEXT,id TEXT,sheet TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
@@ -691,6 +693,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<Vec<std::fs::File>> {
         | ["tick" | "poll"]
         | ["tick", "--background"]
         | ["tick" | "poll", "--desktop"] => Some("readonly-sync-v2.lock"),
+        ["desktop-favicons"] => Some("readonly-icons.lock"),
         ["desktop-reader"]
         | ["headers", _, _]
         | [
@@ -752,6 +755,9 @@ pub fn run(
         .iter()
         .map(|v| v.to_str().unwrap_or_default())
         .collect();
+    if args == ["desktop-favicons"] {
+        return favicons::serve(dir);
+    }
     if args == ["probe"] {
         return Profile::input()
             .and_then(|v| Config::parse(&v))

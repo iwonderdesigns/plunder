@@ -109,7 +109,7 @@ ScrollView {
                 Accessible.name: parent.label
                 enabled: pane.updates.automatic
                 checked: pane.updates.installer?.downloads ?? false
-                onToggled: pane.updates.installer.downloads = checked
+                onToggled: pane.updates.setDownloads(checked)
             }
         }
         Divider {}

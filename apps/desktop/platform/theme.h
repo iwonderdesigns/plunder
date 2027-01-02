@@ -18,6 +18,9 @@ public:
   QString systemPalette() const;
   QString choice() const { return selected; }
   void setChoice(QString name);
+  Q_INVOKABLE void restoreChoice(const QString &name) {
+    if (!qEnvironmentVariableIsSet("PLUNDER_THEME")) setChoice(name);
+  }
 signals:
   void changed();
 

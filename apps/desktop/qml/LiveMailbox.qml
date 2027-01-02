@@ -2361,6 +2361,32 @@ Pane {
                     Layout.fillWidth: true
                     Layout.margins: 4
                     model: live.headers
+                    // A page can include offscreen delegates. Only request domains
+                    // in the viewport once scrolling has settled.
+                    readonly property bool showIcons: live.app.senderPhotos && live.app.senderIcons &&
+                        visible && live.app.visible && !live.app.locked && !live.app.masked &&
+                        !live.drafts && !live.selecting
+                    function refreshIcons() {
+                        const domains = {}
+                        if (showIcons) {
+                            for (let i = 0; i < count; ++i) {
+                                const row = itemAtIndex(i)
+                                if (!row || row.y + row.height <= contentY || row.y >= contentY + height) continue
+                                const { senderDomain, account, generation } = row.modelData
+                                if (senderDomain) domains[senderDomain] = { account, generation }
+                            }
+                        }
+                        live.service?.setFaviconDomains(domains)
+                    }
+                    Timer { id: iconDelay; interval: 100; onTriggered: list.refreshIcons() }
+                    onShowIconsChanged: {
+                        if (showIcons) iconDelay.restart()
+                        else refreshIcons()
+                    }
+                    onContentYChanged: if (showIcons) iconDelay.restart()
+                    onHeightChanged: if (showIcons) iconDelay.restart()
+                    onModelChanged: if (showIcons) iconDelay.restart()
+                    onContentHeightChanged: if (showIcons) iconDelay.restart()
                     Keys.onPressed: event => {
                         if ((event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier))
                                 && currentItem && !live.drafts && !live.selecting) {
@@ -2379,6 +2405,8 @@ Pane {
                         app: live.app
                         width: list.width
                         message: live.rowMessage(modelData)
+                        iconSource: list.showIcons && modelData.senderDomain
+                            ? live.service?.favicons[modelData.senderDomain] ?? "" : ""
                         accountHue: live.app.accountHue(modelData.account)
                         objectName: "providerRow-" + index
                         actionIndex: live.drafts ? -1 : index

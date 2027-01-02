@@ -13,6 +13,7 @@ use ureq::unversioned::{
 };
 
 const MAX_FILE: usize = 3 * 1024 * 1024;
+const MAX_ICON: usize = 256 * 1024;
 const MAX_TOTAL: usize = 12 * 1024 * 1024;
 const MAX_PIXELS: u64 = 6_000_000;
 
@@ -68,6 +69,10 @@ fn allowed(raw: &str) -> bool {
 }
 
 fn fetch(url: &str) -> Option<Vec<u8>> {
+    fetch_image(url, false)
+}
+
+fn fetch_image(url: &str, icon: bool) -> Option<Vec<u8>> {
     if !allowed(url) {
         return None;
     }
@@ -94,26 +99,41 @@ fn fetch(url: &str) -> Option<Vec<u8>> {
     if !matches!(
         mime,
         "image/png" | "image/jpeg" | "image/gif" | "image/webp"
-    ) {
+    ) && !(icon
+        && matches!(
+            mime,
+            "image/x-icon" | "image/vnd.microsoft.icon" | "image/ico" | "application/octet-stream"
+        ))
+    {
         return None;
     }
     response
         .body_mut()
         .with_config()
-        .limit(MAX_FILE as u64)
+        .limit(if icon { MAX_ICON } else { MAX_FILE } as u64)
         .read_to_vec()
         .ok()
 }
 
 fn decode(data: &[u8], protect: bool, pixels: &mut u64) -> Option<image::DynamicImage> {
-    if data.len() > MAX_FILE {
+    decode_image(data, protect, pixels, false)
+}
+
+fn decode_image(
+    data: &[u8],
+    protect: bool,
+    pixels: &mut u64,
+    icon: bool,
+) -> Option<image::DynamicImage> {
+    if data.len() > if icon { MAX_ICON } else { MAX_FILE } {
         return None;
     }
     let format = image::guess_format(data).ok()?;
     if !matches!(
         format,
         ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::Gif | ImageFormat::WebP
-    ) {
+    ) && !(icon && format == ImageFormat::Ico)
+    {
         return None;
     }
     let read = || ImageReader::with_format(io::Cursor::new(data), format);
@@ -130,6 +150,51 @@ fn decode(data: &[u8], protect: bool, pixels: &mut u64) -> Option<image::Dynamic
     let mut reader = read();
     reader.limits(limits);
     reader.decode().ok()
+}
+
+// Only an actual mailbox supplies a domain. Never turn display text or
+// arbitrary header fragments into a URL, even for a truncated desktop row.
+pub(super) fn sender_domain(sender: &str) -> Option<String> {
+    if sender.len() > 512 {
+        return None;
+    }
+    let mailbox = sender.parse::<lettre::message::Mailbox>().ok()?;
+    let domain = mailbox.email.domain().to_ascii_lowercase();
+    icon_url(&domain)?;
+    Some(domain)
+}
+
+fn icon_url(domain: &str) -> Option<String> {
+    if domain.len() > 253
+        || domain.split('.').any(|label| {
+            label.is_empty()
+                || label.len() > 63
+                || label.starts_with('-')
+                || label.ends_with('-')
+                || !label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+        || matches!(domain.rsplit('.').next()?, "invalid" | "example" | "test")
+    {
+        return None;
+    }
+    let url = format!("https://{domain}/favicon.ico");
+    allowed(&url).then_some(url)
+}
+
+fn favicon(domain: &str, get: impl FnOnce(&str) -> Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let data = get(&icon_url(domain)?)?;
+    let mut pixels = 512 * 512;
+    let icon = decode_image(&data, true, &mut pixels, true)?;
+    if icon.width().min(icon.height()) < 8 || icon.width().max(icon.height()) > 512 {
+        return None;
+    }
+    encode_png(icon.thumbnail(64, 64))
+}
+
+pub(super) fn fetch_favicon(domain: &str) -> Option<Vec<u8>> {
+    favicon(domain, |url| fetch_image(url, true))
 }
 
 fn raster(data: &[u8], protect: bool, pixels: &mut u64) -> Option<Vec<u8>> {
@@ -311,6 +376,48 @@ mod tests {
             .unwrap();
         bytes.into_inner()
     }
+    #[test]
+    fn favicon_uses_only_the_sender_host_and_returns_bounded_png() {
+        assert_eq!(
+            sender_domain("Maya Chen <maya@Studio.Example.ORG>").as_deref(),
+            Some("studio.example.org")
+        );
+        for bad in [
+            "No address",
+            "bad@localhost",
+            "a@192.168.0.1",
+            "a@site.local",
+            "a@host.invalid",
+            "a@site.org/path",
+            "a@example.org, b@other.org",
+        ] {
+            assert_eq!(sender_domain(bad), None, "{bad}");
+        }
+        for host in [
+            "site.org:444",
+            "user@site.org",
+            "site.org/path",
+            "127.0.0.1",
+            "site.internal",
+        ] {
+            assert!(favicon(host, |_| panic!("untrusted host")).is_none());
+        }
+        let mut ico = io::Cursor::new(Vec::new());
+        image::DynamicImage::new_rgba8(128, 128)
+            .write_to(&mut ico, ImageFormat::Ico)
+            .unwrap();
+        let icon = favicon("studio.example.org", |url| {
+            assert_eq!(url, "https://studio.example.org/favicon.ico");
+            Some(ico.into_inner())
+        })
+        .unwrap();
+        assert_eq!(image::guess_format(&icon).unwrap(), ImageFormat::Png);
+        assert_eq!(image::load_from_memory(&icon).unwrap().width(), 64);
+        for data in [png(1), png(513), b"<svg/>".to_vec(), vec![0; MAX_ICON + 1]] {
+            assert!(favicon("studio.example.org", |_| Some(data)).is_none());
+        }
+    }
+
     #[test]
     fn attachment_thumbnails_use_bounded_rasters() {
         let thumb = thumbnail(&png(800)).unwrap();

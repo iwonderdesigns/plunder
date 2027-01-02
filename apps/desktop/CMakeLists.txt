@@ -11,8 +11,8 @@ add_custom_command(
 )
 add_custom_target(design_assets DEPENDS "${assets}")
 
-qt_add_library(platform STATIC platform/profiles.h platform/draftformats.h platform/providersetup.cpp platform/autolock.cpp platform/applock.cpp platform/login.cpp platform/statustray.cpp platform/translator.cpp platform/theme.cpp)
-target_link_libraries(platform PUBLIC Qt6::Concurrent Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Widgets)
+qt_add_library(platform STATIC platform/profilesettings.cpp platform/profiles.h platform/draftformats.h platform/providersetup.cpp platform/autolock.cpp platform/applock.cpp platform/login.cpp platform/statustray.cpp platform/translator.cpp platform/theme.cpp)
+target_link_libraries(platform PRIVATE plunder_bridge PUBLIC Qt6::Concurrent Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Widgets)
 target_include_directories(platform PUBLIC platform)
 find_package(Qt6WebEngineQuick QUIET)
 target_sources(platform PRIVATE platform/mailrenderer.cpp)

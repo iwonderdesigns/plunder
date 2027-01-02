@@ -840,7 +840,8 @@ impl Profile {
                     "unread":r.get::<_,bool>(4)?
                 });
                 if !selection {
-                    row["sender"]=json!(r.get::<_,String>(2)?.chars().take(512).collect::<String>());
+                    let sender = r.get::<_,String>(2)?;
+                    row["sender"]=json!(sender.chars().take(512).collect::<String>());
                     row["subject"]=json!(r.get::<_,String>(3)?.chars().take(1024).collect::<String>());
                     row["received"]=json!(r.get::<_,i64>(1)?);
                     row["reminder"]=json!(r.get::<_,i64>(22)?);
@@ -859,6 +860,9 @@ impl Profile {
                     }
                     row["cached"]=json!(r.get::<_,bool>(5)?);
                     if matches!(page, BrowsePage::Desktop | BrowsePage::Around { .. }) {
+                        if let Some(domain) = images::sender_domain(&sender) {
+                            row["senderDomain"] = json!(domain);
+                        }
                         let (snippet,count) = details.query_row(params![row["account"].as_str(),row["id"].as_str(),unrestricted],
                             |d| Ok((d.get::<_,Option<Vec<u8>>>(0)?,d.get::<_,i64>(1)?)))?;
                         if let Some(bytes) = snippet {
@@ -1026,6 +1030,20 @@ fn desktop_pages_are_scoped_and_never_include_cached_bodies() {
         [b"private text".as_slice()],
     )
     .unwrap();
+    p.db.execute(
+        "UPDATE headers SET sender='Maya <maya@Studio.Example.org>' WHERE id='51'",
+        [],
+    )
+    .unwrap();
+    let desktop = p
+        .browse_rows("a", 0, "all", "", true, BrowsePage::Desktop)
+        .unwrap();
+    assert_eq!(desktop["headers"][0]["senderDomain"], "studio.example.org");
+    assert!(
+        p.headers("a", 0).unwrap()["headers"][0]
+            .get("senderDomain")
+            .is_none()
+    );
     let targets = p
         .browse_rows("*", 0, "all", "", true, BrowsePage::Selection)
         .unwrap();

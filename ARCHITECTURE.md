@@ -20,11 +20,14 @@ flowchart TB
     CLI["plunder CLI"] <-->|Unix socket| Service["plunderd service"]
     Bridge <-->|Unix socket| Service
     Setup <-->|private pipes| Provider["plunderd provider workers"]
+    UI <-->|desktop preferences| Settings[("settings.toml")]
+    Settings -->|notification policy| Service
     Service -->|background tick| Provider
     Provider -->|notification events| Service
     Service <-->|sample and service state| DB[("mail.sqlite")]
     Provider <-->|connected tables| DB
     Provider <-->|HTTPS or TLS| Remote["Gmail, JMAP, IMAP and SMTP"]
+    Provider -->|Optional HTTPS favicon request| Website["Sender website"]
     Service -->|invoke| Plugin["Supervised plugin workers"]
     Provider -->|invoke| Plugin
 ```
@@ -51,6 +54,8 @@ Connected UI actions travel through child process arguments and private pipes. S
 
 On an upgraded profile, [lock_profile](crates/providers/live/src/lib.rs) permits one reader, one sync operation and one interactive writer concurrently. Local checkpoints, saves and discards use `draft ALIAS --local` and share the writer slot with edits. Desktop setup and account changes take the reader and writer slots while sharing the profile with sync. [Connection locks](crates/providers/live/src/account_work.rs) let a conflicting change wait for the current operation while unrelated accounts continue. See [ADR 0003](docs/decisions/0003-account-sync.md). These locks govern provider operations. SQLite still serializes writes across all connections to the shared file.
 
+With website icons enabled, [LiveMailbox](apps/desktop/qml/LiveMailbox.qml) groups visible senders by domain. [ProviderSetup](apps/desktop/platform/providersetup.cpp) keeps a small memory cache and sends misses through a separate `desktop-favicons` pipe. The [icon worker](crates/providers/live/src/favicons.rs) holds its own slot only while opening the profile. It returns disk hits first and fetches up to three icons concurrently outside transactions. An icon request leaves reading, editing and sync available. Dismissing the list or disabling lookups stops the worker.
+
 ## Data model and recovery
 
 The [store](crates/store/src/database.rs) opens SQLCipher, validates the schema and coordinates upgrades. The [provider schema](crates/providers/live/src/lib.rs) adds connected tables and connection-local views. A helper opening a current database does not replay service draft checkpoints. The empty `connected.profile` marker lets the desktop and timer discover connected mail without opening every sample database.
@@ -65,6 +70,7 @@ erDiagram
     edit_grants ||--o| senders : "permits"
     senders ||--o| smtp_secrets : "may use"
     accounts ||--o| progress : "tracks sync"
+    accounts ||--o{ sender_icons : "owns cached icons"
     accounts ||--o{ headers : "contains"
     headers ||--o{ parts : "caches"
     headers ||--o| inbox_bodies : "tracks retention"
@@ -78,16 +84,24 @@ erDiagram
 | --- | --- |
 | Sample mailbox | `mailbox` holds metadata and revision. `account_state` tracks account revisions. The `work_` and `personal_` tables hold messages, headers, FTS indexes and cached parts. A shared rank orders the two lists. See [records](crates/store/src/database/records.rs) and [paging](crates/store/src/database/headers.rs). |
 | Connected mail | Capture account, connection generation and message ID at input time. Changing access rotates the generation. A late response from a previous connection must not authorize a write to its replacement. |
+| Sender icons | The encrypted `sender_icons` table is keyed by domain across the profile. A generation check guards inserts. Deleting the account that populated an entry removes it. The cache holds up to 1,024 entries and 8 MiB of PNGs, evicting expired then oldest entries on insert. Icons expire after seven days and empty results after one hour. |
 | Drafts | Sample `recovery` is session-scoped. Connected [local drafts](crates/providers/live/src/drafts.rs) have saved and recovery content plus a revision. A conflicting edit requires review or a separate copy. Local drafts block account removal. |
 | Sending | Sample `outbox` uses simulated delivery. Connected [submissions](crates/providers/live/src/submission.rs) retain the draft revision, generation and Message-ID. A receipt records acceptance independently of later filing or plugin work. |
 
 [ADR 0002](docs/decisions/0002-profile-database.md) covers schema 14, legacy files and credential migration. The [backup writer](crates/store/src/database/backup.rs) copies an allowlist into a fresh encrypted database. **Even an `all` sample backup excludes connected mail and credentials.** Restore accepts earlier three-file archives. Keep the original key or password material available for restore.
+
+### Desktop preferences
+
+The [desktop adapter](apps/desktop/platform/profilesettings.cpp) owns one `settings.toml` per profile. The [TOML parser and editor](crates/ipc/src/settings.rs) preserve unrelated keys and comments. Each save takes a nonblocking lock, reads the current file and publishes an owner-only replacement. The first save imports existing desktop INI and JSON preferences together. Windows restore the saved state when opened. [Tab restoration](apps/desktop/qml/WindowTabs.qml) restricts saved routes to built-ins and excludes search text and message IDs.
+
+The [service](apps/server/src/background.rs) reads notification policy directly, including when all windows are closed. Malformed settings suppress alerts and select protective lock and remote-image defaults. Account preferences and grants stay encrypted. [ADR 0005](docs/decisions/0005-profile-preferences.md) describes migration and recovery. The [desktop tests](tests/ui.cpp) exercise restart, profile isolation and failed saves.
 
 ## Authentication and privacy
 
 - **Profile unlock.** [Profile key lookup](crates/secrets/src/lib.rs) uses the canonical directory and one OS-held SQLCipher key per ordinary profile. Multiple processes can request that item. [Password profiles](crates/store/src/database/password.rs) derive their key at startup using a profile salt. Provider commands exclude password and disposable sample modes.
 - **Provider sign-in.** [Authentication](crates/providers/live/src/auth.rs) uses browser OAuth with PKCE and a loopback callback for Gmail, TLS login for IMAP and bearer or Basic authentication for JMAP. Saved sign-ins and optional SMTP passwords live in encrypted tables. A Gmail refresh supplies the access token used by a session.
 - **Authorization.** Read access, edit permission, sender setup and plugin grants are separate checks. Disconnect removes local credentials while retaining cached mail. Removing an account also removes its account data. Provider-side revocation is a separate action.
+- **Sender avatars.** Initials are local. A separate opt-in allows the [restricted image loader](crates/providers/live/src/images.rs) to request only `https://<sender-domain>/favicon.ico` from public destinations, without redirects, credentials or cookies. Only bounded PNGs reach Qt. The sample mailbox never performs these lookups.
 - **Display and logging.** Treat messages and plugin replies as untrusted. [Remote image loading](crates/providers/live/src/images.rs) is blocked by default. Tracking protection is independently controlled. The profile also contains operational files such as locks, preferences and [connection logs](docs/read-only-alpha.md#mailbox-connection-log). Keep secrets and message contents out of those files.
 
 ## Synchronization and user actions

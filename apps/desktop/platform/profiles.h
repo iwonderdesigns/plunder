@@ -2,10 +2,9 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QDateTime>
-#include <QJsonDocument>
 #include <QJsonObject>
 #include <QLockFile>
-#include <QSaveFile>
+#include "profilesettings.h"
 #include <QProcess>
 #include <QRegularExpression>
 #include <sys/stat.h>
@@ -34,12 +33,8 @@ class Profiles final : public QObject {
   QString path(const QString &key) const {
     return key == "default" ? root : root + "/p/" + key;
   }
-  QString scheduleFile() const { return path(name) + "/profile-schedule.json"; }
   bool writeSchedule(const QJsonObject &rule) {
-    QSaveFile file(scheduleFile());
-    const auto data = QJsonDocument(rule).toJson(QJsonDocument::Compact);
-    return file.open(QIODevice::WriteOnly) && file.setPermissions(QFile::ReadOwner | QFile::WriteOwner)
-        && file.write(data) == data.size() && file.commit();
+    return ProfileSettings::update(path(name), "profile-schedule", rule);
   }
   static bool start(const QString &directory, const QString &base) {
     QProcess child;
@@ -71,17 +66,16 @@ public:
     return keys;
   }
   QVariantMap schedule() const {
-    QFile file(scheduleFile());
-    if (!file.open(QIODevice::ReadOnly)) return {};
-    return QJsonDocument::fromJson(file.read(1024)).object().toVariantMap();
+    const auto rule = ProfileSettings::read(path(name)).value("profile-schedule").toObject();
+    return rule["target"].toString().isEmpty() ? QVariantMap{} : rule.toVariantMap();
   }
   Q_INVOKABLE bool setSchedule(const QString &target, const QString &clock) {
     const auto time = QTime::fromString(clock, "HH:mm");
     if (!safe(path(name)) || (!target.isEmpty() && (target == name || !names().contains(target)
         || !time.isValid() || time.toString("HH:mm") != clock))) return false;
-    QLockFile lock(scheduleFile() + ".lock");
+    QLockFile lock(path(name) + "/profile-schedule.lock");
     if (!lock.tryLock()) return false;
-    QJsonObject rule;
+    QJsonObject rule{{"target", ""}, {"time", ""}, {"next", ""}};
     if (!target.isEmpty()) {
       const auto now = QDateTime::currentDateTime();
       const auto first = now.date().addDays(time <= now.time() ? 1 : 0);
@@ -95,8 +89,8 @@ public:
   // Advance before launch so another window or a restart cannot replay the opening.
   bool runDue(const QDateTime &now) {
     if (!now.isValid() || qEnvironmentVariableIsSet("PLUNDER_SAFE_MODE") ||
-        !QFile::exists(scheduleFile())) return false;
-    QLockFile lock(scheduleFile() + ".lock");
+        !safe(path(name))) return false;
+    QLockFile lock(path(name) + "/profile-schedule.lock");
     if (!lock.tryLock()) return false;
     auto rule = QJsonObject::fromVariantMap(schedule());
     const auto day = QDate::fromString(rule["next"].toString(), Qt::ISODate);

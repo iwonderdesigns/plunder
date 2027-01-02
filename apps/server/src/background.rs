@@ -26,9 +26,22 @@ pub(super) fn alert_policy(dir: &Path, hour: u32) -> Option<bool> {
     if !unlocked(dir) {
         return None;
     }
-    let options = match fs::read(dir.join("notifications.json")) {
-        Ok(bytes) => serde_json::from_slice::<Value>(&bytes).unwrap_or_default(),
-        Err(e) => return (e.kind() == io::ErrorKind::NotFound).then_some(true),
+    let options = match fs::read_to_string(dir.join("settings.toml")) {
+        Ok(text) => {
+            let settings = ipc::settings::parse(&text)?;
+            match settings.get("notifications") {
+                Some(options) => options.clone(),
+                None => return Some(true),
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            // The desktop migrates all legacy sections together on its first save.
+            match fs::read(dir.join("notifications.json")) {
+                Ok(bytes) => serde_json::from_slice::<Value>(&bytes).ok()?,
+                Err(e) => return (e.kind() == io::ErrorKind::NotFound).then_some(true),
+            }
+        }
+        Err(_) => return None,
     };
     (options["enabled"] == true
         && (options["quiet"] == false || (options["quiet"] == true && (7..22).contains(&hour))))
@@ -165,6 +178,27 @@ mod tests {
 
     fn alerts(dir: &Path, hour: u32) -> bool {
         alert_policy(dir, hour).is_some()
+    }
+
+    #[test]
+    fn profile_settings_override_legacy_alerts_and_fail_closed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        fs::write(
+            dir.join("notifications.json"),
+            br#"{"enabled":false,"quiet":false}"#,
+        )
+        .unwrap();
+        let path = dir.join("settings.toml");
+        fs::write(
+            &path,
+            "[notifications]\nenabled = true\nquiet = true\ndetails = false",
+        )
+        .unwrap();
+        assert_eq!(alert_policy(dir, 12), Some(false));
+        assert_eq!(alert_policy(dir, 23), None);
+        fs::write(&path, "[broken").unwrap();
+        assert_eq!(alert_policy(dir, 12), None);
     }
 
     #[test]
