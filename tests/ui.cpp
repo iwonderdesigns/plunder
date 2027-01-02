@@ -4728,6 +4728,111 @@ if (command === 'status') {
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void bulkMacros_data() {
+    QTest::addColumn<QString>("outcome");
+    QTest::newRow("stop") << QString("stop");
+    QTest::newRow("failure") << QString("failure");
+    QTest::newRow("success") << QString("success");
+  }
+  void bulkMacros() {
+    QFETCH(QString, outcome);
+    Desktop app;
+    QFile marker(app.dir.filePath("readonly.sqlite"));
+    QVERIFY(marker.open(QIODevice::WriteOnly));
+    marker.close();
+    QFile runner(app.dir.filePath("provider-test"));
+    QVERIFY(runner.open(QIODevice::WriteOnly));
+    runner.write(R"SH(#!/bin/sh
+set -eu
+cd "$PLUNDER_RUNTIME_DIR"
+case "$2" in
+ status) echo '{"account":"lab","status":"connected","generation":"v1","writable":true}' ;;
+ headers|browse)
+   cat >/dev/null
+   printf '{"account":"lab","status":"connected","generation":"v1","offset":0,"total":17,"headers":['
+   for i in $(seq 1 17); do
+     if test "$i" != 1; then printf ','; fi
+     printf '{"account":"lab","generation":"v1","id":"m%s","subject":"Studio proofs %s","sender":"Maya Chen","received":1798479000,"writable":true,"gmail":true,"inbox":true,"label":"Travel","wake":0}' "$i" "$i"
+   done
+   echo ']}' ;;
+ manage) cat >/dev/null
+   echo '{"generation":"v1","macros":[{"name":"Sort","source":"user","steps":["studio","star"]}]}' ;;
+ edit)
+   cat > "group-$3"
+   echo x >> calls
+   while test -e hold; do sleep 0.03; done
+   if test -e fail; then
+     echo '{"updated":1,"index":3}' >&2
+     echo Stale >&2
+     exit 1
+   fi
+   if grep -q '"ids":\["m17"\]' "group-$3"; then
+     echo '{"updated":1,"generation":"v1"}'
+   else
+     echo '{"updated":16,"generation":"v1"}'
+   fi ;;
+ *) exit 1 ;;
+esac
+)SH");
+    runner.close();
+    QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
+    app.theme.setChoice("light");
+    QVERIFY(app.open());
+    app.win->resize(1440,1024);
+    auto *list = app.item("liveList");
+    QTRY_VERIFY(list && list->hasActiveFocus() && list->property("count").toInt()==17);
+    auto capture = [&](QString name) {
+      if (outcome == "stop" && qEnvironmentVariableIsSet("PLUNDER_MACRO_CAPTURE")) {
+        QTest::qWait(200);
+        app.win->grabWindow().save(qEnvironmentVariable("PLUNDER_MACRO_CAPTURE") + "/" + name + ".png");
+      }
+    };
+    QTest::keyClick(app.win, Qt::Key_A, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("bulkMacros")->isVisible() && app.item("bulkMacros")->isEnabled());
+    capture("Selection");
+    app.click("bulkMacros");
+    QTRY_VERIFY(app.popupVisible("macroSheet") && app.item("macroRun")->isEnabled());
+    QCOMPARE(app.item("macroScope")->property("text").toString(), QString("lab · 17 selected"));
+    QCOMPARE(app.item("macroMessages")->property("count").toInt(), 17);
+    QFile calls(app.dir.filePath("calls"));
+    QVERIFY(!calls.exists());
+    capture("Review");
+    QFile hold(app.dir.filePath("hold"));
+    QVERIFY(hold.open(QIODevice::WriteOnly));
+    hold.close();
+    app.click("macroRun");
+    QTRY_VERIFY(calls.exists() && app.item("stopBatch")->isVisible());
+    QTRY_VERIFY(app.item("macroProgress")->isVisible());
+    capture("Progress");
+    if (outcome == "stop") app.click("stopBatch");
+    if (outcome == "failure") {
+      QFile fail(app.dir.filePath("fail"));
+      QVERIFY(fail.open(QIODevice::WriteOnly));
+    }
+    QVERIFY(hold.remove());
+    if (outcome == "success") {
+      QTRY_COMPARE(app.item("liveProblem")->property("text").toString(), QString("Macro applied to 17 messages"));
+      QTRY_VERIFY(!app.providers.busy());
+      QVERIFY(calls.open(QIODevice::ReadOnly));
+      QCOMPARE(calls.readAll(), QByteArray("x\nx\n"));
+      return;
+    }
+    const QString expected = outcome == "stop" ? "Stopped after 16 of 17. Remaining messages were skipped." :
+        "Macro stopped. Confirmed 1 of 17. Earlier steps may have completed. Sync before retrying.";
+    QTRY_COMPARE(app.item("liveProblem")->property("text").toString(), expected);
+    QVERIFY(calls.open(QIODevice::ReadOnly));
+    QCOMPARE(calls.readAll(), QByteArray("x\n"));
+    QFile group(app.dir.filePath("group-lab"));
+    QVERIFY(group.open(QIODevice::ReadOnly));
+    const auto run = QJsonDocument::fromJson(group.readAll()).object();
+    QVERIFY(run["approvedProvider"].toBool());
+    QVERIFY(!run.contains("batch"));
+    QCOMPARE(run["ids"].toArray().size(), 16);
+    const auto targets = run["targets"].toArray();
+    QCOMPARE(targets.size(), 16);
+    QCOMPARE(targets.last().toObject()["id"].toString(), QString("m16"));
+    QCOMPARE(targets.first().toObject()["previousLabel"].toString(), QString("Travel"));
+  }
   void liveBulk() {
     Desktop app;
     QFile marker(app.dir.filePath("readonly.sqlite"));
