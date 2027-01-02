@@ -57,10 +57,12 @@ if(APPLE)
         MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}"
         MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
     )
-    # The official Qt SDK uses @rpath. The unbundled install tests need
-    # its frameworks until macdeployqt embeds them in the app.
-    if(DEFINED ENV{PLUNDER_QT_ROOT})
-        set_property(TARGET plunder-desktop APPEND PROPERTY INSTALL_RPATH "$ENV{PLUNDER_QT_ROOT}/lib")
+    # Both bin/run and the staged install need the SDK frameworks until
+    # macdeployqt embeds them. Use the same Qt installation as find_package.
+    if(QT6_IS_SHARED_LIBS_BUILD)
+        cmake_path(ABSOLUTE_PATH QT6_INSTALL_LIBS BASE_DIRECTORY "${QT6_INSTALL_PREFIX}"
+            NORMALIZE OUTPUT_VARIABLE qt_lib_dir)
+        set_property(TARGET plunder-desktop APPEND PROPERTY INSTALL_RPATH "${qt_lib_dir}")
     endif()
     add_custom_target(bundle_service ALL
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different

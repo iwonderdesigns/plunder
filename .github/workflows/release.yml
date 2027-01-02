@@ -166,7 +166,9 @@ jobs:
       - name: Test build tree and installed app bundle
         env:
           PLUNDER_REQUIRE_WEBENGINE: "1"
-        run: bin/test
+        # Exercise local builds with only CMAKE_PREFIX_PATH for Qt discovery.
+        # The packaging step below still needs PLUNDER_QT_ROOT.
+        run: env -u PLUNDER_QT_ROOT bin/test
       - run: packaging/macos/stage dist
       - name: Check bundled macOS targets before upload
         run: python3 packaging/macos/check_target.py dist/Plunder.app "${{ steps.minimum.outputs.version }}"
