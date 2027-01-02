@@ -90,6 +90,12 @@ erDiagram
 
 ## Synchronization and user actions
 
+A macro writer request carries one account generation, a reviewed definition
+and either one message or up to 100 distinct ordered IDs with matching
+per-message label and wake snapshots. The writer checks the selection before
+applying each action across the group in recorded order.
+
+
 The [background timer](apps/server/src/background.rs) checks for eligible work at startup and roughly once a minute while unlocked. [Account policy](crates/providers/live/src/policy.rs) determines whether a poll is due. Defaults are five-minute polling, 90 days of history and seven days of automatic inbox body retention from receipt. Manual sync and desktop refresh can also invoke provider work.
 
 ```mermaid

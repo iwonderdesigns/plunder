@@ -126,7 +126,7 @@ impl Profile {
 }
 
 impl Profile {
-    fn reviewed_macro(&self, a: &str, v: &Value) -> Result<Macro> {
+    fn reviewed_macro<'a>(&self, a: &str, v: &'a Value) -> Result<(Macro, &'a [Value])> {
         self.check_generation(a, v)?;
         let m = Macro::parse(&v["macro"])?;
         let catalog = if m.source == "user" {
@@ -137,33 +137,57 @@ impl Profile {
         if v["approved"] != true || !catalog.contains(&v["macro"]) {
             return Err(Error::Stale);
         }
-        let id = field(v, "id")?;
-        let (label, wake, inbox): (String, i64, bool) = self
-            .db
-            .query_row(
-                "SELECT local_label,wake,inbox AND NOT trash FROM mail_view WHERE owner=? AND id=?",
-                params![a, id],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()?
-            .ok_or(Error::Stale)?;
-        for step in &m.steps {
-            match step.group() {
-                1 if v["previousLabel"] != label => return Err(Error::Stale),
-                2 if !inbox || v["previousWake"] != wake => return Err(Error::Stale),
-                3..=5 => {
-                    if v["approvedProvider"] != true {
-                        return Err(Error::Authorization);
-                    }
-                    if *step == Step::Archive && !inbox {
-                        return Err(Error::Stale);
-                    }
-                    self.plan(a, &step.request(v))?;
+        let targets = match v.get("targets") {
+            None if v.get("ids").is_none() => std::slice::from_ref(v),
+            Some(Value::Array(rows))
+                if v.get("id").is_none() && (1..=100).contains(&rows.len()) =>
+            {
+                let ids = v["ids"].as_array().ok_or(Error::Invalid)?;
+                if ids.len() != rows.len() || rows.iter().zip(ids).any(|(row, id)| &row["id"] != id)
+                {
+                    return Err(Error::Invalid);
                 }
-                _ => {}
+                rows.as_slice()
+            }
+            _ => return Err(Error::Invalid),
+        };
+        let mut seen = std::collections::HashSet::new();
+        for row in targets {
+            let id = field(row, "id")?;
+            if !seen.insert(id) {
+                return Err(Error::Invalid);
+            }
+
+            let (label, wake, inbox): (String, i64, bool) = self
+                .db
+                .query_row(
+                    "SELECT local_label,wake,inbox AND NOT trash FROM mail_view WHERE owner=? AND id=?",
+                    params![a, id],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+                .optional()?
+                .ok_or(Error::Stale)?;
+            for step in &m.steps {
+                match step.group() {
+                    1 if row["previousLabel"] != label => return Err(Error::Stale),
+                    2 if !inbox || row["previousWake"] != wake => return Err(Error::Stale),
+                    3..=5 => {
+                        if v["approvedProvider"] != true {
+                            return Err(Error::Authorization);
+                        }
+                        if *step == Step::Archive && !inbox {
+                            return Err(Error::Stale);
+                        }
+                        if v.get("targets").is_some() {
+                            return Err(Error::Invalid);
+                        }
+                        self.plan(a, &step.request(v))?;
+                    }
+                    _ => {}
+                }
             }
         }
-        Ok(m)
+        Ok((m, targets))
     }
 
     pub(super) fn run_macro(&self, a: &str, v: &Value) -> Result<Value> {
@@ -177,8 +201,8 @@ impl Profile {
         v: &Value,
         mut provider: impl FnMut(&Value) -> Result<()>,
     ) -> Result<Value> {
-        let m = self.reviewed_macro(a, v)?;
-        let id = field(v, "id")?;
+        let (m, targets) = self.reviewed_macro(a, v)?;
+        let ids: Vec<_> = targets.iter().map(|row| &row["id"]).collect();
         for step in m.steps {
             use Step::*;
             match step {
@@ -191,21 +215,23 @@ impl Profile {
                     };
                     self.local_label(
                         a,
-                        &json!({"id":id,"generation":v["generation"],"label":label}),
+                        &json!({"ids":ids,"generation":v["generation"],"label":label}),
                     )?;
                 }
                 SnoozeDay | SnoozeWeek => {
                     let days = if step == SnoozeDay { 1 } else { 7 };
-                    self.snooze(
+                    let due = chrono::Utc::now().timestamp() + days * 86400;
+                    for row in targets {
+                        self.snooze(
                         a,
-                        &json!({"id":id,"generation":v["generation"],"previous":v["previousWake"],
-                        "due":chrono::Utc::now().timestamp()+days*86400}),
+                        &json!({"id":row["id"],"generation":v["generation"],"previous":row["previousWake"],"due":due}),
                     )?;
+                    }
                 }
                 Read | Unread | Star | Unstar | Archive => provider(&step.request(v))?,
             }
         }
-        Ok(json!({"updated":1,"generation":v["generation"]}))
+        Ok(json!({"updated":targets.len(),"generation":v["generation"]}))
     }
 }
 
@@ -298,6 +324,32 @@ fn plugins() -> Vec<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selection_checks_every_target_before_changing_mail() {
+        let p = sync::fixtures::profile();
+        p.pull("a", &mut sync::fixtures::complete("Desk")).unwrap();
+        p.db.execute("INSERT INTO headers SELECT a,'second',received,sender,subject,unread,labels FROM headers WHERE a='a' AND id='same'",[]).unwrap();
+        let mut v = json!({"action":"macro-save","macro":{"name":"File","source":"user","steps":["studio"]},"generation":p.generation("a").unwrap(),"approved":true,
+          "ids":["same","second"],"targets":[{"id":"same","previousLabel":""},{"id":"second","previousLabel":"Travel"}]});
+        p.manage_macros("a", &v).unwrap();
+        v["action"] = json!("macro");
+        assert_eq!(p.edit("a", &v), Err(Error::Stale));
+        v["targets"][1]["previousLabel"] = json!("");
+        let mut dup = v.clone();
+        dup["ids"][1] = json!("same");
+        assert_eq!(p.edit("a", &dup), Err(Error::Invalid));
+        dup["targets"][1]["id"] = json!("same");
+        assert_eq!(p.edit("a", &dup), Err(Error::Invalid));
+        assert_eq!(p.edit("a", &v).unwrap()["updated"], 2);
+        assert_eq!(
+            p.db.query_row("SELECT count(*) FROM local_labels WHERE a='a'", [], |r| r
+                .get::<_, i64>(
+                0
+            ))
+            .unwrap(),
+            2
+        );
+    }
     #[test]
     fn recordings_require_current_definition_and_explicit_approval() {
         let p = sync::fixtures::profile();
