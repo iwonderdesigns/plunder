@@ -6,6 +6,7 @@ import "controls"
 ScrollView {
     id: pane
     required property var commands
+    readonly property Flickable viewport: contentItem as Flickable
     property var target: null
     property string candidate: ""
     property string error: ""
@@ -15,7 +16,8 @@ ScrollView {
     readonly property var labels: ({
         "mailbox.search": qsTr("Search mail"), "window.back": qsTr("Go back"),
         "message.archive": qsTr("Archive"), "message.star": qsTr("Star"),
-        "message.reply": qsTr("Reply")
+        "message.reply": qsTr("Reply"), "draft.new": qsTr("New message"),
+        "message.read": qsTr("Toggle read status")
     })
     function name(command) { return labels[command.commandId] ?? command.description }
     function caps(sequence) {
@@ -32,14 +34,14 @@ ScrollView {
         target = command
     }
     function apply(reassign) {
-        if (candidate && !error && commands.assign(target, candidate, reassign)) cancel()
+        if (!error && commands.assign(target, candidate, reassign)) cancel()
     }
     function record(event) {
         if (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab) return
         event.accepted = true
         if (event.isAutoRepeat || [Qt.Key_Shift, Qt.Key_Control, Qt.Key_Meta, Qt.Key_Alt].includes(event.key)) return
         if (event.key === Qt.Key_Escape) { cancel(); return }
-        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { apply(false); return }
+        if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter) { if (candidate) apply(false); return }
         if (event.key === Qt.Key_Backspace) {
             candidate = ""
             error = ""
@@ -70,7 +72,7 @@ ScrollView {
     onRecordingChanged: commands.recording = recording
     onVisibleChanged: {
         cancel()
-        if (visible) contentItem.contentY = 0
+        if (visible && viewport) viewport.contentY = 0
     }
     clip: true
     contentWidth: availableWidth
@@ -232,11 +234,19 @@ ScrollView {
                 }
             }
         }
-        onHeightChanged: if (editing) Qt.callLater(reveal)
-        onYChanged: if (editing) Qt.callLater(reveal)
+        // A resize can stack controls or shrink the viewport without
+        // changing keyboard focus. Keep the current binding in view.
+        readonly property bool tracking: editing || field.activeFocus
+        onHeightChanged: if (tracking) Qt.callLater(reveal)
+        onYChanged: if (tracking) Qt.callLater(reveal)
+        Connections {
+            target: pane
+            enabled: row.tracking
+            function onAvailableHeightChanged() { Qt.callLater(row.reveal) }
+        }
         function reveal() {
             if (!pane.visible) return
-            const scroll = pane.contentItem
+            const scroll = pane.viewport
             const bottom = y + height + 12
             if (bottom > scroll.contentY + scroll.height) scroll.contentY = bottom - scroll.height
             if (y < scroll.contentY) scroll.contentY = y
@@ -251,8 +261,18 @@ ScrollView {
         Item { implicitHeight: 16 }
         SettingRow {
             label: qsTr("Preset")
-            help: pane.commands.presetNames[pane.commands.preset] === "Outlook"
-                ? qsTr("Ctrl+Q marks read. Ctrl+U marks unread. Quit from the menu.") : ""
+            help: {
+                switch (pane.commands.presetName) {
+                case "Outlook": return pane.commands.mac
+                    ? qsTr("Command+T marks read. Option+Command+T opens a tab.")
+                    : qsTr("Ctrl+Q marks read. Ctrl+U marks unread. Quit from the menu.")
+                case "Gmail": return qsTr("X selects a message. # moves it to Trash.")
+                case "Apple Mail": return pane.commands.mac
+                    ? qsTr("Shift+Command+F forwards mail. Delete moves it to Trash.")
+                    : qsTr("Use Ctrl for Command. Backspace moves mail to Trash.")
+                default: return ""
+                }
+            }
             Select {
                 id: preset
                 objectName: "shortcutPreset"
@@ -276,7 +296,7 @@ ScrollView {
                 text: qsTr("Single-key shortcuts")
                 objectName: "singleKeys"
                 checked: pane.commands.singleKeys
-                onToggled: pane.commands.singleKeys = checked
+                onToggled: pane.commands.toggleSingleKeys(checked)
             }
         }
         Divider { Layout.topMargin: 13 }
@@ -297,6 +317,20 @@ ScrollView {
         BindingRow { command: pane.commands.archive }
         Divider {}
         BindingRow { command: pane.commands.star }
+        Divider {}
+        BindingRow { command: pane.commands.replyAll }
+        Divider {}
+        BindingRow { command: pane.commands.forward }
+        Divider {}
+        BindingRow { command: pane.commands.toggleSelection }
+        Divider {}
+        BindingRow { command: pane.commands.trash }
+        Divider {}
+        BindingRow { command: pane.commands.read }
+        Divider {}
+        BindingRow { command: pane.commands.markRead }
+        Divider {}
+        BindingRow { command: pane.commands.markUnread }
         Header { visible: pane.commands.pluginCommands.length > 0; text: qsTr("Plugins") }
         BindingRow { command: pane.commands.followUp; visible: command.registered }
         BindingRow { command: pane.commands.checkDraft; visible: command.registered }
@@ -305,6 +339,7 @@ ScrollView {
             Layout.alignment: Qt.AlignRight
             Layout.bottomMargin: 14
             objectName: "restoreShortcuts"
+            onActiveFocusChanged: if (activeFocus) pane.viewport.contentY = Math.max(0, pane.viewport.contentHeight - pane.viewport.height)
             text: qsTr("Restore defaults")
             framed: true
             onClicked: confirm.ask(0, true)

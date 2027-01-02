@@ -1944,6 +1944,72 @@ esac
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
   }
 
+  void mailPresets() {
+    Desktop app;
+    QVERIFY(app.open());
+    app.win->resize(1100, 800);
+    auto *commands = app.win->property("commands").value<QObject *>();
+    auto sequence = [&](const char *name) {
+      return commands->property(name).value<QObject *>()->property("sequence").toString();
+    };
+    auto select = [&](int index) {
+      app.call("preferences");
+      QTRY_VERIFY(app.popupVisible("preferencesSheet"));
+      for (int i = 0; i < 2; ++i) QTest::keyClick(app.win, Qt::Key_Tab, Qt::ControlModifier);
+      auto *preset = app.item("shortcutPreset");
+      QTRY_VERIFY(preset->isVisible());
+      preset->forceActiveFocus();
+      while (preset->property("currentIndex").toInt() < index) {
+        const auto previous = preset->property("currentIndex").toInt();
+        QTest::keyClick(app.win, Qt::Key_Down);
+        QTRY_COMPARE(preset->property("currentIndex").toInt(), previous + 1);
+      }
+      if (const auto dir = qEnvironmentVariable("PLUNDER_SAFE_CAPTURE"); !dir.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(app.win->grabWindow().save(dir + "/" + preset->property("currentText").toString() + ".png"));
+      }
+      QTest::keyClick(app.win, Qt::Key_Escape);
+      QTRY_VERIFY(app.win->property("navigating").toBool());
+    };
+    const auto initial = app.ids();
+    select(1);
+    QCOMPARE(sequence("forward"), "F");
+    QCOMPARE(sequence("replyAll"), "A");
+    QTest::keyClick(app.win, Qt::Key_U, Qt::ShiftModifier);
+    QTRY_VERIFY(app.current("unread").toBool());
+    QTest::keyClick(app.win, Qt::Key_I, Qt::ShiftModifier);
+    QTRY_VERIFY(!app.current("unread").toBool());
+    QTRY_VERIFY(app.win->property("sampleSelection").value<QObject *>()->property("available").toBool());
+    QTest::keyClick(app.win, Qt::Key_X);
+    QTest::keyClick(app.win, Qt::Key_J);
+    QTest::keyClick(app.win, Qt::Key_X);
+    QTRY_COMPARE(app.win->property("sampleSelection").value<QObject *>()->property("count").toInt(), 2);
+    QTest::keyClick(app.win, Qt::Key_NumberSign, Qt::ShiftModifier);
+    QTRY_COMPARE(app.ids().size(), initial.size() - 2);
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(app.ids(), initial);
+    select(3);
+#ifdef Q_OS_LINUX
+    QCOMPARE(sequence("forward"), "Ctrl+F");
+    QTest::keyClick(app.win, Qt::Key_Delete);
+    QTRY_COMPARE(app.ids().size(), initial.size() - 1);
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    QTRY_COMPARE(app.ids(), initial);
+#endif
+    select(4);
+    QCOMPARE(sequence("forward"), "Ctrl+Shift+F");
+    QCOMPARE(sequence("replyAll"), "Ctrl+Shift+R");
+    const auto unread = app.current("unread");
+    QTest::keyClick(app.win, Qt::Key_U, Qt::ControlModifier | Qt::ShiftModifier);
+    QTRY_VERIFY(app.current("unread") != unread);
+    Desktop reopened;
+    reopened.layoutPath = app.layoutPath;
+    QVERIFY(reopened.open());
+    QCOMPARE(reopened.win->property("commands").value<QObject *>()->property("presetName").toString(), "Apple Mail");
+    QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
+    QVERIFY2(reopened.errors.isEmpty(), qPrintable(reopened.errors.join('\n')));
+  }
+
   void outlookShortcuts() {
 #ifndef Q_OS_LINUX
     QSKIP("Ctrl+Q is a native menu shortcut on macOS");
@@ -2374,6 +2440,10 @@ esac
     QCOMPARE(app.current("starred"), starred);
     QCOMPARE(app.ids(), initial);
     QTRY_COMPARE(archive->width(), 170.0);
+    if (const auto dir = qEnvironmentVariable("PLUNDER_SAFE_CAPTURE"); !dir.isEmpty()) {
+      QTest::qWait(100);
+      QVERIFY(app.win->grabWindow().save(dir + "/conflict.png"));
+    }
     key(Qt::Key_Return);
     QCOMPARE(sequence("archive"), QString("E"));
     key(Qt::Key_Escape);
@@ -2409,6 +2479,13 @@ esac
     key(Qt::Key_S);
     key(Qt::Key_Return);
     QTRY_COMPARE(sequence("star"), QString("G, S"));
+    {
+      Desktop other;
+      other.layoutPath = app.layoutPath;
+      QVERIFY(other.open(false, nullptr, true));
+      auto *saved = other.win->property("commands").value<QObject *>();
+      QCOMPARE(saved->property("star").value<QObject *>()->property("sequence").toString(), "G, S");
+    }
     key(Qt::Key_Escape);
     QTRY_VERIFY(app.win->property("navigating").toBool());
     key(Qt::Key_G);
@@ -2443,13 +2520,26 @@ esac
     QCOMPARE(app.win->property("position"), position);
     open();
     QCOMPARE(app.ids(), initial);
-    app.click("restoreShortcuts");
+    {
+      Desktop other;
+      other.layoutPath = app.layoutPath;
+      QVERIFY(other.open(false, nullptr, true));
+      auto *saved = other.win->property("commands").value<QObject *>();
+      QVERIFY(!saved->property("singleKeys").toBool());
+      QCOMPARE(saved->property("star").value<QObject *>()->property("assigned").toString(), "S");
+    }
+    app.item("restoreShortcuts")->forceActiveFocus(Qt::TabFocusReason);
+    key(Qt::Key_Space);
     QTRY_VERIFY(app.item("confirmShortcuts")->isVisible());
     app.click("confirmShortcuts");
     QTRY_COMPARE(sequence("compose"), QString("Ctrl+N"));
     QCOMPARE(sequence("archive"), QString("E"));
+    auto *readToggle = app.item("binding-message.read");
+    readToggle->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(readToggle->mapToScene({0, readToggle->height()}).y() <= app.win->height());
     app.win->resize(640, 480);
     QTRY_VERIFY(archive->mapToScene({0, 0}).x() < 150);
+    QTRY_VERIFY(readToggle->mapToScene({0, readToggle->height()}).y() <= app.win->height());
     archive->forceActiveFocus();
     key(Qt::Key_Return);
     key(Qt::Key_S);
@@ -5292,7 +5382,15 @@ esac
     app.win->setProperty("unified", false);
     app.win->resize(1440, 1024);
     capture("Sync-First");
-    QTest::keyClick(app.win, Qt::Key_N, Qt::ControlModifier);
+    auto *commands = app.win->property("commands").value<QObject *>();
+    QVERIFY(QMetaObject::invokeMethod(commands, "restore", Q_ARG(QVariant, 1), Q_ARG(QVariant, false)));
+    QTest::keyClick(app.win, Qt::Key_X);
+    QTRY_VERIFY(live->property("selecting").toBool());
+    QVERIFY(!commands->property("trash").value<QObject *>()->property("enabled").toBool());
+    QTest::keyClick(app.win, Qt::Key_X);
+    QTRY_VERIFY(!live->property("selecting").toBool());
+    QTest::keyClick(app.win, Qt::Key_C);
+    QVERIFY(QMetaObject::invokeMethod(commands, "restore", Q_ARG(QVariant, 0), Q_ARG(QVariant, false)));
     QTRY_VERIFY(app.item("draftTo")->hasActiveFocus());
     QVERIFY(app.providers.syncing());
     QTest::keyClick(app.win, Qt::Key_Escape);
@@ -6240,7 +6338,7 @@ switch (process.argv[3]) {
    emit({...account,offset:0,total:1,headers:[{...account,id:'one',sender:'Maya Chen',
      subject:'Winter field notes',received:1798472520,gmail:true,inbox:!fs.existsSync('archived')}]})
    break
- case 'desktop-read': input(); emit({text:'Here are the proofs.',files}); break
+ case 'desktop-read': input(); emit({text:'Here are the proofs.',reply:'maya@example.invalid',cc:'proof@example.invalid',files}); break
  case 'edit': {
    const {action}=input()
    fs.appendFileSync('moves', action+'\n')
@@ -6307,7 +6405,26 @@ switch (process.argv[3]) {
     QVERIFY(moves.open(QIODevice::ReadOnly));
     QCOMPARE(moves.readAll(), "archive\ninbox\n");
     QTRY_VERIFY(app.item("liveForward")->isEnabled());
-    app.click("liveForward");
+    auto *commands = app.win->property("commands").value<QObject *>();
+    QVERIFY(QMetaObject::invokeMethod(commands,"restore",Q_ARG(QVariant,1),Q_ARG(QVariant,false)));
+    app.item("liveSearch")->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_X);
+    QTest::keyClick(app.win, Qt::Key_F);
+    QTest::keyClick(app.win, Qt::Key_A);
+    QCOMPARE(app.item("liveSearch")->property("text").toString(), "xfa");
+    QVERIFY(!app.popupVisible("draftEditor"));
+    app.item("liveSearch")->setProperty("text", "");
+    list->forceActiveFocus();
+    QTest::keyClick(app.win, Qt::Key_A);
+    QTRY_VERIFY(app.item("draftBody")->hasActiveFocus());
+    QCOMPARE(app.item("draftCc")->property("text").toString(), "proof@example.invalid");
+    QTest::keyClick(app.win, Qt::Key_F);
+    QCOMPARE(app.item("draftBody")->property("text").toString(), "f");
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(app.item("discardDraft")->isVisible());
+    app.click("discardDraft");
+    QTRY_VERIFY(!app.popupVisible("draftEditor") && !app.providers.busy() && app.item("liveForward")->isEnabled());
+    QTest::keyClick(app.win, Qt::Key_F);
     auto *include = app.item("includeOriginalFiles");
     auto *omit = app.item("omitOriginalFiles");
     auto *to = app.item("draftTo");

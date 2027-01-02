@@ -76,7 +76,12 @@ Item {
         pages = pages.filter((p,i) => i !== active)
         activate(Math.min(active, pages.length - 1))
     }
-    Shortcut { sequence: "Ctrl+T"; enabled: tabs.available; onActivated: tabs.add() }
+    // Command+T marks mail read in Outlook for Mac.
+    Shortcut {
+        sequence: Qt.platform.os === "osx" && tabs.app.commands.presetName === "Outlook" ? "Ctrl+Alt+T" : "Ctrl+T"
+        enabled: tabs.available
+        onActivated: tabs.add()
+    }
     Shortcut { sequence: "Ctrl+Tab"; enabled: tabs.available && tabs.visible; onActivated: tabs.activate((tabs.active + 1) % tabs.pages.length) }
     Shortcut { sequence: "Ctrl+Shift+W"; enabled: tabs.available && tabs.visible; onActivated: tabs.remove() }
     Row {

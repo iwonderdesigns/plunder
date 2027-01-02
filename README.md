@@ -99,7 +99,7 @@ Both copies of `plunderd` use the same signature. The build caches the signed he
 
 Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. The layout stays in place with bars over names, subjects and text, and connected accounts are numbered. Times, labels and unread counts stay visible. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
 
-Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
+Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. With the Outlook preset on Mac, **Option+Command+T** opens a new tab. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
 
 Click a conversation to select it alone. Hold Shift and press Up or Down to extend or shrink the range from that conversation. Shift+click or press and hold another row to select everything between the two, including both ends. Command+click (Ctrl+click on Linux) adds or removes individual conversations. In selection mode, click a checkbox or press Space to toggle a row.
 
@@ -117,7 +117,19 @@ In connected mail, select an account to see **All mail**. Archiving removes the 
 
 The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. On macOS, the system menu bar uses those actions. On Linux, press **F10** or choose **More → Application menu**. F10 also works from the list when the reader is hidden. **Ctrl+W** (Command+W on Mac) closes the window and checks for unsaved edits. **Quit Plunder** stops the shared service. On Linux, **Ctrl+Q** asks before the first keyboard quit in a profile. Press Escape to keep Plunder running. After you confirm, the shortcut quits immediately. Choosing Quit from the menu or tray still quits immediately. Mailbox shortcuts pause while a menu, drawer or sheet has focus.
 
-In **Preferences → Shortcuts**, choose Plunder, Gmail or Vim. Gmail and Vim change search, compose and reply. Linux also offers an Outlook preset that assigns **Ctrl+Q** to Mark read and **Ctrl+U** to Mark unread. Use the menu or tray to quit with that preset. Plunder remembers the preset for this profile. Custom bindings and the single-key switch apply to the current window.
+In **Preferences → Shortcuts**, choose Plunder, Gmail, Vim, Outlook or Apple Mail. Changes apply immediately in this window. New windows in the same profile remember your preset, custom bindings and single-key setting. Press **?** in the mailbox to check the active shortcuts.
+
+| Preset | Search | Reply all | Forward | Archive | Trash | Read / unread |
+| --- | --- | --- | --- | --- | --- | --- |
+| Gmail | / | A | F | E | # | Shift+I / Shift+U |
+| Outlook on Linux | Ctrl+E | Ctrl+Shift+R | Ctrl+F | Backspace | Delete | Ctrl+Q / Ctrl+U |
+| Outlook on Mac | Option+Command+F | Shift+Command+R | Command+J | Control+E | Delete | Command+T / Shift+Command+T |
+| Apple Mail on Linux | Ctrl+Alt+F | Ctrl+Shift+R | Ctrl+Shift+F | Ctrl+Alt+A | Backspace | Ctrl+Shift+U toggles |
+| Apple Mail on Mac | Option+Command+F | Shift+Command+R | Shift+Command+F | Control+Command+A | Delete | Shift+Command+U toggles |
+
+Gmail also uses **C** to compose, **R** to reply and **X** to toggle the focused row in a selection. With Outlook on Linux, **Insert** toggles the star. Use the menu or tray to quit. With Apple Mail, Forward takes the default Follow up shortcut. You can give Follow up a different binding in the Plugins section.
+
+Reply all and Forward use an open message in connected mail. Reply all needs additional recipients. Forward keeps the attachment review. Trash moves mail to Trash and never permanently deletes it. In search fields, typing and deletion edit your query.
 
 Select a binding to record a letter, number, slash, a supported modified key or two unmodified keys in sequence. Enter applies, Backspace retries and Esc cancels. Reassigning a shortcut explicitly clears the conflicting binding. Reset one changed binding or restore all defaults. Esc stays reserved for going back.
 
@@ -460,7 +472,7 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
 - Choosing a color for a connected account. Colors are currently assigned in account order (section 3)
-- A separate Preferences window, additional account settings, a theme editor, saved appearance preferences and saved shortcut overrides (section 2)
+- A separate Preferences window, additional account settings, a theme editor and saved appearance preferences (section 2)
 
 Update this list when you build one of them.
 

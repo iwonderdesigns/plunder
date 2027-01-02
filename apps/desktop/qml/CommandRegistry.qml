@@ -19,8 +19,29 @@ Item {
     property bool singleKeys: true
     property int preset: 0
     property var overrides: ({})
-    readonly property var presetNames: Qt.platform.os === "linux"
-        ? ["Plunder", "Gmail", "Vim", "Outlook"] : ["Plunder", "Gmail", "Vim"]
+    readonly property bool mac: Qt.platform.os === "osx"
+    readonly property var presetNames: Object.keys(presets)
+    readonly property string presetName: presetNames[preset]
+    readonly property var presets: ({
+        "Plunder": {},
+        "Gmail": {"mailbox.search": "/", "draft.new": "C", "message.reply": "R",
+            "message.replyAll": "A", "message.forward": "F", "message.select": "X",
+            "message.trash": "#", "message.markRead": "Shift+I", "message.markUnread": "Shift+U"},
+        "Vim": {"mailbox.search": "/", "draft.new": "M", "message.reply": "R"},
+        "Outlook": mac ? {
+            "mailbox.search": "Ctrl+Alt+F", "message.replyAll": "Ctrl+Shift+R", "message.forward": "Ctrl+J",
+            "message.archive": "Meta+E", "message.trash": "Backspace",
+            "message.markRead": "Ctrl+T", "message.markUnread": "Ctrl+Shift+T"
+        } : {
+            "mailbox.search": "Ctrl+E", "message.replyAll": "Ctrl+Shift+R", "message.forward": "Ctrl+F",
+            "message.archive": "Backspace", "message.trash": "Del", "message.star": "Ins",
+            "application.quit": "", "message.markRead": "Ctrl+Q", "message.markUnread": "Ctrl+U"
+        },
+        "Apple Mail": {"mailbox.search": "Ctrl+Alt+F", "message.replyAll": "Ctrl+Shift+R",
+            "message.forward": "Ctrl+Shift+F", "message.read": "Ctrl+Shift+U",
+            "message.archive": mac ? "Meta+Ctrl+A" : "Ctrl+Alt+A", "message.trash": "Backspace",
+            "plugin.follow-ups.remind": ""}
+    })
     Loader {
         id: shortcutStorage
         readonly property Settings settings: item as Settings
@@ -29,16 +50,35 @@ Item {
         onLoaded: {
             const index = registry.presetNames.indexOf(settings.value("preset", "Plunder"))
             registry.preset = Math.max(0, index)
+            registry.singleKeys = settings.value("singleKeys", true)
+            try {
+                const saved = JSON.parse(settings.value("overrides", "{}"))
+                const bindings = {}
+                for (const [id, keys] of Object.entries(saved)) {
+                    if (typeof keys === "string" && registry.configurable.some(c => c.commandId === id))
+                        bindings[id] = keys
+                }
+                registry.overrides = bindings
+            } catch (_) {
+                registry.overrides = {}
+            }
         }
     }
-    readonly property var presets: [
-        {},
-        {"mailbox.search": "/", "draft.new": "C", "message.reply": "R"},
-        {"mailbox.search": "/", "draft.new": "M", "message.reply": "R"},
-        {"application.quit": "", "message.markRead": "Ctrl+Q", "message.markUnread": "Ctrl+U"}
-    ]
+    function persist() {
+        const settings = shortcutStorage.settings
+        if (!settings) return
+        settings.setValue("preset", presetName)
+        settings.setValue("singleKeys", singleKeys)
+        settings.setValue("overrides", JSON.stringify(overrides))
+        settings.sync()
+    }
+    function toggleSingleKeys(enabled) {
+        singleKeys = enabled
+        persist()
+    }
     function keyLabels(sequence) {
-        return sequence.split(", ").map(key => key.split("+").join(" ")).join(" → ")
+        const labels = sequence.split(", ").map(key => key.split("+").join(" ")).join(" → ")
+        return mac ? labels.replace(/Meta/g, "Control").replace(/Alt/g, "Option") : labels
     }
     function conflicts(target, sequence) {
         if (!sequence) return []
@@ -56,14 +96,14 @@ Item {
         if (sequence === target.standard) delete next[target.commandId]
         else next[target.commandId] = sequence
         overrides = next
+        persist()
         return true
     }
     function restore(index, resetSingleKeys = false) {
         overrides = {}
         preset = index
-        shortcutStorage.settings?.setValue("preset", presetNames[index])
-        shortcutStorage.settings?.sync()
         if (resetSingleKeys) singleKeys = true
+        persist()
     }
     function keyboardQuit() {
         if (Qt.platform.os === "linux" && shortcutStorage.settings?.value("keyboardQuit") !== "confirmed")
@@ -84,9 +124,10 @@ Item {
         property bool registered: true
         readonly property bool plugin: commandId.startsWith("plugin.")
         property string defaultSequence: ""
-        readonly property string standard: registry.presets[registry.preset][commandId] ?? defaultSequence
+        readonly property string standard: registry.presets[registry.presetName][commandId] ?? defaultSequence
         readonly property string assigned: registry.overrides[commandId] ?? standard
-        readonly property bool singleKey: assigned.split(", ")[0].length === 1
+        readonly property bool singleKey: assigned.split(", ")[0].replace(/^Shift\+/, "").length === 1 ||
+            ["Backspace", "Del", "Ins"].includes(assigned)
         // An existing user binding wins if a plugin returns after being disabled.
         property bool shortcutActive: true
         readonly property string sequence: registered && shortcutActive && (registry.singleKeys || !singleKey)
@@ -97,12 +138,16 @@ Item {
         // A native menu registers its own key equivalent. Keep unmodified
         // and multi-stroke sequences here for focus and repeat handling.
         readonly property bool nativeKey: !plugin && registry.app.nativeMenus && sequence.startsWith("Ctrl+")
-        readonly property bool available: !registry.app.masked && !registry.app.locked && !registry.recording && enabled && (scope === "editor" || scope === "application"
+        readonly property bool typing: registry.app.connectedMail.searchFocused &&
+            (singleKey || commandId.startsWith("message."))
+        readonly property bool available: !registry.app.masked && !registry.app.locked && !registry.recording && !typing && enabled && (scope === "editor" || scope === "application"
             || (registry.app.navigating && !registry.app.activeFocusItem?.inputMethodComposing))
         readonly property Shortcut binding: Shortcut {
-            sequence: command.sequence
+            // Some layouts deliver the number sign with Shift still set.
+            // Match the character, never a particular physical number key.
+            sequences: command.sequence === "#" ? ["#", "Shift+#"] : [command.sequence]
             autoRepeat: command.repeat
-            enabled: command.available && !(command.singleKey && registry.app.connectedMail.searchFocused) && !command.nativeKey && !!command.sequence
+            enabled: command.available && !command.nativeKey && !!command.sequence
                 && (command.scope === "mailbox" || command.scope === "application")
             onActivated: {
                 if (command === registry.quit) registry.keyboardQuit()
@@ -168,34 +213,54 @@ Item {
     readonly property Command trash: Command {
         commandId: "message.trash"
         text: qsTr("Move to trash")
-        enabled: registry.app.connected ? registry.app.connectedMail.canTrash : registry.selected && !registry.draft && registry.mail?.folder !== "trash"
-        onTriggered: registry.app.perform("trash")
+        readonly property var live: registry.app.connectedMail
+        readonly property var sample: registry.app.sampleSelection
+        enabled: registry.app.connected ? (live.selecting ? live.batchTrash && !live.busy && !live.service.editBusy : live.canTrash)
+            : registry.selecting ? sample.available && sample.count > 0 && sample.picked.every(m => m.folder !== "trash")
+            : registry.selected && !registry.draft && registry.mail?.folder !== "trash"
+        onTriggered: {
+            if (!registry.selecting) registry.app.perform("trash")
+            else if (registry.app.connected) live.bulk("trash")
+            else sample.apply("trash")
+        }
     }
     readonly property Command read: Command {
         commandId: "message.read"
-        text: registry.mail?.unread ? qsTr("Mark read") : qsTr("Mark unread")
-        enabled: registry.selected && !registry.draft
-        onTriggered: registry.app.perform("read")
+        text: registry.hasUnread ? qsTr("Mark read") : qsTr("Mark unread")
+        enabled: registry.canSetRead
+        onTriggered: registry.setRead(!registry.hasUnread)
     }
     // Outlook uses two one-way shortcuts. The menu keeps its read toggle.
     function setRead(unread) {
+        if (selecting) {
+            if (app.connected) app.connectedMail.bulk(unread ? "unread" : "read")
+            else app.sampleSelection.apply({unread})
+            return
+        }
         if (!mail || !!mail.unread === unread) return
         if (app.connected) app.connectedMail.enqueueEdit(mail, {action: unread ? "unread" : "read"})
         else app.perform("read")
     }
-    readonly property bool canSetRead: app.connected
-        ? !!app.connectedMail.archiveTarget?.writable && !app.connectedMail.archiveTarget?.pending && !app.connectedMail.operation
-        : selected && !draft
+    readonly property var picked: app.connected ? app.connectedMail.picked : app.sampleSelection.picked
+    readonly property bool hasUnread: selecting ? picked.some(m => m.unread) : !!mail?.unread
+    readonly property bool hasRead: selecting ? picked.some(m => !m.unread) : !!mail && !mail.unread
+    readonly property bool canSetRead: {
+        const live = app.connectedMail
+        if (selecting) return app.connected ? live.batchWritable && !live.busy && !live.service.editBusy
+                                            : app.sampleSelection.available && picked.length > 0
+        return app.connected ? !!live.archiveTarget?.writable && !live.archiveTarget.pending && !live.operation
+                             : selected && !draft
+    }
     readonly property Command markRead: Command {
         commandId: "message.markRead"
         text: qsTr("Mark read")
-        enabled: registry.canSetRead && !!registry.mail?.unread
+        enabled: registry.canSetRead && registry.hasUnread
         onTriggered: registry.setRead(false)
     }
     readonly property Command markUnread: Command {
         commandId: "message.markUnread"
         text: qsTr("Mark unread")
-        enabled: registry.canSetRead && !registry.mail?.unread
+        enabled: registry.canSetRead && registry.hasRead
         onTriggered: registry.setRead(true)
     }
     readonly property Command label: Command {
@@ -265,6 +330,28 @@ Item {
         defaultSequence: "Ctrl+R"
         enabled: !registry.editor.minimized && (registry.app.connected ? registry.app.connectedMail.canRespond : registry.selected)
         onTriggered: registry.app.compose(true)
+    }
+    readonly property Command replyAll: Command {
+        commandId: "message.replyAll"
+        text: qsTr("Reply all")
+        enabled: registry.app.connected && registry.app.connectedMail.canRespond && !!registry.app.connectedMail.copies
+        onTriggered: registry.app.connectedMail.respond("all")
+    }
+    readonly property Command forward: Command {
+        commandId: "message.forward"
+        text: qsTr("Forward")
+        enabled: registry.app.connected && registry.app.connectedMail.canRespond
+        onTriggered: registry.app.connectedMail.respond("forward")
+    }
+    readonly property Command toggleSelection: Command {
+        commandId: "message.select"
+        text: qsTr("Toggle selection")
+        enabled: registry.selectAll.enabled && !!registry.mail
+        onTriggered: {
+            const live = registry.app.connectedMail
+            if (registry.app.connected) live.selectRow(live.position, false, true)
+            else registry.app.sampleSelection.select(registry.app.position, false)
+        }
     }
     readonly property Command save: Command {
         commandId: "draft.save"
@@ -352,7 +439,9 @@ Item {
     }
     readonly property var pluginCommands: [followUp, checkDraft].filter(command => command.registered)
     readonly property var entries: [next, previous, open, star, archive, trash, read, markRead, markUnread, label,
-        removeLabel, undo, selectAll, search, compose, reply, save, preferences, updates, back, help, menu, lock, closeWindow, quit].concat(app.unified ? [sidebar] : [], pluginCommands)
-    readonly property var editable: [search, next, previous, compose, reply, archive, star].concat(pluginCommands)
+        removeLabel, undo, selectAll, toggleSelection, search, compose, reply, replyAll, forward, save, preferences, updates, back, help, menu, lock, closeWindow, quit].concat(app.unified ? [sidebar] : [], pluginCommands)
+    readonly property var configurable: [search, next, previous, compose, reply, replyAll, forward, archive, star,
+        toggleSelection, trash, read, markRead, markUnread, followUp, checkDraft]
+    readonly property var editable: configurable.filter(command => command.registered)
     readonly property var shortcuts: entries.filter(command => command.sequence)
 }

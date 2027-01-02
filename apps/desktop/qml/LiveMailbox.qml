@@ -742,7 +742,7 @@ Pane {
     readonly property bool canEdit: canLabel && !!current?.writable && !current.pending
     readonly property bool canArchive: !!archiveTarget?.writable && !archiveTarget.pending &&
         (!!archiveTarget.gmail || !!archiveTarget.canArchive) && !archiveTarget.trash
-    readonly property bool canTrash: canEdit && (!!current.gmail || !!current.canTrash) && !current.trash
+    readonly property bool canTrash: rowWritable(archiveTarget) && (!!archiveTarget.gmail || !!archiveTarget.canTrash) && !archiveTarget.trash
     readonly property var sender: unified ? (current ?? service?.accounts[0]) : {account, generation}
     readonly property bool canCompose: !selecting && !!sender?.generation && operation !== "draft" && !composer.minimized
     function newDraft() {
@@ -912,9 +912,9 @@ Pane {
             return
         }
         if (action === "star") { starRow(archiveTarget); return }
+        if (action === "trash" && canTrash) { enqueueEdit(archiveTarget, {action}); return }
         if (!canEdit) return
         if (action === "read") edit(current.unread ? "read" : "unread")
-        if (action === "trash" && canTrash) edit("trash")
     }
     function reveal() {
         if (!visible || !app.navigating) return
@@ -2711,15 +2711,15 @@ Pane {
                     Tool {
                         objectName: "liveReplyAll"
                         visible: !!live.copies
-                        text: qsTr("Reply all")
+                        action: live.app.commands.replyAll
+                        showKeys: false
                         framed: true
-                        onClicked: live.respond("all")
                     }
                     Tool {
                         objectName: "liveForward"
-                        text: qsTr("Forward")
+                        action: live.app.commands.forward
+                        showKeys: false
                         framed: true
-                        onClicked: live.respond("forward")
                     }
                 }
             }
