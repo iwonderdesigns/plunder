@@ -17,6 +17,7 @@ mod drafts;
 mod edits;
 mod extract;
 mod images;
+mod imap_delta;
 mod imap_gmail;
 mod imap_sent;
 #[cfg(test)]
@@ -26,6 +27,7 @@ mod mailbox;
 mod pages;
 mod policy;
 mod query;
+mod quota;
 mod reader;
 mod reminders;
 mod search;
@@ -51,6 +53,7 @@ enum Error {
     Invalid,
     Offline,
     Authorization,
+    SessionExpired,
     Throttled(u64),
     Missing,
     Stale,
@@ -151,6 +154,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS command_settings(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,generation TEXT NOT NULL,scope TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS alert_rules(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,mode TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS policies(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,rules TEXT,due INTEGER);
+ CREATE TABLE IF NOT EXISTS gmail_budgets(identity TEXT COLLATE NOCASE,project TEXT,token TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),PRIMARY KEY(identity,project));
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
  CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
@@ -221,6 +225,11 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS edit_undo(a TEXT,id TEXT,generation TEXT NOT NULL,batch TEXT NOT NULL,
     inverse TEXT NOT NULL,expected TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE,
     FOREIGN KEY(a) REFERENCES edit_grants ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS sync_touched(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,PRIMARY KEY(a,id));
+ CREATE TABLE IF NOT EXISTS sync_conflicts(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS imap_marks(a TEXT REFERENCES accounts ON DELETE CASCADE,archive INTEGER,prefix TEXT,seq TEXT,offset INTEGER,PRIMARY KEY(a,archive));
+ CREATE TABLE IF NOT EXISTS imap_skipped(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,policy TEXT,PRIMARY KEY(a,id));
+ CREATE TABLE IF NOT EXISTS role_cache(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,generation TEXT,epoch INTEGER,expires INTEGER);
  CREATE TABLE IF NOT EXISTS pending_edits(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS stars(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
@@ -230,6 +239,8 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS reader_html(a TEXT,id TEXT,document TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_sheets(a TEXT,id TEXT,sheet TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS part_refs(a TEXT,id TEXT,generation TEXT,refs TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES manifests ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS download_keys(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,salt BLOB DEFAULT(randomblob(32)));
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
         if !cfg!(debug_assertions) {
             submission::migrate_release_outbox(&db)?;
@@ -315,11 +326,23 @@ impl Profile {
         if !remove {
             self.access(a, false)?;
         }
+        let mut forgotten = Vec::new();
+        if remove {
+            forgotten=tx.prepare("DELETE FROM gmail_budgets WHERE NOT EXISTS(
+                SELECT 1 FROM accounts WHERE accounts.identity=gmail_budgets.identity COLLATE NOCASE) RETURNING token")?
+                .query_map([],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<_>>()?;
+        }
         match self.entry(a)?.delete() {
             Ok(()) | Err(plunder_secrets::Error::NoEntry) => (),
             _ => return Err(Error::Storage),
         }
         tx.commit()?;
+        for token in forgotten {
+            if token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let _ =
+                    std::fs::remove_file(Path::new(&self.namespace).join(format!("quota-{token}")));
+            }
+        }
         Ok(())
     }
     fn setup(&self, a: &str, existing: bool) -> Result<()> {
@@ -581,13 +604,13 @@ impl Profile {
             }
             ["viewed", a] if valid(a) => {
                 let input = Self::input()?;
-                let _guard = self.edit_barrier(false)?;
+                let _writer =
+                    lock_profile(Path::new(&self.namespace), &["edit", a]).map_err(offline)?;
                 println!("{}", self.viewed(a, &input)?);
                 Ok(())
             }
             ["local-label", a] if valid(a) => {
                 let input = Self::input()?;
-                let _guard = self.edit_barrier(false)?;
                 println!("{}", self.local_label(a, &input)?);
                 Ok(())
             }

@@ -56,10 +56,12 @@ fn serve<T>(
             stream.set_nonblocking(false).unwrap();
             let (line, bytes) = request(&mut stream);
             if let Some((code, value)) = reply(&line, &bytes) {
-                let body = value.to_string();
+                let (mime,body)=if let Some(raw)=value["fixtureMultipart"].as_str(){
+                    ("multipart/mixed; boundary=fixture",raw.to_owned())
+                }else{("application/json",value.to_string())};
                 write!(
                     stream,
-                    "HTTP/1.1 {code} Fixture\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    "HTTP/1.1 {code} Fixture\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
                     body.len()
                 ).unwrap();
             }
@@ -1338,3 +1340,117 @@ fn mailbox_workers_reuse_authenticated_http_connections() {
         task.join().unwrap();
     }
 }
+
+#[test]
+fn gmail_quota_during_sync_preserves_access_and_resumes_from_last_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("mail.db");
+    let open = || Profile::open_keyed(&path, String::new(), &[3; 32]).unwrap();
+    let mut p = open();
+    p.db.execute_batch(
+        r#"INSERT INTO accounts VALUES('a','"Gmail"','a','connected');
+           INSERT INTO progress(a,state) VALUES('a','{"since":10}');"#,
+    )
+    .unwrap();
+    p.access("a", true).unwrap();
+    let generation = p.generation("a").unwrap();
+    let mut limited = false;
+    serve(
+        |line, _| {
+            if line.starts_with("GET /profile ") {
+                assert!(!limited);
+                return Some((200, json!({"historyId":"42"})));
+            }
+            if line.starts_with("GET /messages/one?") {
+                return Some((
+                    200,
+                    json!({"id":"one","internalDate":"12000","labelIds":["INBOX"]}),
+                ));
+            }
+            if line.starts_with("GET /history?") {
+                assert!(line.contains("startHistoryId=42"));
+                return Some((200, json!({"historyId":"43"})));
+            }
+            assert!(line.starts_with("GET /messages?"));
+            if !line.contains("pageToken=next") {
+                assert!(!limited);
+                return Some((
+                    200,
+                    json!({"messages":[{"id":"one"}],"nextPageToken":"next"}),
+                ));
+            }
+            if !limited {
+                // Hold page two while a second client browses the committed inbox.
+                let inbox = open().browse("a", 0, "inbox", "", false).unwrap();
+                assert_eq!(inbox["headers"][0]["id"], "one");
+                assert_eq!(inbox["headers"][0]["writable"], true);
+                // An overlapping edit invalidates mail data, not the
+                // provider's retry deadline. Do not retry this page yet.
+                open()
+                    .db
+                    .execute("INSERT INTO sync_touched VALUES('a','one')", [])
+                    .unwrap();
+                limited = true;
+                return Some((
+                    403,
+                    json!({"error":{"errors":[{"reason":"userRateLimitExceeded"}]}}),
+                ));
+            }
+            Some((200, json!({"messages":[]})))
+        },
+        |addr| {
+            p.test_web = Some(addr);
+            assert_eq!(p.sync("a", None), Err(Error::Throttled(60)));
+            let other = open();
+            let page = other.headers("a", 0).unwrap();
+            assert_eq!(page["status"], "throttled");
+            assert_eq!(page["headers"][0]["writable"], true);
+            assert_eq!(page["generation"], generation);
+            assert!(matches!(other.ticket("a"), Err(Error::Throttled(_))));
+            assert!(other.schedule_state("a").unwrap().1.is_some());
+            other.db.execute("UPDATE progress SET retry=0", []).unwrap();
+            p.sync("a", None).unwrap();
+            assert_eq!(other.account("a").unwrap().unwrap().2, "connected");
+            assert!(other.writable("a").unwrap());
+            assert_eq!(other.generation("a").unwrap(), generation);
+        },
+    );
+}
+
+#[test]
+fn gmail_expired_session_does_not_revoke_access_or_repeat_a_write() {
+    let mut p = crate::sync::fixtures::profile();
+    p.access("a", true).unwrap();
+    p.pool.enabled = true;
+    let mut requests = 0;
+    serve(
+        |line, _| {
+            requests += 1;
+            match requests {
+                1 => assert!(line.starts_with("POST /messages/one/modify ")),
+                2 => assert!(line.starts_with("GET /profile ")),
+                _ => panic!("unexpected retry"),
+            }
+            Some((401, json!({"error":{"errors":[{"reason":"authError"}]}})))
+        },
+        |addr| {
+            p.test_web = Some(addr);
+            let edit = p.online("a", connections::Operation::Edit, |session| {
+                let Session::Gmail(w) = session else {
+                    unreachable!()
+                };
+                w.modify("one", "modify", json!({"addLabelIds":["STARRED"]}))
+            });
+            assert_eq!(edit, Err(Error::SessionExpired));
+            assert!(p.writable("a").unwrap());
+            // A fresh login must still pass the identity probe.
+            let Session::Gmail(mut w) = p.ticket("a").unwrap().login().unwrap() else {
+                unreachable!()
+            };
+            assert_eq!(w.gmail_identity(), Err(Error::Authorization));
+        },
+    );
+    assert_eq!(requests, 2);
+}
+
+mod requests;

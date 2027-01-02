@@ -110,7 +110,10 @@ private:
   void syncReport(const QJsonObject &row);
   // Keep edit receipts independent of cancellation and reader framing.
   QProcess *editProcess = nullptr;
-  QTimer editIdle;
+  QTimer editIdle, viewDrain;
+  QMap<QString, QString> pendingViews;
+  void drainViews();
+  void sendWriterFrame(const QString &method, const QString &account, const QVariantMap &input, int count);
   QByteArray editReply;
   void closeWriter();
   void retireReader();
@@ -126,6 +129,7 @@ private:
   bool marking = false;
   QString viewAccount, viewGeneration;
   void finishView(bool success);
+  void viewResult(bool success, const QJsonObject &result, const QByteArray &err);
   QProcess syncProcess;
   bool syncPending = false;
   bool serviceSync = false;

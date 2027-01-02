@@ -16,7 +16,7 @@ impl Session {
                 if q.contains(['"', '\\']) {
                     return Err(Error::Invalid);
                 }
-                let mut url = Url::parse(&format!("{}/messages", auth::GMAIL)).unwrap();
+                let mut url = Url::parse(&format!("{}/messages", w.gmail_base())).unwrap();
                 url.query_pairs_mut()
                     .append_pair("q", &format!("\"{q}\""))
                     .append_pair("maxResults", "200");

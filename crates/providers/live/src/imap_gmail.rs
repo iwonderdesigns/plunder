@@ -52,7 +52,7 @@ fn in_inbox<T: Read + io::Write>(client: &mut imap::Session<T>, uid: u32) -> Res
 
 impl<T: Read + io::Write> Session<T> {
     pub(super) fn gmail_inbox_label(&mut self, id: &str, from: &str, to: &str) -> Result<String> {
-        let Self::Imap(client, epoch, folder) = self else {
+        let Self::Imap(client, epoch, folder, ..) = self else {
             return Err(Error::Invalid);
         };
         if folder != from || (from == "INBOX") == (to == "INBOX") {
@@ -81,7 +81,7 @@ impl<T: Read + io::Write> Session<T> {
         if restore {
             self.select_folder("INBOX", true)?;
         }
-        let Self::Imap(client, epoch, folder) = self else {
+        let Self::Imap(client, epoch, folder, ..) = self else {
             unreachable!()
         };
         let dest = if restore {

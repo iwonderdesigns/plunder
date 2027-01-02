@@ -1250,7 +1250,7 @@ Pane {
         return viewQueue.some(v => matches(v, row)) || confirmedViews.some(v => matches(v, row))
     }
     function saveNextView() {
-        if (!viewQueue.length || hasQueuedEdits || service.busy || app.locked) return
+        if (!viewQueue.length || hasQueuedEdits || service.writerBusy || app.locked) return
         const first = viewQueue[0]
         service.markViewed(first.account, first.generation, first.id)
     }
@@ -1554,7 +1554,7 @@ Pane {
             // changed precedes mailReady. Drain the old reply before sending
             // a queued edit, even when both requests use the same account.
             if (live.hasQueuedEdits && !live.sendingEdits && !live.service.writerBusy) Qt.callLater(live.sendEdits)
-            if (!live.service.busy && live.viewQueue.length) Qt.callLater(live.saveNextView)
+            if (!live.service.writerBusy && live.viewQueue.length) Qt.callLater(live.saveNextView)
             if (live.restartRead && !neighborRead.running && !live.service.foregroundBusy)
                 Qt.callLater(live.fetchNeighbor)
             if (!live.service.foregroundBusy && live.refreshDue) Qt.callLater(live.ensure)

@@ -52,12 +52,13 @@ readable while it remains on that page. Choose **Keep offline (days)** in Sync s
 
 Displaying the message body marks the message as read. Selecting a row or
 canceling the download before the body appears leaves it unread. Plunder
-saves this change locally for read-only accounts and asks the provider to
-mark it read for accounts with edit access. During sync the row updates
-immediately and the change waits for sync to finish. If the account is offline
-or rate limited, the read flag stays local until sync can deliver it. Each sync
-checks uncertain changes with the provider before sending up to 100 unsent
-read updates for the same connection. No read receipt is sent.
+saves this change locally, including during sync. For accounts with edit
+access, the desktop writer groups pending reads for the same connection.
+A manual mark-unread takes priority over an unsent read. If the account is
+offline or rate limited, the read flag stays local until delivery resumes.
+Sync checks uncertain changes before sending up to 16 pending reads per
+account. Read-only connections keep these changes local. No read receipt
+is sent.
 
 **Stop sync** ends the current run, including any remaining
 accounts in a scheduled run. Committed pages stay on disk. The next sync
@@ -168,17 +169,31 @@ Changing them selects a separate directory and leaves the old data intact.
 ## Synchronization
 
 Run `sync ALIAS` to import recent headers, then repeat to refresh. Interrupt
-and rerun to recover committed pages. Gmail replays history after listing,
-JMAP uses Email/changes, and IMAP compares UID membership, unread flags and stars
-separately for Inbox and the discovered Archive mailbox. Each IMAP pass
-uses the configured history window and fetches changed headers in batches
-of 40. Older cached IDs missing from the window get targeted membership
-checks before removal. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
+and rerun to recover committed pages. Gmail groups up to ten header reads
+per HTTP request, charges each read against a shared budget, and replays
+history after listing. JMAP can request matching IDs and headers together,
+then replay Email/changes from the state captured before the scan. IMAP
+tracks Inbox and Archive separately. It uses CONDSTORE or QRESYNC when
+available and falls back to UID searches. A change to the read flag or star
+alone needs no new header. Older cached messages outside the date window
+get rotating membership checks in groups of up to 250 before removal.
+
+Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
 recheck previously cached IDs missing from the fresh scan. A message
 falling outside a date range alone never authorizes deletion. While the profile is unlocked, `plunderd` checks for due mail at startup and
 keeps checking after the last desktop window closes. **Quit Plunder** stops
 the service. Manual accounts only sync on request. Without a running service,
 use `poll` for a single check or `tick` to include scheduled sending.
+
+If Gmail limits requests, Plunder keeps your edit permission and downloaded
+mail. It waits for Gmail’s retry interval (one minute by default) before
+allowing more requests. Automatic sync resumes from the last saved page
+at the next eligible check. If an access token expires during sync, the
+next connection uses the saved sign-in to request another token.
+
+If an older build already shows **Sign in needed**, choose
+**Preferences → Accounts → More → Allow mailbox edits** to reconnect
+with edit access. **Sign in again** reconnects in read-only mode.
 
 Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
 one-based part (base64url). Transfer byte counts and cache completion are reported on stderr.
@@ -230,7 +245,8 @@ When a connected, writable IMAP account has no saved archive destination,
 Plunder checks the server’s folders automatically after opening cached mail.
 This check runs once per connection in each window and does not download
 messages or create folders. Accounts set to manual sync discover folders
-when you choose **Sync mail**. Regular sync also refreshes the folder list.
+when you choose **Sync mail**. Regular sync caches folder roles for up to
+15 minutes. Moves check current destinations before writing.
 
 In **Inbox** or **Unified inbox**, click **Archive** or press **E**.
 The message leaves Inbox. In **All mail**, the same action removes the

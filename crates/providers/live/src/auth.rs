@@ -1,4 +1,5 @@
 use super::*;
+pub(super) mod batch;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -208,30 +209,89 @@ pub(super) fn probe(config: Config) -> Result<()> {
 fn http(_: ureq::Error) -> Error {
     Error::Offline
 }
+fn throttled(r: &ureq::http::Response<ureq::Body>) -> Error {
+    Error::Throttled(
+        r.headers()
+            .get("Retry-After")
+            .and_then(|s| {
+                let value = s.to_str().ok()?;
+                value.parse::<u64>().ok().or_else(|| {
+                    let until = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+                    Some((until.timestamp() - chrono::Utc::now().timestamp()).max(1) as u64)
+                })
+            })
+            .unwrap_or(60)
+            .clamp(1, 86400),
+    )
+}
 fn check(r: &ureq::http::Response<ureq::Body>) -> Result<()> {
     match r.status().as_u16() {
         200..=299 => Ok(()),
         401 | 403 => Err(Error::Authorization),
         404 => Err(Error::Missing),
-        429 | 503 => Err(Error::Throttled(
-            r.headers()
-                .get("Retry-After")
-                .and_then(|s| s.to_str().ok()?.parse::<u64>().ok())
-                .unwrap_or(60)
-                .clamp(1, 86400),
-        )),
+        429 | 503 => Err(throttled(r)),
         500..=599 => Err(Error::Offline),
         _ => Err(Error::Invalid),
     }
 }
 fn response(mut r: ureq::http::Response<ureq::Body>) -> Result<Value> {
     check(&r)?;
-    r.body_mut()
-        .with_config()
+    read_json(r.body_mut())
+}
+fn read_json(body: &mut ureq::Body) -> Result<Value> {
+    body.with_config()
         .limit(24 * 1024 * 1024)
         .read_json()
         .map_err(offline)
 }
+// Gmail also reports quota exhaustion as 403. Inspect only structured
+// codes, never log the reply or infer permissions from the message.
+fn gmail_quota(error: &Value) -> bool {
+    error["status"] == "RESOURCE_EXHAUSTED"
+        || error["errors"].as_array().into_iter().flatten().any(|e| {
+            matches!(
+                e["reason"].as_str(),
+                Some(
+                    "userRateLimitExceeded"
+                        | "rateLimitExceeded"
+                        | "dailyLimitExceeded"
+                        | "quotaExceeded"
+                )
+            )
+        })
+        || error["details"].as_array().into_iter().flatten().any(|e| {
+            matches!(
+                e["reason"].as_str(),
+                Some("RATE_LIMIT_EXCEEDED" | "QUOTA_EXCEEDED")
+            )
+        })
+}
+
+fn gmail_check(r: &mut ureq::http::Response<ureq::Body>) -> Result<()> {
+    // A bearer token can expire during a long sync. Discard the session
+    // and let the next operation refresh it, without replaying any writes.
+    if r.status() == 401 {
+        return Err(Error::SessionExpired);
+    }
+    if r.status() == 403 {
+        let reply = r
+            .body_mut()
+            .with_config()
+            .limit(64 * 1024)
+            .read_json::<Value>()
+            .map_err(|_| Error::Authorization)?;
+        if gmail_quota(&reply["error"]) {
+            return Err(throttled(r));
+        }
+    }
+    check(r)
+}
+
+fn gmail_response(mut r: ureq::http::Response<ureq::Body>) -> Result<Value> {
+    gmail_check(&mut r)?;
+    read_json(r.body_mut())
+}
+
 fn exchange(data: &[(&str, &str)]) -> Result<Value> {
     let r = agent()
         .post("https://oauth2.googleapis.com/token")
@@ -356,7 +416,36 @@ pub(super) enum SendFailure {
 
 const SUBMISSION: &str = "urn:ietf:params:jmap:submission";
 #[derive(Clone)]
+pub(super) struct Limits {
+    pub calls: usize,
+    pub get: usize,
+    pub set: usize,
+}
+impl Default for Limits {
+    fn default() -> Self {
+        Self {
+            calls: 2,
+            get: 100,
+            set: 100,
+        }
+    }
+}
+impl Limits {
+    fn discover(v: &Value) -> Self {
+        let core = &v["capabilities"]["urn:ietf:params:jmap:core"];
+        let limit = |name: &str| core[name].as_u64().unwrap_or(1).clamp(1, 100) as usize;
+        Self {
+            calls: limit("maxCallsInRequest"),
+            get: limit("maxObjectsInGet"),
+            set: limit("maxObjectsInSet"),
+        }
+    }
+}
+#[derive(Clone)]
 pub struct Web {
+    pub(super) budget: quota::Budget,
+    pub(super) limits: Limits,
+    pub(super) history: Option<String>,
     #[cfg(test)]
     gmail_fixture: Option<String>,
     upload: Option<String>,
@@ -372,6 +461,17 @@ impl Web {
             return base;
         }
         GMAIL
+    }
+
+    pub(super) fn gmail_identity(&mut self) -> Result<String> {
+        // Login already exchanged the stored grant for a new access token.
+        // A rejection here requires sign-in even if a previous session worked.
+        let profile = match self.get(&format!("{}/profile", self.gmail_base())) {
+            Err(Error::SessionExpired) => return Err(Error::Authorization),
+            result => result?,
+        };
+        self.history = profile["historyId"].as_str().map(str::to_owned);
+        Ok(field(&profile, "emailAddress")?.to_owned())
     }
 
     pub fn call(&self, url: &str, id: &str, method: &str, args: Value) -> Result<Value> {
@@ -396,22 +496,100 @@ impl Web {
             return Err(Error::Authorization);
         }
         let id = super::pages::safe_id(id)?;
+        self.budget.charge(if method == "trash" { 20 } else { 5 })?;
+        connections::count("modify", 1);
         let request = self
             .agent
             .post(format!("{}/messages/{id}/{method}", self.gmail_base()))
             .header("Authorization", self.authorization.as_str());
-        response(
+        self.budget.observe(gmail_response(
             if method == "modify" {
                 request.send_json(&args)
             } else {
                 request.send_empty()
             }
             .map_err(http)?,
-        )
+        ))
+    }
+
+    pub(super) fn pair(
+        &self,
+        url: &str,
+        id: &str,
+        first: &str,
+        mut args: Value,
+        mut get: Value,
+    ) -> Result<(Value, Value)> {
+        if self.limits.calls < 2 || !matches!(first, "Mailbox/get" | "Email/query") {
+            return Err(Error::Invalid);
+        }
+        args["accountId"] = json!(id);
+        get["accountId"] = json!(id);
+        connections::count(
+            if first == "Email/query" {
+                "query_get"
+            } else {
+                "roles_state"
+            },
+            1,
+        );
+        let data = json!({"using":["urn:ietf:params:jmap:core",MAIL],
+            "methodCalls":[[first,args,"p"],["Email/get",get,"g"]]});
+        let v = response(
+            self.agent
+                .post(url)
+                .header("Authorization", self.authorization.as_str())
+                .send_json(&data)
+                .map_err(http)?,
+        )?;
+        let rows = v["methodResponses"].as_array().ok_or(Error::Invalid)?;
+        if rows.len() != 2 {
+            return Err(Error::Invalid);
+        }
+        for (r, method, tag) in [(&rows[0], first, "p"), (&rows[1], "Email/get", "g")] {
+            if r[0] != method || r[1]["accountId"] != id || r[2] != tag {
+                return Err(Error::Invalid);
+            }
+        }
+        Ok((rows[0][1].clone(), rows[1][1].clone()))
+    }
+    pub(super) fn batch_modify(&self, ids: &[&str], mut args: Value) -> Result<()> {
+        if !self.editable {
+            return Err(Error::Authorization);
+        }
+        args["ids"] = json!(ids);
+        self.budget.charge(50)?;
+        connections::count("batch_modify", 1);
+        let mut response = self
+            .agent
+            .post(format!("{}/messages/batchModify", self.gmail_base()))
+            .header("Authorization", self.authorization.as_str())
+            .send_json(&args)
+            .map_err(http)?;
+        self.budget.observe(gmail_check(&mut response))
     }
 
     fn jmap(&self, url: &str, id: &str, method: &str, mut args: Value) -> Result<Value> {
         args["accountId"] = json!(id);
+        connections::count(
+            match method {
+                "Mailbox/get" => "roles",
+                "Email/query" => "query",
+                "Email/changes" => "changes",
+                "Email/get" if args["fetchHTMLBodyValues"] == true => "body",
+                "Email/get"
+                    if args["properties"]
+                        .as_array()
+                        .is_some_and(|v| v.iter().any(|s| s == "receivedAt")) =>
+                {
+                    "metadata"
+                }
+                "Email/get" => "flags",
+                "Email/set" => "set",
+                _ => "other",
+            },
+            1,
+        );
         let mut using = vec!["urn:ietf:params:jmap:core", MAIL];
         if matches!(method, "Identity/get" | "EmailSubmission/set") {
             using.push(SUBMISSION);
@@ -449,46 +627,72 @@ impl Web {
     }
 
     pub fn attachment(&self, url: &str) -> Result<Value> {
+        self.budget.charge(20)?;
+        connections::count("attachment", 1);
         let mut r = self
             .agent
             .get(url)
             .header("Authorization", self.authorization.as_str())
             .call()
             .map_err(http)?;
-        check(&r)?;
+        self.budget.observe(gmail_check(&mut r))?;
         let bytes = super::content::download(r.body_mut().as_reader(), 24 * 1024 * 1024)?;
         serde_json::from_slice(&bytes).map_err(invalid)
     }
     pub fn get(&self, url: &str) -> Result<Value> {
-        response(
+        let endpoint = url.strip_prefix(self.gmail_base()).ok_or(Error::Invalid)?;
+        let cost = if endpoint == "/profile" {
+            1
+        } else if endpoint.starts_with("/history?") {
+            2
+        } else if endpoint.starts_with("/messages?") {
+            5
+        } else if endpoint.contains("?format=full") {
+            60
+        } else {
+            20
+        };
+        self.budget.charge(cost)?;
+        connections::count(
+            match cost {
+                1 => "profile",
+                2 => "history",
+                5 => "list",
+                60 => "body",
+                _ if endpoint.contains("?format=minimal") => "flags",
+                _ => "metadata",
+            },
+            1,
+        );
+        self.budget.observe(gmail_response(
             self.agent
                 .get(url)
                 .header("Authorization", self.authorization.as_str())
                 .call()
                 .map_err(http)?,
-        )
+        ))
     }
 }
 pub enum Session<T: Read + Write = native_tls::TlsStream<TcpStream>> {
     Gmail(Web),
-    Imap(Box<imap::Session<T>>, u32, String),
+    Imap(Box<imap::Session<T>>, u32, String, imap_delta::Features),
     Jmap(Web, String, String),
 }
 impl<T: Read + Write> Session<T> {
     pub(super) fn select_folder(&mut self, name: &str, write: bool) -> Result<()> {
-        let Self::Imap(client, epoch, folder) = self else {
+        let Self::Imap(client, epoch, folder, features) = self else {
             return Err(Error::Invalid);
         };
-        let selected = if write {
-            client.select(name)
+        *epoch = if write {
+            let selected = client.select(name).map_err(offline)?;
+            if selected.is_read_only {
+                return Err(Error::Authorization);
+            }
+            features.highest = selected.highest_mod_seq;
+            selected.uid_validity.ok_or(Error::Invalid)?
         } else {
-            client.examine(name)
-        }
-        .map_err(offline)?;
-        if write && selected.is_read_only {
-            return Err(Error::Authorization);
-        }
-        *epoch = selected.uid_validity.ok_or(Error::Invalid)?;
+            features.examine(client, name)?
+        };
         *folder = name.to_owned();
         Ok(())
     }
@@ -496,7 +700,7 @@ impl<T: Read + Write> Session<T> {
     pub fn check_access(&mut self) -> Result<()> {
         match self {
             Self::Gmail(w) | Self::Jmap(w, ..) if w.editable => Ok(()),
-            Self::Imap(client, epoch, folder) => {
+            Self::Imap(client, epoch, folder, ..) => {
                 let selected = client.select(folder.as_str()).map_err(offline)?;
                 if selected.uid_validity != Some(*epoch) {
                     return Err(Error::Stale);
@@ -523,16 +727,28 @@ impl Session {
         }
     }
     pub fn login(c: &Config, s: &str) -> Result<(Self, String)> {
+        Self::login_budget(c, s, quota::Budget::default(), None)
+    }
+    pub(super) fn login_budget(
+        c: &Config,
+        s: &str,
+        budget: quota::Budget,
+        operation: Option<connections::Operation>,
+    ) -> Result<(Self, String)> {
         match c {
             Config::Gmail => {
                 let v: Value = serde_json::from_str(s).map_err(storage)?;
+                connections::count("oauth", 1);
                 let t = exchange(&[
                     ("client_id", field(&v, "id")?),
                     ("client_secret", field(&v, "secret")?),
                     ("refresh_token", field(&v, "refresh")?),
                     ("grant_type", "refresh_token"),
                 ])?;
-                let w = Web {
+                let mut w = Web {
+                    budget,
+                    history: None,
+                    limits: Default::default(),
                     #[cfg(test)]
                     gmail_fixture: None,
                     upload: None,
@@ -542,11 +758,14 @@ impl Session {
                     authorization: bearer(field(&t, "access_token")?),
                     agent: agent(),
                 };
-                let id = field(&w.get(&format!("{GMAIL}/profile"))?, "emailAddress")?.to_owned();
+                let id = w.gmail_identity()?;
                 Ok((Self::Gmail(w), id))
             }
             Config::Jmap { host, basic_user } => {
                 let mut w = Web {
+                    budget: Default::default(),
+                    history: None,
+                    limits: Default::default(),
                     #[cfg(test)]
                     gmail_fixture: None,
                     upload: None,
@@ -557,8 +776,10 @@ impl Session {
                 };
                 let url =
                     Url::parse(&format!("https://{host}/.well-known/jmap")).map_err(invalid)?;
+                connections::count("discovery", 1);
                 let v = discover(&w.agent, &url, Some(w.authorization.as_str()))?;
                 let id = field(&v["primaryAccounts"], MAIL)?;
+                w.limits = Limits::discover(&v);
                 w.editable = v["accounts"][id]["isReadOnly"] == false;
                 if !v["accounts"][id]["accountCapabilities"][SUBMISSION].is_null() {
                     w.upload = v["uploadUrl"].as_str().map(str::to_owned);
@@ -574,13 +795,26 @@ impl Session {
             Config::Imap { host, user, port } => {
                 let client = imap_client(host, *port)?;
                 let mut imap = client.login(user, s).map_err(|_| Error::Authorization)?;
-                let uid = imap
-                    .examine("INBOX")
-                    .map_err(offline)?
-                    .uid_validity
-                    .ok_or(Error::Invalid)?;
+                let mut features = if operation == Some(connections::Operation::Sync) {
+                    imap_delta::Features::negotiate(&mut imap)?
+                } else {
+                    Default::default()
+                };
+                let write = matches!(
+                    operation,
+                    Some(connections::Operation::Edit | connections::Operation::EditWorker)
+                );
+                let uid = if write {
+                    let selected = imap.select("INBOX").map_err(offline)?;
+                    if selected.is_read_only {
+                        return Err(Error::Authorization);
+                    }
+                    selected.uid_validity.ok_or(Error::Invalid)?
+                } else {
+                    features.examine(&mut imap, "INBOX")?
+                };
                 Ok((
-                    Self::Imap(Box::new(imap), uid, "INBOX".into()),
+                    Self::Imap(Box::new(imap), uid, "INBOX".into(), features),
                     user.clone(),
                 ))
             }
@@ -604,6 +838,7 @@ fn callback_requires_one_matching_state() {
 }
 impl Web {
     pub fn blob(&self, api: &str, a: &str, id: &str) -> Result<Vec<u8>> {
+        connections::count("blob", 1);
         let url = Url::parse(
             &self
                 .download
@@ -628,8 +863,41 @@ impl Web {
 }
 
 #[test]
+fn only_gmail_quota_errors_turn_forbidden_into_backoff() {
+    let forbidden = |body: String| {
+        ureq::http::Response::builder()
+            .status(403)
+            .header("Retry-After", "240")
+            .body(ureq::Body::builder().data(body))
+            .unwrap()
+    };
+    for error in [
+        json!({"errors":[{"reason":"rateLimitExceeded"}]}),
+        json!({"errors":[{"reason":"dailyLimitExceeded"}]}),
+        json!({"errors":[{"reason":"quotaExceeded"}]}),
+        json!({"status":"RESOURCE_EXHAUSTED"}),
+        json!({"details":[{"reason":"RATE_LIMIT_EXCEEDED"}]}),
+    ] {
+        let mut r = forbidden(json!({"error":error}).to_string());
+        assert_eq!(check(&r), Err(Error::Authorization));
+        assert_eq!(gmail_check(&mut r), Err(Error::Throttled(240)));
+    }
+    for body in [
+        json!({"error":{"errors":[{"reason":"domainPolicy"}]}}).to_string(),
+        json!({"error":{"errors":[{"reason":"insufficientPermissions"}],"message":"rateLimitExceeded"}}).to_string(),
+        "invalid".to_owned(),
+        " ".repeat(65537),
+    ] {
+        assert_eq!(gmail_check(&mut forbidden(body)), Err(Error::Authorization));
+    }
+}
+
+#[test]
 fn refuse_cross_origin_download_and_writes_before_network() {
     let w = Web {
+        budget: Default::default(),
+        history: None,
+        limits: Default::default(),
         gmail_fixture: None,
         upload: None,
         editable: false,
@@ -778,13 +1046,14 @@ impl Session {
     pub(super) fn create_copy(&mut self, folder: &str, raw: &[u8]) -> Result<String> {
         match self {
             Self::Gmail(w) if w.editable => {
-                let response = response(
+                w.budget.charge(10)?;
+                let response = w.budget.observe(gmail_response(
                     agent()
-                        .post(format!("{GMAIL}/drafts"))
+                        .post(format!("{}/drafts", w.gmail_base()))
                         .header("Authorization", w.authorization.as_str())
                         .send_json(json!({"message":{"raw":encode(raw)}}))
                         .map_err(http)?,
-                )?;
+                ))?;
                 Ok(pages::safe_id(field(&response["message"], "id")?)?.to_owned())
             }
             Self::Jmap(w, url, a) => w.import_draft(url, a, folder, raw),
@@ -807,11 +1076,15 @@ impl Session {
         use SendFailure::*;
         match self {
             Self::Gmail(w) if w.editable => {
-                let reply = agent()
+                w.budget.charge(100).map_err(|_| Blocked)?;
+                let mut reply = agent()
                     .post(format!("{}/messages/send", w.gmail_base()))
                     .header("Authorization", w.authorization.as_str())
                     .send_json(json!({"raw":encode(raw)}))
                     .map_err(|_| Uncertain)?;
+                if matches!(reply.status().as_u16(), 403 | 429 | 503) {
+                    let _ = w.budget.observe(gmail_check(&mut reply));
+                }
                 match reply.status().as_u16() {
                     400 | 401 | 403 | 404 | 413 | 429 => return Err(Rejected),
                     200 => (),
@@ -1028,6 +1301,9 @@ pub(super) fn loopback_session(addr: std::net::SocketAddr, gmail: bool) -> Sessi
     assert!(addr.ip().is_loopback());
     let base = format!("http://{addr}");
     let web = Web {
+        budget: Default::default(),
+        history: None,
+        limits: Default::default(),
         gmail_fixture: Some(base.clone()),
         authorization: bearer("synthetic"),
         agent: agent(),

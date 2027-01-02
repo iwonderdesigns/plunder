@@ -342,6 +342,9 @@ impl Profile {
         Ok(())
     }
     pub(super) fn viewed(&self, a: &str, v: &Value) -> Result<Value> {
+        self.record_view(a, v, true)
+    }
+    pub(super) fn record_view(&self, a: &str, v: &Value, immediate: bool) -> Result<Value> {
         self.check_generation(a, v)?;
         let id = field(v, "id")?;
         let unread: bool = self
@@ -357,11 +360,11 @@ impl Profile {
             .ok_or(Error::Missing)?;
         if unread {
             let mut local = true;
-            if self.writable(a)? {
+            if immediate && self.writable(a)? {
                 let request = json!({"generation":v["generation"],"action":"read","ids":[id]});
                 match self.edit_as(a, &request, activity::Source::Core) {
                     Ok(_) => local = false,
-                    Err(Error::Offline | Error::Throttled(_)) => (),
+                    Err(Error::Offline | Error::SessionExpired | Error::Throttled(_)) => (),
                     Err(error) => return Err(error),
                 }
             }

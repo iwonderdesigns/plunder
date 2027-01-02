@@ -2659,7 +2659,8 @@ case "$2" in
  status)
   echo '{"account":"a","generation":"v1","status":"connected"}'
   echo '{"account":"b","generation":"v1","status":"offline"}'
-  echo '{"account":"c","generation":"v1","status":"revoked"}' ;;
+  echo '{"account":"c","generation":"v1","status":"revoked"}'
+  echo '{"account":"d","generation":"v1","provider":"gmail","status":"throttled","writable":true}' ;;
  desktop-browse) cat >/dev/null; echo '{"generation":"v1","total":0,"offset":0,"headers":[]}' ;;
  *) exit 1 ;;
 esac
@@ -2667,7 +2668,7 @@ esac
     runner.close();
     QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
     QVERIFY(app.open());
-    QTRY_COMPARE(app.providers.accounts().size(), 3);
+    QTRY_COMPARE(app.providers.accounts().size(), 4);
     QSet<QString> hues;
     for (const auto *name : {"a", "b", "c"}) {
       QVariant hue;
@@ -2722,6 +2723,8 @@ esac
     QTRY_COMPARE(status("status-a"), QString("Connected · Read-only"));
     QCOMPARE(status("status-b"), QString("Offline"));
     QCOMPARE(status("status-c"), QString("Sign in needed"));
+    QCOMPARE(status("status-d"), QString("Blocked"));
+    QVERIFY(app.providers.accounts().last().toMap()["writable"].toBool());
     if (const auto dir = qEnvironmentVariable("PLUNDER_LIVE_CAPTURE"); !dir.isEmpty()) {
       QTest::qWait(200);
       QVERIFY(app.win->grabWindow().save(dir + "/Account-Status.png"));
@@ -5008,6 +5011,8 @@ test "$2" = desktop-writer
 echo x >> starts
 while IFS= read -r frame; do
   case "$frame" in
+    *'"method":"viewed"'*) echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}' ;;
+    *'"method":"flush-views"'*) echo x >> drains; echo '{"generation":"v1","more":false}' ;;
     *'"method":"local-label"'*) echo '{"generation":"v1","updated":1}' ;;
     *'"action":"trash"'*) echo Offline >&2; exit 1 ;;
     *'"method":"edit"'*) echo '{"generation":"v1","updated":1}' ;;
@@ -5019,6 +5024,18 @@ done
     QVERIFY(runner.setPermissions(QFile::ReadOwner | QFile::ExeOwner));
     ProviderSetup provider(profile.path(), runner.fileName());
     QSignalSpy replies(&provider, &ProviderSetup::mailReady);
+    QSignalSpy views(&provider, &ProviderSetup::viewSaved);
+    for (const auto &id : {"m", "n"}) {
+      QVERIFY(provider.markViewed("lab", "v1", id));
+      QTRY_COMPARE(views.size(), 1);
+      QCOMPARE(views.takeFirst().first().toString(), QString{});
+    }
+    QVERIFY(provider.edit("lab", {{"generation","v1"},{"ids",QVariantList{"m"}},{"action","unread"}}));
+    QTRY_COMPARE(replies.size(), 1);
+    QCOMPARE(replies.takeFirst().last().toString(), QString{});
+    QTRY_VERIFY(QFileInfo::exists(profile.filePath("drains")) && !provider.writerBusy());
+    QCOMPARE(QFileInfo(profile.filePath("drains")).size(), 2);
+    QCOMPARE(QFileInfo(profile.filePath("starts")).size(), 2);
     for (const auto &action : {"star", "label", "trash", "read", "unstar"}) {
       const auto name = QString::fromLatin1(action);
       const QVariantMap change = name == "label"
@@ -5050,12 +5067,17 @@ if test "$2" = status; then
   echo '{"account":"lab","generation":"v1","status":"connected"}'
   exit
 fi
-if test "$2" = viewed; then
-  test "$3" = lab
-  test "$(cat)" = '{"generation":"v1","id":"m"}'
-  if test -e viewed; then echo 'Authorization private-fixture' >&2; exit 1; fi
-  touch viewed
-  echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}'
+if test "$2" = desktop-writer; then
+  while IFS= read -r frame; do
+    case "$frame" in
+      *'"method":"flush-views"'*) echo '{"generation":"v1","more":false}' ;;
+      *'"account":"lab"'*'"generation":"v1","id":"m"'*'"method":"viewed"'*)
+        if test -e viewed; then echo 'Authorization private-fixture' >&2; exit 1; fi
+        touch viewed
+        echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}' ;;
+      *) exit 1 ;;
+    esac
+  done
   exit
 fi
 test "$2" = desktop-reader

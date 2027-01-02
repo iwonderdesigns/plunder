@@ -1,6 +1,9 @@
 //! A translated folder name is never evidence of its purpose.
 use super::*;
 use imap_proto::NameAttribute;
+
+// Cover two ordinary five-minute polls. Moves always resolve roles afresh.
+const ROLE_TTL: i64 = 15 * 60;
 use serde::{Deserialize, Serialize};
 
 #[derive(Serialize, Deserialize, Debug, Default, PartialEq)]
@@ -21,7 +24,7 @@ pub(super) fn unique(mut names: impl Iterator<Item = String>) -> Option<String> 
     (!name.is_empty() && !name.chars().any(char::is_control) && names.next().is_none())
         .then_some(name)
 }
-fn jmap_roles(v: &Value, writable: bool) -> Result<Roles> {
+pub(super) fn jmap_roles(v: &Value, writable: bool) -> Result<Roles> {
     let boxes = v["list"].as_array().ok_or(Error::Invalid)?;
     let find = |role: &str| {
         unique(
@@ -47,7 +50,7 @@ fn jmap_roles(v: &Value, writable: bool) -> Result<Roles> {
 }
 impl<T: Read + io::Write> Session<T> {
     pub(super) fn select_message(&mut self, id: &str, write: bool) -> Result<()> {
-        let Self::Imap(_, _, current) = self else {
+        let Self::Imap(_, _, current, ..) = self else {
             return Ok(());
         };
         let archived = id.starts_with("arc");
@@ -65,18 +68,6 @@ impl<T: Read + io::Write> Session<T> {
         }
     }
 
-    pub(super) fn read_roles(&self) -> Result<Option<Roles>> {
-        if let Session::Jmap(w, url, account) = self {
-            let v = w.call(
-                url,
-                account,
-                "Mailbox/get",
-                json!({"properties":["id","role"]}),
-            )?;
-            return Ok(Some(jmap_roles(&v, false)?));
-        }
-        Ok(None)
-    }
     pub(super) fn destinations(&mut self) -> Result<Roles> {
         match self {
             Session::Gmail(_) => Ok(Roles::default()),
@@ -89,13 +80,15 @@ impl<T: Read + io::Write> Session<T> {
                 )?,
                 true,
             ),
-            Session::Imap(c, ..) => {
-                let caps = c.capabilities().map_err(offline)?;
-                let gmail_labels = caps.has_str("X-GM-EXT-1");
-                let moves = caps.has_str("MOVE");
+            Session::Imap(c, _, _, features) => {
+                let (gmail_labels, moves, create) = match features.roles {
+                    Some(roles) => roles,
+                    None => imap_delta::Features::roles(&c.capabilities().map_err(offline)?),
+                };
                 if !moves && !gmail_labels {
                     return Ok(Roles::default());
                 }
+                connections::count("list", 1);
                 let names = c.list(None, Some("*")).map_err(offline)?;
                 let find = |role| {
                     unique(
@@ -111,7 +104,7 @@ impl<T: Read + io::Write> Session<T> {
                 };
                 // Never commandeer an ordinary folder or resolve an ambiguous role by name.
                 let create_archive = !gmail_labels
-                    && caps.has_str("CREATE-SPECIAL-USE")
+                    && create
                     && !names.iter().any(|n| {
                         n.attributes().contains(&NameAttribute::Archive)
                             || n.name().eq_ignore_ascii_case("Archive")
@@ -154,6 +147,58 @@ impl Profile {
         self.online(a, connections::Operation::Folders, |session| {
             self.refresh_imap_roles(a, session).map(|_| ())
         })
+    }
+
+    pub(super) fn sync_roles(&self, a: &str, s: &mut Session) -> Result<Roles> {
+        let epoch = match s {
+            Session::Gmail(_) => return Ok(Roles::default()),
+            Session::Imap(_, epoch, _, features) => {
+                let (g, m, c) = features.roles.unwrap_or_default();
+                i64::from(*epoch) * 8 + i64::from(g) * 4 + i64::from(m) * 2 + i64::from(c)
+            }
+            _ => 0,
+        };
+        let generation = self.generation(a)?;
+        let now = chrono::Utc::now().timestamp();
+        let cached:Option<String>=self.db.query_row(
+            "SELECT roles FROM mailbox_roles JOIN role_cache USING(a) WHERE a=? AND generation=? AND epoch=? AND expires BETWEEN ? AND ?",
+            params![a,generation,epoch,now,now+ROLE_TTL],|r|r.get(0)).optional()?;
+        if let Some(roles) = cached {
+            return serde_json::from_str(&roles).map_err(storage);
+        }
+        let roles = if let Session::Jmap(w, url, account) = s {
+            let args = json!({"properties":["id","role"]});
+            let raw: String =
+                self.db
+                    .query_row("SELECT state FROM progress WHERE a=?", [a], |r| r.get(0))?;
+            let state: sync::State = serde_json::from_str(&raw).map_err(storage)?;
+            let v = if state.cursor.is_empty() && w.limits.calls >= 2 {
+                let (v, start) = w.pair(
+                    url,
+                    account,
+                    "Mailbox/get",
+                    args,
+                    json!({"ids":[],"properties":["id"]}),
+                )?;
+                w.history = Some(field(&start, "state")?.to_string());
+                v
+            } else {
+                w.call(url, account, "Mailbox/get", args)?
+            };
+            let roles = jmap_roles(&v, false)?;
+            self.db.execute(
+                "INSERT OR REPLACE INTO mailbox_roles VALUES(?,?)",
+                params![a, json!(roles).to_string()],
+            )?;
+            roles
+        } else {
+            self.refresh_imap_roles(a, s)?
+        };
+        self.db.execute(
+            "INSERT OR REPLACE INTO role_cache VALUES(?,?,?,?)",
+            params![a, generation, epoch, now + ROLE_TTL],
+        )?;
+        Ok(roles)
     }
 
     pub(super) fn refresh_imap_roles<T: io::Read + io::Write>(

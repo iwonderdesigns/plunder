@@ -88,10 +88,9 @@ impl Reader {
             let (id, profile) = self.profile(dir, open)?;
             let response = match field(frame, "method")? {
                 "edit" => profile.edit(a, input),
-                "local-label" => {
-                    let _guard = profile.edit_barrier(false)?;
-                    profile.local_label(a, input)
-                }
+                "viewed" => profile.record_view(a, input, false),
+                "flush-views" => profile.drain_views(a, input),
+                "local-label" => profile.local_label(a, input),
                 _ => Err(Error::Invalid),
             }?;
             if identity(dir)? != id {

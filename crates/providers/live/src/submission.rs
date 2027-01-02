@@ -704,7 +704,9 @@ impl Profile {
         if v["action"] == "check-send"
             && match &result {
                 Ok(status) => status["submission"] == "uncertain",
-                Err(Error::Stale | Error::Offline | Error::Throttled(_)) => true,
+                Err(
+                    Error::Stale | Error::Offline | Error::SessionExpired | Error::Throttled(_),
+                ) => true,
                 _ => false,
             }
         {

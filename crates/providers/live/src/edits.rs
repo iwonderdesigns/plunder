@@ -1,5 +1,7 @@
 //! A pending row survives process death. Sync reads
 //! back the provider's result and never repeats the mutation.
+mod bulk;
+type Job = (String, Action, Value);
 use super::{activity::Source, pages::safe_id, *};
 
 #[derive(Debug, Clone, PartialEq)]
@@ -25,6 +27,18 @@ pub(super) struct Flags {
 }
 
 impl Flags {
+    fn gmail(v: &Value) -> Result<Self> {
+        let labels: Vec<String> = match v.get("labelIds") {
+            None => vec![],
+            Some(labels) => serde_json::from_value(labels.clone()).map_err(invalid)?,
+        };
+        Ok(Flags {
+            unread: labels.iter().any(|s| s == "UNREAD"),
+            starred: labels.iter().any(|s| s == "STARRED"),
+            labels,
+            ..Flags::default()
+        })
+    }
     fn snapshot(&self, action: &Action, reversing: bool) -> String {
         let mut labels = self.labels.clone();
         labels.sort_unstable();
@@ -140,12 +154,70 @@ fn moved_key(mut data: &[u8], uid: u32, to: &str) -> Option<String> {
 
 pub(super) trait MailEdits {
     fn check_write_access(&mut self) -> Result<()>;
+    fn readbacks(&mut self, _ids: &[String]) -> Result<std::collections::HashMap<String, Flags>> {
+        Ok(Default::default())
+    }
+    fn grouped(&mut self, _p: &Profile, _a: &str, _jobs: &[Job], _source: Source) -> Result<bool> {
+        Ok(false)
+    }
+    fn verified_change(
+        &mut self,
+        id: &str,
+        action: &Action,
+        before: &Flags,
+    ) -> Result<(Option<String>, Option<Flags>)> {
+        self.change(id, action, before).map(|m| (m, None))
+    }
     fn flags(&mut self, id: &str) -> Result<Flags>;
     fn change(&mut self, id: &str, action: &Action, before: &Flags) -> Result<Option<String>>;
 }
 impl<T: io::Read + io::Write> MailEdits for Session<T> {
+    fn readbacks(&mut self, ids: &[String]) -> Result<std::collections::HashMap<String, Flags>> {
+        let size = match self {
+            Session::Gmail(_) => 10,
+            Session::Jmap(w, ..) => w.limits.get,
+            Session::Imap(..) => 100,
+        };
+        let mut flags = std::collections::HashMap::new();
+        let imap = matches!(self, Session::Imap(..));
+        for group in ids.chunk_by(|left, right| {
+            !imap || left.split_once('-').map(|p| p.0) == right.split_once('-').map(|p| p.0)
+        }) {
+            for chunk in group.chunks(size).filter(|v| v.len() > 1) {
+                self.select_message(&chunk[0], false)?;
+                let keys = chunk.iter().map(String::as_str).collect::<Vec<_>>();
+                flags.extend(self.group_flags(&keys)?);
+            }
+        }
+        Ok(flags)
+    }
     fn check_write_access(&mut self) -> Result<()> {
         self.check_access()
+    }
+    fn grouped(&mut self, p: &Profile, a: &str, jobs: &[Job], source: Source) -> Result<bool> {
+        self.batch_edits(p, a, jobs, source)
+    }
+    fn verified_change(
+        &mut self,
+        id: &str,
+        action: &Action,
+        before: &Flags,
+    ) -> Result<(Option<String>, Option<Flags>)> {
+        if let Session::Gmail(w) = self {
+            let (method, args) = action.gmail();
+            let v = w.modify(id, method, args)?;
+            if v["id"] != id {
+                return Err(Error::Stale);
+            }
+            if v["labelIds"].is_array() {
+                let flags = Flags::gmail(&v)?;
+                if action.matches(&flags) {
+                    return Ok((None, Some(flags)));
+                }
+            }
+            return Ok((None, None));
+        }
+        self.change(id, action, before).map(|m| (m, None))
     }
     fn flags(&mut self, id: &str) -> Result<Flags> {
         let id = safe_id(id)?;
@@ -156,16 +228,7 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                 if v["id"] != id {
                     return Err(Error::Stale);
                 }
-                let labels: Vec<String> = match v.get("labelIds") {
-                    None => vec![],
-                    Some(labels) => serde_json::from_value(labels.clone()).map_err(invalid)?,
-                };
-                Ok(Flags {
-                    unread: labels.iter().any(|s| s == "UNREAD"),
-                    starred: labels.iter().any(|s| s == "STARRED"),
-                    labels,
-                    ..Flags::default()
-                })
+                Flags::gmail(&v)
             }
             Session::Jmap(w, url, account) => {
                 let v = w.call(
@@ -190,8 +253,9 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                         .collect(),
                 })
             }
-            Session::Imap(c, epoch, folder) => {
+            Session::Imap(c, epoch, folder, ..) => {
                 let n = pages::imap_uid(id, folder, *epoch)?;
+                connections::count("flags", 1);
                 let rows = c.uid_fetch(n.to_string(), "(UID FLAGS)").map_err(offline)?;
                 // An unsolicited update can precede the requested flags.
                 let (unread, starred) =
@@ -243,7 +307,7 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                     return Err(Error::Stale);
                 }
             }
-            Session::Imap(c, epoch, folder) => {
+            Session::Imap(c, epoch, folder, ..) => {
                 if let Action::Move { to, .. } = action {
                     let uid = pages::imap_uid(id, folder, *epoch)?;
                     if to.chars().any(char::is_control) {
@@ -257,6 +321,7 @@ impl<T: io::Read + io::Write> MailEdits for Session<T> {
                 }
                 let (_, flag, add) = action.flag()?;
                 let op = if add { "+" } else { "-" };
+                connections::count("store", 1);
                 c.uid_store(
                     pages::imap_uid(id, folder, *epoch)?.to_string(),
                     format!("{op}FLAGS.SILENT ({flag})"),
@@ -308,6 +373,14 @@ impl Profile {
         stale_batch: Option<&str>,
     ) -> Result<()> {
         let tx = self.db.unchecked_transaction()?;
+        tx.execute(
+            "INSERT OR IGNORE INTO sync_touched VALUES(?,?)",
+            params![a, id],
+        )?;
+        tx.execute(
+            "DELETE FROM sync_conflicts WHERE a=? AND id=?",
+            params![a, id],
+        )?;
         tx.execute("DELETE FROM local_seen WHERE a=? AND id=?", params![a, id])?;
         if tx.execute(
             "UPDATE headers SET unread=?,labels=? WHERE a=? AND id=?",
@@ -348,14 +421,51 @@ impl Profile {
         tx.commit()?;
         Ok(())
     }
+    // Take the writer slot only for a local claim. A queued view must
+    // still belong to this generation after the preflight read.
+    fn writer_slot(&self, a: &str) -> Result<Option<(std::fs::File, Option<std::fs::File>)>> {
+        if self.namespace.is_empty() {
+            return Ok(None);
+        }
+        lock_profile(Path::new(&self.namespace), &["edit", a])
+            .map(Some)
+            .map_err(|_| Error::Stale)
+    }
+    fn view_slot(
+        &self,
+        a: &str,
+        source: Source,
+        ids: &[&str],
+    ) -> Result<Option<(std::fs::File, Option<std::fs::File>)>> {
+        if !matches!(source, Source::DeferredView) {
+            return Ok(None);
+        }
+        let slot = self.writer_slot(a)?;
+        let queued = self.queued_views(a, &self.generation(a)?)?;
+        if !ids.iter().all(|id| queued.iter().any(|v| v == id)) {
+            return Err(Error::Stale);
+        }
+        Ok(slot)
+    }
     pub(super) fn reconcile_edits(&self, a: &str, s: &mut impl MailEdits) -> Result<()> {
+        let Ok(slot) = self.writer_slot(a) else {
+            return Ok(());
+        };
+        self.db.execute(
+            "INSERT OR IGNORE INTO pending_edits SELECT a,id FROM sync_conflicts WHERE a=?",
+            [a],
+        )?;
         let ids = self
             .db
             .prepare("SELECT id FROM pending_edits WHERE a=?")?
             .query_map([a], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
+        drop(slot);
+        let mut grouped = s.readbacks(&ids)?;
         for id in ids {
-            match s.flags(&id) {
+            // Missing rows require the single-message adapter's positive
+            // deletion check, especially for unsolicited IMAP FETCH replies.
+            match grouped.remove(&id).map_or_else(|| s.flags(&id), Ok) {
                 Ok(f) => self.save_flags(a, &id, &f, None, None, None)?,
                 Err(Error::Missing) => {
                     self.db
@@ -368,33 +478,61 @@ impl Profile {
     }
     // Reconcile uncertain outcomes before delivering unsent views. Never
     // submit a second mutation for a message with an outstanding edit.
-    pub(super) fn flush_views(&self, a: &str, s: &mut impl MailEdits) -> Result<()> {
-        if !self.writable(a)? {
-            return Ok(());
-        }
-        let generation = self.generation(a)?;
+    fn queued_views(&self, a: &str, generation: &str) -> Result<Vec<String>> {
         let ids = self
             .db
             .prepare(
                 "SELECT v.id FROM local_seen v JOIN provider_headers h USING(a,id)
              WHERE v.a=? AND v.generation=? AND h.unread AND NOT EXISTS(
                 SELECT 1 FROM pending_edits e WHERE e.a=v.a AND e.id=v.id)
-             ORDER BY v.rowid LIMIT 100",
+             ORDER BY v.rowid LIMIT 16",
             )?
             .query_map(params![a, generation], |r| r.get(0))?
             .collect::<rusqlite::Result<Vec<String>>>()?;
+        Ok(ids)
+    }
+    pub(super) fn drain_views(&self, a: &str, input: &Value) -> Result<Value> {
+        self.check_generation(a, input)?;
+        let generation = field(input, "generation")?;
+        let mut more = false;
+        if self.writable(a)? {
+            let ids = self.queued_views(a, generation)?;
+            if !ids.is_empty() {
+                self.edit_as(
+                    a,
+                    &json!({"generation":generation,"action":"read","ids":ids}),
+                    Source::Core,
+                )?;
+                more = !self.queued_views(a, generation)?.is_empty();
+            }
+        }
+        Ok(json!({"generation":generation,"more":more}))
+    }
+    pub(super) fn flush_views(&self, a: &str, s: &mut impl MailEdits) -> Result<()> {
+        if !self.writable(a)? {
+            return Ok(());
+        }
+        let generation = self.generation(a)?;
+        let ids = self.queued_views(a, &generation)?;
         if ids.is_empty() {
             return Ok(());
         }
         s.check_write_access()?;
         let request = json!({"action":"read","generation":generation});
+        let jobs = ids
+            .iter()
+            .map(|id| (id.clone(), Action::Unread(false), request.clone()))
+            .collect::<Vec<_>>();
+        if s.grouped(self, a, &jobs, Source::DeferredView)? {
+            return Ok(());
+        }
         for id in ids {
             self.apply_edit_as(
                 a,
                 s,
                 (safe_id(&id)?, &Action::Unread(false)),
                 &request,
-                Source::Core,
+                Source::DeferredView,
                 None,
             )?;
         }
@@ -480,73 +618,30 @@ impl Profile {
         source: Source,
         state_gate: Option<&std::sync::Mutex<()>>,
     ) -> Result<()> {
-        let batch = request
-            .get("batch")
-            .map(|_| safe_id(field(request, "batch")?))
-            .transpose()?;
-        let undo = request
-            .get("undoBatch")
-            .map(|_| safe_id(field(request, "undoBatch")?))
-            .transpose()?;
-        if batch.is_some() && undo.is_some() {
-            return Err(Error::Invalid);
-        }
         // JMAP's ifInState covers the account, even for different messages.
         // Serialize the snapshot through Email/set, then overlap readback.
         let state = state_gate
             .map(|gate| gate.lock().map_err(storage))
             .transpose()?;
         let before = s.flags(id)?;
-        let generation = field(request, "generation")?;
-        self.check_generation(a, request)?;
-        if !self.writable(a)? {
-            return Err(Error::Authorization);
+        let slot = self.view_slot(a, source, &[id])?;
+        if !self.validate_edit(a, id, action, request, &before)? {
+            return Ok(());
         }
-        if let Some(token) = undo {
-            let expected:String=self.db.query_row(
-                "SELECT expected FROM edit_undo WHERE a=? AND id=? AND generation=? AND batch=? AND inverse=?",
-                params![a,id,generation,token,field(request,"action")?],|r|r.get(0)).optional()?.ok_or(Error::Stale)?;
-            if before.snapshot(action, true) != expected {
-                // Retire the stale undo and show what the provider returned
-                // together, without submitting an inverse mutation.
-                self.save_flags(a, id, &before, None, None, Some(token))?;
-                return Err(Error::Stale);
-            }
-        }
-        if action.matches(&before) {
-            return self.save_flags(a, id, &before, None, None, None);
-        }
-        if let Action::Move { from, .. } = action
-            && !before.labels.contains(from)
-        {
-            self.save_flags(a, id, &before, None, None, None)?;
-            return Err(Error::Stale);
-        }
-        // Consume the reversal before transport so a lost acknowledgement
-        // goes through normal readback and cannot submit the inverse twice.
         let tx = rusqlite::Transaction::new_unchecked(
             &self.db,
             rusqlite::TransactionBehavior::Immediate,
         )?;
-        self.check_generation(a, request)?;
-        if !self.writable(a)? {
-            return Err(Error::Authorization);
-        }
-        let consumed = tx.execute(
-            "DELETE FROM edit_undo WHERE a=? AND id=? AND (?3 IS NULL OR batch=?3)",
-            params![a, id, undo],
-        )?;
-        if undo.is_some() && consumed != 1 {
-            return Err(Error::Stale);
-        }
-        tx.execute("INSERT INTO pending_edits VALUES(?,?)", params![a, id])?;
-        let seq = self.begin_edit(a, source, field(request, "action")?, batch, undo)?;
+        let seq = self.journal_edit(a, id, request, source)?;
         tx.commit()?;
-        let moved = s.change(id, action, &before)?;
+        drop(slot);
+        let (moved, verified) = s.verified_change(id, action, &before)?;
         drop(state);
         // A verified Gmail label change leaves the All Mail UID in place.
         // Ordinary MOVE instead requires confirmation that the source vanished.
-        let after = if matches!(
+        let after = if verified.is_some() {
+            verified
+        } else if matches!(
             action,
             Action::Move {
                 gmail_labels: true,
@@ -610,13 +705,107 @@ impl Profile {
                     "UPDATE local_seen SET id=?3 WHERE a=?1 AND id=?2",
                     params![a, id, new],
                 )?;
+                tx.execute(
+                    "INSERT OR IGNORE INTO sync_touched VALUES(?,?)",
+                    params![a, new],
+                )?;
                 Self::set_star(&tx, a, &new, before.starred)?;
             }
+            // The journal may predate the current folder scan. Keep the
+            // source tombstone even after the pending row cascades away.
+            tx.execute(
+                "INSERT OR IGNORE INTO sync_touched VALUES(?,?)",
+                params![a, id],
+            )?;
             tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             self.finish_edit(a, seq, true)?;
             tx.commit()?;
             return Ok(());
         };
+        self.confirm_edit(a, (id, action, request), &before, seq, after)
+    }
+    fn validate_edit(
+        &self,
+        a: &str,
+        id: &str,
+        action: &Action,
+        request: &Value,
+        before: &Flags,
+    ) -> Result<bool> {
+        let batch = request
+            .get("batch")
+            .map(|_| safe_id(field(request, "batch")?))
+            .transpose()?;
+        let undo = request
+            .get("undoBatch")
+            .map(|_| safe_id(field(request, "undoBatch")?))
+            .transpose()?;
+        if batch.is_some() && undo.is_some() {
+            return Err(Error::Invalid);
+        }
+        let generation = field(request, "generation")?;
+        self.check_generation(a, request)?;
+        if !self.writable(a)? {
+            return Err(Error::Authorization);
+        }
+        if let Some(token) = undo {
+            let expected:String=self.db.query_row(
+                "SELECT expected FROM edit_undo WHERE a=? AND id=? AND generation=? AND batch=? AND inverse=?",
+                params![a,id,generation,token,field(request,"action")?],|r|r.get(0)).optional()?.ok_or(Error::Stale)?;
+            if before.snapshot(action, true) != expected {
+                // Retire the stale undo and show what the provider returned
+                // together, without submitting an inverse mutation.
+                self.save_flags(a, id, before, None, None, Some(token))?;
+                return Err(Error::Stale);
+            }
+        }
+        if action.matches(before) {
+            self.save_flags(a, id, before, None, None, None)?;
+            return Ok(false);
+        }
+        if let Action::Move { from, .. } = action
+            && !before.labels.contains(from)
+        {
+            self.save_flags(a, id, before, None, None, None)?;
+            return Err(Error::Stale);
+        }
+        Ok(true)
+    }
+    fn journal_edit(&self, a: &str, id: &str, request: &Value, source: Source) -> Result<i64> {
+        // Consume the reversal before transport so a lost acknowledgement
+        // goes through normal readback and cannot submit the inverse twice.
+        let tx = &self.db;
+        let undo = request["undoBatch"].as_str();
+        let batch = request["batch"].as_str();
+        self.check_generation(a, request)?;
+        if !self.writable(a)? {
+            return Err(Error::Authorization);
+        }
+        let consumed = tx.execute(
+            "DELETE FROM edit_undo WHERE a=? AND id=? AND (?3 IS NULL OR batch=?3)",
+            params![a, id, undo],
+        )?;
+        if undo.is_some() && consumed != 1 {
+            return Err(Error::Stale);
+        }
+        tx.execute(
+            "INSERT OR IGNORE INTO sync_touched VALUES(?,?)",
+            params![a, id],
+        )?;
+        tx.execute("INSERT INTO pending_edits VALUES(?,?)", params![a, id])?;
+        let seq = self.begin_edit(a, source, field(request, "action")?, batch, undo)?;
+        Ok(seq)
+    }
+    fn confirm_edit(
+        &self,
+        a: &str,
+        (id, action, request): (&str, &Action, &Value),
+        before: &Flags,
+        seq: i64,
+        after: Flags,
+    ) -> Result<()> {
+        let batch = request["batch"].as_str();
+        let generation = field(request, "generation")?;
         let receipt = batch
             .filter(|_| {
                 action.matches(&after)
@@ -627,7 +816,7 @@ impl Profile {
             })
             .and_then(|b| {
                 action
-                    .inverse(&before)
+                    .inverse(before)
                     .map(|inverse| (b, inverse, generation, action))
             });
         self.save_flags(
@@ -644,7 +833,6 @@ impl Profile {
         Ok(())
     }
     pub fn edit(&self, a: &str, v: &Value) -> Result<Value> {
-        let _guard = self.edit_barrier(true)?;
         if v["action"] == "macro" {
             return self.run_macro(a, v);
         }
@@ -696,6 +884,7 @@ impl Profile {
             {
                 let roles = s.destinations()?;
                 if self.destinations(a)? != roles {
+                    self.db.execute("DELETE FROM role_cache WHERE a=?", [a])?;
                     return Err(Error::Stale);
                 }
                 if roles.create_archive
@@ -712,12 +901,15 @@ impl Profile {
                     }
                 }
             }
-            if plan.len() >= 2 && !self.namespace.is_empty() {
+            if s.grouped(self, a, &plan, source)? {
+                return Ok(());
+            }
+            if matches!(source, Source::User) && plan.len() >= 2 && !self.namespace.is_empty() {
                 return self.pooled_edits(a, s, &plan, v, source);
             }
             for (index, (id, action, request)) in plan.iter().enumerate() {
                 self.apply_edit_as(a, s, (id, action), request, source, None)?;
-                if plan.len() > 1 {
+                if matches!(source, Source::User) && plan.len() > 1 {
                     eprintln!("{}", json!({"updated":index+1}));
                 }
             }
@@ -727,7 +919,7 @@ impl Profile {
     }
 }
 
-// One writer process owns the edit barrier for the whole plan. Only disjoint
+// One writer process owns the writer slot for the whole plan. Only disjoint
 // message identities may run concurrently. The queue lock never covers network or SQL.
 #[derive(Default)]
 struct EditQueue {
@@ -908,7 +1100,6 @@ mod tests {
         reader.access("a", true).unwrap();
         let generation = reader.generation("a").unwrap();
         let _writer = lock_profile(dir, &["edit", "a"]).unwrap();
-        let _guard = reader.edit_barrier(true).unwrap();
         let queue = Mutex::new(EditQueue::default());
         let (started, events) = mpsc::channel();
         let work = |p: Profile, mut session: HeldMove| {
@@ -1282,9 +1473,49 @@ mod tests {
         client.read_greeting().unwrap();
         let mut inbox = client.login("fixture", "test").map_err(|_| ()).unwrap();
         let epoch = inbox.examine("INBOX").unwrap().uid_validity.unwrap();
-        let mut session = Session::Imap(Box::new(inbox), epoch, "INBOX".into());
+        let mut session = Session::Imap(Box::new(inbox), epoch, "INBOX".into(), Default::default());
         session.check_access().unwrap();
         session
+    }
+
+    #[test]
+    fn imap_bulk_stars_use_three_uid_set_commands_and_preserve_undo() {
+        let p = profile();
+        p.access("a", true).unwrap();
+        let generation = p.generation("a").unwrap();
+        let mut jobs = vec![];
+        let mut script = String::new();
+        for uid in 1..=40 {
+            let id = format!("42-{uid}");
+            p.db.execute("INSERT INTO headers VALUES('a',?,12,'','',1,'[]')", [&id])
+                .unwrap();
+            jobs.push((
+                id,
+                Action::Star(true),
+                json!({"action":"star","batch":"one","generation":generation}),
+            ));
+            script.push_str(&format!("* {uid} FETCH (UID {uid} FLAGS ())\r\n"));
+        }
+        script.push_str("a4 OK flags\r\na5 OK store\r\n");
+        for uid in 1..=40 {
+            script.push_str(&format!("* {uid} FETCH (UID {uid} FLAGS (\\Flagged))\r\n"));
+        }
+        script.push_str("a6 OK flags\r\n");
+        let mut wire = vec![];
+        let mut session = imap_fixture(&script, &mut wire);
+        assert!(session.grouped(&p, "a", &jobs, Source::User).unwrap());
+        drop(session);
+        let wire = String::from_utf8(wire).unwrap();
+        assert_eq!(wire.matches("UID FETCH").count(), 2);
+        assert_eq!(wire.matches("UID STORE").count(), 1);
+        assert!(wire.contains("39,40 +FLAGS.SILENT (\\Flagged)"));
+        assert_eq!(
+            p.undo_targets("a").unwrap().unwrap()["ids"]
+                .as_array()
+                .unwrap()
+                .len(),
+            40
+        );
     }
 
     #[test]
