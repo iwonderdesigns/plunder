@@ -180,3 +180,28 @@ test('queued aliases require a current account identity and separate recurring a
   await assert.rejects(advanceSend(ledger, due, 'submit', first), /Alias/)
   assert.deepEqual(other(), [work.plugin])
 })
+
+test('selection review pins exact script arguments, checks approval and stops on removal', async () => {
+  const registry = new Commands(new Scenario({ ...approval, mailActions: ['markRead'] }), work)
+  const script = { kind: 'script', ...approval.commands[0] }
+  registry.register('custom', [{ kind: 'markRead' }, script])
+  const review = (ids = ['a', 'b']) => registry.review('custom', 'work', ['markRead'], ids)
+  assert.throws(() => review(['a', 'a']), /selection/)
+  const { plan, simulate } = review()
+  assert.equal(plan.route, 'local')
+  assert.deepEqual(plan.steps[1], script)
+  plan.ids.reverse()
+  plan.steps[1].args[0] = '--changed'
+  const calls = []
+  const stop = new AbortController()
+  const apply = async (step, target) => {
+    calls.push([step, target])
+    if (step.kind === 'script') stop.abort()
+  }
+  await assert.rejects(simulate(false, apply), /Approval/)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(await simulate(true, apply, stop.signal), { completed: 1, stopped: true })
+  assert.deepEqual(calls, [[{ kind: 'markRead' }, 'a'], [{ kind: 'markRead' }, 'b'], [script, 'a']])
+  await assert.rejects(simulate(true, apply), /Approval/)
+  await assert.rejects(review().simulate(true, async () => registry.disable()), /Missing/)
+})

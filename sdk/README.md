@@ -325,6 +325,16 @@ data from this path. Uninstalling the package invalidates pending approvals.
 See the [replay guide](../docs/read-only-alpha.md#record-and-run-a-mailbox-macro)
 for failure handling.
 
+For trusted SDK fixtures, `Commands.review(id, account, providerActions, ids)`
+returns a plan with the selected IDs, route, ordered actions and exact script
+executable and arguments. Inspect the plan before calling
+`simulate(true, fixtureCallback, abortSignal)`. Each approved review can run
+once. The callback receives a step and synthetic target ID separately, in
+step order. Cancellation returns the number of targets that finished the
+last step. A thrown error or removed grant stops delivery to the callback.
+This simulator launches no process. Desktop packages still use only the
+declarative steps above.
+
 ### Review an installed plugin upgrade
 
 Use a package with the same ID and a higher version. The first command
