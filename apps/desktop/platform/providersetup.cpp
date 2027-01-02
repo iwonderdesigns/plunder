@@ -288,10 +288,14 @@ QString ProviderSetup::draftId() const {
 }
 
 bool ProviderSetup::draft(const QString &account, const QVariantMap &input) {
-  if (busy() || account.isEmpty() || (account == "*" && input.value("action").toString() != "list"))
+  const auto action = input.value("action").toString();
+  const bool local = action == "checkpoint" || action == "save" || action == "discard";
+  if (editBusy() || (syncing() && !local) || account.isEmpty() || (account == "*" && action != "list"))
     return false;
-  request = {"draft", account, input.value("action").toString(), input.value("id").toString()};
-  start({"provider", "draft", account},
+  request = {"draft", account, action, input.value("id").toString()};
+  QStringList args{"provider", "draft", account};
+  if (local) args.append("--local");
+  start(args,
         QJsonDocument(QJsonObject::fromVariantMap(input)).toJson(QJsonDocument::Compact));
   return true;
 }

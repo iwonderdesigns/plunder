@@ -562,6 +562,11 @@ impl Profile {
             }
             ["discover-archive", a, generation] if valid(a) => self.discover_archive(a, generation),
             ["sync", a] => self.sync(a, None),
+            ["draft", a, "--local"] if valid(a) => {
+                let input = Self::bounded_input(4 * 1024 * 1024)?;
+                println!("{}", self.local_draft(a, &input)?);
+                Ok(())
+            }
             ["draft", a] if valid(a) || *a == "*" => {
                 println!("{}", self.draft(a, &Self::bounded_input(4 * 1024 * 1024)?)?);
                 Ok(())
@@ -649,7 +654,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
     let busy = |_| io::Error::other("Plunder service already running");
     let lock = open("readonly.lock")?;
     let worker = match args {
-        ["edit" | "local-label", _] => Some("readonly-writer.lock"),
+        ["edit" | "local-label", _] | ["draft", _, "--local"] => Some("readonly-writer.lock"),
         ["viewed", _]
         | ["discover-archive", _, _]
         | ["sync", _]
@@ -827,7 +832,24 @@ fn sync_allows_one_reader_and_one_mailbox_edit_but_excludes_setup() {
     let edit = lock_profile(dir, &["edit", "a"]).unwrap();
     assert!(lock_profile(dir, &["local-label", "a"]).is_err());
     assert!(lock_profile(dir, &["remove", "a"]).is_err());
+    assert!(lock_profile(dir, &["draft", "a", "--local"]).is_err());
     drop(edit);
+    assert!(lock_profile(dir, &["draft", "a"]).is_err());
+    {
+        let _local = lock_profile(dir, &["draft", "a", "--local"]).unwrap();
+        let drafts = Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
+        let mut input = json!({"action":"checkpoint","generation":writer.generation("a").unwrap(),
+            "id":"reply","revision":0,"content":{"format":"plain","recipient":"to@example.invalid",
+            "subject":"Re: First page","body":"In progress"}});
+        let revision = drafts.local_draft("a", &input).unwrap()["revision"].clone();
+        input["revision"] = revision;
+        input["action"] = json!("queue");
+        assert_eq!(drafts.local_draft("a", &input), Err(Error::Invalid));
+        input["action"] = json!("save");
+        drafts.local_draft("a", &input).unwrap();
+        assert_eq!(writer.draft_count("a").unwrap(), 1);
+        assert_eq!(drafts.local_draft("a", &input), Err(Error::Stale));
+    }
     assert!(lock_profile(dir, &["poll", "--desktop"]).is_err());
     assert!(lock_profile(dir, &["tick", "--desktop"]).is_err());
     assert!(lock_profile(dir, &["browse", "*"]).is_err());

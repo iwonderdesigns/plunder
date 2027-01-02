@@ -5206,6 +5206,20 @@ case "$2" in
     next=0
     if test -e committed-1; then next=4102444800; fi
     echo '{"account":"lab","generation":"v1","status":"connected","nextSync":'"$next"',"policy":{"mode":"poll"},"scheduled":true}' ;;
+  draft)
+    test "$4" = --local
+    input=$(cat)
+    id=$(printf '%s' "$input" | sed -n 's/.*"id":"\([a-f0-9-]*\)".*/\1/p')
+    case "$input" in
+      *'"action":"checkpoint"'*)
+        touch checkpoint
+        while test ! -e release-checkpoint; do sleep 0.05; done
+        exit 1 ;;
+      *'"action":"save"'*)
+        printf '%s' "$input" > saved
+        echo '{"id":"'"$id"'","revision":1}' ;;
+      *) exit 1 ;;
+    esac ;;
   viewed) cat >> viewed; echo '{"generation":"v1","unread":0,"badges":{"inbox":0}}' ;;
   headers) page ;;
   browse)
@@ -5278,6 +5292,11 @@ esac
     app.win->setProperty("unified", false);
     app.win->resize(1440, 1024);
     capture("Sync-First");
+    QTest::keyClick(app.win, Qt::Key_N, Qt::ControlModifier);
+    QTRY_VERIFY(app.item("draftTo")->hasActiveFocus());
+    QVERIFY(app.providers.syncing());
+    QTest::keyClick(app.win, Qt::Key_Escape);
+    QTRY_VERIFY(!app.popupVisible("draftEditor") && !app.providers.foregroundBusy());
     QVERIFY(!QFileInfo::exists(app.dir.filePath("fetched")));
     list->forceActiveFocus();
     QTest::keyClick(app.win, Qt::Key_Return);
@@ -5291,6 +5310,24 @@ esac
     QCOMPARE(live->property("body").toString(), "First issue");
     QVERIFY(app.providers.syncing());
     capture("Sync-Reading");
+    QTest::keyClick(app.win, Qt::Key_R, Qt::ControlModifier);
+    auto *body = app.item("draftBody");
+    QTRY_VERIFY(body->hasActiveFocus());
+    QTest::keyClick(app.win, Qt::Key_J);
+    QTest::keyClick(app.win, Qt::Key_K);
+    QTest::keyClick(app.win, Qt::Key_Left);
+    QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("checkpoint")));
+    QCOMPARE(app.item("minimizeDraft")->width(), 36.);
+    capture("Sync-Reply");
+    app.click("minimizeDraft");
+    QTRY_VERIFY(app.item("resumeDraft")->isVisible() && list->hasActiveFocus());
+    QVERIFY(!app.item("liveReply")->isEnabled());
+    QFile release(app.dir.filePath("release-checkpoint"));
+    QVERIFY(release.open(QIODevice::WriteOnly));
+    release.close();
+    QTRY_VERIFY(!app.providers.foregroundBusy());
+    QTRY_VERIFY(app.win->findChild<QObject *>("draftEditor")->property("saveFailed").toBool());
+    capture("Sync-Minimized");
     QFile next(app.dir.filePath("next"));
     QVERIFY(next.open(QIODevice::WriteOnly));
     next.close();
@@ -5320,6 +5357,23 @@ esac
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_COMPARE(live->property("body").toString(), "Starred issue");
     QVERIFY(app.providers.syncing());
+    capture("Sync-Consult");
+    QTest::keyClick(app.win, Qt::Key_N, Qt::ControlModifier);
+    QTRY_VERIFY(body->hasActiveFocus());
+    QCOMPARE(body->property("text").toString(), "jk");
+    QCOMPARE(body->property("cursorPosition").toInt(), 1);
+    QCOMPARE(app.item("draftSubject")->property("text").toString(), "Re: Issue 1");
+    QVERIFY(app.item("draftStatus")->property("text").toString().contains("Couldn’t save"));
+    QTest::keyClick(app.win, Qt::Key_A);
+    QTest::keyClick(app.win, Qt::Key_Z, Qt::ControlModifier);
+    QCOMPARE(body->property("text").toString(), "jk");
+    QTest::keyClick(app.win, Qt::Key_S, Qt::ControlModifier);
+    QTRY_VERIFY(!app.popupVisible("draftEditor") && !app.providers.foregroundBusy());
+    QVERIFY(app.providers.syncing());
+    QFile saved(app.dir.filePath("saved"));
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    const auto content = QJsonDocument::fromJson(saved.readAll()).object()["content"].toObject();
+    QCOMPARE(content["body"].toString(), "jk\n\n> First issue");
     app.call("navigate", "provider:lab");
     QTRY_COMPARE(list->property("count").toInt(), 2);
     QTRY_VERIFY(list->hasActiveFocus());
@@ -7020,6 +7074,16 @@ switch (process.argv[3]) {
     QTRY_COMPARE(app.item("draftStatus")->property("text").toString(),
                  QString("Recovery copy saved"));
     QVERIFY(!app.win->property("canRestartForUpdate").toBool());
+    app.click("minimizeDraft");
+    QTRY_VERIFY(app.item("resumeDraft")->isVisible());
+    QVERIFY(!app.win->property("canRestartForUpdate").toBool());
+    app.win->resize(640, 480);
+    QTRY_VERIFY(app.item("resumeDraft")->mapToScene({}).x() + app.item("resumeDraft")->width() <= 640);
+    app.click("resumeDraft");
+    QTRY_VERIFY(app.item("draftBody")->hasActiveFocus());
+    QCOMPARE(app.item("draftBody")->property("text").toString(), "j");
+    app.click("minimizeDraft");
+    QTRY_VERIFY(app.item("resumeDraft")->isVisible());
     app.win->close();
     QVERIFY(app.win->isVisible());
     QTRY_VERIFY(app.popupVisible("confirmDiscard"));

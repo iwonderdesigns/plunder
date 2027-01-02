@@ -264,6 +264,15 @@ impl Profile {
         Ok(parts)
     }
 
+    // This entry point shares the profile with sync. Keep submission,
+    // provider copies and downloads on the exclusive command path.
+    pub(super) fn local_draft(&self, a: &str, v: &Value) -> Result<Value> {
+        match field(v, "action")? {
+            "checkpoint" | "save" | "discard" => self.draft(a, v),
+            _ => Err(Error::Invalid),
+        }
+    }
+
     pub fn draft(&self, a: &str, v: &Value) -> Result<Value> {
         let action = field(v, "action")?;
         if a != "*" {
@@ -335,7 +344,16 @@ impl Profile {
         } else {
             Vec::new()
         };
-        let tx = self.db.unchecked_transaction()?;
+        // Acquire the write slot before reading the revision so a sync
+        // commit cannot invalidate the read snapshot during a local save.
+        let tx = if matches!(action, "checkpoint" | "save" | "discard") {
+            rusqlite::Transaction::new_unchecked(
+                &self.db,
+                rusqlite::TransactionBehavior::Immediate,
+            )?
+        } else {
+            self.db.unchecked_transaction()?
+        };
         let state = self.submission_state(a, id)?;
         if action != "open" && state.is_some() {
             return Err(Error::Stale);

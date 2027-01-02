@@ -253,9 +253,9 @@ Item {
     }
     readonly property Command compose: Command {
         commandId: "draft.new"
-        text: qsTr("New message")
+        text: registry.editor.minimized ? qsTr("Resume draft") : qsTr("New message")
         defaultSequence: "Ctrl+N"
-        enabled: registry.app.connected ? registry.app.connectedMail.canCompose : registry.app.ready
+        enabled: registry.editor.minimized || (registry.app.connected ? registry.app.connectedMail.canCompose : registry.app.ready)
         onTriggered: registry.app.compose(false)
     }
     readonly property Command reply: Command {
@@ -263,7 +263,7 @@ Item {
         text: registry.draft ? qsTr("Edit draft") : qsTr("Reply")
         description: qsTr("Reply or edit draft")
         defaultSequence: "Ctrl+R"
-        enabled: registry.app.connected ? !!registry.app.connectedMail.body && !registry.app.connectedMail.busy && !registry.app.connectedMail.syncing : registry.selected
+        enabled: !registry.editor.minimized && (registry.app.connected ? registry.app.connectedMail.canRespond : registry.selected)
         onTriggered: registry.app.compose(true)
     }
     readonly property Command save: Command {
@@ -328,7 +328,7 @@ Item {
         scope: "application"
         text: qsTr("Quit Plunder")
         defaultSequence: "Ctrl+Q"
-        enabled: !registry.editor.visible
+        enabled: !registry.editor.active
         onTriggered: registry.app.quitService()
     }
 

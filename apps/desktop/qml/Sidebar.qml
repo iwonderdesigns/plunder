@@ -53,7 +53,7 @@ Rectangle {
             Layout.bottomMargin: 8
             objectName: "composeButton"
             inert: side.masked
-            text: qsTr("Compose")
+            text: !side.masked && side.app.commands.editor.minimized ? action.text : qsTr("Compose")
             glyph: "square-pen"
             glyphSize: 18
             action: side.app.commands.compose

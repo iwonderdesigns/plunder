@@ -155,6 +155,7 @@ ApplicationWindow {
         }
         if (!editor.dirty && !editor.hasRecovery) return
         close.accepted = false
+        editor.resume()
         editor.cancel(true)
     }
     palette.window: color
@@ -793,6 +794,11 @@ ApplicationWindow {
     }
     function preferences() { drawer.close(); prefs.open() }
     function compose(fromSelection) {
+        if (editor.minimized) {
+            drawer.close()
+            editor.resume()
+            return
+        }
         if (connected) {
             drawer.close()
             if (fromSelection) live.respond("reply")
@@ -874,7 +880,7 @@ ApplicationWindow {
     // Older v5 services omit the aggregate. Use the existing sidebar count then.
     readonly property var trayState: locked || masked ? ({
         locked: true, unread: -2, details: "", status: locked ? qsTr("Locked") : qsTr("Privacy screen"),
-        quit: !editor.visible
+        quit: !editor.active
     }) : ({
         canLock: !!appLock,
         unread: connected ? providerUnread : ready ? state.unread ?? Number(countFor("inbox")) : -1,
@@ -928,7 +934,7 @@ ApplicationWindow {
 
     function trayAction(key) {
         if (locked) {
-            if (key === "quit" && !editor.visible) quitService()
+            if (key === "quit" && !editor.active) quitService()
             else shield.present()
             return
         }
@@ -956,7 +962,7 @@ ApplicationWindow {
     property var nativeUpdater: null
     property bool packagedUpdates: false
     readonly property alias updates: releases
-    readonly property bool serverWorkPending: editor.visible || editor.hasRecovery || live.editingNote ||
+    readonly property bool serverWorkPending: editor.active || editor.hasRecovery || live.editingNote ||
         edits.pending.length > 0 || selection.busy || outbox.visible || !!providers?.writerBusy || live.activeWriter
     readonly property bool canRestartForUpdate: !serverWorkPending && !backend.restarting &&
         !providers?.busy && !live.busy && !mailJob?.running
@@ -1075,6 +1081,7 @@ ApplicationWindow {
         visible: !win.locked
         anchors.fill: parent
         anchors.topMargin: !win.unified && win.mailTabStrip.visible ? win.mailTabStrip.height : 0
+        anchors.bottomMargin: draftBar.visible ? draftBar.height : 0
         spacing: 0
         FocusScope {
             id: dock
@@ -1177,6 +1184,37 @@ ApplicationWindow {
     DraftReview { id: draftReview; app: win }
     ShortcutsSheet { id: help; objectName: "shortcutsSheet"; commands: registry.shortcuts }
     DraftEditor { id: editor; app: win }
+    Rectangle {
+        id: draftBar
+        visible: editor.minimized && !win.locked && !win.masked
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 48
+        color: theme.colors["surface-raised"]
+        Divider { width: parent.width }
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 16
+            anchors.rightMargin: 12
+            spacing: 12
+            Ink {
+                Layout.fillWidth: true
+                text: qsTr("Draft · %1").arg(editor.draftTitle)
+            }
+            Ink {
+                visible: editor.saveFailed || editor.conflict || editor.writing
+                color: theme.colors[editor.writing ? "text-muted" : "status-danger"]
+                text: editor.writing ? qsTr("Saving…") : qsTr("Couldn’t save")
+            }
+            Tool {
+                objectName: "resumeDraft"
+                action: win.commands.compose
+                glyph: "square-pen"
+                framed: true
+            }
+        }
+    }
     Toast {
         id: toast
         anchors.right: parent.right

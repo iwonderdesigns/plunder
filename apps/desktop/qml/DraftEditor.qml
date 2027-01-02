@@ -10,7 +10,7 @@ Sheet {
     property var originalFiles: null
     property bool includingFiles: false
     function includeOriginalFiles() {
-        if (!originalFiles?.files.length || !canSave || conflict || app.locked || !app.visible) return
+        if (!originalFiles?.files.length || !canUseProvider || conflict || app.locked || !app.visible) return
         fileProblem = ""
         pending = contents()
         includingFiles = writing = writeLocal("attach-forward")
@@ -124,7 +124,7 @@ Sheet {
         if (!visible || !connectedDraft || writing || saving || discarding || app.locked || !app.visible) return
         if (action === "dispatch" && senderInterrupted) return
         if ((action === "dispatch" || action === "check-send") && !sender) return
-        if (action === "queue" && (!canSave || !sender || conflict || originalFiles)) return
+        if (action === "queue" && (!canUseProvider || !sender || conflict || originalFiles)) return
         if (action === "queue" && writingSettings?.warn !== false && !files.length &&
                 /\battach(?:ed|ing|ments?)?\b/i.test(subject.text + " " + body.text.split("\n>").shift()) &&
                 confirmedContent !== contents() + JSON.stringify([at, repeatAt])) {
@@ -157,7 +157,7 @@ Sheet {
     property bool attaching: false
     property string fileProblem: ""
     function attach(path) {
-        if (!connectedDraft || !path || !canSave || app.locked || !app.visible || conflict) return
+        if (!connectedDraft || !path || !canUseProvider || app.locked || !app.visible || conflict) return
         fileProblem = ""
         attaching = true
         writing = writeLocal("attach", path)
@@ -179,7 +179,10 @@ Sheet {
     property bool expanded: false
     property string quoted: ""
     readonly property var reader: app.connectedMail.replyPane
-    readonly property bool inReader: replying && !expanded && !split && reader.visible &&
+    property string replyMessage: ""
+    readonly property bool atOriginalMessage: replying && replyMessage === app.connectedMail.openedId &&
+        fromId === app.connectedMail.openedAccount && connectedDraft?.generation === app.connectedMail.openedGeneration
+    readonly property bool inReader: atOriginalMessage && !expanded && !split && reader.visible &&
         reader.width >= 540 && reader.height >= 520
     function showQuote(below = false) {
         if (!quoted) return
@@ -190,7 +193,44 @@ Sheet {
         body.cursorPosition = cursor + prefix.length
         body.forceActiveFocus()
     }
-    readonly property bool canSave: visible && !externalEditing && !frozen && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
+    readonly property bool canSave: visible && !externalEditing && !frozen && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.editBusy : app.ready || app.disconnected)
+    readonly property bool canUseProvider: !!connectedDraft && canSave && !app.providers.syncing
+    property bool minimized: false
+    readonly property bool active: visible || minimized
+    readonly property string draftTitle: subject.text.trim() || heading
+    property Item lastField: null
+    Connections {
+        target: editor.app
+        function onActiveFocusItemChanged() {
+            const item = editor.app.activeFocusItem
+            if (editor.visible && [recipient, cc, bcc, subject, body].includes(item))
+                editor.lastField = item
+        }
+    }
+    function minimize() {
+        if (!visible || frozen || saving || discarding || externalEditing || attaching || confirmDiscard.visible) return
+        // Keep this exact editor alive, including its undo stack and any
+        // checkpoint already in flight. Only dismiss the modal surface.
+        minimized = true
+        close()
+        app.restoreMailFocus()
+    }
+    function resume() {
+        if (!minimized) return
+        const previous = lastField
+        open()
+        minimized = false
+        const field = previous?.visible ? previous : body
+        field.forceActiveFocus(Qt.TabFocusReason)
+    }
+    component MinimizeButton: Tool {
+        objectName: visible ? "minimizeDraft" : ""
+        visible: !editor.frozen && !editor.externalEditing
+        iconOnly: true
+        glyph: "chevron-down"
+        text: qsTr("Minimize draft")
+        onClicked: editor.minimize()
+    }
     property bool saving: false
     property bool saveFailed: false
     property string recovery: ""
@@ -209,7 +249,7 @@ Sheet {
     Timer {
         interval: 500
         repeat: true
-        running: editor.visible && !editor.frozen && (editor.connectedDraft ? !editor.app.providers.busy && !editor.saveFailed : editor.app.ready) && !editor.saving && !editor.discarding
+        running: editor.active && !editor.frozen && (editor.connectedDraft ? !editor.app.providers.editBusy && !editor.saveFailed : editor.app.ready) && !editor.saving && !editor.discarding
             && !editor.writing && editor.recovery !== editor.wanted
         onTriggered: editor.checkpoint()
     }
@@ -234,7 +274,7 @@ Sheet {
         target: editor.app.providers
         function onMailReady(operation, account, action, result, failure) {
             const d = editor.connectedDraft
-            if (!d || operation !== "draft" || account !== editor.fromId || !editor.visible) return
+            if (!d || operation !== "draft" || account !== editor.fromId || !editor.active) return
             if (!editor.writing && !editor.saving) return
             if (!failure) d.revision = result.revision
             if (["queue", "undo-send", "cancel-series", "dispatch", "check-send"].includes(action)) {
@@ -350,6 +390,7 @@ Sheet {
         showCc = !!cc.text
         showBcc = !!bcc.text
         replying = !!draft?.reply
+        replyMessage = replying ? app.connectedMail.openedId : ""
         expanded = false
         quoted = replying ? value.body : ""
         subject.text = value?.subject ?? ""
@@ -601,7 +642,7 @@ Sheet {
     property int draftId: 0
     // Keep the original for atomic comparison by the service, even after reconnect.
     property var saved: null
-    readonly property bool dirty: visible && original !== contents()
+    readonly property bool dirty: active && original !== contents()
     // Close the window, too, once the changes are discarded.
     property bool leaving: false
     property string heading
@@ -642,6 +683,8 @@ Sheet {
         else discard()
     }
     onClosed: {
+        if (minimized) return
+        lastField = null
         compareEdit.close()
         snippets.close()
         snippetFeedback.reset()
@@ -654,6 +697,7 @@ Sheet {
         if (externalEditing) { externalEditing = false; app.formats.stopExternal() }
         externalError = ""
         replying = false
+        replyMessage = ""
         quoted = ""
         confirmDiscard.close()
         seconds = 0
@@ -734,12 +778,18 @@ Sheet {
             autoRepeat: false
             onActivated: editor.app.commands.save.trigger()
         }
-        Ink {
+        RowLayout {
             visible: !editor.inReader
+            Layout.fillWidth: true
             Layout.preferredHeight: 55
             Layout.leftMargin: 16
-            styleName: "heading"
-            text: editor.heading
+            Layout.rightMargin: 8
+            Ink {
+                Layout.fillWidth: true
+                styleName: "heading"
+                text: editor.heading
+            }
+            MinimizeButton {}
         }
         Divider { visible: !editor.inReader }
         HeaderLine {
@@ -805,20 +855,21 @@ Sheet {
             Tool {
                 objectName: "draftCopy"
                 visible: !!editor.sourceAccount?.copySender && editor.savedRevision > 0 && !editor.frozen
-                enabled: editor.canSave && !editor.originalFiles && !editor.conflict && !editor.dirty && !editor.hasRecovery
+                enabled: editor.canUseProvider && !editor.originalFiles && !editor.conflict && !editor.dirty && !editor.hasRecovery
                     && editor.savedRevision === editor.connectedDraft?.revision
                 plain: true
                 text: qsTr("Provider copy…")
                 onClicked: copyReview.open()
             }
             Tool {
-                visible: editor.replying && !editor.split
+                visible: editor.atOriginalMessage && !editor.split
                 objectName: "expandReply"
                 plain: true
                 text: editor.inReader ? qsTr("Expand reply") : qsTr("Back to reader")
                 enabled: editor.inReader || (editor.reader.width >= 540 && editor.reader.height >= 520)
                 onClicked: { editor.expanded = !editor.expanded; body.forceActiveFocus() }
             }
+            MinimizeButton { visible: editor.inReader && !editor.frozen && !editor.externalEditing }
         }
         Divider {}
         HeaderLine {
@@ -978,7 +1029,7 @@ Sheet {
                     objectName: "includeOriginalFiles"
                     Accessible.description: originalNames.names
                     visible: !!editor.originalFiles?.files.length
-                    enabled: editor.canSave && !editor.conflict
+                    enabled: editor.canUseProvider && !editor.conflict
                     text: editor.includingFiles ? qsTr("Adding…") : qsTr("Include files")
                     framed: true
                     onClicked: editor.includeOriginalFiles()
@@ -1098,7 +1149,7 @@ Sheet {
                 glyph: "paperclip"
                 iconOnly: true
                 text: qsTr("Attach file…")
-                enabled: editor.canSave && !editor.conflict
+                enabled: editor.canUseProvider && !editor.conflict
                 onClicked: editor.attach(editor.app.providers.pickAttachment())
             }
             Tool {
@@ -1202,6 +1253,7 @@ Sheet {
                     : editor.saving || editor.writing ? qsTr("Saving…")
                     : editor.originalFiles && !editor.originalFiles.files.length ? qsTr("Check for files in the original message or leave them out.")
                     : editor.originalFiles ? qsTr("Review original files before sending.")
+                    : editor.sender && editor.app.providers.syncing ? qsTr("You can save this draft. Sending waits for sync to finish.")
                     : editor.dirty && editor.recovery === editor.wanted ? (editor.senderHelp ?
                         qsTr("Recovery copy saved. %1").arg(editor.senderHelp) : qsTr("Recovery copy saved"))
                     : editor.senderHelp ? editor.senderHelp
@@ -1210,7 +1262,7 @@ Sheet {
             }
             Tool {
                 objectName: "deleteLocalDraft"
-                enabled: !editor.externalEditing
+                enabled: editor.canUseProvider
                 visible: !editor.frozen && !!editor.connectedDraft?.revision && !editor.dirty && !editor.writing && !editor.conflict
                 iconOnly: true
                 glyph: "trash-2"
@@ -1259,7 +1311,7 @@ Sheet {
                 id: sendButton
                 objectName: "sendConnected"
                 visible: !!editor.connectedDraft && !editor.frozen
-                enabled: !!editor.sender && editor.canSave && !editor.originalFiles && !editor.conflict &&
+                enabled: !!editor.sender && editor.canUseProvider && !editor.originalFiles && !editor.conflict &&
                     !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
                 Accessible.description: editor.senderHelp
                 primary: !!editor.sender
@@ -1550,7 +1602,7 @@ Sheet {
                     objectName: "confirmCopy"
                     primary: true
                     text: copyReview.checking ? qsTr("Check copy") : qsTr("Create copy")
-                    enabled: !copyReview.pending && editor.canSave && !editor.dirty && !editor.conflict
+                    enabled: !copyReview.pending && editor.canUseProvider && !editor.dirty && !editor.conflict
                         && !!editor.sourceAccount?.copySender && (copyReview.checking || copyReview.complete)
                     onClicked: {
                         const d = editor.connectedDraft

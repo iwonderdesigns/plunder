@@ -397,6 +397,15 @@ error details, label names or search terms.
 
 ## Drafts and downloads
 
+You can compose, reply to an open message, forward and save a local draft
+while mail syncs. Sending and adding attachments wait for sync to finish.
+
+Choose **Minimize draft** (the down arrow) to consult other mail. Plunder
+keeps the editor open and continues saving recovery copies. If a save fails,
+the bottom bar shows **Couldn’t save**. Choose **Resume draft** or use the
+Compose shortcut to return to the same text and cursor. Save or close that
+draft before starting another in the same window.
+
 With multiple accounts, choose **From** before typing a new draft. Compose
 starts with the account in view, the selected message’s account in a combined
 view, or the first account when the list is empty. Once you start typing,

@@ -14,9 +14,13 @@ Pane {
     property bool localEditor: false
     Connections {
         target: live.composer
+        function onOpened() {
+            live.localEditor = !!live.composer.connectedDraft
+        }
         function onClosed() {
             if (!live.localEditor) return
             live.localEditor = false
+            if (live.composer.minimized) return
             if (live.visible) {
                 live.refreshDue = true
                 live.service.refresh()
@@ -446,9 +450,10 @@ Pane {
             problem = describe("busy")
         }
     }
+    readonly property bool canRespond: !composer.minimized && !selecting && !drafts && !!body && !!openedId &&
+        current?.id === openedId && current.account === openedAccount && current.generation === openedGeneration
     function respond(kind) {
-        if (!openedId || !body || busy || syncing || !current || current.id !== openedId ||
-                current.account !== openedAccount || current.generation !== openedGeneration) return
+        if (!canRespond) return
         const forward = kind === "forward"
         const subject = current.subject ?? ""
         const prefix = forward ? (/^fwd:/i.test(subject) ? "" : "Fwd: ") : (/^re:/i.test(subject) ? "" : "Re: ")
@@ -739,7 +744,7 @@ Pane {
         (!!archiveTarget.gmail || !!archiveTarget.canArchive) && !archiveTarget.trash
     readonly property bool canTrash: canEdit && (!!current.gmail || !!current.canTrash) && !current.trash
     readonly property var sender: unified ? (current ?? service?.accounts[0]) : {account, generation}
-    readonly property bool canCompose: !syncing && !selecting && !!sender?.generation && !busy
+    readonly property bool canCompose: !selecting && !!sender?.generation && operation !== "draft" && !composer.minimized
     function newDraft() {
         if (!canCompose) return
         localEditor = true
@@ -1262,6 +1267,12 @@ Pane {
         if (selecting) { selectRow(index, false); return }
         list.currentIndex = index
         if (drafts) {
+            if (composer.minimized) {
+                if (current.account === composer.fromId && current.generation === composer.connectedDraft?.generation &&
+                        current.id === composer.connectedDraft?.id) composer.resume()
+                else feedback.post(qsTr("Save or close the minimized draft before opening another."), false)
+                return
+            }
             if (syncing) return
             openedAccount = current.account
             openedGeneration = current.generation ?? generation
@@ -2680,7 +2691,7 @@ Pane {
                 }
                 RowLayout {
                     visible: !!live.body
-                    enabled: !live.busy && !live.syncing
+                    enabled: live.canRespond
                     Layout.fillWidth: true
                     Layout.margins: 24
                     Layout.topMargin: 8
