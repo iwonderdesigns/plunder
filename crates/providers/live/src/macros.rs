@@ -19,7 +19,8 @@ enum Step {
 }
 impl Step {
     fn request(self, v: &Value) -> Value {
-        json!({"action":self,"ids":[v["id"]],"generation":v["generation"]})
+        let ids = v.get("ids").cloned().unwrap_or_else(|| json!([v["id"]]));
+        json!({"action":self,"ids":ids,"generation":v["generation"]})
     }
     fn group(self) -> u8 {
         use Step::*;
@@ -178,13 +179,14 @@ impl Profile {
                         if *step == Step::Archive && !inbox {
                             return Err(Error::Stale);
                         }
-                        if v.get("targets").is_some() {
-                            return Err(Error::Invalid);
-                        }
-                        self.plan(a, &step.request(v))?;
                     }
                     _ => {}
                 }
+            }
+        }
+        for step in &m.steps {
+            if step.group() >= 3 {
+                self.plan(a, &step.request(v))?;
             }
         }
         Ok((m, targets))
@@ -349,6 +351,32 @@ mod tests {
             .unwrap(),
             2
         );
+    }
+    #[test]
+    fn provider_macro_approves_whole_group_and_stops_at_failure() {
+        let p = sync::fixtures::profile();
+        p.pull("a", &mut sync::fixtures::complete("Desk")).unwrap();
+        p.access("a", true).unwrap();
+        p.db.execute(r#"UPDATE headers SET labels='["INBOX"]' WHERE a='a'"#, [])
+            .unwrap();
+        p.db.execute("INSERT INTO headers SELECT a,'second',received,sender,subject,unread,labels FROM headers WHERE a='a' AND id='same'",[]).unwrap();
+        let mut v = json!({"action":"macro-save","macro":{"name":"Sort","source":"user","steps":["studio","star","read","archive"]},"generation":p.generation("a").unwrap(),"approved":true,
+          "ids":["same","second"],"targets":[{"id":"same","previousLabel":""},{"id":"second","previousLabel":""}]});
+        p.manage_macros("a", &v).unwrap();
+        v["action"] = json!("macro");
+        assert_eq!(p.edit("a", &v), Err(Error::Authorization));
+        v["approvedProvider"] = json!(true);
+        let mut calls = vec![];
+        let result = p.replay("a", &v, |change| {
+            assert_eq!(change["ids"], v["ids"]);
+            calls.push(change["action"].clone());
+            if change["action"] == "read" {
+                return Err(Error::Stale);
+            }
+            Ok(())
+        });
+        assert_eq!(calls, vec!["star", "read"]);
+        assert_eq!(result, Err(Error::Stale));
     }
     #[test]
     fn recordings_require_current_definition_and_explicit_approval() {

@@ -153,6 +153,7 @@
 - The desktop identifies each step’s destination, disables unavailable actions and requests explicit approval for server changes. Failure feedback warns that earlier steps may have completed.
 - SDK tests package, install, list and remove a synthetic command without activating the plugin. The connected-mail and SDK guides document recording, review, permissions and partial failures.
 - Local macros check the entire group for duplicate IDs and stale label or snooze state before applying changes.
+- Server steps preflight all selected messages and reuse grouped or pooled provider edits. A failed step stops later actions.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
