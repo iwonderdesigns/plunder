@@ -292,6 +292,13 @@ batch on IMAP and JMAP. It discovers writable destinations before timing,
 as a connected account does. IMAP runs first so its initial archive can
 create the special-use folder that JMAP discovers.
 
+After timing each protocol, the harness records and replays a macro on all
+four messages. It checks the Studio label locally and verifies the read and
+starred flags in Archive from a separate IMAP session. It then clears both
+flags and returns the messages to Inbox for the next run. Expect a
+`MACRO` line for each protocol with four reviewed, archived and restored.
+This uses the existing disposable account and needs no extra server setup.
+
 The timer includes the Rust edit path, mailbox checks, connection logging
 and encrypted database writes. It excludes process launch, desktop
 rendering, keyring access, profile setup and the independent IMAP check

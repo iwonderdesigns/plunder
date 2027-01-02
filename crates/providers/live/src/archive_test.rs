@@ -216,5 +216,43 @@ fn benchmark_pool() {
                 );
             }
         }
+        // Outside the timing loop, verify the recorded command through an
+        // independent IMAP session, including the JMAP run.
+        let page = p.browse("*", 0, "inbox", "", false).unwrap();
+        let ids: Vec<_> = page["headers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|m| &m["id"])
+            .collect();
+        assert_eq!(ids.len(), 4);
+        let targets: Vec<_> = ids
+            .iter()
+            .map(|id| json!({"id":id,"previousLabel":""}))
+            .collect();
+        let mut replay = json!({"action":"macro-save","generation":generation,
+            "macro":{"name":"File","source":"user","steps":["studio","star","read","archive"]},
+            "ids":ids,"targets":targets,"approved":true,"approvedProvider":true});
+        p.manage_macros("lab", &replay).unwrap();
+        replay["action"] = json!("macro");
+        assert_eq!(p.edit("lab", &replay).unwrap()["updated"], 4);
+        assert_eq!(client.examine("INBOX").unwrap().exists, 0);
+        assert_eq!(client.examine("Archive").unwrap().exists, 4);
+        assert_eq!(client.uid_search("FLAGGED SEEN").unwrap().len(), 4);
+        let archived = p.browse("*", 0, "archive", "", false).unwrap();
+        let rows = archived["headers"].as_array().unwrap();
+        assert_eq!(rows.len(), 4);
+        assert!(rows.iter().all(|m| m["label"] == "Studio"));
+        let ids: Vec<_> = rows.iter().map(|m| &m["id"]).collect();
+        for action in ["unstar", "unread", "inbox"] {
+            p.edit(
+                "lab",
+                &json!({"action":action,"ids":ids,"generation":generation}),
+            )
+            .unwrap();
+        }
+        assert_eq!(client.examine("INBOX").unwrap().exists, 4);
+        assert_eq!(client.uid_search("UNFLAGGED UNSEEN").unwrap().len(), 4);
+        println!("MACRO protocol={protocol} reviewed=4 archived=4 restored=4");
     }
 }
