@@ -1245,6 +1245,7 @@ ApplicationWindow {
     Toast {
         id: settingsError
         objectName: "settingsError"
+        undoName: "settingsErrorDismiss"
         parent: prefs.visible ? prefs.contentItem.parent : win.contentItem
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
