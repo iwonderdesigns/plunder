@@ -3083,8 +3083,10 @@ esac
     app.win->resize(1100, 800);
     app.call("preferences");
     QTRY_COMPARE(app.providers.accounts().size(), 2);
+    app.providers.serviceProgress(true, 520, false, false,
+        {{"generation", "v1"}, {"checked", 520}, {"estimate", 1200}, {"minutes", 4}});
     auto choose = [&](const char *action) {
-      QTRY_VERIFY(!app.providers.busy());
+      QTRY_VERIFY(!app.providers.editBusy());
       QTest::qWait(50);
       auto *button = visualChild(app.win->contentItem(), "manage-lab");
       QVERIFY(button);
@@ -3125,6 +3127,8 @@ esac
     app.item("confirmManage")->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(app.win, Qt::Key_Space);
     QTRY_VERIFY(QFileInfo::exists(app.dir.filePath("configured")));
+    QVERIFY(app.providers.syncing());
+    app.providers.serviceProgress(false, 520, false, false);
     QTRY_VERIFY(!app.providers.busy());
     QVERIFY(!app.item("defaultSender")->isVisible());
     auto *access = visualChild(app.win->contentItem(), "access-lab");
@@ -5288,9 +5292,11 @@ esac
     QVERIFY(!QFileInfo::exists(app.dir.filePath("unexpected")));
     auto *backend = app.win->findChild<QObject *>("mailbox");
     QVERIFY(backend);
-    QVERIFY(backend->setProperty("background_mail", QStringLiteral(R"({"run":2,"running":true,"page":1,"headers":7})")));
+    QVERIFY(backend->setProperty("background_mail", QStringLiteral(R"({"run":2,"running":true,"page":1,"headers":7,"generation":"v1","checked":7,"estimate":200,"minutes":2})")));
     QTRY_VERIFY(app.providers.syncing());
     QCOMPARE(app.providers.checkedHeaders(), 7);
+    QCOMPARE(app.item("liveProgress")->property("text").toString(),
+             QString("lab · Checked 7 of about 200 headers · about 2 min left"));
     QVERIFY(backend->setProperty("background_mail", QStringLiteral(R"({"run":2,"failed":false})")));
     QTRY_VERIFY(!app.providers.busy());
     QVERIFY2(app.errors.isEmpty(), qPrintable(app.errors.join('\n')));
@@ -5436,7 +5442,7 @@ page() {
 commit_page() {
   touch "committed-$1"
   page
-  echo '{"headers":1,"arrivals":0}' >&2
+  echo '{"generation":"v1","headers":1,"checked":520,"estimate":1200,"minutes":4,"arrivals":0}'
 }
 case "$2" in
   status)
@@ -5652,7 +5658,15 @@ esac
     QTRY_COMPARE(progress->property("text").toString(), "Downloaded 8 KiB");
     QTest::keyClick(app.win, Qt::Key_Escape);
     QTRY_VERIFY(!app.providers.foregroundBusy() && app.providers.syncing());
-    QTRY_COMPARE(progress->property("text").toString(), "Checked 1 header");
+    QTRY_COMPARE(progress->property("text").toString(), "lab · Checked 520 of about 1200 headers · about 4 min left");
+    QCOMPARE(progress->width(), 36);
+    QCOMPARE(progress->height(), 36);
+    QTest::mouseMove(app.win, progress->mapToScene(progress->boundingRect().center()).toPoint());
+    QTRY_VERIFY(progress->property("hovered").toBool());
+    if (!qEnvironmentVariableIsEmpty("PLUNDER_LIVE_CAPTURE")) {
+      QTest::qWait(750);
+      capture("Gmail-progress");
+    }
     QTest::keyClick(app.win, Qt::Key_Return);
     QTRY_COMPARE(progress->property("text").toString(), "Downloaded 8 KiB");
     refreshed.clear();

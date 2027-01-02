@@ -423,7 +423,7 @@ impl Profile {
     }
     // Take the writer slot only for a local claim. A queued view must
     // still belong to this generation after the preflight read.
-    fn writer_slot(&self, a: &str) -> Result<Option<(std::fs::File, Option<std::fs::File>)>> {
+    fn writer_slot(&self, a: &str) -> Result<Option<Vec<std::fs::File>>> {
         if self.namespace.is_empty() {
             return Ok(None);
         }
@@ -436,7 +436,7 @@ impl Profile {
         a: &str,
         source: Source,
         ids: &[&str],
-    ) -> Result<Option<(std::fs::File, Option<std::fs::File>)>> {
+    ) -> Result<Option<Vec<std::fs::File>>> {
         if !matches!(source, Source::DeferredView) {
             return Ok(None);
         }

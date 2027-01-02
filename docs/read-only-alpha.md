@@ -43,12 +43,16 @@ Click a new mail alert to open the message or see a list of the matching arrival
 **Preferences → Accounts → View sample mail** switches to the sample
 workspace for this session. Choose **Return to connected mail** to switch back.
 In **More → Sync settings**, choose manual or scheduled checks and the history window. The default is a check every five minutes with 90 days of history. **All time** explicitly requests full history. Changing these settings preserves label rules. Real time currently falls back to polling.
-Hover over the rotating icon after the mailbox title to see download progress
-or how many headers sync has checked. The first page appears as soon as it is saved. You can open messages,
+
+Hover over the rotating icon after the mailbox title to see download progress or the account and number of headers checked. When Gmail provides a usable estimate, the tooltip shows the approximate total. After another full page, it can also show estimated minutes remaining.
+
+The first page appears as soon as it is saved. You can open messages,
 switch accounts or folders, search and page through saved mail while sync
 continues. The starting view receives new batches as they arrive. Other
 views load from the cache and refresh when sync ends. An open message stays
-readable while it remains on that page. Choose **Keep offline (days)** in Sync settings to set how long new inbox messages stay available offline. Enter 0 for on-demand reading. Attachments download on request. With edit access, you can archive, restore, trash, star or change read status during sync, including for a selection. Local labels work with either permission. Local draft saves can use the writer during sync. Operations that require exclusive profile access, including account changes, wait for sync to finish.
+readable while it remains on that page. Choose **Keep offline (days)** in Sync settings to set how long new inbox messages stay available offline. Enter 0 for on-demand reading. Attachments download on request. With edit access, you can archive, restore, trash, star or change read status during sync, including for a selection. Local labels work with either permission. Local draft saves can use the writer during sync.
+
+You can open Preferences and manage accounts during sync. A change to the active account may wait for a page or another in-flight operation to finish. The next scheduled or manual sync picks up from the saved page. Changing the history range starts a fresh scan.
 
 Displaying the message body marks the message as read. Selecting a row or
 canceling the download before the body appears leaves it unread. Plunder
@@ -72,7 +76,7 @@ to see the same account list. For other profiles use their absolute private
 directory. Sync and automatic read updates take turns while one desktop
 reader can continue browsing. An interactive edit can run while sync downloads headers.
 If an edit overlaps a page fetch, sync discards the stale response and resumes
-from committed progress. Setup and account changes require exclusive access. Provider commands can run alongside the desktop mailbox service.
+from committed progress. Desktop setup and account changes can overlap sync on upgraded profiles. Older helpers and migrations can still require exclusive access. Provider commands can run alongside the desktop mailbox service.
 
 The desktop reuses an encrypted database connection for listing, filtering and
 opening messages. It releases the operation lock after each request. The reader

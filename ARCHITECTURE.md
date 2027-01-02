@@ -47,7 +47,7 @@ For a sample edit, the service serializes access to the mailbox, applies the com
 
 Connected UI actions travel through child process arguments and private pipes. Structured input, including sign-in data, goes through standard input. The desktop can reuse a reader and a writer across requests. Each owns its [database handle and sessions](crates/providers/live/src/reader.rs). The [connection pool](crates/providers/live/src/connections.rs) checks access and backoff before reuse. Idle workers release request locks.
 
-On an upgraded profile, [lock_profile](crates/providers/live/src/lib.rs) permits one reader, one sync operation and one interactive writer concurrently. Local checkpoints, saves and discards use `draft ALIAS --local` and share the writer slot with edits. Setup, account changes and other exclusive commands can return busy. These locks govern provider operations. SQLite still serializes writes across all connections to the shared file.
+On an upgraded profile, [lock_profile](crates/providers/live/src/lib.rs) permits one reader, one sync operation and one interactive writer concurrently. Local checkpoints, saves and discards use `draft ALIAS --local` and share the writer slot with edits. Desktop setup and account changes take the reader and writer slots while sharing the profile with sync. [Connection locks](crates/providers/live/src/account_work.rs) let a conflicting change wait for the current operation while unrelated accounts continue. See [ADR 0003](docs/decisions/0003-account-sync.md). These locks govern provider operations. SQLite still serializes writes across all connections to the shared file.
 
 ## Data model and recovery
 
@@ -120,7 +120,7 @@ sequenceDiagram
     UI->>R: Refresh the visible range
 ```
 
-This sequence shows a desktop sync. A background tick reports through the service. [Sync](crates/providers/live/src/sync.rs) commits pages incrementally. A missing row in a bounded scan requires explicit reconciliation before deletion. [Gmail quota handling](crates/providers/live/src/quota.rs) shares cooldowns across sessions and reserves capacity for foreground work.
+This sequence shows a desktop sync. A background tick reports through the service. Each window resolves the opaque connection generation to an account locally. Gmail backfill checkpoints include the first page’s estimated total and the running header count. The worker estimates remaining minutes from completed pages after the first page in this run. It omits estimates during history replay and when the count reaches the estimate. [Sync](crates/providers/live/src/sync.rs) commits pages incrementally. A missing row in a bounded scan requires explicit reconciliation before deletion. [Gmail quota handling](crates/providers/live/src/quota.rs) shares cooldowns across sessions and reserves capacity for foreground work.
 
 - **Open a message.** Use cached content when available. Fetch missing content on demand. The [automatic body cache](crates/providers/live/src/body_cache.rs) tracks inbox membership, expiry and a 128 MiB budget. Attachments are fetched separately. [Local search](crates/providers/live/src/search.rs) can run without provider login.
 - **Edit during sync.** Keep reversible feedback local and queue eligible actions against their original targets. The [edit path](crates/providers/live/src/edits.rs) verifies permissions and reconciles provider results. A stale target or failed action must leave unrelated edits and selection intact.

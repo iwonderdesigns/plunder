@@ -19,6 +19,7 @@ class ProviderSetup final : public QObject {
   Q_PROPERTY(bool writerBusy READ writerBusy NOTIFY changed)
   Q_PROPERTY(bool editBusy READ editBusy NOTIFY changed)
   Q_PROPERTY(bool foregroundBusy READ foregroundBusy NOTIFY changed)
+  Q_PROPERTY(QVariantMap syncDetail READ syncDetail NOTIFY syncProgress)
   Q_PROPERTY(int checkedHeaders READ checkedHeaders NOTIFY syncProgress)
   Q_PROPERTY(bool busy READ busy NOTIFY changed)
   Q_PROPERTY(QStringList staleAccounts READ staleAccounts NOTIFY changed)
@@ -43,6 +44,7 @@ public:
   Q_INVOKABLE void setAlerts(bool enabled, bool quiet, bool details);
   bool awaitingAccounts() const { return unresolved; }
   bool syncing() const { return syncPending || serviceSync; }
+  QVariantMap syncDetail() const { return detail; }
   int checkedHeaders() const { return processed; }
   bool foregroundBusy() const { return pending; }
   bool writerBusy() const {
@@ -63,7 +65,7 @@ public:
   Q_INVOKABLE void cancel();
   Q_INVOKABLE void closeReader();
   Q_INVOKABLE void stopSync();
-  Q_INVOKABLE void serviceProgress(bool running, int headers, bool failed, bool refreshCounts);
+  Q_INVOKABLE void serviceProgress(bool running, int headers, bool failed, bool refreshCounts, const QVariantMap &progress = {});
   Q_INVOKABLE void manage(const QString &account, const QVariantMap &settings);
   Q_INVOKABLE QString draftId() const;
   Q_INVOKABLE bool draft(const QString &account, const QVariantMap &input);
@@ -138,6 +140,7 @@ private:
   QString directory, program, failure, adding;
   QStringList request, stale;
   QByteArray diagnostics;
+  QVariantMap detail;
   int processed = 0;
   QVariantList rows;
   QProcess process;

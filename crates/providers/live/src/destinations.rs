@@ -135,6 +135,7 @@ impl Profile {
     // Upgrade a cached profile without waiting for a complete mailbox sync.
     // Recheck the grant and account under the same worker lock as normal sync.
     pub(super) fn discover_archive(&self, a: &str, generation: &str) -> Result<()> {
+        let _work = self.account_work(a)?.ok_or(Error::Stale)?;
         if self.generation(a)? != generation || !self.writable(a)? {
             return Err(Error::Stale);
         }

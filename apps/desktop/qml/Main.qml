@@ -50,13 +50,13 @@ ApplicationWindow {
         }
     }
     // An attached service owns the schedule, including while every window
-    // is closed. Its events carry counters only. Each window reads its own view.
+    // is closed. Progress uses an opaque connection ID and counts. Each window reads its own view.
     readonly property var mailJob: !backend.disconnected && backend.background_mail
                                    ? JSON.parse(backend.background_mail) : null
     onMailJobChanged: {
         const running = !!mailJob?.running
         providers?.serviceProgress(running, mailJob?.headers ?? 0, !!mailJob?.failed,
-                                   !!mailJob?.run && !locked)
+                                   !!mailJob?.run && !locked, mailJob ?? {})
         if (running && mailJob.page && !locked && visible) live.committedPage()
     }
     function stopMailSync() {

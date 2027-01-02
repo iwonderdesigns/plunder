@@ -1,5 +1,6 @@
 //! Connected mail defaults to read-only. A separate profile namespace prevents sample commands,
 //! extensions and exports from acquiring access to controlled mail.
+mod account_work;
 mod activity;
 #[cfg(test)]
 mod archive_test;
@@ -393,7 +394,27 @@ impl Profile {
     }
     fn manage(&self, a: &str, v: &Value) -> Result<()> {
         self.check_generation(a, v)?;
-        match field(v, "action")? {
+        let action = field(v, "action")?;
+        let _change = if matches!(
+            action,
+            "configure"
+                | "disconnect"
+                | "remove"
+                | "enable-edits"
+                | "disable-edits"
+                | "reauthorize"
+                | "sender"
+                | "imap-filing"
+                | "send-guard"
+                | "subject-check"
+        ) {
+            let guard = self.change_account(a)?;
+            self.check_generation(a, v)?;
+            guard
+        } else {
+            None
+        };
+        match action {
             "configure" => self.schedule(a, v),
             "snooze" => self.snooze(a, v),
             "privacy-report" => self.configure_privacy_report(a, v),
@@ -648,8 +669,8 @@ impl Profile {
 }
 
 // One reader, sync and interactive mailbox edit can share a profile.
-// Setup, drafts and account changes still require exclusive access.
-fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<std::fs::File>)> {
+// Desktop account commands exclude readers and writers. Sync yields per connection.
+fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<Vec<std::fs::File>> {
     let open = |name: &str| {
         std::fs::File::options()
             .read(true)
@@ -661,6 +682,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
     let busy = |_| io::Error::other("Plunder service already running");
     let lock = open("readonly.lock")?;
     let worker = match args {
+        ["manage" | "connect", _] => Some("readonly-account.lock"),
         ["edit" | "local-label", _] | ["draft", _, "--local"] => Some("readonly-writer.lock"),
         ["viewed", _]
         | ["discover-archive", _, _]
@@ -668,7 +690,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         | ["sync", _, "--desktop"]
         | ["tick" | "poll"]
         | ["tick", "--background"]
-        | ["tick" | "poll", "--desktop"] => Some("readonly-sync.lock"),
+        | ["tick" | "poll", "--desktop"] => Some("readonly-sync-v2.lock"),
         ["desktop-reader"]
         | ["headers", _, _]
         | [
@@ -686,10 +708,24 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         lock.try_lock_shared().map_err(busy)?;
         let slot = open(name)?;
         slot.try_lock().map_err(busy)?;
-        Ok((lock, Some(slot)))
+        let mut locks = vec![lock, slot];
+        // Older sync workers only take the original slot and cannot yield.
+        if matches!(name, "readonly-account.lock" | "readonly-sync-v2.lock") {
+            let legacy = open("readonly-sync.lock")?;
+            legacy.try_lock_shared().map_err(busy)?;
+            locks.push(legacy);
+        }
+        if name == "readonly-account.lock" {
+            for other in ["readonly-reader.lock", "readonly-writer.lock"] {
+                let file = open(other)?;
+                file.try_lock().map_err(busy)?;
+                locks.push(file);
+            }
+        }
+        Ok(locks)
     } else {
         lock.try_lock().map_err(busy)?;
-        Ok((lock, None))
+        Ok(vec![lock])
     }
 }
 
@@ -817,7 +853,7 @@ fn provider_commands_reject_mutations() {
 }
 
 #[test]
-fn sync_allows_one_reader_and_one_mailbox_edit_but_excludes_setup() {
+fn sync_shares_profile_with_account_management_but_preserves_worker_slots() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
     let create = lock_profile(dir, &["sync", "a"]).unwrap();
@@ -839,7 +875,16 @@ fn sync_allows_one_reader_and_one_mailbox_edit_but_excludes_setup() {
             [],
         )
         .unwrap();
+    let legacy = std::fs::File::create(dir.join("readonly-sync.lock")).unwrap();
+    legacy.try_lock().unwrap();
+    assert!(lock_profile(dir, &["manage", "a"]).is_err());
+    drop(legacy);
     let sync = lock_profile(dir, &["sync", "a", "--desktop"]).unwrap();
+    for command in ["manage", "connect"] {
+        let _account = lock_profile(dir, &[command, "b"]).unwrap();
+        assert!(lock_profile(dir, &["edit", "a"]).is_err());
+        assert!(lock_profile(dir, &["manage", "a"]).is_err());
+    }
     let read = lock_profile(dir, &["desktop-read", "a"]).unwrap();
     let edit = lock_profile(dir, &["edit", "a"]).unwrap();
     assert!(lock_profile(dir, &["local-label", "a"]).is_err());
@@ -891,7 +936,7 @@ fn encrypted_search_and_partial_sync_survive_restart() {
     use sync::{Page, fixtures::*};
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("synthetic.sqlite");
-    let open = |key| Profile::open_keyed(&path, "fixture".into(), key);
+    let open = |key| Profile::open_keyed(&path, dir.path().to_str().unwrap().into(), key);
     let key = [1; 32];
     {
         let p = open(&key).unwrap();

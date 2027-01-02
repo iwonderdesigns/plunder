@@ -20,6 +20,9 @@ pub struct State {
     pub mark: Option<(String, u64)>,
     #[serde(skip)]
     pub delta: Option<imap_delta::Changes>,
+    // Gmail's estimate belongs to the original query, even after a restart.
+    pub gmail_estimate: Option<u64>,
+    pub gmail_checked: u64,
     pub since: i64,
     pub cursor: String,
     pub page: String,
@@ -354,7 +357,34 @@ impl Profile {
         Ok(())
     }
     pub fn sync(&self, a: &str, view: Option<&View>) -> Result<()> {
+        self.sync_account(a, view, false)
+    }
+    pub(super) fn sync_account(&self, a: &str, view: Option<&View>, scheduled: bool) -> Result<()> {
+        // A previous account can take minutes. Recheck the schedule after
+        // acquiring this connection, including removal or a switch to manual.
+        let _work = match self.account_work(a) {
+            Ok(Some(work)) => work,
+            Ok(None) => return Ok(()),
+            Err(Error::Missing) if scheduled => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        if scheduled
+            && self
+                .schedule_state(a)?
+                .1
+                .is_none_or(|deadline| deadline > Utc::now().timestamp())
+        {
+            return Ok(());
+        }
         self.defer_poll(a, Utc::now().timestamp())?;
+        if std::env::var_os("PLUNDER_DESKTOP_PROGRESS").is_some() {
+            report(
+                json!({"started":true,"generation":self.generation(a)?}),
+                None,
+                vec![],
+                None,
+            );
+        }
         self.online(a, connections::Operation::Sync, |s| {
             let roles = self.sync_roles(a, s)?;
             let archive = if matches!(s, Session::Imap(..)) {
@@ -365,17 +395,21 @@ impl Profile {
             } else {
                 None
             };
-            self.pull_pages(a, s, false, || {
+            if !self.pull_pages(a, s, false, || {
                 if let Some(page) = view.and_then(|v| v.snapshot(self, a)) {
                     println!("{page}");
                 }
-            })?;
+            })? {
+                return Ok(());
+            }
             if let Some((name, gmail_labels)) = archive {
                 if let Err(e) = s.select_folder(&name, false) {
                     self.db.execute("DELETE FROM role_cache WHERE a=?", [a])?;
                     return Err(e);
                 }
-                self.pull_pages(a, s, gmail_labels, || {})?;
+                if !self.pull_pages(a, s, gmail_labels, || {})? {
+                    return Ok(());
+                }
                 s.select_folder("INBOX", false)?;
             }
             self.reconcile_edits(a, s)?;
@@ -422,7 +456,7 @@ impl Profile {
     }
     #[cfg(test)]
     pub fn pull(&self, a: &str, s: &mut impl Source) -> Result<()> {
-        self.pull_pages(a, s, false, || {})
+        self.pull_pages(a, s, false, || {}).map(|_| ())
     }
 
     fn pull_pages(
@@ -431,7 +465,7 @@ impl Profile {
         s: &mut impl Source,
         gmail_archive: bool,
         mut committed: impl FnMut(),
-    ) -> Result<()> {
+    ) -> Result<bool> {
         // The sync slot serializes scans. Writers record individual identities
         // in the same transactions as the journal and the final receipt.
         self.db.execute("DELETE FROM sync_touched WHERE a=?", [a])?;
@@ -472,13 +506,22 @@ impl Profile {
                 .query_map([a], |r| r.get(0))?
                 .collect::<rusqlite::Result<_>>()?;
         }
+        let generation = self.generation(a)?;
+        let mut checked = state.gmail_checked;
+        let mut timing = None;
         let archive = s.archive_scan();
         let mut reset = false;
         loop {
+            if self.change_pending(a)? {
+                return Ok(false);
+            }
+            let was_incremental = state.incremental;
             let result = s.cached_page(self, a, &mut state, &mut known);
             let mut page = match result {
                 Err(Error::Stale) if !reset => {
                     reset = true;
+                    timing = None;
+                    checked = 0;
                     self.db.execute(
                         "INSERT OR IGNORE INTO reconcile SELECT a,id FROM provider_headers WHERE a=?",
                         [a],
@@ -703,6 +746,9 @@ impl Profile {
             // provider explicitly and preserve outstanding checks on failure.
             if page.done {
                 loop {
+                    if self.change_pending(a)? {
+                        return Ok(false);
+                    }
                     let ids = self
                         .db
                         .prepare("SELECT id FROM reconcile WHERE a=? LIMIT 40")?
@@ -726,14 +772,34 @@ impl Profile {
                     tx.commit()?;
                 }
             }
+            checked += page.rows.len() as u64;
+            let mut progress = json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"alerts":alerts.ids.len(),"complete":page.done});
+            if std::env::var_os("PLUNDER_DESKTOP_PROGRESS").is_some() {
+                progress["generation"] = json!(generation);
+                progress["checked"] = json!(checked);
+                if !was_incremental && !state.incremental && state.gmail_checked > 0 {
+                    let (base, start) =
+                        *timing.get_or_insert((state.gmail_checked, std::time::Instant::now()));
+                    if let Some(total) = state.gmail_estimate.filter(|n| *n > state.gmail_checked) {
+                        progress["estimate"] = json!(total);
+                        let measured = state.gmail_checked.saturating_sub(base);
+                        if measured > 0 {
+                            let seconds = start.elapsed().as_secs_f64()
+                                * (total - state.gmail_checked) as f64
+                                / measured as f64;
+                            progress["minutes"] = json!((seconds / 60.).ceil().max(1.) as u64);
+                        }
+                    }
+                }
+            }
             report(
-                json!({"account":a,"headers":page.rows.len(),"arrivals":arrivals,"alerts":alerts.ids.len(),"complete":page.done}),
+                progress,
                 alerts.latest,
                 targets,
                 alerts.latest.and_then(|_| self.mail_alert.take()),
             );
             if page.done {
-                return Ok(());
+                return Ok(!self.change_pending(a)?);
             }
         }
     }
@@ -1160,4 +1226,51 @@ fn focus_filters_arrivals_before_smart_folder_and_mute_rules() {
     assert_eq!(alerts.ids.len(), 0);
     alerts.record_arrival("smart", &["maya".into()], Some(&filter), None, &row);
     assert_eq!(alerts.ids.len(), 1);
+}
+
+#[test]
+fn settings_yield_only_the_target_after_a_committed_page() {
+    use fixtures::*;
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = profile();
+    p.namespace = dir.path().to_str().unwrap().into();
+    let active = p.account_work("a").unwrap().unwrap();
+    let b_change = p.change_account("b").unwrap().unwrap();
+    assert!(p.account_work("b").unwrap().is_none());
+    assert!(!p.change_pending("a").unwrap());
+    drop(b_change);
+
+    let mut source = Fake(
+        [
+            Ok(Page {
+                rows: vec![row("First page")],
+                ..Page::default()
+            }),
+            Err(Error::Offline),
+        ]
+        .into(),
+    );
+    let mut intent = None;
+    let finished = p
+        .pull_pages("a", &mut source, false, || {
+            let file = p.work_file(&p.generation("a").unwrap(), "change").unwrap();
+            file.try_lock().unwrap();
+            intent = Some(file);
+        })
+        .unwrap();
+    assert!(!finished);
+    assert_eq!(source.0.len(), 1);
+    let state: String =
+        p.db.query_row("SELECT state FROM progress WHERE a='a'", [], |r| r.get(0))
+            .unwrap();
+    assert_eq!(serde_json::from_str::<State>(&state).unwrap().page, "next");
+    assert!(p.account_work("b").unwrap().is_some());
+    drop(active);
+    drop(intent);
+    let generation = p.generation("a").unwrap();
+    p.manage("a",&json!({"action":"configure","generation":generation,"days":90,"mode":"manual","minutes":5})).unwrap();
+    assert!(p.account_work("a").unwrap().is_some());
+    assert_eq!(p.schedule_state("a").unwrap().1, None);
+    p.sync_account("a", None, true).unwrap();
+    p.sync_account("removed", None, true).unwrap();
 }

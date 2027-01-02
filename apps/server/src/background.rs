@@ -141,7 +141,15 @@ impl Background {
                             }
                         }
                     } else if row["started"]!=true {continue}
-                    self.state.send_replace(json!({"run":run,"running":true,"headers":headers,"page":page}));
+                    let mut update=json!({"run":run,"running":true,"headers":headers,"page":page});
+                    // Resolve the opaque connection locally. Never broadcast aliases or notification previews.
+                    if let Some(id)=row["generation"].as_str().filter(|s|s.len()==32 && s.bytes().all(|c|c.is_ascii_hexdigit())) {
+                        update["generation"]=json!(id);
+                        for key in ["checked","estimate","minutes"] {
+                            if let Some(n)=row[key].as_u64(){update[key]=json!(n);}
+                        }
+                    }
+                    self.state.send_replace(update);
                 }
             }
         }
@@ -202,13 +210,13 @@ mod tests {
             command.args([
                 "-c",
                 r#"echo '{"remindersDue":true,"account":"hidden"}'
-                echo '{"headers":2,"alerts":1}'
+                echo '{"headers":2,"alerts":1,"account":"hidden","generation":"0123456789abcdef0123456789abcdef","checked":80,"estimate":400,"minutes":2}'
                 echo '{"remindersDue":true}'"#,
             ]);
             assert!(jobs.execute(tmp.path(), 1, command, &notify).await.unwrap());
             assert_eq!(
                 *jobs.state.borrow(),
-                json!({"run":1,"running":true,"headers":2,"page":1})
+                json!({"run":1,"running":true,"headers":2,"page":1,"generation":"0123456789abcdef0123456789abcdef","checked":80,"estimate":400,"minutes":2})
             );
             if !enabled {
                 assert!(captured.lock().unwrap().is_empty());

@@ -57,7 +57,7 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
     // QProcess may split a line or deliver multiple committed pages together.
     while (syncProcess.canReadLine()) {
       const auto page = QJsonDocument::fromJson(syncProcess.readLine()).object();
-      if (page["headers"].isDouble()) { syncReport(page); continue; }
+      if (page["headers"].isDouble() || page["started"].toBool()) { syncReport(page); continue; }
       if (!syncCanceled && page["headers"].isArray() && page["headers"].toArray().size() <= 50)
         emit syncPage(page.toVariantMap());
     }
@@ -117,6 +117,9 @@ ProviderSetup::~ProviderSetup() {
 void ProviderSetup::syncReport(const QJsonObject &row) {
   if (syncCanceled) return;
   processed += row["headers"].toInt();
+  detail.clear();
+  for (const auto key : {"generation", "checked", "estimate", "minutes"})
+    if (row.contains(key)) detail.insert(key, row[key].toVariant());
   emit syncProgress();
 }
 
@@ -173,7 +176,7 @@ void ProviderSetup::refresh() {
 }
 
 void ProviderSetup::add(const QString &alias, const QVariantMap &settings) {
-  if (busy())
+  if (editBusy())
     return;
   static const QRegularExpression valid("^[A-Za-z0-9-]{1,40}$");
   if (!valid.match(alias).hasMatch()) {
@@ -579,6 +582,7 @@ void ProviderSetup::startSync(const QStringList &args, const QVariantMap &view) 
   syncCanceled = false;
   syncPending = true;
   processed = 0;
+  detail.clear();
   emit syncProgress();
   emit changed();
   syncProcess.start(program, args);
@@ -624,11 +628,12 @@ void ProviderSetup::stopSync() {
   }
 }
 
-void ProviderSetup::serviceProgress(bool running, int headers, bool failed, bool refreshCounts) {
+void ProviderSetup::serviceProgress(bool running, int headers, bool failed, bool refreshCounts, const QVariantMap &progress) {
   const bool changedState = serviceSync != running;
   serviceSync = running;
   if (running) {
     processed = headers;
+    detail = progress;
     emit syncProgress();
   }
   if (changedState) emit changed();
@@ -653,7 +658,7 @@ void ProviderSetup::finishSync(bool success) {
 }
 
 void ProviderSetup::manage(const QString &account, const QVariantMap &settings) {
-  if (busy())
+  if (editBusy())
     return;
   const auto action = settings.value("action").toString();
   if (action == "sender" && stale.contains(account)) {

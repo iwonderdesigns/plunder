@@ -140,7 +140,7 @@ ScrollView {
                 Tool {
                     objectName: "access-" + liveRow.modelData.account
                     visible: liveRow.modelData.status === "connected"
-                    enabled: !pane.app.providers.busy && !liveRow.needsRefresh
+                    enabled: !pane.app.providers.editBusy && !liveRow.needsRefresh
                     text: liveRow.modelData.writable ? qsTr("Make read-only…") : qsTr("Allow edits…")
                     framed: true
                     onClicked: {
@@ -152,7 +152,7 @@ ScrollView {
                     visible: pane.availableWidth >= 600
                     text: qsTr("Open mail")
                     framed: true
-                    enabled: !pane.app.providers.busy
+                    enabled: !pane.app.providers.editBusy
                     onClicked: pane.app.openProvider(liveRow.modelData.account)
                 }
                 Tool {
@@ -160,13 +160,13 @@ ScrollView {
                     text: qsTr("Manage %1").arg(liveRow.modelData.account)
                     iconOnly: true
                     glyph: "ellipsis"
-                    enabled: !pane.app.providers.busy && !liveRow.needsRefresh
+                    enabled: !pane.app.providers.editBusy && !liveRow.needsRefresh
                     onClicked: manage.begin(liveRow.modelData)
                 }
             }
         }
         Ink {
-            visible: !setup.visible && (pane.needsRetry || !!pane.app.providers?.error) && !pane.app.providers?.busy
+            visible: !setup.visible && (pane.needsRetry || !!pane.app.providers?.error) && !pane.app.providers?.editBusy
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: pane.needsRetry ? qsTr("Sending settings changed. Refresh accounts before managing them again.") :
@@ -177,7 +177,7 @@ ScrollView {
             id: retryStatus
             objectName: "retryAccountStatus"
             visible: pane.needsRetry
-            enabled: !pane.app.providers?.busy
+            enabled: !pane.app.providers?.editBusy
             text: qsTr("Refresh accounts")
             framed: true
             onClicked: pane.app.providers.refresh()
@@ -189,7 +189,7 @@ ScrollView {
             Tool {
                 id: addAccount
                 objectName: "addAccount"
-                enabled: !!pane.app.providers && !pane.app.providers.busy
+                enabled: !!pane.app.providers && !pane.app.providers.editBusy
                 framed: true
                 glyph: "plus"
                 glyphSize: 16

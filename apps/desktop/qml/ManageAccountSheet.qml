@@ -21,7 +21,7 @@ Sheet {
     readonly property bool disabling: action === "disable-edits"
     readonly property bool signing: action === "reauthorize" || enabling
     readonly property bool removing: action === "remove"
-    readonly property bool busy: service?.busy ?? false
+    readonly property bool busy: service?.editBusy ?? false
     width: Math.min(496, parent.width - 64)
     padding: 20
     closePolicy: busy ? Popup.NoAutoClose : Popup.CloseOnEscape

@@ -11,7 +11,7 @@ Sheet {
     readonly property bool manual: provider !== ""
     readonly property bool gmail: provider === "gmail"
     readonly property bool imap: provider === "imap"
-    readonly property bool busy: service?.busy ?? false
+    readonly property bool busy: service?.editBusy ?? false
     width: Math.min(900, parent.width)
     height: Math.min(680, parent.height)
     padding: 0

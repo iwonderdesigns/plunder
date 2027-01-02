@@ -14,7 +14,7 @@ use std::{
 const TOTAL: u32 = 5700;
 const BACKGROUND: u32 = 4500;
 const BURST: i64 = 900;
-const PER_SECOND: i64 = 60;
+const PER_SECOND: i64 = 73;
 
 #[derive(Clone, Default)]
 pub(super) struct Budget {
@@ -208,4 +208,22 @@ fn parallel_sessions_share_budget_and_cooldown_by_identity_and_project() {
     assert!(matches!(second.charge(20), Err(Error::Throttled(_))));
     budget("lab", "234-client").charge(20).unwrap();
     budget("other", "123-client").charge(20).unwrap();
+}
+
+#[test]
+fn sustained_metadata_batches_leave_foreground_capacity() {
+    let mut window = Window::default();
+    let mut now = 0;
+    for _ in 0..52 {
+        loop {
+            let wait = window.reserve(now, 200, true).unwrap();
+            if wait == 0 {
+                break;
+            }
+            now += wait as i64;
+        }
+        assert!(window.seconds.iter().map(|s| s.1).sum::<u32>() <= BACKGROUND);
+    }
+    assert!((130_000..150_000).contains(&now), "{now}");
+    assert_eq!(window.reserve(now, TOTAL - BACKGROUND, false), Ok(0));
 }

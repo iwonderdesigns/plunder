@@ -144,6 +144,10 @@ fn gmail_cached(
             e
         }
     })?;
+    if !s.incremental && s.page.is_empty() {
+        s.gmail_estimate = v["resultSizeEstimate"].as_u64();
+        s.gmail_checked = 0;
+    }
     let mut ids = BTreeSet::new();
     // Only a single, complete typed event can replace a current-state
     // read. Generic summaries may repeat it in the same history record.
@@ -228,6 +232,12 @@ fn gmail_cached(
                 page.deleted.push(id.into())
             }
         }
+    }
+    if !s.incremental {
+        s.gmail_checked += page.rows.len() as u64;
+    } else {
+        s.gmail_checked = 0;
+        s.gmail_estimate = None;
     }
     s.page = v["nextPageToken"].as_str().unwrap_or_default().into();
     if s.page.is_empty() {
@@ -743,15 +753,18 @@ mod tests {
         let first=gmail(auth::GMAIL, |url|{
  if url.ends_with("/profile"){return Ok(json!({"historyId":"42"}))}
  if url.contains("format=metadata"){return Ok(json!({"id":"abc","internalDate":"12000","labelIds":["UNREAD"],"payload":{"headers":[{"name":"Subject","value":"synthetic"}]}}))}
- assert!(url.contains("after%3A9"));Ok(json!({"messages":[{"id":"abc"}]}))
+ assert!(url.contains("after%3A9"));Ok(json!({"resultSizeEstimate":150,"messages":[{"id":"abc"}]}))
  },&mut s).unwrap();
         assert_eq!(first.rows[0].subject, "synthetic");
         assert!(!first.done);
+        let mut s: State = serde_json::from_value(json!(s)).unwrap();
+        assert_eq!((s.gmail_checked, s.gmail_estimate), (1, Some(150)));
         let replay=gmail(auth::GMAIL, |url|{
  if url.contains("/history?"){assert!(url.contains("startHistoryId=42"));return Ok(json!({"historyId":"44","history":[{"messagesDeleted":[{"message":{"id":"abc"}}]}]}))}
  Err(Error::Missing)
  },&mut s).unwrap();
         assert!(replay.done);
+        assert_eq!((s.gmail_checked, s.gmail_estimate), (0, None));
         assert_eq!(replay.deleted, ["abc"]);
         assert_eq!(s.cursor, "44");
         assert!(matches!(

@@ -555,6 +555,19 @@ Pane {
     readonly property bool syncing: !!service?.syncing
     readonly property bool busy: !!operation || !!pendingMove || activeWriter
     readonly property int checkedHeaders: service?.checkedHeaders ?? 0
+    readonly property string syncStatus: {
+        const detail = service?.syncDetail
+        const name = detail?.generation ? service.accounts.find(a => a.generation === detail.generation)?.account : ""
+        const count = detail?.generation ? (detail.checked ?? 0) : checkedHeaders
+        let status = count === 1 ? qsTr("Checked 1 header") :
+            count ? qsTr("Checked %1 headers").arg(count) : qsTr("Syncing…")
+        if (detail?.estimate > count) {
+            status = qsTr("Checked %1 of about %2 headers").arg(count).arg(detail.estimate)
+            if (detail.minutes > 0)
+                status += qsTr(" · about %1 min left").arg(detail.minutes)
+        }
+        return name ? qsTr("%1 · %2").arg(name).arg(status) : status
+    }
     // The background worker keeps the view from the start of this sync.
     // Ignore its pages while browsing another account, folder, filter or offset.
     property string syncViewKey: ""
@@ -2177,7 +2190,7 @@ Pane {
                       live.loadingImages ? qsTr("Downloading images…") :
                       live.operation === "read" ? (live.processed ? qsTr("Downloaded %1 KiB").arg(Math.ceil(live.processed / 1024)) :
                           live.current?.cached ? qsTr("Opening message…") : qsTr("Downloading message…")) :
-                      live.syncing ? (live.checkedHeaders === 1 ? qsTr("Checked 1 header") : live.checkedHeaders ? qsTr("Checked %1 headers").arg(live.checkedHeaders) : qsTr("Syncing…")) : qsTr("Loading…")
+                      live.syncing ? live.syncStatus : qsTr("Loading…")
             }
         }
         Divider { Layout.bottomMargin: live.app.tabSpace }

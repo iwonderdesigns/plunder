@@ -166,6 +166,9 @@ impl Profile {
     pub fn tick(&self, view: Option<&sync::View>) -> Result<()> {
         let mut failed = false;
         for (a, id, revision) in self.due_schedules()? {
+            let Some(_work) = self.account_work(&a)? else {
+                continue;
+            };
             let result = self.submission(
                 &a,
                 &id,
@@ -183,7 +186,7 @@ impl Profile {
     pub(super) fn poll(&self, view: Option<&sync::View>) -> Result<()> {
         let mut failed = false;
         for a in self.due(Utc::now().timestamp())? {
-            if let Err(e) = self.sync(&a, view) {
+            if let Err(e) = self.sync_account(&a, view, true) {
                 failed = true;
                 eprintln!("{a}: {e:?}")
             }
