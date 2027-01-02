@@ -465,7 +465,7 @@ Each row describes the subset needed for the preview. Keep the remaining [engine
 - A stale scope blocks new events, retries and late effects. A restart test confirms that only the original queued event remains after reapproval. All 62 regular store tests passed.
 - The Work consumer uses the trusted grant from encrypted storage. Forged header fields cannot substitute for approval and edits omit mail. The broker and all 36 service tests passed.
 - A restart test proves stale settings cannot release dormant mail, explicit removal clears the queue and a new installation rejects the old acknowledgment. All 63 regular store tests passed.
-- The [macOS pilot](apps/server/src/plugin_worker/macos.rs) fails closed if the named profile cannot be installed. The API is deprecated. Native CI results are recorded below.
+- The original macOS pilot used a deprecated named profile. [ADR 0004](docs/decisions/0004-macos-workers.md) replaces that implementation with a signed App Sandbox helper. The results below describe the original pilot.
 - The native macOS test checks file and loopback socket access before and after confinement and verifies parent access. Its Apple Silicon object compiled. Linux ARM64 policy and probe code passed a target check.
 - The [broker guide](crates/plugin-host/README.md) describes the two reviewed integrations and reapproval rules. Other grant types and independently verified platform containment remain open.
 - [Desktop preview on 5b8c54a](https://github.com/iwonderdesigns/plunder/actions/runs/52841795099) passed on Arch Linux x86_64, Arch Linux ARM64 and macOS Apple Silicon. Native CI covers the reviewed pilots. Independent confinement review remains open.

@@ -43,13 +43,9 @@ process launches and signaling other tasks are outside the allowlist.
 
 ## macOS
 
-The [pilot](../../apps/server/src/plugin_worker/macos.rs) installs Apple's
-named PureComputation profile in the child before reading stdin. Failure
-stops the worker. The profile API is deprecated. A supported, independently
-verified deployment strategy remains necessary for third-party activation.
-The macOS subprocess test checks file and loopback access before and after
-installation, verifies the output pipe and checks that the parent retains
-access. Use the native Apple Silicon job in the Release workflow for runtime evidence.
+The [worker](../../apps/server/src/plugin_worker/macos.rs) runs in a separate App Sandbox bundle signed with only the [sandbox entitlement](../../packaging/macos/worker.entitlements). The service looks for `PlunderWorker.app` beside the standalone server or in the desktop bundle’s `Contents/Helpers`. The helper contains a separately signed copy of the service executable and accepts only worker commands. Standalone worker flags use the same helper.
+
+Before readiness, the child verifies its entitlement and checks for a permission error binding a loopback listener. It sets hard limits of zero for new descriptors and processes, then verifies that opening a system file and creating a listener fail. The existing pipes remain available. Missing or incorrectly signed helpers fail closed. See [ADR 0004](../../docs/decisions/0004-macos-workers.md).
 
 ## Reproduce the checks
 
@@ -57,7 +53,7 @@ From the repository root on Linux or macOS run
 
 ```sh
 cargo test --locked -p plunderd plugin_worker
-bin/test -R '^(apps|installed)$'
+bin/test -R '^(apps|installed|macos_worker)$'
 build/plunderd --check-send-guards
 ```
 

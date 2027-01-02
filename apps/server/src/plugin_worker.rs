@@ -2,7 +2,7 @@
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
-mod macos;
+pub(crate) mod macos;
 use rquickjs::{Context, Function, Runtime};
 use std::{
     io,
@@ -110,7 +110,11 @@ pub async fn invoke(worker_kind: Worker, input: String) -> Option<String> {
         return None;
     }
     use std::process::Stdio;
-    let mut worker = tokio::process::Command::new(std::env::current_exe().ok()?)
+    #[cfg(target_os = "macos")]
+    let executable = macos::helper().ok()?;
+    #[cfg(not(target_os = "macos"))]
+    let executable = std::env::current_exe().ok()?;
+    let mut worker = tokio::process::Command::new(executable)
         .arg(SUPERVISED)
         .arg(worker_kind.flag())
         .env_clear()
@@ -243,6 +247,10 @@ pub fn child(kind: Worker, supervised: bool) -> io::Result<()> {
     use std::io::{Read, Write};
     if std::env::var_os("PLUNDER_SAFE_MODE").is_some() {
         return Err(io::Error::other("Plugins disabled in safe mode"));
+    }
+    #[cfg(target_os = "macos")]
+    if !macos::is_helper()? {
+        return macos::launch();
     }
     restrict_worker()?;
     #[cfg(target_os = "linux")]

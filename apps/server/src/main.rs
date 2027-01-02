@@ -424,6 +424,10 @@ fn main() -> io::Result<()> {
     if let Some(worker) = plugin_worker::Worker::parse(&args) {
         return plugin_worker::child(worker, false);
     }
+    #[cfg(target_os = "macos")]
+    if plugin_worker::macos::is_helper()? {
+        return Err(io::Error::other("Expected a plugin worker command"));
+    }
     service_main(args)
 }
 

@@ -5,6 +5,11 @@ dmg=$1
 version=$2
 # macOS ships Bash 3.2, where a failed [[ ]] does not stop the script.
 fail() { echo "verify: $*" >&2; exit 1; }
+actual=$(sw_vers -productVersion)
+if [[ -n ${EXPECTED_MACOS:-} && ( ${actual%%.*} != "$EXPECTED_MACOS" || $(uname -m) != arm64 ) ]]; then
+  echo "::error::Missing arm64 macOS $EXPECTED_MACOS runtime coverage. Runner has $actual $(uname -m)." >&2
+  exit 1
+fi
 work=$(mktemp -d /tmp/plunder-dmg.XXXXXX)
 cleanup() {
   hdiutil detach -quiet "$work/mount" 2>/dev/null || true
@@ -31,6 +36,7 @@ if [[ -n ${MINIMUM_MACOS:-} ]]; then
   [[ $(plutil -extract LSMinimumSystemVersion raw "$work/Plunder.app/Contents/Info.plist") == "$MINIMUM_MACOS" ]] ||
     fail "the app does not require macOS $MINIMUM_MACOS"
 fi
+"${clean[@]}" "$bin/plunderd" --check-send-guards
 # Keep Cocoa as the normal desktop platform. The launch daemon has no screen.
 plugins="$work/Plunder.app/Contents/PlugIns/platforms"
 [[ -s "$plugins/libqcocoa.dylib" ]] || fail "missing Cocoa platform plugin"
@@ -45,4 +51,7 @@ fi
 [[ $(file -b "$work/shot.png") == PNG* ]] ||
   fail "the app did not draw a window"
 if [[ -n ${3:-} ]]; then cp "$work/shot.png" "$3"; fi
-echo "Verified $(basename "$dmg")"
+echo "Verified $(basename "$dmg") on macOS $actual ($(uname -m))"
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+  echo "Passed on macOS $actual ($(uname -m)) — installed app launch, rendering and sandboxed send guards." >> "$GITHUB_STEP_SUMMARY"
+fi

@@ -7,6 +7,7 @@
 | [0001 · Share one sample mailbox between desktop and CLI](0001-local-service.md) | Accepted | Service lifetime, IPC, recovery and background work. Includes historical storage layouts. |
 | [0002 · Use one encrypted mail database per profile](0002-profile-database.md) | Accepted | Shared storage, credential ownership, upgrade safety and sample backup isolation. Replaces the split storage layout in 0001. |
 | [0003 · Coordinate account changes with each active connection](0003-account-sync.md) | Accepted | Account changes, sync checkpoints and desktop progress. |
+| [0004 · Sign macOS plugin workers separately](0004-macos-workers.md) | Accepted | App Sandbox, deployment targets and runtime coverage. |
 
 ## When to write a record
 

@@ -42,6 +42,7 @@ for framework in "$app"/Contents/Frameworks/*.framework; do
   fi
   codesign "${options[@]}" "$framework/Versions/A"
 done
+codesign "${options[@]}" --entitlements "$here/worker.entitlements" "$app/Contents/Helpers/PlunderWorker.app"
 # macOS remembers Keychain access by this identifier. Changing it asks again.
 codesign "${options[@]}" --identifier com.iwonderdesigns.plunder.server "$app/Contents/MacOS/plunderd"
 codesign "${options[@]}" --identifier com.iwonderdesigns.plunder.cli "$app/Contents/MacOS/plunder"

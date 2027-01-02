@@ -2,6 +2,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
+if [[ $(uname -s) == Darwin ]]; then source packaging/macos/toolchain; fi
 export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
 cmake --preset desktop >/dev/null
 cmake --build --preset desktop --parallel "${JOBS:-3}"

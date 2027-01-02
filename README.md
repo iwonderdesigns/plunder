@@ -72,7 +72,7 @@ While connected, the editor requests a local recovery copy every 500 ms while ed
 
 Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, Widgets, Network, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
 
-On Macs with SDK 27 as the default, install the macOS 26 SDK alongside it. `bin/build` and `bin/test` automatically use the Command Line Tools copy of SDK 26 when available. SDK 27 terminates the bundled plugin workers during sandbox setup. For another installation path or direct Cargo commands, [set SDKROOT](docs/releasing.md).
+Plunder supports the current and previous stable macOS majors on Apple Silicon. Use the macOS 27 SDK to target macOS 26.0. `bin/build` stages the signed App Sandbox helper needed for plugin callbacks. For a distributable build use [the pinned Qt packages and release checks](docs/releasing.md#macos-build-environment). Homebrew libraries can require a newer OS.
 
 For formatted mail in connected inboxes, install Qt WebEngine Quick alongside the same Qt version before running `bin/build` (Homebrew `qtwebengine` or Arch `qt6-webengine`). Builds without this module keep the text and structured newsletter previews.
 

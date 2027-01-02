@@ -18,7 +18,7 @@ Run `/release patch`, `/release minor` or `/release major` in Claude Code, or `b
 
 Release pushes and manual runs on main build on the Apple Silicon Mac mini
 (runner labels `self-hosted`, `macOS`, `ARM64`). Keep stable Rust, CMake and
-the macOS 26 SDK installed there. The Mac mini also creates and verifies
+the current stable macOS 27 SDK installed there. The Mac mini also creates and verifies
 the DMG. Both jobs
 check the runner name (`karims-mac-mini`). Only the disk image job on a real
 release receives signing secrets. It signs with Developer ID using a temporary
@@ -28,8 +28,9 @@ and `stapler` available via `xcrun` on the runner.
 The Mac mini mounts the DMG and verifies the installed app before publication.
 Its background runner has no screen, so it checks for the Cocoa plugin and
 renders a sample mailbox with Qt’s offscreen plugin.
-On macOS 27 this checks launch on 27 only. The deployment target scan
-checks compatibility metadata for 26. No hosted macOS runner is required.
+The Mac mini must run macOS 27. A hosted Apple Silicon `macos-26` runner downloads and tests the same disk image. Both jobs check the actual host version, launch the installed desktop, render a sample and exercise the sandboxed send guards. A missing runner triggers a queue warning after two minutes. Publication requires both runtime checks. A successful binary scan alone does not establish runtime coverage.
+
+[The supported major](../packaging/macos/current-major) tracks the latest stable SDK. At a major release, advance it after confirming both runners and compatible Qt packages are available. The deployment target and previous runner are derived from that value. Update the minimum macOS symbol in [the Homebrew generator](../packaging/updates/catalog.py) and the catalog fixtures at the same time. The generator rejects an unknown minimum.
 
 The build uses [the pinned Qt installer](../packaging/macos/install-qt).
 It verifies the SHA-256 hashes of the official Qt 6.12.1 and WebEngine 6.140.1
@@ -52,24 +53,23 @@ Run the fixture tests anywhere with `python3 -B packaging/macos/test_check_targe
 On macOS, check a staged app with
 `python3 packaging/macos/check_target.py dist/Plunder.app 26.0`.
 
-To reproduce the release build locally, start with a fresh build directory
-and the macOS 26 SDK. Use the same Qt installation for testing and staging.
+To reproduce the release build locally in Bash, start with a fresh build directory
+and the macOS 27 SDK. Use the same Qt installation for testing and staging.
 
 ```sh
 export PLUNDER_QT_ROOT="$(mktemp -d)/qt"
 packaging/macos/install-qt "$PLUNDER_QT_ROOT"
 export PATH="$PLUNDER_QT_ROOT/bin:$PATH" CMAKE_PREFIX_PATH="$PLUNDER_QT_ROOT"
-export SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
-export MACOSX_DEPLOYMENT_TARGET=26.0 PLUNDER_REQUIRE_WEBENGINE=1
+source packaging/macos/toolchain
+export PLUNDER_REQUIRE_WEBENGINE=1 QT_QUICK_CONTROLS_STYLE=Basic
 bin/test
 packaging/macos/stage dist
 python3 packaging/macos/check_target.py dist/Plunder.app 26.0
 ```
 
-For local checks, CMake selects the Command Line Tools copy of SDK 26 for the service and core tests when SDK 27 is the default. It respects explicit SDKROOT and CMAKE_OSX_SYSROOT choices. For direct Cargo builds, set
-`SDKROOT=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk` before
-building. The plugin worker uses a named sandbox profile that macOS kills
-when built with SDK 27.
+Use `DEVELOPER_DIR` to select stable Apple tools. The build checks the SDK major and sets the deployment target for Qt and Rust. For direct Cargo commands, source `packaging/macos/toolchain` in Bash first. Use `bin/build` for a runnable service with the signed helper. A bare Cargo build omits the helper. For a separate CMake tree, set `PLUNDER_BUILD_DIR` when staging.
+
+The [binary scan](../packaging/macos/check_target.py) also checks the SDK major and exact deployment target of the desktop, CLI, server and helper. The [worker tests](../packaging/macos/test_worker.py) check that a missing or unconfined helper cannot signal readiness.
 
 ## One version
 

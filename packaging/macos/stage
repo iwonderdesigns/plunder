@@ -6,7 +6,7 @@ cd "$(dirname "$0")/../.."
 stage=$1
 mkdir "$stage"
 stage="$(cd "$stage" && pwd)"
-cmake --install build --prefix "$stage/install" >/dev/null
+cmake --install "${PLUNDER_BUILD_DIR:-build}" --prefix "$stage/install" >/dev/null
 app="$stage/Plunder.app"
 mv "$stage/install/plunder-desktop.app" "$app"
 # The command line client ships inside the app, so the versions always match.

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from check_target import check, deployment_target, version
+from check_target import check, check_toolchain, deployment_target, version
 
 
 def commands(target):
@@ -31,6 +31,18 @@ class Compatibility(unittest.TestCase):
         for output in ("", "cmd LC_UUID", commands("17").replace("platform 1", "platform 2")):
             with self.assertRaises(ValueError):
                 deployment_target(output)
+
+    def test_application_sdk_and_deployment_target(self):
+        major = int(Path(__file__).with_name("current-major").read_text())
+        minimum = f"{major - 1}.0"
+        current = commands(minimum).replace("sdk 27.0", f"sdk {major}.0")
+        check_toolchain(Path("app"), minimum, lambda path: current)
+        with self.assertRaisesRegex(ValueError, "PlunderWorker.*SDK"):
+            check_toolchain(Path("app"), minimum, lambda path:
+                            current.replace(f"sdk {major}.0", f"sdk {minimum}")
+                            if path.name == "PlunderWorker" else current)
+        with self.assertRaisesRegex(ValueError, "previous major"):
+            check_toolchain(Path("app"), str(major), lambda path: current)
 
     def test_nested_glib(self):
         with tempfile.TemporaryDirectory() as tmp:

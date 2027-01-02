@@ -1,0 +1,12 @@
+#!/bin/bash
+# Source before configuring or building with Cargo. A beta SDK must never
+# silently move the oldest supported OS forward.
+plunder_current=$(cat "$(dirname "${BASH_SOURCE[0]}")/current-major")
+plunder_sdk=$(xcrun --sdk macosx --show-sdk-version)
+if [[ ${plunder_sdk%%.*} != "$plunder_current" ]]; then
+    echo "Select the stable macOS $plunder_current SDK with DEVELOPER_DIR (found $plunder_sdk)." >&2
+    return 1
+fi
+SDKROOT=$(xcrun --sdk macosx --show-sdk-path)
+export SDKROOT
+export MACOSX_DEPLOYMENT_TARGET="$((plunder_current - 1)).0"

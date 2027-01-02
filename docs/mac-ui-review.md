@@ -29,7 +29,7 @@ The checks used fictional mail on macOS 27.2.1 arm64 with Qt 6.12.1. The [screen
 
 The Qt checks passed for native menus, unified sidebar, keyboard round trips across eight widths, mirrored popups, reader scrolling, account setup, notifications, privacy masking, palette modes, draft formats, closing unsaved edits and pending simulation. The sidebar test includes 959/960, 1119/1120, 899/900, scroll preservation and disabled toggling while editing.
 
-The initial `followUpAgenda`, `manualLock` and `reminderPopover` failures came from the Mac worker build. A standalone process terminated when it installed the named sandbox under SDK 27.2. The same probe succeeded under SDK 26.5 outside an existing sandbox. The [build configuration](../CMakeLists.txt) selects SDK 26 for the service and core tests when the default is 27 and the compatible SDK is installed. The worker still requires confinement. All three checks passed after the rebuild.
+The initial `followUpAgenda`, `manualLock` and `reminderPopover` failures came from the Mac worker build. A standalone process terminated when it installed the named sandbox under SDK 27.2. The same probe succeeded under SDK 26.5 outside an existing sandbox. That build selected SDK 26 for the service and core tests. All three checks passed after the rebuild. [ADR 0004](decisions/0004-macos-workers.md) documents the subsequent migration to App Sandbox and SDK 27.
 
 [Plugin-Workspace](../design/wireframes/Plugin-Workspace.html) at 1440 × 1024 and [Lock](../design/wireframes/Lock.html) at 900 × 680 were reviewed in Tokyo Night after the rebuild. The test schedules one reminder. The Mac lock screen delegates authentication to the system, so it presents one Unlock button.
 

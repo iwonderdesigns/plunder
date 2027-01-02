@@ -118,6 +118,34 @@ jobs:
         env:
           VERSION: ${{ needs.plan.outputs.version }}
 
+  macos-availability:
+    name: Check Mac mini availability
+    needs: plan
+    if: >-
+      inputs.recover_run == '' && github.repository == 'iwonderdesigns/plunder' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'workflow_dispatch' || github.event_name == 'push')
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    env:
+      EXPECTED_JOB: macOS app (Apple Silicon)
+    steps: &check-mac-queue
+      - name: Flag a missing runtime runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for attempt in {1..7}; do
+            state=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" |
+              jq -r --arg name "$EXPECTED_JOB" '.jobs[] | select(.name == $name) | .status')
+            case "$state" in
+              in_progress|completed) exit 0 ;;
+            esac
+            if (( attempt < 7 )); then sleep 20; fi
+          done
+          echo "::warning::$EXPECTED_JOB has no active runner after two minutes. Runtime coverage is pending."
+          echo "$EXPECTED_JOB has no active runner. Check runner availability before releasing." >> "$GITHUB_STEP_SUMMARY"
+
   macos:
     name: macOS app (Apple Silicon)
     needs: plan
@@ -131,6 +159,8 @@ jobs:
       RUSTUP_TOOLCHAIN: stable
     outputs:
       minimum: ${{ steps.minimum.outputs.version }}
+      previous: ${{ steps.minimum.outputs.previous }}
+      current: ${{ steps.minimum.outputs.current }}
     steps:
       - run: test "$RUNNER_NAME" = karims-mac-mini
       - run: test "$(uname -m)" = arm64
@@ -142,20 +172,19 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - id: minimum
-        name: Select the macOS 26 toolchain and deployment target
+        name: Select the current SDK and previous deployment target
         run: |
           echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
-          # SDK 27 terminates the service's named sandbox workers.
-          sdk="$(xcrun --sdk macosx --show-sdk-path)"
-          if [[ "$(xcrun --sdk macosx --show-sdk-version | cut -d. -f1)" != 26 ]]; then
-            sdk=/Library/Developer/CommandLineTools/SDKs/MacOSX26.sdk
-          fi
-          test -d "$sdk" || { echo "::error::Missing macOS 26 SDK"; exit 1; }
-          echo "SDKROOT=$sdk" >> "$GITHUB_ENV"
-          echo "MACOSX_DEPLOYMENT_TARGET=26.0" >> "$GITHUB_ENV"
-          echo "version=26.0" >> "$GITHUB_OUTPUT"
-      - name: Install pinned Qt and WebEngine for macOS 26
+          source packaging/macos/toolchain
+          echo "SDKROOT=$SDKROOT" >> "$GITHUB_ENV"
+          echo "MACOSX_DEPLOYMENT_TARGET=$MACOSX_DEPLOYMENT_TARGET" >> "$GITHUB_ENV"
+          {
+            echo "version=$MACOSX_DEPLOYMENT_TARGET"
+            echo "previous=${MACOSX_DEPLOYMENT_TARGET%%.*}"
+            echo "current=$plunder_current"
+          } >> "$GITHUB_OUTPUT"
+      - name: Install pinned Qt and WebEngine
         run: |
           qt="$RUNNER_TEMP/plunder-qt"
           packaging/macos/install-qt "$qt"
@@ -182,6 +211,7 @@ jobs:
       - name: Test build tree and installed app bundle
         env:
           PLUNDER_REQUIRE_WEBENGINE: "1"
+          QT_QUICK_CONTROLS_STYLE: Basic
         # Exercise local builds with only CMAKE_PREFIX_PATH for Qt discovery.
         # The packaging step below still needs PLUNDER_QT_ROOT.
         run: env -u PLUNDER_QT_ROOT bin/test
@@ -245,9 +275,11 @@ jobs:
         run: |
           packaging/macos/sign dist/Plunder.app -
           packaging/macos/dmg dist/Plunder.app "dist/Plunder-$VERSION-arm64.dmg"
-      - run: packaging/macos/verify "dist/Plunder-$VERSION-arm64.dmg" "$VERSION"
+      - name: Run the disk image on the current macOS release
+        run: packaging/macos/verify "dist/Plunder-$VERSION-arm64.dmg" "$VERSION"
         env:
           MINIMUM_MACOS: ${{ needs.macos.outputs.minimum }}
+          EXPECTED_MACOS: ${{ needs.macos.outputs.current }}
       - name: Sign appcast and generate Homebrew cask
         if: env.SPARKLE_PUBLIC_KEY != '' && needs.plan.outputs.publish == 'true'
         env:
@@ -268,12 +300,41 @@ jobs:
           path: dist/*.dmg
           if-no-files-found: error
 
+  previous-availability:
+    name: Check previous macOS runner availability
+    needs: [macos, dmg]
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    env:
+      EXPECTED_JOB: Run the same disk image on macOS ${{ needs.macos.outputs.previous }}
+    steps: *check-mac-queue
+
+  previous-macos:
+    name: Run the same disk image on macOS ${{ needs.macos.outputs.previous }}
+    needs: [plan, macos, dmg]
+    runs-on: macos-${{ needs.macos.outputs.previous }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.plan.outputs.publish == 'true' && 'macos-dmg' || 'macos-dmg-unsigned-dry-run' }}
+      - name: Verify installed app and sandboxed workers
+        env:
+          VERSION: ${{ needs.plan.outputs.version }}
+          EXPECTED_MACOS: ${{ needs.macos.outputs.previous }}
+          MINIMUM_MACOS: ${{ needs.macos.outputs.minimum }}
+        run: packaging/macos/verify "Plunder-$VERSION-arm64.dmg" "$VERSION"
+
   publish:
     # Runs only after every package has been built, installed and checked.
-    needs: [plan, linux-verify, macos, dmg]
+    needs: [plan, linux-verify, macos, dmg, previous-macos]
     if: >-
       !cancelled() && needs.plan.result == 'success' &&
-      ((needs.plan.outputs.publish == 'true' && needs.linux-verify.result == 'success' && needs.dmg.result == 'success') ||
+      ((needs.plan.outputs.publish == 'true' && needs.linux-verify.result == 'success' && needs.dmg.result == 'success' && needs.previous-macos.result == 'success') ||
        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' &&
         inputs.recover_run != '' && vars.SPARKLE_PUBLIC_KEY != ''))
     runs-on: ubuntu-latest

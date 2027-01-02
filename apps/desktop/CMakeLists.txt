@@ -67,7 +67,10 @@ if(APPLE)
     add_custom_target(bundle_service ALL
         COMMAND "${CMAKE_COMMAND}" -E copy_if_different
             "$<TARGET_FILE:plunderd>" "$<TARGET_FILE_DIR:plunder-desktop>/plunderd"
-        DEPENDS plunder-desktop plunderd
+        COMMAND "${CMAKE_COMMAND}" -E copy_directory "${CMAKE_BINARY_DIR}/PlunderWorker.app"
+            "$<TARGET_BUNDLE_DIR:plunder-desktop>/Contents/Helpers/PlunderWorker.app"
+        DEPENDS plunder-desktop plunderd plugin_helper
+        VERBATIM
     )
 elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     set(icon_dir "${brand_dir}/linux/hicolor")
@@ -85,6 +88,7 @@ qt_add_executable(plunder_tests "${PROJECT_SOURCE_DIR}/tests/ui.cpp")
 set_target_properties(plunder_tests PROPERTIES MACOSX_BUNDLE FALSE)
 setup_client(plunder_tests)
 if(APPLE)
+    add_dependencies(plunder_tests plugin_helper)
     enable_language(OBJCXX)
     target_sources(plunder-desktop PRIVATE platform/notifications_mac.mm)
     set_source_files_properties(platform/notifications_mac.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")

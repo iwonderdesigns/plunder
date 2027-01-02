@@ -301,7 +301,7 @@ SingleStream is the working name for the layout showing sender, subject and a tw
 | L06 | Offer optional anonymous usage and performance analytics. Keep collection off by default. |
 | L07 | Initially distribute Linux packages for Arch Linux and Omarchy. |
 | L08 | Initially distribute a signed and notarized macOS DMG by direct download. |
-| L09 | Target Apple Silicon macOS and both x86-64 and ARM64 Linux. |
+| L09 | Support the current and previous stable major macOS releases on Apple Silicon and both x86-64 and ARM64 Linux. |
 | L10 | Support configurable automatic updates on macOS, package-manager updates on Linux and selectable release channels. |
 | L11 | Provide stable, beta and nightly channels with isolated experimental data profiles. |
 | L12 | Support curated and community plugin listings with visible trust indicators and independent installation. |

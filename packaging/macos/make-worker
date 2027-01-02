@@ -1,0 +1,11 @@
+#!/bin/bash
+# A separately signed copy keeps the worker scripts identical to the service.
+set -euo pipefail
+here=$(cd "$(dirname "$0")" && pwd)
+app=$2/PlunderWorker.app
+mkdir -p "$app/Contents/MacOS"
+cp "$here/worker.plist" "$app/Contents/Info.plist"
+cp "$1" "$app/Contents/MacOS/PlunderWorker.new"
+mv "$app/Contents/MacOS/PlunderWorker.new" "$app/Contents/MacOS/PlunderWorker"
+codesign --force --options runtime --sign - --entitlements "$here/worker.entitlements" "$app"
+codesign --verify --strict "$app"
