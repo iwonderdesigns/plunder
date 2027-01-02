@@ -23,7 +23,7 @@ impl Store {
             return Err("attachment unavailable");
         }
         Ok(format!(
-            "{}.attachment_cache",
+            "{}_attachment_cache",
             part.message.account_id.as_str()
         ))
     }

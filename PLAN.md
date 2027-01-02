@@ -207,7 +207,7 @@ Every user-visible failure includes an actionable recovery when possible. Distin
 
 ## 4. Persistence and search
 
-Use a small application registry and one encrypted SQLite database plus content directory per account. Keep the registry limited to display metadata, account routing, preferences and installation records. Use OS application-data locations with a separate development profile. Opaque local IDs remain stable when a provider email address changes. Never join on subject or email address alone.
+Use one encrypted SQLite database per profile for the registry, account data, cached content and credentials. Keep account identities explicit in queries. Keep sample operations and backups scoped to sample tables. Use OS application-data locations with a separate development profile. Opaque local IDs remain stable when a provider email address changes. Never join on subject or email address alone.
 
 | Logical records | Key and important fields | Invariant |
 | --- | --- | --- |

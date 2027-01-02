@@ -6,7 +6,7 @@ use rusqlite::{Connection, Transaction};
 use serde_json::json;
 use std::io;
 
-pub(super) const CURRENT: u32 = 13;
+pub(super) const CURRENT: u32 = 14;
 
 pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> io::Result<()> {
     let mut version: u32 = tx
@@ -23,6 +23,9 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
         if result != "ok" {
             return Err(io::Error::other("mailbox integrity check failed"));
         }
+    }
+    if (3..14).contains(&version) {
+        super::records::consolidate(tx, version)?;
     }
     // The derived index can be recreated from authoritative local mail.
     if version >= 6 {
@@ -48,7 +51,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
                    WHERE state NOT IN ('accepted','canceled','superseded');
                  CREATE INDEX due_outbox ON outbox(due) WHERE state='queued';
                  CREATE TABLE fake_receipts(id TEXT PRIMARY KEY, remote TEXT NOT NULL);
-                 CREATE TABLE after_send(id TEXT PRIMARY KEY, remote TEXT NOT NULL);",
+                 CREATE TABLE sample_after_send(id TEXT PRIMARY KEY, remote TEXT NOT NULL);",
                 )
                 .map_err(storage_error)?,
             7 => tx
@@ -70,18 +73,10 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
                 .map_err(storage_error)?,
             9 => {
                 tx.execute_batch("CREATE TABLE search_history(id INTEGER PRIMARY KEY AUTOINCREMENT, query TEXT UNIQUE NOT NULL);
-                    CREATE TABLE smart_folders(name TEXT PRIMARY KEY, expression TEXT NOT NULL);
+                    CREATE TABLE sample_smart_folders(name TEXT PRIMARY KEY, expression TEXT NOT NULL);
                     CREATE TABLE search_options(id INTEGER PRIMARY KEY CHECK(id=1),keep INTEGER NOT NULL,paused INTEGER NOT NULL);
                     INSERT INTO search_options VALUES(1,50,0);").map_err(storage_error)?;
-                for account in super::records::ACCOUNTS {
-                    let name = account.as_str();
-                    tx.execute_batch(&format!("CREATE TABLE {name}.document_text(
-                      message INTEGER,part INTEGER,revision INTEGER,extractor INTEGER,content TEXT,
-                      PRIMARY KEY(message,part),FOREIGN KEY(message,part) REFERENCES attachment_cache(message,part) ON DELETE CASCADE);
-                      CREATE TRIGGER {name}.replace_document AFTER UPDATE ON attachment_cache BEGIN
-                        DELETE FROM document_text WHERE message=OLD.message AND part=OLD.part;
-                      END;")).map_err(storage_error)?;
-                }
+                documents(tx)?;
             }
             10 => {
                 // Never bless the bundle shipped by a future upgrade. Old
@@ -99,6 +94,7 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
                  CREATE INDEX notification_expiry ON notifications(expires);",
                 )
                 .map_err(storage_error)?,
+            13 => (), // Account tables were consolidated before index repair.
             _ => return Err(io::Error::other("missing mailbox migration")),
         }
         version += 1;
@@ -110,16 +106,16 @@ pub(super) fn upgrade(tx: &Transaction<'_>, fresh: bool, initial: &Mailbox) -> i
         "SELECT id, items, delivered, scope FROM follow_up_work LIMIT 0",
         "SELECT id, received, header, account FROM follow_up_events LIMIT 0",
         "SELECT id,query FROM search_history LIMIT 0",
-        "SELECT name,expression FROM smart_folders LIMIT 0",
+        "SELECT name,expression FROM sample_smart_folders LIMIT 0",
         "SELECT keep,paused FROM search_options LIMIT 0",
-        "SELECT message,part,revision,extractor,content FROM work.document_text LIMIT 0",
-        "SELECT message,part,revision,extractor,content FROM personal.document_text LIMIT 0",
+        "SELECT message,part,revision,extractor,content FROM work_document_text LIMIT 0",
+        "SELECT message,part,revision,extractor,content FROM personal_document_text LIMIT 0",
         "SELECT account,options FROM offline LIMIT 0",
         "SELECT account,message,touched,missing FROM body_access LIMIT 0",
         "SELECT session, draft FROM recovery LIMIT 0",
         "SELECT id,account,draft,revision,recipient,snapshot,checked,simulation,due,state,attempts FROM outbox LIMIT 0",
         "SELECT id,remote FROM fake_receipts LIMIT 0",
-        "SELECT id,remote FROM after_send LIMIT 0",
+        "SELECT id,remote FROM sample_after_send LIMIT 0",
         "SELECT token,linux_key,target,created,expires FROM notifications LIMIT 0",
     ] {
         tx.prepare(query).map_err(storage_error)?;
@@ -216,5 +212,18 @@ fn account_reminders(tx: &Transaction<'_>) -> io::Result<()> {
         [serde_json::to_vec(&reminder_defaults())?],
     )
     .map_err(storage_error)?;
+    Ok(())
+}
+
+pub(super) fn documents(tx: &Transaction<'_>) -> io::Result<()> {
+    for account in super::records::ACCOUNTS {
+        let name = account.as_str();
+        tx.execute_batch(&format!("CREATE TABLE {name}_document_text(
+                      message INTEGER,part INTEGER,revision INTEGER,extractor INTEGER,content TEXT,
+                      PRIMARY KEY(message,part),FOREIGN KEY(message,part) REFERENCES {name}_attachment_cache(message,part) ON DELETE CASCADE);
+                      CREATE TRIGGER {name}_replace_document AFTER UPDATE ON {name}_attachment_cache BEGIN
+                        DELETE FROM {name}_document_text WHERE message=OLD.message AND part=OLD.part;
+                      END;")).map_err(storage_error)?;
+    }
     Ok(())
 }

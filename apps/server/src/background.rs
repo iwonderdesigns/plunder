@@ -65,7 +65,7 @@ impl Background {
         }
         let mut run = 0u32;
         loop {
-            if dir.join("readonly.sqlite").is_file() && unlocked(dir) {
+            if plunder_live::has_connected_mail(dir) && unlocked(dir) {
                 run = run.wrapping_add(1);
                 if let Ok(exe) = std::env::current_exe() {
                     let mut command = Command::new(exe);

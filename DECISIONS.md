@@ -7,7 +7,7 @@ This log records product choices for the [implementation plan](PLAN.md). Confirm
 | ID | Decision | Implication |
 | --- | --- | --- |
 | P01 | Start with Gmail API, IMAP and JMAP. Keep the provider layer extensible. | Test all three adapters against shared account, inbox, send and synchronization scenarios. SMTP is the proposed outbound companion for IMAP. |
-| P02 | Encrypt the local SQLite mail database. | Required independently of whether the user enables the optional app lock. |
+| P02 | Use one encrypted SQLite mail database per profile. | Required independently of whether the user enables the optional app lock. |
 | P03 | Store headers locally and cache new inbox bodies for seven days from receipt by default. Allow per-account changes and clear automatic copies on archive or deletion. | Avoid automatic body or attachment downloads for previews, indexing or plugins. Show when content is unavailable offline. See S01 and S02 for retention and offline exceptions. |
 | P04 | Offer an optional password or biometric app lock. | See B04 and S04–S05 for lock behavior. Offer password access where biometrics are unavailable. |
 | P05 | Support OpenPGP and S/MIME. | See R01–R03. Key management and decrypted cache retention remain open. |

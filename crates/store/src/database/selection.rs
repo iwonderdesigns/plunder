@@ -87,7 +87,13 @@ impl ArchivePlan {
         }
         // Caller holds the sole mailbox mutex across this synchronous snapshot.
         if self.scope == "all" {
-            backup::archive_files(&self.dir, &target, &self.key)?;
+            backup::sample_snapshot(
+                &store.database.connection,
+                &target,
+                &self.key,
+                now,
+                store.max_bytes,
+            )?;
         } else {
             self.select(
                 &store.database.connection,
@@ -131,15 +137,15 @@ impl ArchivePlan {
         }
         if has("mail") {
             for table in [
-                "work.attachment_cache",
-                "personal.attachment_cache",
+                "work_attachment_cache",
+                "personal_attachment_cache",
                 "body_access",
             ] {
                 copy(source, &tx, table, "")?;
             }
         }
         if has("settings") {
-            copy(source, &tx, "smart_folders", "")?;
+            copy(source, &tx, "sample_smart_folders", "")?;
             copy(source, &tx, "search_options", "")?;
             copy(source, &tx, "offline", "")?;
             copy(source, &tx, "follow_up_preferences", "")?;
@@ -170,12 +176,17 @@ impl ArchivePlan {
         }
         tx.commit().map_err(storage_error)?;
         drop(db);
-        backup::snapshot(stage.path(), path, &self.key, now, limit)
+        backup::archive_files(stage.path(), path, &self.key)
     }
 }
 
 // Table names and predicates come exclusively from the fixed groups above.
-fn copy(source: &Connection, target: &Connection, table: &str, filter: &str) -> io::Result<()> {
+pub(super) fn copy(
+    source: &Connection,
+    target: &Connection,
+    table: &str,
+    filter: &str,
+) -> io::Result<()> {
     let mut stmt = source
         .prepare(&format!("SELECT * FROM {table} {filter}"))
         .map_err(storage_error)?;

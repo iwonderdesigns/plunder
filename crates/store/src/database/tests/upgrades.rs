@@ -297,7 +297,15 @@ fn split_v2_preserves_scoped_ids_order_and_draft_recovery() {
             .messages()
             .is_empty()
     );
-    let personal = bytes("personal.sqlite");
+    let personal = |s: &Store| {
+        s.database
+            .connection
+            .query_row("SELECT data FROM personal_messages WHERE id=1", [], |r| {
+                r.get::<_, Vec<u8>>(0)
+            })
+            .unwrap()
+    };
+    let before = personal(&store);
     store.apply(Command::Undo { revision: Some(1) }).unwrap();
     store.apply(Command::Star { target: work }).unwrap();
     store
@@ -307,7 +315,7 @@ fn split_v2_preserves_scoped_ids_order_and_draft_recovery() {
         })
         .unwrap();
     assert_eq!(store.unified_unread(), 2);
-    assert!(personal == bytes("personal.sqlite"));
+    assert_eq!(before, personal(&store));
     drop(store);
     let mut store = open(dir.path(), 7).unwrap();
     assert_eq!(keys(&store), expected);
@@ -316,12 +324,7 @@ fn split_v2_preserves_scoped_ids_order_and_draft_recovery() {
     assert_eq!(store.detail(TARGET).unwrap()["starred"], false);
     assert!(!store.receive(fixture(work)).unwrap());
     assert!(!store.receive(fixture(TARGET)).unwrap());
-    for name in [
-        "mail.sqlite",
-        "mail.before-v3.sqlite",
-        "work.sqlite",
-        "personal.sqlite",
-    ] {
+    for name in ["mail.sqlite", "mail.before-v3.sqlite"] {
         let file = bytes(name);
         assert!(!file.starts_with(b"SQLite format"));
         assert!(!file.windows(9).any(|w| w == b"synthetic"));
@@ -336,6 +339,39 @@ fn split_v2_preserves_scoped_ids_order_and_draft_recovery() {
     }
 }
 
+// Reconstruct the on-disk account layout emitted by versions 3–13.
+pub(super) fn split_fixture(store: &Store, dir: &Path) {
+    let db = &store.database.connection;
+    for name in ["work", "personal"] {
+        let file = dir.join(format!("{name}.sqlite"));
+        std::fs::File::create_new(&file).unwrap();
+        let key = format!("x'{}'", "07".repeat(32));
+        db.execute(
+            &format!("ATTACH DATABASE ? AS {name} KEY ?"),
+            (file.to_str().unwrap(), key),
+        )
+        .unwrap();
+        for table in [
+            "document_text",
+            "attachment_cache",
+            "headers",
+            "messages",
+            "identity",
+        ] {
+            db.execute_batch(&format!("CREATE TABLE {name}.{table} AS SELECT * FROM {name}_{table}; DROP TABLE {name}_{table};")).unwrap();
+        }
+        db.execute_batch(&format!(
+            "DROP TABLE {name}_search; PRAGMA {name}.user_version=1; DETACH DATABASE {name};"
+        ))
+        .unwrap();
+    }
+    db.execute_batch(
+        "ALTER TABLE sample_after_send RENAME TO after_send;
+         ALTER TABLE sample_smart_folders RENAME TO smart_folders; PRAGMA user_version=13;",
+    )
+    .unwrap();
+}
+
 #[test]
 fn missing_swapped_or_stale_account_file_cannot_reset_the_profile() {
     use std::fs;
@@ -343,8 +379,13 @@ fn missing_swapped_or_stale_account_file_cannot_reset_the_profile() {
     let path = dir.path().join("personal.sqlite");
     let mut store = open(dir.path(), 7).unwrap();
     store.apply(save()).unwrap();
-    let stale = fs::read(&path).unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let mut stale_store = open(other.path(), 7).unwrap();
+    stale_store.apply(save()).unwrap();
+    split_fixture(&stale_store, other.path());
+    let stale = fs::read(other.path().join("personal.sqlite")).unwrap();
     store.apply(Command::Star { target: TARGET }).unwrap();
+    split_fixture(&store, dir.path());
     drop(store);
     let good = dir.path().join("original");
     fs::rename(&path, &good).unwrap();
@@ -359,6 +400,12 @@ fn missing_swapped_or_stale_account_file_cannot_reset_the_profile() {
         open(dir.path(), 7).unwrap().detail(TARGET).unwrap()["starred"],
         true
     );
+    assert!(!path.exists());
+    assert!(!dir.path().join("work.sqlite").exists());
+    assert_eq!(
+        open(dir.path(), 7).unwrap().detail(TARGET).unwrap()["body"],
+        BODY
+    );
 }
 
 #[test]
@@ -370,7 +417,7 @@ fn failed_account_write_preserves_revision_and_checkpoint() {
         .database
         .connection
         .execute_batch(
-            "CREATE TEMP TRIGGER reject_draft BEFORE INSERT ON personal.messages
+            "CREATE TEMP TRIGGER reject_draft BEFORE INSERT ON personal_messages
          BEGIN SELECT RAISE(ABORT,'test'); END;",
         )
         .unwrap();
@@ -386,7 +433,7 @@ fn failed_account_write_preserves_revision_and_checkpoint() {
 #[test]
 fn surviving_account_files_prevent_accidental_reinitialization() {
     let dir = tempfile::tempdir().unwrap();
-    drop(open(dir.path(), 7).unwrap());
+    split_fixture(&open(dir.path(), 7).unwrap(), dir.path());
     let registry = dir.path().join("mail.sqlite");
     std::fs::rename(&registry, dir.path().join("detached")).unwrap();
     assert!(Database::with_key(dir.path(), |_| panic!("must not create a new key")).is_err());
@@ -421,4 +468,75 @@ fn editing_an_older_draft_preserves_its_identity_and_new_position() {
     assert_eq!(rows[0].key, TARGET);
     assert_eq!(rows[0].body, "edited text");
     assert_eq!(rows[1].body, BODY);
+}
+
+#[test]
+fn provider_open_does_not_consume_checkpoints_or_block_sample_reads_during_sync() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = open(dir.path(), 7).unwrap();
+    store.apply(save()).unwrap();
+    store.checkpoint(91, Some(save())).unwrap();
+    let mut provider = provider_connection(
+        dir.path(),
+        &[7; 32],
+        || panic!("must not reseed"),
+        SampleTime::default(),
+        65536,
+    )
+    .unwrap();
+    assert!(store.database.read(91).unwrap().is_some());
+    provider
+        .execute_batch("CREATE TABLE headers(subject TEXT)")
+        .unwrap();
+    let sync = provider.transaction().unwrap();
+    sync.execute(
+        "INSERT INTO headers VALUES('synthetic connected message')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(
+        store.page(0, Some("synthetic")).unwrap()["messages"],
+        serde_json::json!([TARGET])
+    );
+    assert!(store.database.read(91).unwrap().is_some());
+    sync.rollback().unwrap();
+    store.apply(Command::Star { target: TARGET }).unwrap();
+    assert_eq!(
+        provider
+            .query_row("SELECT revision FROM mailbox", [], |r| r.get::<_, u32>(0))
+            .unwrap(),
+        2
+    );
+    assert!(store.database.read(91).unwrap().is_some());
+}
+
+#[test]
+fn interrupted_cleanup_checks_the_source_before_retrying() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let mut store = open(dir, 7).unwrap();
+    store.apply(save()).unwrap();
+    split_fixture(&store, dir);
+    drop(store);
+    let mut db = raw(dir);
+    let tx = db.connection.transaction().unwrap();
+    Database::stage_load(
+        &tx,
+        false,
+        &Mailbox::new(vec![], Default::default()),
+        Default::default(),
+        65536,
+    )
+    .unwrap();
+    tx.commit().unwrap();
+    drop(db);
+    let old = dir.join("personal.sqlite");
+    let saved = dir.join("original");
+    std::fs::rename(&old, &saved).unwrap();
+    std::fs::write(&old, b"replacement").unwrap();
+    assert!(open(dir, 7).is_err());
+    assert_eq!(std::fs::read(&old).unwrap(), b"replacement");
+    std::fs::rename(saved, &old).unwrap();
+    assert_eq!(open(dir, 7).unwrap().detail(TARGET).unwrap()["body"], BODY);
+    assert!(!old.exists());
 }

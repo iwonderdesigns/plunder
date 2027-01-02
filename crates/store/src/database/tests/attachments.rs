@@ -88,13 +88,13 @@ fn failed_replacement_rolls_back_and_stale_parts_are_rejected() {
         .database
         .connection
         .execute_batch(
-            "CREATE TEMP TRIGGER fail AFTER UPDATE ON work.attachment_cache
+            "CREATE TEMP TRIGGER fail AFTER UPDATE ON work_attachment_cache
          BEGIN SELECT RAISE(ABORT,'write failed'); END;",
         )
         .unwrap();
     assert!(store.cache_attachment(WORK, &[0; 24]).is_err());
     drop(store);
-    let bytes = std::fs::read(dir.path().join("work.sqlite")).unwrap();
+    let bytes = std::fs::read(dir.path().join("mail.sqlite")).unwrap();
     assert!(!bytes.windows(DATA.len()).any(|w| w == DATA));
     let store = open(dir.path(), 7).unwrap();
     assert_eq!(store.cached_attachment(WORK).unwrap().unwrap(), DATA);
@@ -107,8 +107,8 @@ fn v3_upgrade_creates_both_caches_atomically() {
     store
         .database
         .connection
-        .execute_batch(concat!(drop_local_search!(), "DROP TABLE work.search; DROP TABLE personal.search;
-             DROP TABLE work.headers; DROP TABLE personal.headers; DROP TABLE work.attachment_cache; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send; PRAGMA user_version=3;"))
+        .execute_batch(concat!(drop_local_search!(), "DROP TABLE work_search; DROP TABLE personal_search;
+             DROP TABLE work_headers; DROP TABLE personal_headers; DROP TABLE work_attachment_cache; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE sample_after_send; PRAGMA user_version=3;"))
         .unwrap();
     drop(store);
     assert!(open(dir.path(), 7).is_err());
@@ -120,7 +120,7 @@ fn v3_upgrade_creates_both_caches_atomically() {
         3
     );
     db.connection
-        .execute_batch("DROP TABLE personal.attachment_cache")
+        .execute_batch("DROP TABLE personal_attachment_cache")
         .unwrap();
     drop(db);
     let store = open(dir.path(), 7).unwrap();

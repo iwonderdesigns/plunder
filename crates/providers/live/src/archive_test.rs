@@ -132,7 +132,7 @@ fn benchmark_pool() {
         let dir = tmp.path();
         let open = || {
             let mut p = Profile::open_keyed(
-                &dir.join("readonly.sqlite"),
+                &dir.join("mail.sqlite"),
                 dir.to_str().unwrap().to_owned(),
                 &[7; 32],
             )

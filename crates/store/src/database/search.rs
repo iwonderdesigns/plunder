@@ -15,7 +15,7 @@ pub(super) fn create(tx: &Transaction<'_>, repair: bool) -> io::Result<()> {
             let exists: bool = tx
                 .query_row(
                     &format!(
-                        "SELECT EXISTS(SELECT 1 FROM {name}.sqlite_schema WHERE name='search')"
+                        "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='{name}_search')"
                     ),
                     [],
                     |row| row.get(0),
@@ -23,21 +23,21 @@ pub(super) fn create(tx: &Transaction<'_>, repair: bool) -> io::Result<()> {
                 .map_err(storage_error)?;
             if exists {
                 tx.prepare(&format!(
-                    "SELECT sender,address,subject,body,attachment,label FROM {name}.search LIMIT 0"
+                    "SELECT sender,address,subject,body,attachment,label FROM {name}_search LIMIT 0"
                 ))
                 .map_err(storage_error)?;
                 continue;
             }
         }
         tx.execute_batch(&format!(
-            "CREATE VIRTUAL TABLE {name}.search USING fts5(
+            "CREATE VIRTUAL TABLE {name}_search USING fts5(
                 sender,address,subject,body,attachment,label,
                 tokenize='trigram case_sensitive 1');"
         ))
         .map_err(storage_error)?;
         let mut stmt = tx
             .prepare(&format!(
-                "SELECT rank,data FROM {name}.messages ORDER BY rank"
+                "SELECT rank,data FROM {name}_messages ORDER BY rank"
             ))
             .map_err(storage_error)?;
         let mut rows = stmt.query([]).map_err(storage_error)?;
@@ -56,7 +56,7 @@ pub(super) fn create(tx: &Transaction<'_>, repair: bool) -> io::Result<()> {
 pub(super) fn index(tx: &Transaction<'_>, m: &Message, rank: i64) -> io::Result<()> {
     let name = m.key.account_id.as_str();
     tx.prepare_cached(&format!(
-        "INSERT OR REPLACE INTO {name}.search(rowid,sender,address,subject,body,attachment,label)
+        "INSERT OR REPLACE INTO {name}_search(rowid,sender,address,subject,body,attachment,label)
          VALUES(?1,?2,?3,?4,?5,?6,?7)"
     ))
     .map_err(storage_error)?
@@ -98,13 +98,14 @@ impl Database {
                 // Renaming an account shouldn't reindex all its messages.
                 (
                     format!(
-                        "SELECT rank,id FROM {name}.messages WHERE rank<?1 ORDER BY rank DESC LIMIT ?2"
+                        "SELECT rank,id FROM {name}_messages WHERE rank<?1 ORDER BY rank DESC LIMIT ?2"
                     ),
                     None,
                 )
             } else {
+                let phrase_match = format!("{name}_search MATCH ?3");
                 let (predicate, term) = match &phrase {
-                    Some(text) => ("search MATCH ?3", text),
+                    Some(text) => (phrase_match.as_str(), text),
                     None => (
                         "instr(sender,?3) OR instr(address,?3) OR instr(subject,?3)
                         OR instr(body,?3) OR instr(attachment,?3) OR instr(label,?3)",
@@ -113,8 +114,8 @@ impl Database {
                 };
                 (
                     format!(
-                        "SELECT f.rowid,(SELECT id FROM {name}.messages WHERE rank=f.rowid)
-                    FROM {name}.search f WHERE f.rowid<?1 AND ({predicate})
+                        "SELECT f.rowid,(SELECT id FROM {name}_messages WHERE rank=f.rowid)
+                    FROM {name}_search f WHERE f.rowid<?1 AND ({predicate})
                     ORDER BY f.rowid DESC LIMIT ?2"
                     ),
                     Some(term),

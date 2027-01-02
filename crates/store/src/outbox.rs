@@ -28,7 +28,7 @@ pub(super) fn guard_write(
             .map_err(super::database::unavailable)?;
         let event = tx
             .execute(
-                "INSERT INTO after_send SELECT id,remote FROM fake_receipts WHERE id=?1",
+                "INSERT INTO sample_after_send SELECT id,remote FROM fake_receipts WHERE id=?1",
                 [id],
             )
             .map_err(super::database::unavailable)?;

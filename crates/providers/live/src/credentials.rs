@@ -25,27 +25,53 @@ impl Profile {
         let key = plunder_secrets::profile_key(&dir, true).map_err(storage)?;
         let path = dir.join("readonly.sqlite");
         let existing = path.try_exists().map_err(storage)?;
-        let db = Self::upgrade_key(&path, &key, || {
-            old_entry(namespace, "")
-                .and_then(|e| e.read_old())
-                .map_err(storage)
-        })?;
-        let mut profile = Self::init(db, namespace.to_owned())?;
-        profile.migrate_credentials(
+        let mut profile = Self::shared(&dir, &key)?;
+        if existing && !profile.credentials_installed()? {
+            if !path.symlink_metadata().map_err(storage)?.is_file()
+                || path.metadata().map_err(storage)?.len() == 0
+            {
+                return Err(Error::Storage);
+            }
+            let db = Self::upgrade_key(&path, &key, || {
+                old_entry(namespace, "")
+                    .and_then(|e| e.read_old())
+                    .map_err(storage)
+            })?;
+            let mut old = Self::init(db, namespace.to_owned())?;
+            old.install_credentials(true)?;
+            drop(old);
+            profile.import_connected(&path, &key)?;
+        } else {
+            profile.install_credentials(false)?;
+        }
+        profile.publish(&dir, existing)?;
+        Ok(profile)
+    }
+
+    pub(super) fn credentials_installed(&self) -> Result<bool> {
+        Ok(self.db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='retired_credentials')",
+            [],
+            |r| r.get(0),
+        )?)
+    }
+
+    pub(super) fn install_credentials(&mut self, existing: bool) -> Result<()> {
+        let namespace = self.namespace.clone();
+        self.migrate_credentials(
             existing,
-            |id| match old_entry(namespace, id).and_then(|e| e.get_text()) {
+            |id| match old_entry(&namespace, id).and_then(|e| e.get_text()) {
                 Ok(text) => Ok(Some(Zeroizing::new(text))),
                 Err(plunder_secrets::Error::NoEntry) => Ok(None),
                 Err(_) => Err(Error::Storage),
             },
             |id| {
                 matches!(
-                    old_entry(namespace, id).and_then(|e| e.delete()),
+                    old_entry(&namespace, id).and_then(|e| e.delete()),
                     Ok(()) | Err(plunder_secrets::Error::NoEntry)
                 )
             },
-        )?;
-        Ok(profile)
+        )
     }
 
     fn upgrade_key(
@@ -101,13 +127,15 @@ impl Profile {
         mut read: impl FnMut(&str) -> Result<Option<Zeroizing<String>>>,
         mut remove: impl FnMut(&str) -> bool,
     ) -> Result<()> {
-        let version =
-            |db: &Connection| db.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
-        if version(&self.db)? == 0 {
+        if !self.credentials_installed()? {
             let tx = self
                 .db
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-            if version(&tx)? == 0 {
+            if !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='retired_credentials')",
+                [],
+                |r| r.get::<_, bool>(0),
+            )? {
                 tx.execute("CREATE TABLE retired_credentials(id TEXT PRIMARY KEY)", [])?;
                 if existing {
                     tx.execute("INSERT INTO retired_credentials VALUES('')", [])?;
@@ -133,7 +161,6 @@ impl Profile {
                         }
                     }
                 }
-                tx.pragma_update(None, "user_version", 1)?;
             }
             tx.commit()?;
         }

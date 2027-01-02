@@ -47,7 +47,7 @@ impl Store {
                 }
                 parse(&expression, None, today)?;
                 db.execute(
-                    "INSERT INTO smart_folders VALUES(?1,?2)",
+                    "INSERT INTO sample_smart_folders VALUES(?1,?2)",
                     (name, expression),
                 )
                 .map_err(|_| "cannot save smart folder, check name")?;
@@ -56,7 +56,7 @@ impl Store {
             Run { name, params } => {
                 let expression: String = db
                     .query_row(
-                        "SELECT expression FROM smart_folders WHERE name=?1",
+                        "SELECT expression FROM sample_smart_folders WHERE name=?1",
                         [name],
                         |r| r.get(0),
                     )
@@ -67,7 +67,7 @@ impl Store {
                 let sql = if matches!(request, History) {
                     "SELECT id,query FROM search_history ORDER BY id DESC"
                 } else {
-                    "SELECT name,expression FROM smart_folders ORDER BY name"
+                    "SELECT name,expression FROM sample_smart_folders ORDER BY name"
                 };
                 let mut stmt = db.prepare(sql).map_err(|_| ERROR)?;
                 let rows = stmt
@@ -98,7 +98,7 @@ impl Store {
                 json!({"removed":db.execute("DELETE FROM search_history WHERE id=?1",[id]).map_err(|_|ERROR)?}),
             ),
             Remove(name) => Ok(
-                json!({"removed":db.execute("DELETE FROM smart_folders WHERE name=?1",[name]).map_err(|_|ERROR)?}),
+                json!({"removed":db.execute("DELETE FROM sample_smart_folders WHERE name=?1",[name]).map_err(|_|ERROR)?}),
             ),
             Index => self.index_status(),
             Pause(pause) => {
@@ -109,7 +109,7 @@ impl Store {
             Retry(key) => {
                 db.execute(
                     &format!(
-                        "DELETE FROM {}.document_text WHERE message=?1 AND content IS NULL",
+                        "DELETE FROM {}_document_text WHERE message=?1 AND content IS NULL",
                         key.account_id.as_str()
                     ),
                     [key.id],
@@ -125,7 +125,7 @@ impl Store {
         let mut docs = HashMap::new();
         let mut missing = HashSet::new();
         for account_id in [AccountId::Work, AccountId::Personal] {
-            let mut stmt=db.prepare(&format!("SELECT message,group_concat(content, char(10)) FROM {}.document_text WHERE content IS NOT NULL AND extractor=1 GROUP BY message",account_id.as_str())).map_err(|_|ERROR)?;
+            let mut stmt=db.prepare(&format!("SELECT message,group_concat(content, char(10)) FROM {}_document_text WHERE content IS NOT NULL AND extractor=1 GROUP BY message",account_id.as_str())).map_err(|_|ERROR)?;
             let mut rows = stmt.query([]).map_err(|_| ERROR)?;
             while let Some(r) = rows.next().map_err(|_| ERROR)? {
                 docs.insert(

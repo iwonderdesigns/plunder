@@ -66,7 +66,7 @@ request opens a fresh connection. This adds no separate on-disk body cache.
 
 The desktop passes the selected message ID and connection generation over standard input. The service rejects a stale selection even if a new account reuses both the alias and message ID. The CLI form of `read` still takes a message ID on the command line.
 
-Connected mail uses its own SQLCipher database with the same profile key as the sample mailbox. Only the profile key lives in the OS keyring.
+Connected and sample mail use separate tables in the same encrypted profile database. Only the profile key lives in the OS keyring.
 Provider mail stays out of sample IPC and backups. The optional [Subject
 check](#required-subject-check) receives only the subject at dispatch.
 Password profiles
@@ -314,7 +314,7 @@ changes without reissuing them.
 ### Mailbox connection log
 
 Each profile writes newline-delimited JSON to `connections.log` beside
-`readonly.sqlite`. Follow the default profile on disk with
+`mail.sqlite`. Follow the default profile on disk with
 
 ```sh
 tail -F "${PLUNDER_RUNTIME_DIR:-$HOME/.plunder/preview}/connections.log"

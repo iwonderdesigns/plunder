@@ -893,7 +893,7 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let dir = temp.path();
         let open =
-            || Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[4; 32]).unwrap();
+            || Profile::open_keyed(&dir.join("mail.sqlite"), String::new(), &[4; 32]).unwrap();
         let reader = open();
         reader.db.execute_batch(r#"
             INSERT INTO accounts VALUES('a','{"Imap":{"host":"mail.invalid","port":993,"user":"lab"}}','a','connected');

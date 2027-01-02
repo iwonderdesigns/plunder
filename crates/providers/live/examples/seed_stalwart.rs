@@ -28,7 +28,7 @@ fn seed() -> Result<(), &'static str> {
             .file_name()
             .and_then(|n| n.to_str())
             .is_some_and(|n| n.starts_with("stalwart-imap-"))
-        || !dir.join("readonly.sqlite").is_file()
+        || !dir.join("mail.sqlite").is_file()
     {
         return Err("expected an existing local Stalwart IMAP profile");
     }
@@ -50,14 +50,18 @@ fn seed() -> Result<(), &'static str> {
     // A Keychain prompt can outlast the server’s login timeout.
     let key = plunder_secrets::profile_key(&dir, false).map_err(|_| "unlock the keyring first")?;
     let password = {
-        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        use std::fmt::Write;
         use zeroize::Zeroizing;
         let db = rusqlite::Connection::open_with_flags(
-            dir.join("readonly.sqlite"),
+            dir.join("mail.sqlite"),
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
         )
         .map_err(|_| "open connected mail")?;
-        let pass = Zeroizing::new(URL_SAFE_NO_PAD.encode(&key));
+        let mut pass = Zeroizing::new(String::from("x'"));
+        for byte in key.iter() {
+            write!(&mut *pass, "{byte:02x}").unwrap();
+        }
+        pass.push('\'');
         db.pragma_update(None, "key", pass.as_str())
             .map_err(|_| "unlock connected mail")?;
         Zeroizing::new(

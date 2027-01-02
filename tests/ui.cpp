@@ -2595,7 +2595,7 @@ esac
         "test \"$#\" = 3 && test \"$2\" = connect && test \"$3\" = lab || exit 1\n"
         "case \"$(cat)\" in\n"
         "  *'\"access\":\"read-only\"'*'\"provider\":\"imap\"'*'\"secret\":\"synthetic\"'*'\"user\":\"lab@example.invalid\"'*)\n"
-        "    touch \"$PLUNDER_RUNTIME_DIR/readonly.sqlite\" ;;\n"
+        "    touch \"$PLUNDER_RUNTIME_DIR/connected.profile\" ;;\n"
         "  *) echo Authorization >&2; exit 1 ;;\n"
         "esac\n");
     runner.close();

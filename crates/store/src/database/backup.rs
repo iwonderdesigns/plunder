@@ -15,25 +15,26 @@ use std::{
 };
 use zeroize::Zeroizing;
 
-const FILES: [&str; 3] = ["mail.sqlite", "work.sqlite", "personal.sqlite"];
-const MAGIC: &[u8; 8] = b"PLUNDR01";
+pub(super) const LEGACY_FILES: [&str; 3] = ["mail.sqlite", "work.sqlite", "personal.sqlite"];
+pub(super) const LEGACY_MAGIC: &[u8; 8] = b"PLUNDR01";
+const MAGIC: &[u8; 8] = b"PLUNDR02";
 const MAX_FILE: u64 = 256 * 1024 * 1024;
 
 fn invalid() -> io::Error {
     io::Error::other("invalid backup or incorrect profile key")
 }
 
-fn authenticator(key: &[u8]) -> Hmac<Sha256> {
+pub(super) fn authenticator(key: &[u8], magic: &[u8]) -> Hmac<Sha256> {
     let mut derived = Zeroizing::new([0; 32]);
     Hkdf::<Sha256>::new(None, key)
         .expand(b"Plunder preview backup v1", derived.as_mut())
         .unwrap();
     let mut mac = Hmac::new_from_slice(derived.as_ref()).unwrap();
-    mac.update(MAGIC);
+    mac.update(magic);
     mac
 }
 
-fn transfer(
+pub(super) fn transfer(
     input: &mut File,
     output: &mut File,
     mut len: u64,
@@ -127,7 +128,7 @@ pub(super) fn snapshot(
         ));
     }
     // Validate startup recovery without consuming live checkpoints. The
-    // profile lock stays held across the three subsequent ciphertext reads.
+    // profile lock stays held while copying the sample tables.
     let tx = db.connection.transaction().map_err(storage_error)?;
     Database::stage_load(
         &tx,
@@ -137,16 +138,85 @@ pub(super) fn snapshot(
         limit,
     )?;
     tx.rollback().map_err(storage_error)?;
-    archive_files(dir, archive, key)
+    sample_snapshot(&db.connection, archive, key, now, limit)
+}
+
+// Never archive the shared file directly. Build a fresh encrypted database
+// from a fixed list so neither connected rows nor their free pages can leak.
+pub(super) fn sample_snapshot(
+    source: &rusqlite::Connection,
+    archive: &Path,
+    key: &[u8],
+    now: SampleTime,
+    limit: usize,
+) -> io::Result<()> {
+    use super::selection::copy;
+    let stage = tempfile::tempdir()?;
+    let mut db = Database::with_key(stage.path(), |_| Ok(Zeroizing::new(key.to_vec())))?;
+    db.load_or_seed(&plunder_core::Mailbox::new(vec![], now), now, limit)?;
+    let tx = db.connection.transaction().map_err(storage_error)?;
+    for table in [
+        "mailbox",
+        "recovery",
+        "account_state",
+        "work_identity",
+        "personal_identity",
+        "work_messages",
+        "personal_messages",
+        "work_headers",
+        "personal_headers",
+        "work_attachment_cache",
+        "personal_attachment_cache",
+        "work_document_text",
+        "personal_document_text",
+        "offline",
+        "body_access",
+        "search_options",
+        "search_history",
+        "sample_smart_folders",
+        "outbox",
+        "fake_receipts",
+        "sample_after_send",
+        "follow_up_work",
+        "follow_up_preferences",
+        "follow_up_events",
+        "follow_up_progress",
+    ] {
+        copy(source, &tx, table, "")?;
+    }
+    if source
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name='pending_follow_up_work')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )
+        .map_err(storage_error)?
+    {
+        tx.execute_batch("CREATE TABLE pending_follow_up_work AS SELECT id,items,delivered FROM follow_up_work WHERE 0").map_err(storage_error)?;
+        copy(source, &tx, "pending_follow_up_work", "")?;
+    }
+    tx.execute_batch(
+        "DROP TABLE work_search; DROP TABLE personal_search; DELETE FROM sqlite_sequence",
+    )
+    .map_err(storage_error)?;
+    copy(
+        source,
+        &tx,
+        "sqlite_sequence",
+        "WHERE name IN ('search_history','follow_up_events')",
+    )?;
+    tx.commit().map_err(storage_error)?;
+    drop(db);
+    archive_files(stage.path(), archive, key)
 }
 
 pub(super) fn archive_files(dir: &Path, archive: &Path, key: &[u8]) -> io::Result<()> {
     let (parent, target) = destination(archive)?;
     publish(&parent, &target, |out| {
-        let mut mac = authenticator(key);
+        let mut mac = authenticator(key, MAGIC);
         out.write_all(MAGIC)?;
-        for name in FILES {
-            let mut file = File::open(dir.join(name))?;
+        {
+            let mut file = File::open(dir.join("mail.sqlite"))?;
             let len = file.metadata()?.len();
             out.write_all(&len.to_le_bytes())?;
             transfer(&mut file, out, len, &mut mac)?;
@@ -195,14 +265,16 @@ pub(super) fn restore_with_salt(
     let mut input = File::open(archive)?;
     let mut header = [0; 8];
     input.read_exact(&mut header)?;
-    if &header != MAGIC {
-        return Err(invalid());
-    }
-    let mut mac = authenticator(key);
+    let files: &[&str] = match &header {
+        MAGIC => &["mail.sqlite"],
+        LEGACY_MAGIC => &LEGACY_FILES,
+        _ => return Err(invalid()),
+    };
+    let mut mac = authenticator(key, &header);
     let stage = tempfile::Builder::new()
         .permissions(std::fs::Permissions::from_mode(0o700))
         .tempdir_in(&parent)?;
-    for name in FILES {
+    for name in files {
         input.read_exact(&mut header)?;
         let mut file = File::options()
             .create_new(true)

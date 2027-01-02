@@ -18,7 +18,7 @@ fn report(name: &str, mut samples: Vec<Duration>) {
 fn encrypted_reader() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let path = dir.join("readonly.sqlite");
+    let path = dir.join("mail.sqlite");
     let open = || Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
     let writer = open();
     writer
@@ -116,7 +116,7 @@ fn commit_page(writer: &Profile, page: usize) {
 fn desktop_pipe() {
     let dir = std::env::current_dir().unwrap();
     assert!(dir.join("synthetic-reader").is_file());
-    let path = dir.join("readonly.sqlite");
+    let path = dir.join("mail.sqlite");
     let misses = dir.join("uncached").is_file();
     let open = |_: &Path| {
         let mut profile = Profile::open_keyed(&path, String::new(), &[5; 32])?;
@@ -149,8 +149,7 @@ fn desktop_writer() {
     let dir = std::env::current_dir().unwrap();
     assert!(dir.join("synthetic-reader").is_file());
     let _lock = lock_profile(&dir, &["sync", "a"]).unwrap();
-    let writer =
-        Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[5; 32]).unwrap();
+    let writer = Profile::open_keyed(&dir.join("mail.sqlite"), String::new(), &[5; 32]).unwrap();
     for page in 0..400 {
         if !dir.join("sync").exists() {
             return;
@@ -181,7 +180,7 @@ fn seed_inbox(profile: &Profile) {
 #[ignore = "release timing probe, see docs/reader-review.md"]
 fn unified_refresh() {
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("readonly.sqlite");
+    let path = tmp.path().join("mail.sqlite");
     let open = || Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
     let old = open();
     let old_writer = open();
@@ -291,7 +290,7 @@ fn imap_miss_then_cached_read() {
 #[ignore = "release timing probe for bounded activity searches"]
 fn activity_search() {
     let tmp = tempfile::tempdir().unwrap();
-    let path = tmp.path().join("readonly.sqlite");
+    let path = tmp.path().join("mail.sqlite");
     let open = || Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
     let writer = open();
     seed_inbox(&writer);

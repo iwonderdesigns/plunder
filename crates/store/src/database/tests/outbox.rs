@@ -76,7 +76,7 @@ fn lost_reply_and_failed_acceptance_reconcile_exactly_once() {
         let mut store = seed(dir.path());
         let id = start(&mut store, simulation);
         store.database.connection.execute_batch(
-            "CREATE TEMP TRIGGER fail BEFORE UPDATE ON personal.headers BEGIN SELECT RAISE(ABORT,'test'); END;"
+            "CREATE TEMP TRIGGER fail BEFORE UPDATE ON personal_headers BEGIN SELECT RAISE(ABORT,'test'); END;"
         ).unwrap();
         assert_eq!(
             store.dispatch_due(10000).is_err(),
@@ -105,7 +105,7 @@ fn lost_reply_and_failed_acceptance_reconcile_exactly_once() {
             store
                 .database
                 .connection
-                .query_row("SELECT count(*) FROM after_send", [], |r| r
+                .query_row("SELECT count(*) FROM sample_after_send", [], |r| r
                     .get::<_, u32>(0))
                 .unwrap(),
             1
@@ -175,8 +175,8 @@ fn interrupted_v6_upgrade_rolls_back_and_missing_queue_fails_closed() {
         .database
         .connection
         .execute_batch(
-            concat!(drop_local_search!(), "DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send;
-         PRAGMA user_version=6; CREATE TABLE after_send(conflict);"),
+            concat!(drop_local_search!(), "DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE sample_after_send;
+         PRAGMA user_version=6; CREATE TABLE sample_after_send(conflict);"),
         )
         .unwrap();
     drop(store);
@@ -189,7 +189,7 @@ fn interrupted_v6_upgrade_rolls_back_and_missing_queue_fails_closed() {
         6
     );
     db.connection
-        .execute_batch("DROP TABLE after_send")
+        .execute_batch("DROP TABLE sample_after_send")
         .unwrap();
     drop(db);
     let mut store = open(dir.path(), 7).unwrap();
@@ -236,7 +236,7 @@ fn guard_hold_and_invalid_cc_never_reach_the_transport() {
             )
             .is_err()
     );
-    for table in ["fake_receipts", "after_send"] {
+    for table in ["fake_receipts", "sample_after_send"] {
         let count: i64 = store
             .database
             .connection
@@ -428,7 +428,7 @@ fn scheduled_send_and_identity_rules_are_frozen_at_queue_time() {
     let count: i64 = store
         .database
         .connection
-        .query_row("SELECT COUNT(*) FROM after_send", [], |r| r.get(0))
+        .query_row("SELECT COUNT(*) FROM sample_after_send", [], |r| r.get(0))
         .unwrap();
     assert_eq!(count, 1);
 }

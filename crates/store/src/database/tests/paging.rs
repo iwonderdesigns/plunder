@@ -142,8 +142,8 @@ fn upgrade_and_header_changes_commit_with_their_messages() {
         .database
         .connection
         .execute_batch(
-            concat!(drop_local_search!(), "DROP TABLE work.search; DROP TABLE personal.search;
-             DROP TABLE work.headers; DROP TABLE personal.headers; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send; PRAGMA user_version=4;"),
+            concat!(drop_local_search!(), "DROP TABLE work_search; DROP TABLE personal_search;
+             DROP TABLE work_headers; DROP TABLE personal_headers; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE sample_after_send; PRAGMA user_version=4;"),
         )
         .unwrap();
     drop(store);
@@ -153,7 +153,7 @@ fn upgrade_and_header_changes_commit_with_their_messages() {
         .database
         .connection
         .execute_batch(
-            "CREATE TEMP TRIGGER reject_header BEFORE UPDATE ON personal.headers
+            "CREATE TEMP TRIGGER reject_header BEFORE UPDATE ON personal_headers
          BEGIN SELECT RAISE(ABORT,'write failed'); END;",
         )
         .unwrap();
@@ -166,7 +166,7 @@ fn upgrade_and_header_changes_commit_with_their_messages() {
     store
         .database
         .connection
-        .execute_batch("DELETE FROM personal.headers WHERE id=1")
+        .execute_batch("DELETE FROM personal_headers WHERE id=1")
         .unwrap();
     assert!(store.page(0, None).is_err());
     drop(store);

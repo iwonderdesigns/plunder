@@ -265,3 +265,83 @@ fn restore_requires_separate_choices_for_each_reminder_queue() {
         AccountId::Work
     );
 }
+
+#[test]
+fn even_full_sample_archives_exclude_connected_tables_and_sequences() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("archive");
+    let target = dir.path().join("restore");
+    let mut store = open(dir.path(), 7).unwrap();
+    store.apply(save()).unwrap();
+    store
+        .database
+        .connection
+        .execute_batch(
+            "CREATE TABLE account_secrets(a TEXT,secret TEXT);
+        INSERT INTO account_secrets VALUES('team','private synthetic password');
+        CREATE TABLE headers(seq INTEGER PRIMARY KEY AUTOINCREMENT,subject TEXT);
+        INSERT INTO headers(subject) VALUES('private synthetic subject');",
+        )
+        .unwrap();
+    drop(store);
+    snapshot(dir.path(), &file).unwrap();
+    restore(&file, &target, KEY).unwrap();
+    let restored = open(&target, 7).unwrap();
+    assert_eq!(restored.detail(TARGET).unwrap()["body"], BODY);
+    let db = &restored.database.connection;
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM sqlite_schema WHERE name IN ('account_secrets','headers')",
+            [],
+            |r| r.get::<_, usize>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        db.query_row(
+            "SELECT count(*) FROM sqlite_sequence WHERE name='headers'",
+            [],
+            |r| r.get::<_, usize>(0)
+        )
+        .unwrap(),
+        0
+    );
+    assert!(!target.join("connected.profile").exists());
+}
+
+#[test]
+fn three_file_archive_restores_to_one_database() {
+    use super::super::backup::{LEGACY_FILES, LEGACY_MAGIC, authenticator, transfer};
+    use super::upgrades::split_fixture;
+    use hmac::Mac;
+    use std::fs::File;
+    use std::io::Write;
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    let store = open(dir, 7).unwrap();
+    store.checkpoint(19, Some(save())).unwrap();
+    split_fixture(&store, dir);
+    drop(store);
+    let key = [7; 32];
+    let file = dir.join("v1");
+    let mut out = File::create_new(&file).unwrap();
+    let mut mac = authenticator(&key, LEGACY_MAGIC);
+    out.write_all(LEGACY_MAGIC).unwrap();
+    for name in LEGACY_FILES {
+        let mut input = File::open(dir.join(name)).unwrap();
+        let size = input.metadata().unwrap().len();
+        out.write_all(&size.to_le_bytes()).unwrap();
+        transfer(&mut input, &mut out, size, &mut mac).unwrap();
+    }
+    out.write_all(&mac.finalize().into_bytes()).unwrap();
+    drop(out);
+    let target = dir.join("restored");
+    restore(&file, &target, &key).unwrap();
+    assert_eq!(
+        open(&target, 7).unwrap().detail(TARGET).unwrap()["body"],
+        BODY
+    );
+    assert!(!target.join("work.sqlite").exists());
+    assert!(!target.join("personal.sqlite").exists());
+}

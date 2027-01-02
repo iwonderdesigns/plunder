@@ -66,7 +66,7 @@ fn failed_edit_leaves_no_revision_or_undo() {
         .database
         .connection
         .execute_batch(
-            "CREATE TEMP TRIGGER reject_edit BEFORE UPDATE ON personal.headers
+            "CREATE TEMP TRIGGER reject_edit BEFORE UPDATE ON personal_headers
          BEGIN SELECT RAISE(ABORT,'test'); END;",
         )
         .unwrap();
@@ -130,7 +130,7 @@ fn second_account_failure_rolls_back_the_whole_selection() {
         .database
         .connection
         .execute_batch(
-            "CREATE TEMP TRIGGER reject_batch BEFORE UPDATE ON personal.headers
+            "CREATE TEMP TRIGGER reject_batch BEFORE UPDATE ON personal_headers
         BEGIN SELECT RAISE(ABORT,'test'); END;",
         )
         .unwrap();

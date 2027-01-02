@@ -94,7 +94,7 @@ fn lru_protects_nonreplaceable_mail_and_rolls_back_failed_eviction() {
     store.read_body(rows[1].key, &rows, 1).unwrap();
     store.read_body(rows[0].key, &rows, 2).unwrap();
     let limit = || Offline::Retain(Retention::Bytes(rows[0].body.len() as u64));
-    store.database.connection.execute_batch("CREATE TEMP TRIGGER fail BEFORE UPDATE ON work.headers BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
+    store.database.connection.execute_batch("CREATE TEMP TRIGGER fail BEFORE UPDATE ON work_headers BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
     assert!(store.offline(Work, limit(), &rows, 3).is_err());
     assert!(!store.has_retention(Work).unwrap());
     drop(store);

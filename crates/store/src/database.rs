@@ -1,4 +1,4 @@
-//! The registry coordinates two encrypted account databases.
+//! The encrypted profile holds both sample accounts and connected mail.
 //! The profile lock spans protocol versions, including key creation and recovery.
 mod backup;
 mod headers;
@@ -100,7 +100,12 @@ impl Database {
         if fresh {
             // A lost registry must not cause a new credential or empty profile
             // to be created over surviving account files.
-            for file in ["work.sqlite", "personal.sqlite", "mail.before-v3.sqlite"] {
+            for file in [
+                "work.sqlite",
+                "personal.sqlite",
+                "mail.before-v3.sqlite",
+                "connected.profile",
+            ] {
                 if dir.join(file).try_exists()? {
                     return Err(io::Error::other("missing mailbox registry"));
                 }
@@ -119,12 +124,27 @@ impl Database {
                 return Err(io::Error::other("invalid mailbox file"));
             }
         }
-        let connection = Connection::open(&path).map_err(unavailable)?;
+        let (connection, raw) = Self::connect(&path, &key)?;
+        records::attach(&connection, Some((dir, &raw)))?;
+        Ok(Self {
+            connection,
+            fresh,
+            _lock: Some(lock),
+        })
+    }
+
+    fn connect(path: &Path, key: &[u8]) -> io::Result<(Connection, Zeroizing<String>)> {
+        if key.len() != 32 || !path.symlink_metadata()?.is_file() {
+            return Err(unavailable(()));
+        }
+        let connection =
+            Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)
+                .map_err(unavailable)?;
         // SQLCipher raw key syntax. Never interpolate message data into SQL.
         use std::fmt::Write;
         let mut raw = Zeroizing::new(String::with_capacity(67));
         raw.push_str("x'");
-        for byte in key.iter() {
+        for byte in key {
             write!(&mut *raw, "{byte:02x}").unwrap();
         }
         raw.push('\'');
@@ -140,12 +160,7 @@ impl Database {
                 "PRAGMA temp_store=MEMORY; PRAGMA synchronous=FULL; PRAGMA fullfsync=ON;",
             )
             .map_err(unavailable)?;
-        records::attach(&connection, Some((dir, &raw)))?;
-        Ok(Self {
-            connection,
-            fresh,
-            _lock: Some(lock),
-        })
+        Ok((connection, raw))
     }
 
     pub(super) fn load_or_seed(
@@ -157,6 +172,7 @@ impl Database {
         let tx = self.connection.transaction().map_err(storage_error)?;
         let state = Self::stage_load(&tx, self.fresh, initial, now, max_bytes)?;
         tx.commit().map_err(storage_error)?;
+        records::retire_files(&self.connection)?;
         self.fresh = false;
         Ok(state)
     }
@@ -295,6 +311,48 @@ impl Database {
     }
 }
 
+/// Bind deferred cleanup to the actual file imported. A restored or modified
+/// source must survive a retry after a crash between commit and unlink.
+pub fn migration_source(path: &Path) -> io::Result<String> {
+    use std::os::unix::fs::MetadataExt;
+    let m = path.symlink_metadata()?;
+    if !m.is_file() || m.len() == 0 {
+        return Err(io::Error::other("invalid migration source"));
+    }
+    Ok(format!(
+        "{}:{}:{}:{}:{}",
+        m.dev(),
+        m.ino(),
+        m.len(),
+        m.mtime(),
+        m.mtime_nsec()
+    ))
+}
+
+/// Provider helpers share SQLite, but never take the running service's
+/// mailbox lock or replay checkpoints on an already current profile.
+pub fn provider_connection(
+    dir: &Path,
+    key: &[u8],
+    initial: fn() -> Vec<plunder_mail::Message>,
+    now: SampleTime,
+    limit: usize,
+) -> io::Result<Connection> {
+    let path = dir.join("mail.sqlite");
+    if path.try_exists()? {
+        let (db, _) = Database::connect(&path, key)?;
+        let version: u32 = db
+            .query_row("PRAGMA user_version", [], |r| r.get(0))
+            .map_err(storage_error)?;
+        if version == migrations::CURRENT {
+            return Ok(db);
+        }
+    }
+    let mut db = Database::with_key(dir, |_| Ok(Zeroizing::new(key.to_vec())))?;
+    db.load_or_seed(&Mailbox::new(initial(), now), now, limit)?;
+    Ok(db.connection)
+}
+
 #[cfg(test)]
 mod tests {
     macro_rules! drop_local_search {
@@ -302,9 +360,9 @@ mod tests {
             "DROP TABLE notifications; ALTER TABLE follow_up_events DROP COLUMN account;
         DELETE FROM follow_up_preferences WHERE id=2;
         ALTER TABLE follow_up_work DROP COLUMN scope;
-        DROP TABLE search_history; DROP TABLE smart_folders; DROP TABLE search_options;
-        DROP TRIGGER work.replace_document; DROP TRIGGER personal.replace_document;
-        DROP TABLE work.document_text; DROP TABLE personal.document_text;"
+        DROP TABLE search_history; DROP TABLE sample_smart_folders; DROP TABLE search_options;
+        DROP TRIGGER work_replace_document; DROP TRIGGER personal_replace_document;
+        DROP TABLE work_document_text; DROP TABLE personal_document_text;"
         };
     }
     mod attachments;

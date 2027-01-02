@@ -39,7 +39,7 @@ impl Profile {
 
 fn identity(dir: &Path) -> Result<(u64, u64)> {
     let file = dir
-        .join("readonly.sqlite")
+        .join("mail.sqlite")
         .symlink_metadata()
         .map_err(storage)?;
     if !file.is_file() || dir.join("password.salt").try_exists().map_err(storage)? {
@@ -190,9 +190,8 @@ pub(super) fn serve_pipe(
 fn reuse_releases_locks_and_rechecks_connection_and_file() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let path = dir.join("readonly.sqlite");
-    let open =
-        |dir: &Path| Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[7; 32]);
+    let path = dir.join("mail.sqlite");
+    let open = |dir: &Path| Profile::open_keyed(&dir.join("mail.sqlite"), String::new(), &[7; 32]);
     let writer = open(dir).unwrap();
     writer
         .db
@@ -291,8 +290,7 @@ fn incomplete_and_oversized_reader_frames_never_open_a_profile() {
 fn writer_releases_each_lock_and_rejects_replaced_grants() {
     let tmp = tempfile::tempdir().unwrap();
     let dir = tmp.path();
-    let open =
-        |dir: &Path| Profile::open_keyed(&dir.join("readonly.sqlite"), String::new(), &[9; 32]);
+    let open = |dir: &Path| Profile::open_keyed(&dir.join("mail.sqlite"), String::new(), &[9; 32]);
     let setup = open(dir).unwrap();
     setup
         .db

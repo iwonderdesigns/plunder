@@ -9,6 +9,7 @@ mod automation;
 mod body_cache;
 mod commands;
 mod connections;
+mod consolidation;
 mod content;
 mod credentials;
 mod destinations;
@@ -647,7 +648,8 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         _ => None,
     };
     if let Some(name) = worker
-        && dir.join("readonly.sqlite").try_exists()?
+        && dir.join("mail.sqlite").try_exists()?
+        && !dir.join("readonly.sqlite").try_exists()?
     {
         lock.try_lock_shared().map_err(busy)?;
         let slot = open(name)?;
@@ -657,6 +659,10 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
         lock.try_lock().map_err(busy)?;
         Ok((lock, None))
     }
+}
+
+pub fn has_connected_mail(dir: &Path) -> bool {
+    dir.join("connected.profile").is_file() || dir.join("readonly.sqlite").is_file()
 }
 
 pub fn run(
@@ -687,7 +693,7 @@ pub fn run(
     if args == ["desktop-reader"] || args == ["desktop-writer"] {
         return reader::serve(dir, args[0] == "desktop-writer");
     }
-    if args.first() == Some(&"check-send-setup") && !dir.join("readonly.sqlite").is_file() {
+    if args.first() == Some(&"check-send-setup") && !has_connected_mail(dir) {
         return Err(io::Error::other("No connected test profile here"));
     }
     let _locks = lock_profile(dir, &args)?;
@@ -785,7 +791,7 @@ fn sync_allows_one_reader_and_one_mailbox_edit_but_excludes_setup() {
     let create = lock_profile(dir, &["sync", "a"]).unwrap();
     assert!(lock_profile(dir, &["headers", "a", "0"]).is_err());
     drop(create);
-    let path = dir.join("readonly.sqlite");
+    let path = dir.join("mail.sqlite");
     let writer = Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
     writer
         .db

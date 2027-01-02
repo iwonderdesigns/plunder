@@ -154,7 +154,8 @@ void ProviderSetup::refresh() {
     return;
   }
   refreshAfterSync = false;
-  if (!QFileInfo::exists(directory + "/readonly.sqlite")) {
+  if (!QFileInfo::exists(directory + "/connected.profile") &&
+      !QFileInfo::exists(directory + "/readonly.sqlite")) {
     retireReader();
     unresolved = false;
     rows.clear();

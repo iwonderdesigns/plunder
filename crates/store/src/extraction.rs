@@ -17,8 +17,8 @@ const ERROR: &str = "cannot access document index";
 
 fn candidates(name: &str) -> String {
     format!(
-        " FROM {name}.attachment_cache c JOIN {name}.headers h ON h.id=c.message
-      LEFT JOIN {name}.document_text d ON d.message=c.message AND d.part=c.part
+        " FROM {name}_attachment_cache c JOIN {name}_headers h ON h.id=c.message
+      LEFT JOIN {name}_document_text d ON d.message=c.message AND d.part=c.part
         AND d.revision=c.revision AND d.extractor=?1
       WHERE lower(substr(json_extract(CAST(h.data AS TEXT),'$.attachment'),-4)) IN ('.txt','.pdf')"
     )
@@ -69,8 +69,8 @@ impl Store {
     ) -> Result<bool, &'static str> {
         let name = job.key.account_id.as_str();
         let sql = format!(
-            "INSERT OR REPLACE INTO {name}.document_text
-            SELECT message,part,revision,?1,?2 FROM {name}.attachment_cache
+            "INSERT OR REPLACE INTO {name}_document_text
+            SELECT message,part,revision,?1,?2 FROM {name}_attachment_cache
             WHERE message=?3 AND part=?4 AND revision=?5 AND data=?6
             AND (SELECT paused FROM search_options)=0"
         );

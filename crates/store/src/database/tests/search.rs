@@ -151,7 +151,7 @@ fn v5_backfill_and_draft_reindex_are_atomic() {
     store
         .database
         .connection
-        .execute_batch(concat!(drop_local_search!(), "DROP TABLE work.search; DROP TABLE personal.search; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE after_send; PRAGMA user_version=5;"))
+        .execute_batch(concat!(drop_local_search!(), "DROP TABLE work_search; DROP TABLE personal_search; DROP TABLE offline; DROP TABLE body_access; DROP TABLE follow_up_progress; DROP TABLE outbox; DROP TABLE fake_receipts; DROP TABLE sample_after_send; PRAGMA user_version=5;"))
         .unwrap();
     drop(store);
     let mut store = open(dir.path(), 7).unwrap();
@@ -171,7 +171,7 @@ fn v5_backfill_and_draft_reindex_are_atomic() {
     let hits = |store: &Store, text: &str| store.page(0, Some(text)).unwrap()["messages"].clone();
     let one = serde_json::json!([TARGET]);
     assert_eq!(hits(&store, BODY), one);
-    store.database.connection.execute_batch("CREATE TEMP TRIGGER reject BEFORE UPDATE ON personal.headers BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
+    store.database.connection.execute_batch("CREATE TEMP TRIGGER reject BEFORE UPDATE ON personal_headers BEGIN SELECT RAISE(ABORT,'test'); END;").unwrap();
     assert!(store.apply(edit()).is_err());
     assert_eq!(hits(&store, BODY), one);
     assert_eq!(hits(&store, "needle"), serde_json::json!([]));
@@ -185,7 +185,7 @@ fn v5_backfill_and_draft_reindex_are_atomic() {
     let store = open(dir.path(), 7).unwrap();
     assert_eq!(hits(&store, BODY), serde_json::json!([]));
     assert_eq!(hits(&store, "needle"), one);
-    let file = std::fs::read(dir.path().join("personal.sqlite")).unwrap();
+    let file = std::fs::read(dir.path().join("mail.sqlite")).unwrap();
     assert!(!file.windows(6).any(|w| w == b"needle"));
 }
 
@@ -197,7 +197,7 @@ fn rebuild_missing_account_index_without_touching_mail() {
     store
         .database
         .connection
-        .execute_batch("DROP TABLE personal.search")
+        .execute_batch("DROP TABLE personal_search")
         .unwrap();
     drop(store);
     let store = open(dir.path(), 7).unwrap();
