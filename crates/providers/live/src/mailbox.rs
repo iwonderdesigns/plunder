@@ -833,6 +833,7 @@ impl Profile {
                 let mut row=json!({
                     "id":r.get::<_,String>(0)?, "account":r.get::<_,String>(6)?,"generation":r.get::<_,String>(7)?,
                     "label":r.get::<_,String>(19)?,
+                    "wake":r.get::<_,i64>(21)?,
                     "canArchive":r.get::<_,bool>(14)?,"canTrash":r.get::<_,bool>(15)?,
                     "pending":r.get::<_,bool>(13)?,"starred":r.get::<_,bool>(8)?,"writable":r.get::<_,bool>(9)?,"gmail":r.get::<_,bool>(10)?,
                     "inbox":r.get::<_,bool>(11)?,"trash":r.get::<_,bool>(12)?,
@@ -852,7 +853,6 @@ impl Profile {
                         row["previousDue"]=json!(r.get::<_,i64>(26)?);
                         row["completionCount"]=json!(r.get::<_,i64>(27)?);
                     }
-                    row["wake"]=json!(r.get::<_,i64>(21)?);
                     row["attachment"]=json!(r.get::<_,bool>(20)?);
                     if attachments {
                         row["filenames"]=json!(r.get::<_,Option<String>>("filenames")?);
@@ -1030,6 +1030,7 @@ fn desktop_pages_are_scoped_and_never_include_cached_bodies() {
         .browse_rows("*", 0, "all", "", true, BrowsePage::Selection)
         .unwrap();
     assert_eq!(targets["headers"].as_array().unwrap().len(), 102);
+    assert_eq!(targets["headers"][0]["wake"], 0);
     assert!(targets["headers"][0].get("sender").is_none());
     assert!(targets["headers"][0].get("subject").is_none());
     assert!(!targets.to_string().contains("private text"));

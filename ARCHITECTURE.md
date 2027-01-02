@@ -92,7 +92,8 @@ erDiagram
 
 A macro writer request carries one account generation, a reviewed definition
 and either one message or up to 100 distinct ordered IDs with matching
-per-message label and wake snapshots. The writer checks the selection before
+per-message label and wake snapshots. Select All returns these fields while
+omitting senders and subjects. The writer checks the selection before
 applying each action across the group in recorded order.
 
 
