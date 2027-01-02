@@ -1,16 +1,23 @@
 # Working on Plunder
 
-Plunder is a native mail client for macOS and Linux. Omarchy on Wayland is the reference Linux desktop. The current Qt Quick preview uses fictional messages and in-memory state. The TypeScript simulator runs separately. Check the code before describing planned features as available.
+Plunder is a native mail client for macOS and Linux. Omarchy on Wayland is the reference Linux desktop. The Qt Quick desktop supports fictional mail and controlled connected accounts. Each persistent profile has one encrypted mail database. Disposable samples run in memory. The TypeScript simulator runs separately. Check the code before describing planned features as available.
 
 ## Project guidance
 
 - For product choices, read the relevant entries in [DECISIONS.md](DECISIONS.md), then [PLAN.md](PLAN.md), [DESIGN.md](DESIGN.md) and finally the mockups, in that order. Keep open questions separate from confirmed decisions. Use [REVIEW.md](REVIEW.md) for proposed release scope.
-- Keep provider and mailbox behavior in Rust. Keep Qt types in the desktop adapter. The local service owns the sample mailbox. Desktop and CLI share it via `crates/ipc`. Closing a window leaves the service running. Synchronization and plugin execution are planned.
+- Keep provider and mailbox behavior in Rust. Keep Qt types in the desktop adapter. The local service owns the sample mailbox. Desktop and CLI share it via `crates/ipc`. Closing a window leaves the service running. Connected workers handle provider synchronization. Supervised workers execute reviewed, bundled scripts.
 - Protect unsaved edits across window close, service loss and reconnect. A restarted service can reuse a message ID. Verify the target before writing and keep the user's text available if saving fails.
 - Follow the [monorepo layout](README.md#monorepo-layout). Register new crates and reviewed npm packages in their respective root workspaces. Keep one lockfile per package manager. Leave unreviewed plugin code out of automatic test execution.
 - Use synthetic mail for development and testing. Keep credentials, real mail and decrypted material out of fixtures, screenshots, prompts and logs. Treat message content and plugin input as untrusted data. The simulator executes code with ordinary Node privileges. Run only trusted plugins.
 - Preserve the product defaults when extending the preview. Persistent mail belongs in encrypted SQLite. Cache new inbox bodies per P03. Fetch other bodies and attachments on demand. Block remote images by default and keep tracking controls independent. See P01–P08 for the full decisions.
 - Treat responsiveness as a requirement for every feature (P09–P10). Show cached results promptly, keep blocking work off the UI thread and give user actions priority over background updates. Bound cache growth and protect offline pins and unsaved work. For affected interactions, check performance both idle and during sync using the [performance guidance](PLAN.md#responsiveness-during-background-work).
+
+## Maintaining architecture documentation
+
+- **Before changing a boundary**, read [ARCHITECTURE.md](ARCHITECTURE.md) and the relevant [architecture decision records](docs/decisions/README.md). Verify the current behavior in code. Keep proposals in the plan or a proposed ADR.
+- **In the same change**, update the affected guide sections, diagrams and source links when changing component ownership, process lifetime, IPC, threading, storage or migrations, credentials, sync, caching, plugin isolation or failure recovery. Reconcile related README and subsystem instructions. Keep historical decisions and current behavior distinct.
+- **For consequential choices**, follow the [ADR convention and template](docs/decisions/README.md#template). Add the numbered record to the index, cross-link any replaced decision and link the accepted record from the guide. Update [DECISIONS.md](DECISIONS.md) for confirmed product changes.
+- **Before finishing**, check relative links and anchors, render changed Mermaid blocks and compare each flow with the implementation and relevant tests. Report any unverified steps. If the guide remains accurate, leave it unchanged.
 
 ## Keep the next action available
 

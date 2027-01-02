@@ -5,6 +5,7 @@ Plunder is an open-source desktop email client in development for macOS and Linu
 This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. Without connections, the desktop opens sample mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Read and edit** or **Read-only** before sign-in. Connected accounts replace the samples in the main window. While Plunder is unlocked, the local service imports recent headers automatically and checks for mail about every five minutes, even after the last window closes. It caches new inbox bodies for up to seven days from receipt, clearing automatic copies on archive or deletion. Choose **More → Sync settings** to adjust offline days, change the interval or switch an account to manual sync. Existing read-only connections need [explicit authorization](docs/read-only-alpha.md#editing-a-connected-mailbox) for edits. Encrypted local drafts work with either permission. In Release builds, [set up sending](docs/read-only-alpha.md#controlled-sending) for each writable account under **Preferences → Accounts → More → Set up sending**.
 
 - [User guide](#run-the-website) · Explore the sample inbox, shortcuts and test account setup.
+- [Current architecture](ARCHITECTURE.md) · [Architecture decision records](docs/decisions/README.md)
 - [Implementation milestones](MILESTONES.md) · [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release review](REVIEW.md) · [Design guide](DESIGN.md)
 - [Design system and wireframes](design/README.md): open `design/index.html` in a browser
 - [Mac inbox](mockups/macos.png) · [Omarchy inbox](mockups/omarchy.png) · [Tiled reader](mockups/omarchy-tiled.png)
@@ -29,7 +30,7 @@ Run commands from the repository root. Cargo manages the Rust crates, CMake asse
 | [apps/site](apps/site/) | Next.js homepage and user guide | `npm test --workspace @plunder/site` |
 | [apps/desktop](apps/desktop/) | `plunder-desktop` and its CXX-Qt bridge | `bin/test -R '^(desktop\|qml)$'` |
 | [apps/cli](apps/cli/) | `plunder` for interactive and JSON access to mail | `bin/test -R apps` |
-| [apps/server](apps/server/) | `plunderd` owns the shared sample mailbox | `bin/test -R apps` |
+| [apps/server](apps/server/) | `plunderd` runs the local service, provider commands and supervised plugin workers | `bin/test -R apps` |
 | [apps/dev-cli](apps/dev-cli/) | `plunder-dev` scaffolds, packages and previews trusted plugins with synthetic fixtures | `bin/test -R apps` |
 | [crates](crates/) | Domain types, mail, core, encrypted preview store, fake and controlled alpha providers, release checks and local IPC | `cargo test --locked` |
 | [tests](tests/) | Cross-process and native Qt tests | `bin/test` |

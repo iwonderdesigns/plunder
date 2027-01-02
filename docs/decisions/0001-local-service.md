@@ -1,5 +1,7 @@
 # Share one sample mailbox between desktop and CLI
 
+**Status** Accepted. [ADR 0002](0002-profile-database.md) supersedes the split account storage layout. See the [current architecture](../../ARCHITECTURE.md) and [ADR index](README.md).
+
 The desktop and mail CLI must see the same changes while either client opens or closes. The preview puts ownership in [plunderd](../../apps/server/), a local process running as the desktop user. This implements the window and service separation in [B01, B03 and B06](../../DECISIONS.md).
 
 ## Startup and shutdown

@@ -8,7 +8,7 @@ Plunder is an early preview under the [MIT license](LICENSE). Use fictional mail
 - **Work on planned functionality.** Pick a task from [MILESTONES.md](MILESTONES.md). Check its dependencies and the corresponding checklist in [PLAN.md](PLAN.md#11-delivery-sequence). Reference the task ID in your pull request.
 - **Propose a new behavior.** Use the [proposal template](.github/ISSUE_TEMPLATE/proposal.md) for changes to product defaults, architecture, stored data, permissions or the public SDK. Explain what a user could do, what could go wrong and how to test it. Small fixes to agreed behavior can go straight to review.
 
-The maintainer decides product and architecture questions. Record the rationale and any deferred work in the discussion. Once a proposal is accepted, link the work to a milestone. Update [DECISIONS.md](DECISIONS.md) for confirmed product choices and [docs/decisions](docs/decisions/) for engineering decisions. Keep open questions separate.
+The maintainer decides product and architecture questions. Record the rationale and any deferred work in the discussion. Once a proposal is accepted, link the work to a milestone. Update [DECISIONS.md](DECISIONS.md) for confirmed product choices and the [ADR index](docs/decisions/README.md) for engineering decisions. Update [the architecture guide](ARCHITECTURE.md) and its diagrams alongside changes to the boundaries they describe. Keep open questions separate.
 
 ## Build a fresh checkout
 

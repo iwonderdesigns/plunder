@@ -48,7 +48,7 @@ or how many headers sync has checked. The first page appears as soon as it is sa
 switch accounts or folders, search and page through saved mail while sync
 continues. The starting view receives new batches as they arrive. Other
 views load from the cache and refresh when sync ends. An open message stays
-readable while it remains on that page. Choose **Keep offline (days)** in Sync settings to set how long new inbox messages stay available offline. Enter 0 for on-demand reading. Attachments download on request. With edit access, you can archive, restore, trash, star or change read status during sync, including for a selection. Local labels work with either permission. Drafts, snoozing and account changes still wait for sync to finish.
+readable while it remains on that page. Choose **Keep offline (days)** in Sync settings to set how long new inbox messages stay available offline. Enter 0 for on-demand reading. Attachments download on request. With edit access, you can archive, restore, trash, star or change read status during sync, including for a selection. Local labels work with either permission. Local draft saves can use the writer during sync. Operations that require exclusive profile access, including account changes, wait for sync to finish.
 
 Displaying the message body marks the message as read. Selecting a row or
 canceling the download before the body appears leaves it unread. Plunder
@@ -449,7 +449,7 @@ in the reader before starting a new forward. You can save a draft while
 undecided. Sending, scheduling and copying to the provider require a choice.
 
 Plain, rich source and Markdown drafts, Cc and Bcc and recovery copies stay in the
-account’s local encrypted database. Local saves and recovery never upload
+profile’s encrypted database, scoped to the account. Local saves and recovery never upload
 a message or appear in sample Drafts. Keep a separate copy before deleting a local
 draft. Account removal is blocked until the local drafts are deleted.
 
