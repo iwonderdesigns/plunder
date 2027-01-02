@@ -73,7 +73,7 @@ These are product requirements. The release sequence for advanced capabilities r
 | S01 | Configure body caching per account. Support indefinite retention, expiry after a chosen number of days and least-recently-used eviction at a size limit. |
 | S02 | Allow offline pinning of messages, folders, labels and whole accounts. |
 | S03 | Encrypt all sensitive application data, including attachments, drafts, indexes, plugin storage, cached content and backups. |
-| S04 | Default to OS credential storage. Offer master-password mode requiring initial unlock before background sync can start. |
+| S04 | Keep one SQLCipher key per profile in the OS credential store by default. Save account and SMTP credentials in encrypted SQLite. Offer master-password mode requiring initial unlock before background sync can start. |
 | S05 | Support manual app locking and configurable triggers for inactivity, desktop lock and sleep. |
 | S06 | Allow selective encrypted backup and restore, including downloaded mail and locally created data, with optional schedules. |
 | S07 | Support manual settings export and import, human-readable dotfiles and optional sync through a user-selected storage provider. Handle credentials and private keys separately. |

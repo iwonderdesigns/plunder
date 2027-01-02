@@ -249,7 +249,7 @@ impl Profile {
         self.issue_ticket(a, config, identity)
     }
     pub(super) fn issue_ticket(&self, a: &str, c: Config, id: String) -> Result<Ticket> {
-        let password = || self.entry(a)?.get_text().map_err(storage);
+        let password = || self.account_secret(a);
         #[cfg(test)]
         let password = || {
             if let Some(secret) = &self.test_password {

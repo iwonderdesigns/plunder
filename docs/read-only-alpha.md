@@ -66,7 +66,7 @@ request opens a fresh connection. This adds no separate on-disk body cache.
 
 The desktop passes the selected message ID and connection generation over standard input. The service rejects a stale selection even if a new account reuses both the alias and message ID. The CLI form of `read` still takes a message ID on the command line.
 
-The alpha has an independent SQLCipher database and OS keyring entries.
+Connected mail uses its own SQLCipher database with the same profile key as the sample mailbox. Only the profile key lives in the OS keyring.
 Provider mail stays out of sample IPC and backups. The optional [Subject
 check](#required-subject-check) receives only the subject at dispatch.
 Password profiles
@@ -128,7 +128,7 @@ bin/test-live gmail test
 For noninteractive credential input, pipe a JSON object from a secret
 manager into `connect` or `reauthorize`. Supply only `client_id` and
 `client_secret` for Gmail or only `secret` for Stalwart. Gmail still needs
-browser consent. The OS keyring holds saved credentials.
+browser consent. The encrypted connected database holds saved credentials.
 
 `test` verifies one read-only connection, sets manual sync with one day of
 history, then runs two syncs and checks the connection after each. Empty
@@ -928,7 +928,7 @@ Provider access requires an explicit profile directory. Disposable fixtures
 are rejected before opening a keyring. Gmail starts with gmail.readonly.
 JMAP methods are allowlisted and token-bearing URLs stay on the session
 origin. IMAP reads use EXAMINE and PEEK. Authorized edits use SELECT. The connected reader displays plain text. SQLCipher holds headers, selected parts, cursors and account
-configuration. Credentials stay in the OS keyring between invocations.
+configuration. Credentials stay in the encrypted connected database between invocations.
 Errors use fixed categories and progress reports counts and aliases.
 Treat stdout, terminal scrollback and command-line search terms as sensitive.
 The app password or externally issued token may itself allow broader access.

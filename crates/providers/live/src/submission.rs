@@ -130,16 +130,6 @@ impl Profile {
         Ok(choices)
     }
     pub(super) fn clear_sender(&self, a: &str) -> Result<()> {
-        if self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM senders WHERE a=? AND host IS NOT NULL)",
-            [a],
-            |r| r.get::<_, bool>(0),
-        )? {
-            match self.entry(&format!("{a}/smtp"))?.delete() {
-                Ok(()) | Err(plunder_secrets::Error::NoEntry) => (),
-                Err(_) => return Err(Error::Storage),
-            }
-        }
         self.db.execute("DELETE FROM senders WHERE a=?", [a])?;
         Ok(())
     }
@@ -433,9 +423,10 @@ impl Profile {
         }
         // Hold the writer lock through credential replacement, never during SMTP I/O.
         if host.is_some() {
-            self.entry(&format!("{a}/smtp"))?
-                .set(field(v, "secret")?.as_bytes())
-                .map_err(storage)?;
+            tx.execute(
+                "INSERT INTO smtp_secrets VALUES(?,?)",
+                params![a, field(v, "secret")?],
+            )?;
         }
         tx.commit()?;
         Ok(())
@@ -672,11 +663,11 @@ impl Profile {
 
     pub(super) fn submission(&self, a: &str, id: &str, v: &Value) -> Result<Value> {
         let result = self.submit_with_smtp(a, id, v, |host, user| {
-            let secret = Zeroizing::new(
-                self.entry(&format!("{a}/smtp"))?
-                    .get_text()
-                    .map_err(storage)?,
-            );
+            let secret = Zeroizing::new(self.db.query_row(
+                "SELECT secret FROM smtp_secrets WHERE a=?",
+                [a],
+                |r| r.get::<_, String>(0),
+            )?);
             smtp(host, user, &secret)
         });
         if v["action"] == "check-send"

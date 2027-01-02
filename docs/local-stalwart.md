@@ -204,8 +204,8 @@ scripts/seed-stalwart.py verify   # repeat verification without appending
 ```
 
 Only `apply` writes to the server. It runs a separate Rust example that
-uses the saved IMAP credential from the OS keyring. macOS may ask for
-permission for `seed_stalwart` to use that entry. The helper connects to
+reads the saved IMAP credential from the encrypted connected database. macOS may ask for
+permission for `seed_stalwart` to use the profile key. The helper connects to
 127.0.0.1 over TLS, verifies localhost, and uses IMAP APPEND directly in
 INBOX. It does not send mail, delete messages or enable Plunder edit access.
 

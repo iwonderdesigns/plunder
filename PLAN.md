@@ -213,7 +213,7 @@ Use a small application registry and one encrypted SQLite database plus content 
 | --- | --- | --- |
 | Profiles | Profile ID, account membership, preferences, notification rules and plugin configuration | Scope navigation and plugin grants to the profile. Switching profiles preserves drafts and pending actions in their original accounts. |
 | Sending identities | Account ID, address, display name, reply-to, signature, encryption preferences, composition defaults | Use only identities authorized for the sending account. |
-| Accounts | Local UUID, provider, provider identity, display address, custom name, icon, color, inclusion, status, credential reference | No refresh tokens in SQLite or logs. |
+| Accounts | Local UUID, provider, provider identity, display address, custom name, icon, color, inclusion, status, credential reference | Store refresh tokens only in encrypted SQLite. Exclude them from logs. |
 | Mailboxes and labels | Provider ID, kind, name, color, parent | Distinguish provider folders, labels and virtual views. |
 | Threads | Local ID, provider thread ID, last activity, preview, unread count, revision | Preserve local merge and split overrides when rebuilding. Stable sort by last activity then local ID. |
 | Messages | Local ID, unique remote ID, thread ID, RFC Message-ID, timestamps, flags, sender, subject, body state | RFC Message-ID is a lookup hint. Provider ID determines sync identity. |
@@ -249,7 +249,7 @@ Use a small application registry and one encrypted SQLite database plus content 
 
 - Allow each folder or label to override account sync inclusion and offline retention. Show effective policy and preserve explicit pins when memberships overlap. Allow each account to retain downloaded bodies indefinitely, expire them after a configured number of days or evict least recently used content under a size limit. Remove associated body search text on eviction. Keep the header searchable.
 - Honor offline pins on messages, folders, labels and whole accounts. Track overlapping pins, download progress and failures. If pins exceed the budget, surface the conflict without silently evicting pinned content. Test moving a message between two pinned labels and unpinning only one.
-- Use the OS credential store by default. In optional master-password mode, launch the service at login but defer protected work until first unlock after service startup. Later manual, inactivity, desktop-lock and sleep triggers lock the interface while sync and authorized plugins continue. No separate private session mode is planned.
+- Use the OS credential store for one SQLCipher key per profile by default. Keep sign-in secrets in encrypted SQLite. In optional master-password mode, launch the service at login but defer protected work until first unlock after service startup. Later manual, inactivity, desktop-lock and sleep triggers lock the interface while sync and authorized plugins continue. No separate private session mode is planned.
 - Support selective encrypted backup and restore of downloaded mail, local drafts, settings, plugins, signatures, rules and other local data. Allow scheduled runs. Test restore on a clean profile, interrupted backup and incorrect credentials. Recheck grants before activating restored plugins and hold restored outbox items for review.
 - Provide manual import/export, human-readable dotfiles for non-sensitive settings and optional settings sync via a user-selected storage provider. Separate sensitive values, credentials and private keys from portable text. Preview conflicting changes and preserve platform-specific preferences.
 
@@ -261,7 +261,7 @@ Use a small application registry and one encrypted SQLite database plus content 
 
 1. Build a fake adapter with a virtual clock, stable page boundaries and explicit injected failures. Support duplicate deliveries, late events, invalid cursors, server-side flag changes, auth expiry, missing attachments and ambiguous sends. Disable access to real endpoints in fixture mode.
 2. Implement Gmail API, IMAP and JMAP adapters behind the same contract. Plan SMTP for IMAP submission and JMAP submission where supported. Test each adapter independently and in a mixed-account profile. Start Gmail consent and verification work early.
-3. For OAuth accounts, use the system browser for installed-app OAuth with PKCE and one-time state. Bind the callback only to loopback, verify the expected redirect and state, time out and discard failed sessions. Keep provider registration configuration separate for test and release. Use OS credential storage. If unavailable, offer session-only access or cancel.
+3. For OAuth accounts, use the system browser for installed-app OAuth with PKCE and one-time state. Bind the callback only to loopback, verify the expected redirect and state, time out and discard failed sessions. Keep provider registration configuration separate for test and release. Save credentials in encrypted SQLite. If the profile key is unavailable, offer session-only access or cancel.
 4. Begin read-only testing with the minimum required scope. For Gmail, evaluate gmail.modify for mailbox changes and sending, avoiding permanent deletion. Document each requested permission and re-consent path. Mail provider grants are separate from plugin grants.
 5. Normalize capabilities such as label membership, folder movement, threaded conversations, server drafts and sent lookup. Hide unsupported commands with an explanation where useful. Test two accounts with identical remote message and thread IDs.
 
@@ -517,7 +517,7 @@ Ship coding-agent skills for application development, plugins, themes, automatio
 
 | Risk | Control to implement | Evidence before release |
 | --- | --- | --- |
-| Token disclosure | Keychain on macOS, Secret Service on Linux, short-lived in-memory access tokens, log filtering | Locked or missing store test. Inspect test logs and exported diagnostics for planted secrets. |
+| Token disclosure | Encrypted SQLite, profile key in Keychain on macOS or Secret Service on Linux, short-lived in-memory access tokens, log filtering | Locked or missing store test. Inspect test logs and exported diagnostics for planted secrets. |
 | Untrusted HTML | Dedicated profile, sanitization, deny-by-default request handling, plain-text fallback | Isolated test endpoint receives no requests from blocked messages, including CSS and image references. |
 | Plugin overreach | Restricted worker, allowlisted broker, account checks, no inherited privileged handles or unrestricted environment | Independent platform review plus denied-access, revocation, crash and resource-budget tests. |
 | Local exposure | User-only profile permissions, private temporary storage, generic notifications, documented retention | Inspect backups, caches, file permissions, notification previews and account removal. |
@@ -629,7 +629,7 @@ The [read-only service alpha](docs/read-only-alpha.md) has synthetic tests. Keep
 
 Depends on the encrypted storage and recovery subset of M2 and controlled test accounts. Additional M2 features may proceed independently.
 
-- [ ] M3.1 Connect controlled Gmail API, IMAP and JMAP accounts using the appropriate provider sign-in flows and OS credential storage. Implement disconnect, reauthorization and scoped account removal.
+- [ ] M3.1 Connect controlled Gmail API, IMAP and JMAP accounts using the appropriate provider sign-in flows and encrypted credential storage. Implement disconnect, reauthorization and scoped account removal.
 - [ ] M3.2 Implement latest-page-first and incremental sync, cursor invalidation, content fetch, attachment progress, throttling and wake recovery.
 - [ ] M3.3 Verify unified counts, local search, offline reading, body isolation, notifications and per-account status using two controlled accounts.
 - [ ] M3.4 Review storage privacy, renderer controls, token handling and diagnostic redaction. Keep write commands disabled for live accounts.

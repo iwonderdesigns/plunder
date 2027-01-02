@@ -10,6 +10,7 @@ mod body_cache;
 mod commands;
 mod connections;
 mod content;
+mod credentials;
 mod destinations;
 mod draft_copy;
 mod draft_review;
@@ -103,31 +104,7 @@ struct Profile {
     test_web: Option<std::net::SocketAddr>,
 }
 impl Profile {
-    fn entry(&self, id: &str) -> Result<Secret> {
-        Secret::new(Service::Account, &format!("{}/{}", self.namespace, id)).map_err(storage)
-    }
-    fn open(dir: &Path) -> Result<Self> {
-        let path = dir.join("readonly.sqlite");
-        let namespace = dir
-            .canonicalize()
-            .map_err(storage)?
-            .to_str()
-            .ok_or(Error::Storage)?
-            .to_owned();
-        let entry = Secret::new(Service::ConnectedMailbox, &namespace).map_err(storage)?;
-        let key = match entry.get() {
-            Ok(k) if k.len() == 32 => k,
-            Err(plunder_secrets::Error::NoEntry) if !path.try_exists().map_err(storage)? => {
-                let mut k = Zeroizing::new(vec![0; 32]);
-                getrandom::fill(&mut k).map_err(storage)?;
-                entry.set(&k).map_err(storage)?;
-                k
-            }
-            _ => return Err(Error::Storage),
-        };
-        Self::open_keyed(&path, namespace, &key)
-    }
-    fn open_keyed(path: &Path, namespace: String, key: &[u8]) -> Result<Self> {
+    fn keyed_connection(path: &Path, key: &[u8]) -> Result<Connection> {
         if path.is_symlink() {
             return Err(Error::Storage);
         }
@@ -135,7 +112,11 @@ impl Profile {
         let pass = Zeroizing::new(auth::encode(key));
         db.pragma_update(None, "key", pass.as_str())?;
         db.query_row("PRAGMA cipher_version", [], |r| r.get::<_, String>(0))?;
-        Self::init(db, namespace)
+        Ok(db)
+    }
+    #[cfg(test)]
+    fn open_keyed(path: &Path, namespace: String, key: &[u8]) -> Result<Self> {
+        Self::init(Self::keyed_connection(path, key)?, namespace)
     }
     fn init(db: Connection, namespace: String) -> Result<Self> {
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON; PRAGMA temp_store=MEMORY;
@@ -177,6 +158,8 @@ impl Profile {
     CHECK(outcome IN ('checking','allow','cancel','unavailable','review')));
  CREATE INDEX IF NOT EXISTS subject_history ON subject_decisions(a,seq);
  CREATE TABLE IF NOT EXISTS senders(a TEXT PRIMARY KEY REFERENCES edit_grants ON DELETE CASCADE,address TEXT NOT NULL,host TEXT,login TEXT);
+ CREATE TABLE IF NOT EXISTS account_secrets(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, secret TEXT NOT NULL);
+ CREATE TABLE IF NOT EXISTS smtp_secrets(a TEXT PRIMARY KEY REFERENCES senders ON DELETE CASCADE, secret TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS sender_aliases(a TEXT REFERENCES senders ON DELETE CASCADE,address TEXT NOT NULL,PRIMARY KEY(a,address));
  CREATE TABLE IF NOT EXISTS draft_copies(a TEXT,id TEXT,revision INTEGER NOT NULL,mid TEXT UNIQUE NOT NULL,remote TEXT,
  PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES local_drafts ON DELETE CASCADE);
@@ -311,10 +294,7 @@ impl Profile {
         if !remove {
             self.access(a, false)?;
         }
-        match self.entry(a)?.delete() {
-            Ok(()) | Err(plunder_secrets::Error::NoEntry) => (),
-            _ => return Err(Error::Storage),
-        }
+        tx.execute("DELETE FROM account_secrets WHERE a=?", [a])?;
         tx.commit()?;
         Ok(())
     }
@@ -534,7 +514,10 @@ impl Profile {
                 params![a, json!(roles).to_string()],
             )?;
         }
-        self.entry(a)?.set(secret.as_bytes()).map_err(storage)?;
+        tx.execute(
+            "INSERT OR REPLACE INTO account_secrets VALUES(?,?)",
+            params![a, secret.as_str()],
+        )?;
         tx.commit()?;
         Ok(())
     }

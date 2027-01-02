@@ -83,7 +83,9 @@ cargo test --locked  # Rust tests without Qt
 
 <a id="mac-keychain-prompts-during-development"></a>
 
-**Mac Keychain prompts during development.** The default linker signature identifies `plunderd` by its code hash. A changed service can therefore look like a new requester to [Keychain](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/AboutCS/AboutCS.html). The sample profile key, connected profile key, account credentials and optional SMTP password are separate items. A one-time approval can prompt again on the next access.
+**Mac Keychain prompts during development.** The default linker signature identifies `plunderd` by its code hash. A changed service can therefore look like a new requester to [Keychain](https://developer.apple.com/library/archive/documentation/Security/Conceptual/CodeSigningGuide/AboutCS/AboutCS.html). Each persistent OS-backed profile uses one Keychain item for its SQLCipher key. Connected accounts share a separate encrypted database in that profile. It holds their passwords, OAuth credentials and SMTP passwords. A one-time approval can prompt again when another helper opens the same profile.
+
+**Upgrading connected mail.** Quit older builds first. The first open can request access to the old connected database key and each saved sign-in. Plunder verifies the database under the shared key and commits the sign-ins before removing the old items. A denied read stops the upgrade until you retry. Failed removals are retried on later opens. Earlier versions cannot use the migrated credentials. A copy of the connected database made before the key change requires its original key.
 
 For a stable local service identity, use **Quit Plunder**, then choose an existing development signing certificate you control. Use the same 40-character hash in each shell where you run `bin/build` or `bin/run`.
 

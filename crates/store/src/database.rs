@@ -79,19 +79,7 @@ impl Database {
     }
 
     fn profile_key(dir: &Path, fresh: bool) -> io::Result<Zeroizing<Vec<u8>>> {
-        let entry = Self::credential(&dir.canonicalize()?)?;
-        match entry.get() {
-            Ok(key) if key.len() == 32 => Ok(key),
-            Err(plunder_secrets::Error::NoEntry) if fresh => {
-                let mut key = Zeroizing::new(vec![0; 32]);
-                getrandom::fill(&mut key).map_err(unavailable)?;
-                entry.set(&key).map_err(unavailable)?;
-                Ok(key)
-            }
-            _ => Err(io::Error::other(
-                "mailbox key unavailable in OS credential store",
-            )),
-        }
+        plunder_secrets::profile_key(dir, fresh)
     }
 
     fn with_key(

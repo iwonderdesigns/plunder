@@ -1,7 +1,7 @@
 //! Developer-only IMAP APPEND helper for scripts/seed-stalwart.py.
 //! Keep credentials inside Rust and keep writes out of the provider CLI.
 use imap::types::Flag;
-use plunder_secrets::{Secret, Service};
+
 use serde::Deserialize;
 use std::{io, net::TcpStream, path::Path, time::Duration};
 
@@ -48,10 +48,27 @@ fn seed() -> Result<(), &'static str> {
     }
 
     // A Keychain prompt can outlast the server’s login timeout.
-    let name = format!("{}/stalwart-imap", dir.to_str().ok_or("invalid path")?);
-    let password = Secret::new(Service::Account, &name)
-        .and_then(|entry| entry.get_text())
-        .map_err(|_| "unlock the keyring and connect stalwart-imap first")?;
+    let key = plunder_secrets::profile_key(&dir, false).map_err(|_| "unlock the keyring first")?;
+    let password = {
+        use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+        use zeroize::Zeroizing;
+        let db = rusqlite::Connection::open_with_flags(
+            dir.join("readonly.sqlite"),
+            rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+        )
+        .map_err(|_| "open connected mail")?;
+        let pass = Zeroizing::new(URL_SAFE_NO_PAD.encode(&key));
+        db.pragma_update(None, "key", pass.as_str())
+            .map_err(|_| "unlock connected mail")?;
+        Zeroizing::new(
+            db.query_row(
+                "SELECT secret FROM account_secrets WHERE a='stalwart-imap'",
+                [],
+                |r| r.get::<_, String>(0),
+            )
+            .map_err(|_| "open Plunder and connect stalwart-imap first")?,
+        )
+    };
     let timeout = Duration::from_secs(10);
     let tcp = TcpStream::connect_timeout(&([127, 0, 0, 1], 993).into(), timeout)
         .map_err(|_| "local IMAP unavailable")?;

@@ -172,7 +172,7 @@ Sheet {
                     wrapMode: Text.Wrap
                     text: !setup.manual ? qsTr("Choose your provider and mailbox access on the next step.") :
                           setup.gmail ? qsTr("Use your desktop registration for the Gmail API. Your browser will open for sign-in.") :
-                          qsTr("Use your provider’s server settings. Credentials are saved in your system credential store.")
+                          qsTr("Use your provider’s server settings. Plunder saves your sign-in details in its encrypted database.")
                 }
                 LabelText { visible: !setup.manual; text: qsTr("Email address") }
                 Input {

@@ -106,9 +106,10 @@ done
 | `com.iwonderdesigns.plunder.server` | `plunderd` code signature |
 | `com.iwonderdesigns.plunder.cli` | `plunder` code signature inside the app |
 | `com.iwonderdesigns.plunder.login` | Start at login entry on macOS and Linux |
-| `com.iwonderdesigns.plunder.mailbox`, `.connected-mailbox`, `.account` | Entries in Keychain or the Linux secret service |
+| `com.iwonderdesigns.plunder.mailbox` | One SQLCipher key per OS-backed profile |
+| `com.iwonderdesigns.plunder.connected-mailbox`, `com.iwonderdesigns.plunder.account` | Migration of earlier connected keys and sign-ins |
 
-Treat these as permanent. Earlier builds used `org.plunder` names. Plunder copies an old credential the first time it needs it and keeps mailbox keys under the old name too, so an earlier build can still open the profile. macOS can ask once per old entry to allow access. Choose **Always Allow**. After **Deny**, Plunder reports that the key is unavailable, changes nothing and asks again next time.
+Keep these names and the older `org.plunder` names available for [profile upgrades](../README.md#mac-keychain-prompts-during-development). macOS may request access to each old item during migration.
 
 ## Mac signing secrets
 

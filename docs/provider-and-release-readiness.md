@@ -6,7 +6,7 @@ This checklist prepares [M0.5](../MILESTONES.md) for controlled-account testing 
 
 1. Use dedicated accounts and a recipient mailbox the team controls. Record a synthetic alias, provider type, supported capabilities and who can revoke access. Keep credentials and provider payloads out of Git, CI, screenshots and reports.
 2. Prepare synthetic conversations with read and unread messages, multiple folders or labels, an attachment and messages on both sides of the 90-day boundary. Include a second account for isolation checks. In the fake adapter, make the two accounts return an identical remote message ID.
-3. Before live testing, verify encrypted storage, recovery, account isolation and safe reading as described in [M2 and M3](../PLAN.md#11-delivery-sequence). Store credentials through the OS. Where unavailable, offer session-only access or cancellation. Keep provider grants independent of plugin grants.
+3. Before live testing, verify encrypted storage, recovery, account isolation and safe reading as described in [M2 and M3](../PLAN.md#11-delivery-sequence). Store the profile key through the OS and sign-in credentials in the encrypted database. Where unavailable, offer session-only access or cancellation. Keep provider grants independent of plugin grants.
 4. Start with read-only operations. Load the newest headers first and fetch bodies and attachments only on demand. Check offline coverage, reconnect, invalid sync state and access revocation. Remove one account and verify that the other still works.
 5. Exercise writes and delivery only in M4 with approved permissions. Test a canceled 10-second countdown, a single confirmed delivery and an interrupted submission. Preserve the draft and reconcile an uncertain outcome before any retry.
 
