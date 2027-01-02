@@ -161,6 +161,7 @@
 - SDK command reviews expose exact arguments and routes. Simulations require approval, recheck grants between targets and support cancellation. Native script execution remains open.
 - Qt previews account, selected count, on-page subjects and action destinations. One account per run, groups of 16, stop between groups and partial-result toasts.
 - The Qt fixture holds a 17-message replay open and checks approval, cancellation after 16, partial failure and full completion.
+- The [mailbox guide](docs/read-only-alpha.md#record-and-run-a-mailbox-macro) explains selection scope, progress and how to check earlier actions after an interruption.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
@@ -598,7 +599,7 @@ checkpoints. They do not persist user data or grant capabilities to installed pl
 | M5.9 | Account, sender and local label Focus filter unified mail and alerts. Encrypted message notes, manual tracking and an automatic Waiting for list are available in the reader. | Bundled Focus integration, plugin disable handling and independent task integration |
 | M5.10 | Connected snippets support selected text, field expansion and slash commands. The reader previews images and supports per-file WebDAV approval. The service schedules bounded series and tracks individual copies. Confirmed sends support local labels and reminders. | Live WebDAV and delivery validation, general cloud plugin integration, automation plugin scheduling and plugin-defined send actions |
 | M5.11 | Connected smart-folder alerts match headers immediately and downloaded content for 24 hours, respecting Focus and sender mutes. Preview saved searches and opt into encrypted text, PDF and image indexing with cache eviction. | Third-party extraction plugins |
-| M5.12 | Native external editing includes comparison and restore. Bundled Follow-ups, user recordings and installed declarative commands have desktop previews. Macros route local and server actions on a single message. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | Multi-message replay, script actions and live provider validation |
+| M5.12 | Native external editing includes comparison and restore. Bundled Follow-ups, user recordings and installed declarative commands have desktop previews. Macros run on one message or a selection from one account. Stalwart IMAP and JMAP verified grouped replay and restore. [Command fixtures](sdk/commands.mts) cover stale results, macro approval, routing and removal. | Native script actions and production plugin dispatch. Gmail validation deferred. |
 
 ### Worker deadline checks
 

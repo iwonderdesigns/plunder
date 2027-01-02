@@ -921,7 +921,22 @@ For example, record **Label · Travel**, **Mark read** and **Archive**, then
 save the sequence. Open the message you want to file and choose **More →
 Macros**. Review the account, subject, order and destination of every step.
 Choose **Apply server changes** to run that example. For a local sequence,
-choose **Run macro**. Each run affects one message.
+choose **Run macro**.
+
+To run a saved or installed macro on several messages, select rows from
+one account and choose **Macros…** in the selection toolbar. Check the
+account and total, then use the subject list to inspect messages on the
+current page. Choosing a subject only changes the preview. If you selected
+all matches, the count includes messages outside the page. The same steps
+apply to the entire selection.
+
+Plunder works in groups of up to 16. Each action runs across the group
+before the next action starts. **Stop after batch** finishes the current
+group and skips the rest. Progress counts messages that reached the final
+step. If replay stops with an error, also check for earlier actions that
+succeeded on other messages. A macro with one supported server action
+can offer **Undo** for confirmed changes. Multi-step macros have no
+combined undo.
 
 - Local labels and snoozes work without server edit access. A snooze lasts
   24 hours or one week from replay and needs an inbox message.

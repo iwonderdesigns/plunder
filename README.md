@@ -457,6 +457,7 @@ The [loopback SMTP test](docs/read-only-alpha.md#loopback-smtp-verification) use
 
 These are specified in the [design guide](DESIGN.md) and missing from the preview:
 
+- Native script steps, cross-account macro replay and combined undo for multi-step [mailbox macros](docs/read-only-alpha.md#record-and-run-a-mailbox-macro).
 - Interactive authored plugin surfaces in the live mailbox. The [Qt preview command](sdk/README.md#capture-the-qt-surfaces) exports static PNGs for trusted developer fixtures.
 
 - The full-width connected Pending table with inline actions. Connected failures and plugin holds reopen in the draft editor. Inline plugin review and retry remain open.
