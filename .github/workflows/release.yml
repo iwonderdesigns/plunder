@@ -61,6 +61,22 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup default stable
       - run: rustup component add rustfmt clippy
+      - name: Identify native dependencies for the Rust cache
+        id: native
+        run: |
+          packages=$(pacman -Q gcc glibc dbus openssl qt6-base qt6-declarative)
+          digest=$(printf '%s\n' "$packages" | sha256sum)
+          echo "hash=${digest%% *}" >> "$GITHUB_OUTPUT"
+      - name: Cache Rust dependencies for checks and the desktop build
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.arch }}-${{ steps.native.outputs.hash }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-bin: false
+          # Cargo tests and Clippy use target. Corrosion passes its own --target-dir.
+          workspaces: |
+            . -> target
+            . -> build/cargo/build
       - run: npm ci --ignore-scripts
       - name: Exercise SMTP delivery and recovery on loopback
         run: cargo test --locked -p plunder-live --lib submission::smtp_tests::implicit_tls_delivery_and_restart -- --ignored --exact
