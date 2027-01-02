@@ -63,6 +63,7 @@ Sheet {
                 if (sheet.requested !== sheet.criteria) return
                 if (error || result.generation !== sheet.version || result.total === undefined)
                     sheet.problem = qsTr("Couldn’t preview. Reopen this account and try again.")
+                else if (result.queryError) sheet.problem = qsTr("Unsupported search. Try from:maya has:attachment.")
                 else sheet.matches = result.total
                 return
             }
@@ -143,7 +144,7 @@ Sheet {
                 id: search
                 objectName: "smartSearch"
                 Layout.fillWidth: true
-                placeholderText: qsTr("from: subject: body: file: type: content:")
+                placeholderText: qsTr("Try from:maya has:attachment")
                 Accessible.name: placeholderText
             }
         }

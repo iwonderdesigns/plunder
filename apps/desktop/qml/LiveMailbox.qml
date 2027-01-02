@@ -14,9 +14,13 @@ Pane {
     property bool localEditor: false
     Connections {
         target: live.composer
+        function onOpened() {
+            live.localEditor = !!live.composer.connectedDraft
+        }
         function onClosed() {
             if (!live.localEditor) return
             live.localEditor = false
+            if (live.composer.minimized) return
             if (live.visible) {
                 live.refreshDue = true
                 live.service.refresh()
@@ -29,6 +33,10 @@ Pane {
         selectOnRefill = false
         picked = []
         field.clear()
+        choosingScope = false
+        queryError = false
+        searchOrigin = null
+        savedKey = ""
         onlyUnread = false
         query = ""
         drafts = enabled
@@ -185,12 +193,12 @@ Pane {
         body = ""
         problem = ""
     }
-    function selectRow(index, range) {
+    function selectRow(index, range, checkbox = false) {
         if (!canSelect || !headers[index]) return
         const target = headers[index]
         if (!selecting) {
             anchorIndex = Math.max(0, list.currentIndex)
-            if (!range && current && index !== anchorIndex && (messageOpen || listSelection))
+            if (!checkbox && !range && current && index !== anchorIndex && (messageOpen || listSelection))
                 picked = [current]
         }
         prepareSelection()
@@ -442,9 +450,10 @@ Pane {
             problem = describe("busy")
         }
     }
+    readonly property bool canRespond: !composer.minimized && !selecting && !drafts && !!body && !!openedId &&
+        current?.id === openedId && current.account === openedAccount && current.generation === openedGeneration
     function respond(kind) {
-        if (!openedId || !body || busy || syncing || !current || current.id !== openedId ||
-                current.account !== openedAccount || current.generation !== openedGeneration) return
+        if (!canRespond) return
         const forward = kind === "forward"
         const subject = current.subject ?? ""
         const prefix = forward ? (/^fwd:/i.test(subject) ? "" : "Fwd: ") : (/^re:/i.test(subject) ? "" : "Re: ")
@@ -454,6 +463,8 @@ Pane {
             seed: forward ? qsTr("Forward") : kind === "all" ? qsTr("Reply all") : qsTr("Reply"),
             content: { recipient: forward ? "" : replyAddress, cc: kind === "all" ? copies : "",
                 identity: forward ? "" : replyIdentity,
+                forward: forward && (files.length || legacy || current.attachment)
+                    ? {id: openedId, generation: openedGeneration, files} : null,
                 format: "plain", subject: prefix + subject,
                 body: "\n\n" + body.split("\n").map(line => "> " + line).join("\n") }
         })
@@ -468,6 +479,8 @@ Pane {
     function rowMessage(modelData) {
         if (!modelData) return null
         return Object.assign({}, modelData, {
+            location: (folder === "all" || inThread) && !drafts
+                ? (modelData.trash ? qsTr("Trash") : modelData.inbox ? qsTr("Inbox") : "") : "",
             unread: !!modelData.unread && !live.viewed(modelData),
             attachment: !!modelData.attachment || (modelData.account === live.openedAccount &&
                 modelData.id === live.openedId && live.files.length > 0),
@@ -487,7 +500,7 @@ Pane {
                      modelData.submission === "blocked" ? qsTr("Not sent · %1").arg(modelData.account) :
                      modelData.submission === "rejected" ? qsTr("Rejected · %1").arg(modelData.account) :
                      modelData.submission === "uncertain" ? qsTr("Check Sent · %1").arg(modelData.account) :
-                     modelData.recovered ? qsTr("Recovery copy") : "")
+                     modelData.recovered ? qsTr("Recovery copy") : modelData.preview ?? "")
         })
     }
     property string openedId: ""
@@ -503,7 +516,8 @@ Pane {
     readonly property bool messageOpen: !!openedId && !selecting && !drafts
     readonly property bool readingNow: operation === "read" || !listShown
     readonly property bool showsActivity: busy || syncing
-    readonly property string viewName: folder === "notification" ? qsTr("New mail") : app.views.find(v => v.key === route)?.name ?? account
+    readonly property string viewName: inThread ? qsTr("Conversation") : folder === "all" && unified ?
+        (app.focusedAccount ? qsTr("Focused mail") : qsTr("All downloaded mail")) : folder === "notification" ? qsTr("New mail") : app.views.find(v => v.key === route)?.name ?? account
     // Times read like the sample mailbox: a clock today, then a day, then a date.
     property double today: midnight()
     function midnight(offset = 0) {
@@ -534,7 +548,7 @@ Pane {
     property var notificationTargets: []
     property bool openNotification: false
     function browseOptions(start) {
-        const options = {folder, query, unread: onlyUnread, offset: start}
+        const options = {folder, query:inThread ? JSON.stringify(threadSource) : query, unread: onlyUnread, offset: start}
         if (folder === "notification") options.targets = notificationTargets
         return options
     }
@@ -542,7 +556,7 @@ Pane {
         if (!visible || !account || drafts || selecting) return {}
         // Never let a normal streamed inbox page replace a notification batch.
         if (folder === "notification") return {account, folder: "inbox", query: "", unread: false, offset: 0}
-        return {account, folder, query, unread: onlyUnread, offset}
+        return Object.assign({account}, browseOptions(offset))
     }
     padding: 0
     background: Rectangle {
@@ -575,6 +589,153 @@ Pane {
             live.filter(unread)
         }
     }
+    property string savedKey: ""
+    readonly property var savedFolder: savedKey && folder === "all" && !drafts ?
+        app.savedFolders.find(f => f.key === savedKey && f.account === account &&
+            f.filter.query === query && f.filter.unread === onlyUnread) : null
+    // Keep the picker in place as focus passes from the field to the button.
+    property bool choosingScope: false
+    property bool queryError: false
+    property var searchOrigin: null
+    property var threadSource: null
+    property var threadOrigin: null
+    property var restoreCursor: null
+    readonly property bool inThread: folder === "conversation" && !drafts
+    readonly property bool canExpand: folder !== "all" || (!unified && (service?.accounts.length ?? 0) > 1)
+    readonly property string scopeName: folder !== "all" ? viewName : !unified ? qsTr("All mail · %1").arg(account)
+        : app.focusedAccount ? qsTr("Focused mail") : qsTr("All downloaded mail")
+    function identity(row) {
+        return row ? {account:row.account, generation:row.generation, id:row.id} : null
+    }
+    function currentLocation() {
+        return {account, folder, scopeName, savedKey, query, unread:onlyUnread, offset, targets:notificationTargets,
+                cursor:identity(current), origin:searchOrigin}
+    }
+    function returnTo(place) {
+        if (place) begin(place.account, place.folder, place.targets, true, place)
+    }
+    function expandSearch() {
+        const origin = searchOrigin ?? Object.assign(currentLocation(), {query:"", unread:false, savedKey:"", offset:query ? 0 : offset})
+        const name = service.accounts.length === 1 && !app.focusedAccount ? service.accounts[0].account : "*"
+        begin(name, "all", [], false, {query:field.text.trim(), unread:onlyUnread, origin})
+    }
+    function clearSearch() {
+        choosingScope = false
+        if (searchOrigin) returnTo(searchOrigin)
+        else {
+            field.clear()
+            filter(false)
+        }
+        reveal()
+    }
+    // begin() cancels a refresh of this page. A new filter or page, however,
+    // is replacing the rows and must finish before they can be used.
+    readonly property bool canOpenConversation: !inThread && !activeWriter && !selecting &&
+        (canNavigate || (operation === "headers" && refreshingPage))
+    function conversation(row) {
+        if (!row || !canOpenConversation) return
+        const origin = currentLocation()
+        origin.cursor = identity(row)
+        begin(account, "conversation", [], false, {source:identity(row), threadOrigin:origin})
+    }
+    function rowAvailable(row, localLabel = false) {
+        return !!row?.id && !!row.generation && !drafts && !selecting && !editingBatch &&
+            (canNavigate || (operation === "headers" && refreshingPage)) &&
+            (!hasQueuedEdits || !!pendingMove) && !pendingMove?.groups.some(g => g.key === targetKey(row) &&
+                !(localLabel && ["star", "unstar"].includes(g.change.action)))
+    }
+    function rowWritable(row) { return rowAvailable(row) && !!row.writable && !row.pending }
+    readonly property bool canStarTarget: rowWritable(archiveTarget)
+    function starRow(row) {
+        if (rowWritable(row)) enqueueEdit(row, {action:row.starred ? "unstar" : "star"})
+    }
+    property var menuTarget: null
+    readonly property var menuRow: menuTarget ? headers.find(m => matches(m, menuTarget)) : null
+    function showRowMenu(row, point) {
+        if (drafts || selecting || !row) return
+        menuTarget = identity(row)
+        rowActions.popup(point.x, point.y)
+    }
+    function menuEdit(action) {
+        if (rowWritable(menuRow)) enqueueEdit(menuRow, {action})
+    }
+    ActionMenu {
+        id: rowActions
+        objectName: "rowActions"
+        ActionItem {
+            text: live.menuRow?.starred ? qsTr("Remove star") : qsTr("Star message")
+            glyph: "star"
+            enabled: live.rowWritable(live.menuRow)
+            onTriggered: live.starRow(live.menuRow)
+        }
+        ActionItem {
+            readonly property bool unread: !!live.menuRow?.unread && !live.viewed(live.menuRow)
+            text: unread ? qsTr("Mark as read") : qsTr("Mark as unread")
+            glyph: "mail"
+            enabled: live.rowWritable(live.menuRow)
+            onTriggered: live.menuEdit(unread ? "read" : "unread")
+        }
+        ActionItem {
+            objectName: "rowMove"
+            text: qsTr("Move to…")
+            glyph: "folder"
+            enabled: live.rowWritable(live.menuRow) && !!(live.menuRow.gmail || live.menuRow.canTrash ||
+                     (live.menuRow.canArchive && !live.menuRow.trash))
+            onTriggered: moveMenu.popup(rowActions.x, rowActions.y)
+        }
+        ActionItem {
+            text: qsTr("Local label…")
+            glyph: "tag"
+            enabled: live.rowAvailable(live.menuRow, true)
+            onTriggered: rowLabels.popup(rowActions.x, rowActions.y)
+        }
+        ActionItem {
+            objectName: "rowConversation"
+            text: qsTr("Show conversation")
+            visible: !live.inThread && (live.menuRow?.conversationCount ?? 0) > 1
+            height: visible ? implicitHeight : 0
+            enabled: visible && live.canOpenConversation
+            onTriggered: live.conversation(live.menuRow)
+        }
+    }
+    ActionMenu {
+        id: moveMenu
+        objectName: "moveMessage"
+        ActionItem { text: qsTr("Syncs with account"); enabled: false }
+        ActionItem {
+            text: live.menuRow?.inbox ? qsTr("Archive") : qsTr("Inbox")
+            glyph: live.menuRow?.inbox ? "archive" : "inbox"
+            enabled: live.rowWritable(live.menuRow) && !live.menuRow.trash && !!(live.menuRow.gmail || live.menuRow.canArchive)
+            onTriggered: live.menuEdit(live.menuRow.inbox ? "archive" : "inbox")
+        }
+        ActionItem {
+            text: live.menuRow?.trash ? qsTr("Remove from Trash") : qsTr("Trash")
+            glyph: live.menuRow?.trash ? "undo-2" : "trash-2"
+            enabled: live.rowWritable(live.menuRow) && !!(live.menuRow.gmail || live.menuRow.canTrash)
+            onTriggered: live.menuEdit(live.menuRow.trash ? "untrash" : "trash")
+        }
+    }
+    ActionMenu {
+        id: rowLabels
+        ActionItem { text: qsTr("Only on this device"); enabled: false }
+        Repeater {
+            model: live.app.labels
+            ActionItem {
+                required property var modelData
+                text: modelData.name
+                glyph: "tag"
+                glyphInk: theme.colors["hue-" + modelData.hue]
+                enabled: live.rowAvailable(live.menuRow, true)
+                chosen: live.menuRow?.label === modelData.name
+                onTriggered: live.enqueueEdit(live.menuRow, {label:modelData.name})
+            }
+        }
+        ActionItem {
+            text: qsTr("Remove local label")
+            enabled: live.rowAvailable(live.menuRow, true) && !!live.menuRow.label
+            onTriggered: live.enqueueEdit(live.menuRow, {label:""})
+        }
+    }
     property string query: ""
     property bool onlyUnread: false
     readonly property bool searchFocused: field.activeFocus
@@ -582,13 +743,13 @@ Pane {
     readonly property bool waitingView: folder === "waiting-for"
     readonly property bool notesView: ["notes", "tasks", "tasks-done"].includes(folder)
     readonly property bool attachmentView: ["attachments","attachments-images","attachments-local"].includes(folder)
-    readonly property string route: attachmentView ? "live:attachments" : notesView ? "live:notes" : completedView || waitingView ? "live:follow-ups" : unified && folder !== "inbox" ? "live:" + folder : "provider:" + account
+    readonly property string route: savedFolder ? savedKey : folder === "inbox" ? "provider:*" : attachmentView ? "live:attachments" : notesView ? "live:notes" : completedView || waitingView ? "live:follow-ups" : unified ? "live:" + folder : "provider:" + account
     readonly property bool canEdit: canLabel && !!current?.writable && !current.pending
     readonly property bool canArchive: !!archiveTarget?.writable && !archiveTarget.pending &&
         (!!archiveTarget.gmail || !!archiveTarget.canArchive) && !archiveTarget.trash
-    readonly property bool canTrash: canEdit && (!!current.gmail || !!current.canTrash) && !current.trash
+    readonly property bool canTrash: rowWritable(archiveTarget) && (!!archiveTarget.gmail || !!archiveTarget.canTrash) && !archiveTarget.trash
     readonly property var sender: unified ? (current ?? service?.accounts[0]) : {account, generation}
-    readonly property bool canCompose: !syncing && !selecting && !!sender?.generation && !busy
+    readonly property bool canCompose: !selecting && !!sender?.generation && operation !== "draft" && !composer.minimized
     function newDraft() {
         if (!canCompose) return
         localEditor = true
@@ -713,7 +874,7 @@ Pane {
             }
         }
     }
-    readonly property bool popupOpen: macros.visible || webDav.visible || thumbnail.visible || privateNote.visible || draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
+    readonly property bool popupOpen: rowActions.visible || moveMenu.visible || rowLabels.visible || scopeMenu.visible || macros.visible || webDav.visible || thumbnail.visible || privateNote.visible || draftReview.visible || followUp.visible || smart.visible || labels.visible || more.visible || later.visible || picking
     Timer {
         interval: 30000
         running: live.visible && live.app.visible && !live.app.locked
@@ -740,9 +901,13 @@ Pane {
         openedId === current.id && openedAccount === current.account && openedGeneration === current.generation &&
         (hasQueuedEdits ? !!pendingMove && !operation && !pendingMove.groups.some(g => g.key === targetKey(current))
                    : !busy && !service?.editBusy)
+    // A local label can follow a pending star on the same message. Keep
+    // the stricter canLabel guard for other reader operations and moves.
+    readonly property bool canApplyLabel: messageOpen && rowAvailable(current, true) &&
+        openedId === current.id && openedAccount === current.account && openedGeneration === current.generation
     function label(name) {
         if (selecting) { bulk("label", name); return }
-        if (canLabel) enqueueEdit(current, {label: name})
+        if (canApplyLabel) enqueueEdit(current, {label: name})
     }
     function perform(action) {
         if (action === "archive" || action === "restore") {
@@ -751,10 +916,10 @@ Pane {
             else if (canRequestArchive) feedback.post(archiveBlock, true)
             return
         }
+        if (action === "star") { starRow(archiveTarget); return }
+        if (action === "trash" && canTrash) { enqueueEdit(archiveTarget, {action}); return }
         if (!canEdit) return
-        if (action === "star") edit(current.starred ? "unstar" : "star")
         if (action === "read") edit(current.unread ? "read" : "unread")
-        if (action === "trash" && canTrash) edit("trash")
     }
     function reveal() {
         if (!visible || !app.navigating) return
@@ -763,6 +928,7 @@ Pane {
     }
     function search() {
         if (drafts || busy) return
+        if (inThread) returnTo(threadOrigin)
         if (narrow) { openedId = ""; body = "" }
         field.forceActiveFocus(Qt.ShortcutFocusReason)
         field.selectAll()
@@ -793,19 +959,32 @@ Pane {
     function ensure() {
         if (!visible || !app.visible || app.settingsOpen || !service || service.foregroundBusy || (drafts && syncing) || busy || localEditor) return
         if (!account && service.accounts.length && app.restoreConnectedTabs()) return
-        if (!account || (!unified && !service.accounts.some(a => a.account === account))) {
-            if (service.accounts.length) begin(service.accounts.length === 1 ? service.accounts[0].account : "*")
+        if (!account || (!unified && (!service.accounts.some(a => a.account === account) ||
+                (folder === "inbox" && !drafts && !selecting && (service.accounts.length > 1 || app.focusedAccount))))) {
+            if (service.accounts.length) begin("*")
         } else if (refreshDue && !selecting) {
             refreshDue = false
             request("headers", String(offset), true)
         }
     }
-    function begin(name, view = name === "*" ? "inbox" : "all", targets = [], batch = false) {
+    function begin(name, view = name === "*" ? "inbox" : "all", targets = [], batch = false, state = null) {
         clear(true)
         notificationTargets = targets
         openNotification = !batch && targets.length === 1
-        account = name
+        // Keep single-account Sync available in Inbox. Selecting the
+        // account itself still opens its full cache and smart folders.
+        account = name === "*" && view === "inbox" && service.accounts.length === 1 && !app.focusedAccount
+            ? service.accounts[0].account : name
         folder = view
+        threadSource = state?.source ?? null
+        threadOrigin = state?.threadOrigin ?? null
+        query = state?.query ?? ""
+        field.text = query
+        onlyUnread = !!state?.unread
+        offset = state?.offset ?? 0
+        savedKey = state?.savedKey ?? ""
+        searchOrigin = state?.origin ?? null
+        restoreCursor = state?.cursor ?? null
         drafts = view === "drafts" || view === "pending"
         app.rememberConnectedTab()
         refreshDue = true
@@ -884,7 +1063,7 @@ Pane {
         }) : {headers, total, position, groups}
         picked = []
         anchorIndex = -1
-        if (moves) projectMove(pendingMove.groups)
+        if (moves || action === "star" || action === "unstar") projectMove(pendingMove.groups)
         reveal()
     }
     function projectMove(groups) {
@@ -893,9 +1072,11 @@ Pane {
         const patches = new Map()
         for (const group of groups) {
             const action = group.change.action
-            // Keep flags and labels at their confirmed values until the
-            // refreshed page arrives. Only moves need an immediate projection
-            // so the next keystroke can target the new neighbor.
+            if (action === "star" || action === "unstar") {
+                for (const id of group.change.ids)
+                    patches.set(targetKey({account:group.account, generation:group.change.generation, id}), {starred:action === "star"})
+                continue
+            }
             if (!["archive", "inbox", "trash", "untrash"].includes(action)) continue
             // All mail and cross-folder views can still contain a moved message.
             const leaves = action === "archive" ? ["inbox", "snoozed"].includes(folder)
@@ -964,15 +1145,21 @@ Pane {
     function enqueueEdit(row, change) {
         const group = {key: targetKey(row), account: row.account,
             change: Object.assign({generation:row.generation, ids:[row.id]}, change)}
-        const cancelRead = (operation === "read" && !restartRead) || operation === "headers"
-        restartRead = false
-        loadingImages = false
+        // Flags and edits to other rows can use the writer without interrupting
+        // a reader. Only moving the open message invalidates its download.
+        const movingReader = operation === "read" && openedId === row.id && openedAccount === row.account &&
+            openedGeneration === row.generation && ["archive", "inbox", "trash", "untrash"].includes(change.action)
+        const cancelRead = (movingReader && !restartRead) || operation === "headers"
+        if (movingReader || cancelRead) {
+            restartRead = false
+            loadingImages = false
+            operation = ""
+        }
         problem = ""
-        if (cancelRead || operation === "read") operation = ""
         editQueue = editQueue.concat([group])
         previewMove([group])
         // A cross-folder view may retain the row whose download was cancelled.
-        if (cancelRead && !body && !restartRead) openedId = ""
+        if (movingReader && !body && !restartRead) openedId = ""
         if (!headers.length && total > 0) refreshDue = true
         if (cancelRead) service.cancel()
         sendEdits()
@@ -1030,6 +1217,9 @@ Pane {
             }
             const reason = error === "invalid" ? "" : " " + describe(error)
             feedback.post(qsTr("Change not confirmed. Sync the account to check the result.") + reason, true)
+        } else if (folder === "all" && sent === 1 && current && editQueue[0].key === targetKey(current)
+                   && editQueue[0].change.action === "archive") {
+            feedback.post(qsTr("Archived. Still visible in All mail."), false)
         }
         editQueue = editQueue.slice(sent)
         if (hasQueuedEdits) {
@@ -1060,7 +1250,7 @@ Pane {
         return viewQueue.some(v => matches(v, row)) || confirmedViews.some(v => matches(v, row))
     }
     function saveNextView() {
-        if (!viewQueue.length || hasQueuedEdits || service.busy || app.locked) return
+        if (!viewQueue.length || hasQueuedEdits || service.writerBusy || app.locked) return
         const first = viewQueue[0]
         service.markViewed(first.account, first.generation, first.id)
     }
@@ -1082,6 +1272,12 @@ Pane {
         if (selecting) { selectRow(index, false); return }
         list.currentIndex = index
         if (drafts) {
+            if (composer.minimized) {
+                if (current.account === composer.fromId && current.generation === composer.connectedDraft?.generation &&
+                        current.id === composer.connectedDraft?.id) composer.resume()
+                else feedback.post(qsTr("Save or close the minimized draft before opening another."), false)
+                return
+            }
             if (syncing) return
             openedAccount = current.account
             openedGeneration = current.generation ?? generation
@@ -1159,11 +1355,9 @@ Pane {
             body = ""
             problem = ""
             list.forceActiveFocus(Qt.TabFocusReason)
-        } else if (searchFocused || query || onlyUnread) {
-            field.clear()
-            filter(false)
-            reveal()
-        } else if (folder === "notification") begin("*")
+        } else if (inThread) returnTo(threadOrigin)
+        else if (searchFocused || query || onlyUnread || searchOrigin) clearSearch()
+        else if (folder === "notification") begin("*")
         else if (drafts && unified) begin("*")
         else if (drafts) showDrafts(false)
         else reveal()
@@ -1192,6 +1386,18 @@ Pane {
         } else clear()
     }
     function clear(keepSyncView = false) {
+        rowActions.close()
+        moveMenu.close()
+        rowLabels.close()
+        scopeMenu.close()
+        menuTarget = null
+        threadSource = null
+        threadOrigin = null
+        restoreCursor = null
+        savedKey = ""
+        searchOrigin = null
+        choosingScope = false
+        queryError = false
         notificationTargets = []
         openNotification = false
         listSelection = ""
@@ -1248,7 +1454,10 @@ Pane {
         offset = 0
     }
     function applyHeaders(result, partial) {
-        const previous = openedId ? {id: openedId, account: openedAccount, generation: openedGeneration} : current
+        queryError = !!result.queryError
+        const returning = restoreCursor
+        restoreCursor = null
+        const previous = returning ?? (openedId ? {id: openedId, account: openedAccount, generation: openedGeneration} : current)
         generation = result.generation ?? ""
         writable = !!result.writable
         status = result.status
@@ -1271,8 +1480,8 @@ Pane {
                 !changedConnection)
             return
         // A new search, page or connection should never open its first result.
-        const replace = background && index < 0 && !changedConnection && (previous || selectOnRefill)
-        const showReader = !narrow || !!openedId
+        const replace = !returning && background && index < 0 && !changedConnection && (previous || selectOnRefill)
+        const showReader = !!openedId
         const fallback = replace ? Math.min(Math.max(0, position), result.headers.length - 1) : 0
         // Scrolling does not change the keyboard cursor. Anchor a background
         // update to the visible row, including its partially scrolled pixels.
@@ -1345,7 +1554,7 @@ Pane {
             // changed precedes mailReady. Drain the old reply before sending
             // a queued edit, even when both requests use the same account.
             if (live.hasQueuedEdits && !live.sendingEdits && !live.service.writerBusy) Qt.callLater(live.sendEdits)
-            if (!live.service.busy && live.viewQueue.length) Qt.callLater(live.saveNextView)
+            if (!live.service.writerBusy && live.viewQueue.length) Qt.callLater(live.saveNextView)
             if (live.restartRead && !neighborRead.running && !live.service.foregroundBusy)
                 Qt.callLater(live.fetchNeighbor)
             if (!live.service.foregroundBusy && live.refreshDue) Qt.callLater(live.ensure)
@@ -1567,8 +1776,10 @@ Pane {
                     styleName: "heading"
                     text: live.selecting ? qsTr("%1 selected").arg(live.picked.length)
                         : live.drafts && !live.unified ? qsTr("Local drafts · %1").arg(live.account)
-                        : live.unified ? live.viewName
-                        : live.writable ? live.account : qsTr("%1 · Read-only").arg(live.account)
+                        : live.unified || live.inThread || live.savedFolder ? live.viewName
+                        : live.folder === "inbox" ? (live.writable ? qsTr("Inbox") : qsTr("Inbox · Read-only"))
+                        : live.writable ? qsTr("All mail · %1").arg(live.account)
+                        : qsTr("All mail · Read-only · %1").arg(live.account)
                 }
                 Item { Layout.fillWidth: true }
                 Item {
@@ -1596,7 +1807,7 @@ Pane {
                 }
                 Tool {
                     objectName: "liveUnread"
-                    visible: !live.drafts && !live.selecting
+                    visible: !live.inThread && !live.drafts && !live.selecting
                     glyph: "filter"
                     text: qsTr("Unread only")
                     iconOnly: true
@@ -1708,7 +1919,7 @@ Pane {
                 Tool {
                     objectName: "liveLabel"
                     visible: live.messageOpen || (live.selecting && !live.busy)
-                    enabled: live.canLabel || live.selecting
+                    enabled: live.canApplyLabel || live.selecting
                     iconOnly: true
                     opensMenu: true
                     text: qsTr("Local label")
@@ -1732,6 +1943,7 @@ Pane {
                             enabled: live.selecting ? live.picked.some(m => !!m.label) : !!live.current?.label
                             onTriggered: live.label("")
                         }
+                        ActionItem { text: qsTr("Only on this device"); enabled: false }
                     }
                 }
                 Tool {
@@ -1864,7 +2076,8 @@ Pane {
                 Field {
                     id: field
                     objectName: "liveSearch"
-                    visible: live.listShown && !live.drafts && !(live.narrow && live.selecting)
+                    onActiveFocusChanged: if (activeFocus) live.choosingScope = true
+                    visible: live.listShown && !live.inThread && !live.drafts && !(live.narrow && live.selecting)
                     // Gives way first when the toolbar is short of room.
                     Layout.fillWidth: true
                     Layout.preferredWidth: 240
@@ -1873,7 +2086,10 @@ Pane {
                     glyph: "search"
                     placeholderText: live.attachmentView ? qsTr("File, sender or subject") : qsTr("Search downloaded mail")
                     Accessible.name: placeholderText
-                    onAccepted: live.filter(live.onlyUnread)
+                    onAccepted: {
+                        if (!text.trim() && live.searchOrigin) live.clearSearch()
+                        else live.filter(live.onlyUnread)
+                    }
                 }
                 // Searching from a narrow reader returns to the list.
                 Tool {
@@ -2025,13 +2241,91 @@ Pane {
                         onClicked: live.selectMatches()
                     }
                 }
+                RowLayout {
+                    visible: !live.drafts && !live.selecting && (live.inThread || live.choosingScope ||
+                        field.text.length > 0 || !!live.query || !!live.searchOrigin || scopeMenu.visible)
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 8
+                    Layout.rightMargin: 8
+                    spacing: 4
+                    Tool {
+                        objectName: "threadBack"
+                        visible: live.inThread
+                        glyph: "chevron-left"
+                        text: qsTr("Back")
+                        onClicked: live.returnTo(live.threadOrigin)
+                    }
+                    Ink {
+                        visible: live.inThread
+                        Layout.fillWidth: true
+                        styleName: "small"
+                        muted: true
+                        text: live.total === 1 ? qsTr("1 message") : qsTr("%1 messages · Actions affect one message at a time").arg(live.total)
+                        wrapMode: Text.Wrap
+                    }
+                    Tool {
+                        objectName: "liveScope"
+                        visible: !live.inThread
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: qsTr("Search in %1").arg(live.scopeName)
+                        glyph: "search"
+                        opensMenu: true
+                        enabled: !live.busy
+                        onClicked: scopeMenu.open()
+                        ActionMenu {
+                            id: scopeMenu
+                            objectName: "liveScopeMenu"
+                            width: 280
+                            ActionItem {
+                                text: live.searchOrigin ? live.searchOrigin.scopeName : live.scopeName
+                                chosen: !live.searchOrigin
+                                onTriggered: {
+                                    if (live.searchOrigin) live.returnTo(Object.assign({}, live.searchOrigin,
+                                        {query:field.text.trim(), unread:live.onlyUnread, cursor:null}))
+                                    else live.filter(live.onlyUnread)
+                                }
+                            }
+                            ActionItem {
+                                text: live.app.focusedAccount ? qsTr("Search focused mail") : qsTr("Search all downloaded mail")
+                                visible: live.canExpand || !!live.searchOrigin
+                                height: visible ? implicitHeight : 0
+                                enabled: live.canExpand
+                                chosen: !!live.searchOrigin
+                                onTriggered: live.expandSearch()
+                            }
+                            ActionItem {
+                                text: qsTr("Smart folders…")
+                                enabled: !live.unified && live.folder === "all" && !!live.generation && !live.service?.busy
+                                onTriggered: Qt.callLater(smart.begin, field.text, live.onlyUnread)
+                            }
+                        }
+                    }
+                    Tool {
+                        visible: !live.inThread
+                        objectName: "clearLiveSearch"
+                        iconOnly: true
+                        glyph: "x"
+                        text: qsTr("Clear search")
+                        enabled: !live.busy
+                        onClicked: live.clearSearch()
+                    }
+                }
                 MessageList {
                     id: list
                     objectName: "liveList"
+                    onActiveFocusChanged: if (activeFocus) live.choosingScope = false
                     Layout.fillHeight: true
                     Layout.fillWidth: true
                     Layout.margins: 4
                     model: live.headers
+                    Keys.onPressed: event => {
+                        if ((event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && event.modifiers & Qt.ShiftModifier))
+                                && currentItem && !live.drafts && !live.selecting) {
+                            live.showRowMenu(live.current, currentItem.mapToItem(live, 24, currentItem.height / 2))
+                            event.accepted = true
+                        }
+                    }
                     Keys.onReturnPressed: live.read(currentIndex)
                     Keys.onEnterPressed: live.read(currentIndex)
                     Keys.onSpacePressed: event => live.selectRow(list.currentIndex, event.modifiers & Qt.ShiftModifier)
@@ -2045,6 +2339,13 @@ Pane {
                         message: live.rowMessage(modelData)
                         accountHue: live.app.accountHue(modelData.account)
                         objectName: "providerRow-" + index
+                        actionIndex: live.drafts ? -1 : index
+                        canStar: live.rowWritable(modelData)
+                        threadCount: live.inThread ? 0 : modelData.conversationCount ?? 0
+                        onStarRequested: live.starRow(modelData)
+                        onCheckRequested: live.selectRow(index, false, true)
+                        onMenuRequested: pos => live.showRowMenu(modelData, mapToItem(live, pos))
+                        onConversationRequested: live.conversation(modelData)
                         selecting: live.selecting
                         selected: selecting ? live.isPicked(modelData) : list.currentIndex === index &&
                                   (live.messageOpen ? modelData.id === live.openedId &&
@@ -2071,11 +2372,13 @@ Pane {
                         text: live.editProgress
                     }
                     EmptyState {
+                        objectName: "liveEmpty"
                         anchors.centerIn: parent
                         width: parent.width - 32
                         visible: !list.count && !live.busy && (!live.syncing || live.syncViewKey !== JSON.stringify(live.syncView()))
-                        glyph: "inbox"
-                        title: live.folder === "notification" ? qsTr("These messages are no longer available.") :
+                        glyph: live.query ? "search" : "inbox"
+                        title: live.queryError ? qsTr("Unsupported search. Try from:maya has:attachment.") :
+                            live.inThread ? qsTr("Conversation no longer available.") : live.folder === "notification" ? qsTr("These messages are no longer available.") :
                             live.folder === "pending" ? qsTr("No pending messages.") : live.drafts ? qsTr("No local drafts.") : live.query || live.onlyUnread ? qsTr("No matching messages.") :
                             live.folder === "attachments-images" ? qsTr("No messages with known image attachments.") :
                             live.folder === "attachments-local" ? qsTr("No messages with cached files.") :
@@ -2086,8 +2389,16 @@ Pane {
                             live.waitingView ? qsTr("No messages waiting for a reply.") :
                             live.completedView ? qsTr("No completed reminders.") : live.folder === "follow-ups" ?
                             qsTr("No active reminders.") : qsTr("No downloaded messages.")
-                        actionText: !live.syncing && !live.drafts && !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
-                        onAction: live.request("sync", "")
+                        actionText: live.queryError ? qsTr("Edit search") : live.inThread ? qsTr("Back") :
+                            live.query && live.canExpand ? (live.app.focusedAccount ? qsTr("Search focused mail") : qsTr("Search all downloaded mail")) :
+                            live.query || live.onlyUnread ? qsTr("Clear search") : !live.syncing && !live.drafts && !live.unified && !["disconnected", "revoked"].includes(live.status) ? qsTr("Sync mail") : ""
+                        onAction: {
+                            if (live.queryError) live.search()
+                            else if (live.inThread) live.returnTo(live.threadOrigin)
+                            else if (live.query && live.canExpand) live.expandSearch()
+                            else if (live.query || live.onlyUnread) live.clearSearch()
+                            else live.request("sync", "")
+                        }
                     }
                 }
                 Divider { visible: live.total > list.count }
@@ -2385,7 +2696,7 @@ Pane {
                 }
                 RowLayout {
                     visible: !!live.body
-                    enabled: !live.busy && !live.syncing
+                    enabled: live.canRespond
                     Layout.fillWidth: true
                     Layout.margins: 24
                     Layout.topMargin: 8
@@ -2405,15 +2716,15 @@ Pane {
                     Tool {
                         objectName: "liveReplyAll"
                         visible: !!live.copies
-                        text: qsTr("Reply all")
+                        action: live.app.commands.replyAll
+                        showKeys: false
                         framed: true
-                        onClicked: live.respond("all")
                     }
                     Tool {
                         objectName: "liveForward"
-                        text: qsTr("Forward")
+                        action: live.app.commands.forward
+                        showKeys: false
                         framed: true
-                        onClicked: live.respond("forward")
                     }
                 }
             }

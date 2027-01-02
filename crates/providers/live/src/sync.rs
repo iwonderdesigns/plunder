@@ -10,6 +10,16 @@ pub struct State {
     // Search the selected IMAP folder once per pass, never once per page.
     #[serde(skip)]
     pub imap_pending: Option<Vec<u32>>,
+    #[serde(skip)]
+    pub updates: Vec<FlagUpdate>,
+    #[serde(skip)]
+    pub skipped: std::collections::HashSet<String>,
+    #[serde(skip)]
+    pub older_offset: [usize; 2],
+    #[serde(skip)]
+    pub mark: Option<(String, u64)>,
+    #[serde(skip)]
+    pub delta: Option<imap_delta::Changes>,
     pub since: i64,
     pub cursor: String,
     pub page: String,
@@ -17,10 +27,19 @@ pub struct State {
     pub ready: bool,
     pub started: i64,
 }
+#[derive(Clone, Debug)]
+pub struct FlagUpdate {
+    pub id: String,
+    pub unread: bool,
+    pub starred: bool,
+    pub labels: Option<Vec<String>>,
+}
+
 #[derive(Default, Debug)]
 pub struct Header {
     pub id: String,
     pub received: i64,
+    pub thread_id: String,
     pub message_id: String,
     pub references: String,
     pub sender: String,
@@ -30,6 +49,19 @@ pub struct Header {
     pub reply_to: String,
     pub recipients: String,
     pub labels: Vec<String>,
+}
+impl Header {
+    fn conversation_key(&self) -> Option<String> {
+        if !self.thread_id.is_empty() && self.thread_id.len() <= 512 {
+            return Some(format!("provider:{}", self.thread_id));
+        }
+        // References lists the root first. Never group by a common subject.
+        self.references
+            .split_ascii_whitespace()
+            .chain(std::iter::once(self.message_id.trim()))
+            .find(|v| v.starts_with('<') && v.ends_with('>') && v.contains('@') && v.len() <= 512)
+            .map(|id| format!("mid:{id}"))
+    }
 }
 // Only private desktop pipes carry the preview. Normal CLI diagnostics
 // retain the counts-only format even when the same sync code is used.
@@ -107,13 +139,10 @@ impl<'a> Alerts<'a> {
         }
         let sender = h.sender.to_ascii_lowercase();
         let subject = h.subject.to_ascii_lowercase();
-        if folders.iter().any(|q| match mailbox::search_term(q) {
-            ("from", term) => sender.contains(term),
-            ("subject", term) => subject.contains(term),
-            ("", term) => sender.contains(term) || subject.contains(term),
-            // A new header cannot establish an attachment or body match.
-            _ => false,
-        }) {
+        if folders
+            .iter()
+            .any(|q| query::matches_header(q, &sender, &subject, h))
+        {
             self.record("all", muted, h)
         }
     }
@@ -150,6 +179,15 @@ pub trait Source {
     }
     fn needs_known_flags(&self) -> bool;
     fn missing(&mut self, ids: &[String]) -> Result<Vec<String>>;
+    fn cached_page(
+        &mut self,
+        _p: &Profile,
+        _a: &str,
+        state: &mut State,
+        known: &mut std::collections::HashMap<String, (bool, bool)>,
+    ) -> Result<Page> {
+        self.page(state, known)
+    }
     fn page(
         &mut self,
         state: &mut State,
@@ -177,18 +215,20 @@ impl View {
             return None;
         }
         profile
-            .browse(
+            .browse_rows(
                 &self.account,
                 self.offset,
                 &self.folder,
                 &self.query,
                 self.unread,
+                mailbox::BrowsePage::Desktop,
             )
             .ok()
     }
 }
 
 pub struct Ticket {
+    budget: quota::Budget,
     namespace: String,
     #[cfg(test)]
     test_web: Option<std::net::SocketAddr>,
@@ -198,17 +238,21 @@ pub struct Ticket {
 }
 impl Ticket {
     pub fn login(self) -> Result<Session> {
+        self.login_for(None)
+    }
+    pub(super) fn login_for(self, operation: Option<connections::Operation>) -> Result<Session> {
         let start = std::time::Instant::now();
-        let result = self.authenticate();
+        let result = self.authenticate(operation);
         connections::log(&self.namespace, &self.config, "login", start, &result);
         result
     }
-    fn authenticate(&self) -> Result<Session> {
+    fn authenticate(&self, operation: Option<connections::Operation>) -> Result<Session> {
         #[cfg(test)]
         if let Some(addr) = self.test_web {
             return Ok(auth::loopback_session(addr, self.config == Config::Gmail));
         }
-        let (session, who) = Session::login(&self.config, &self.secret)?;
+        let (session, who) =
+            Session::login_budget(&self.config, &self.secret, self.budget.clone(), operation)?;
         if who != self.identity {
             return Err(Error::Authorization);
         }
@@ -261,7 +305,13 @@ impl Profile {
             }
         };
         let secret = Zeroizing::new(password()?);
+        let budget = if c == Config::Gmail && !secret.is_empty() {
+            quota::Budget::for_account(self, &id, &secret)?
+        } else {
+            quota::Budget::default()
+        };
         Ok(Ticket {
+            budget,
             namespace: self.namespace.clone(),
             #[cfg(test)]
             test_web: self.test_web,
@@ -303,43 +353,11 @@ impl Profile {
         )?;
         Ok(())
     }
-    // A foreground edit can complete while the provider is fetching a page.
-    // Keep a random generation in the lock file, including across process
-    // failures. A changed generation invalidates any in-flight provider data.
-    pub(super) fn edit_barrier(&self, advance: bool) -> Result<(Option<std::fs::File>, [u8; 16])> {
-        use std::io::{Read, Write};
-        let mut generation = [0; 16];
-        let Some(path) = self.db.path().filter(|p| !p.is_empty()) else {
-            return Ok((None, generation));
-        };
-        let mut file = std::fs::File::options()
-            .read(true)
-            .write(true)
-            .create(true)
-            .truncate(false)
-            .open(Path::new(path).with_extension("edit.lock"))
-            .map_err(storage)?;
-        file.lock().map_err(storage)?;
-        if advance {
-            getrandom::fill(&mut generation).map_err(storage)?;
-            file.write_all(&generation).map_err(storage)?;
-        } else if file.metadata().map_err(storage)?.len() != 0 {
-            file.read_exact(&mut generation).map_err(storage)?;
-        }
-        Ok((Some(file), generation))
-    }
-
     pub fn sync(&self, a: &str, view: Option<&View>) -> Result<()> {
         self.defer_poll(a, Utc::now().timestamp())?;
         self.online(a, connections::Operation::Sync, |s| {
-            if let Some(roles) = s.read_roles()? {
-                self.db.execute(
-                    "INSERT OR REPLACE INTO mailbox_roles VALUES(?,?)",
-                    params![a, json!(roles).to_string()],
-                )?;
-            }
+            let roles = self.sync_roles(a, s)?;
             let archive = if matches!(s, Session::Imap(..)) {
-                let roles = self.refresh_imap_roles(a, s)?;
                 roles
                     .archive
                     .filter(|_| !roles.create_archive)
@@ -353,14 +371,18 @@ impl Profile {
                 }
             })?;
             if let Some((name, gmail_labels)) = archive {
-                s.select_folder(&name, false)?;
+                if let Err(e) = s.select_folder(&name, false) {
+                    self.db.execute("DELETE FROM role_cache WHERE a=?", [a])?;
+                    return Err(e);
+                }
                 self.pull_pages(a, s, gmail_labels, || {})?;
                 s.select_folder("INBOX", false)?;
             }
-            let guard = self.edit_barrier(false)?;
             self.reconcile_edits(a, s)?;
-            self.flush_views(a, s)?;
-            drop(guard);
+            match self.flush_views(a, s) {
+                Err(Error::Stale) => (), // a foreground edit took priority
+                result => result?,
+            }
             // A queued read or edit may have selected Archive.
             if s.archive_scan() {
                 s.select_folder("INBOX", false)?;
@@ -410,18 +432,9 @@ impl Profile {
         gmail_archive: bool,
         mut committed: impl FnMut(),
     ) -> Result<()> {
-        while !self.pull_pass(a, s, gmail_archive, &mut committed)? {}
-        Ok(())
-    }
-
-    fn pull_pass(
-        &self,
-        a: &str,
-        s: &mut impl Source,
-        gmail_archive: bool,
-        committed: &mut impl FnMut(),
-    ) -> Result<bool> {
-        let (_, generation) = self.edit_barrier(false)?;
+        // The sync slot serializes scans. Writers record individual identities
+        // in the same transactions as the journal and the final receipt.
+        self.db.execute("DELETE FROM sync_touched WHERE a=?", [a])?;
         let raw: String = self
             .db
             .query_row("SELECT state FROM progress WHERE a=?", [a], |r| r.get(0))?;
@@ -447,17 +460,23 @@ impl Profile {
         } else {
             std::collections::HashMap::new()
         };
+        let policy = json!(rules).to_string();
+        if s.needs_known_flags() {
+            self.db.execute(
+                "DELETE FROM imap_skipped WHERE a=? AND policy<>?",
+                params![a, policy],
+            )?;
+            state.skipped = self
+                .db
+                .prepare("SELECT id FROM imap_skipped WHERE a=?")?
+                .query_map([a], |r| r.get(0))?
+                .collect::<rusqlite::Result<_>>()?;
+        }
         let archive = s.archive_scan();
         let mut reset = false;
         loop {
-            let result = s.page(&mut state, &mut known);
-            let (guard, current) = self.edit_barrier(false)?;
-            if generation != current {
-                // Reload committed progress and mailbox membership. Never
-                // overwrite an acknowledged edit with an older network reply.
-                return Ok(false);
-            }
-            let page = match result {
+            let result = s.cached_page(self, a, &mut state, &mut known);
+            let mut page = match result {
                 Err(Error::Stale) if !reset => {
                     reset = true;
                     self.db.execute(
@@ -479,7 +498,52 @@ impl Profile {
                 &self.db,
                 rusqlite::TransactionBehavior::Immediate,
             )?;
-            for id in page.deleted {
+            let protected: std::collections::HashSet<String> = tx.prepare(
+                "SELECT id FROM sync_touched WHERE a=?1 UNION SELECT id FROM pending_edits WHERE a=?1"
+            )?.query_map([a],|r|r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            for id in page
+                .deleted
+                .iter()
+                .chain(page.rows.iter().map(|h| &h.id))
+                .chain(state.updates.iter().map(|u| &u.id))
+            {
+                if protected.contains(id) {
+                    connections::count("conflicting_rows", 1);
+                    tx.execute("INSERT OR IGNORE INTO sync_conflicts SELECT a,id FROM headers WHERE a=? AND id=?",params![a,id])?;
+                }
+            }
+            page.rows.retain(|h| !protected.contains(&h.id));
+            for u in state
+                .updates
+                .drain(..)
+                .filter(|u| !protected.contains(&u.id))
+            {
+                if let Some(labels) = &u.labels
+                    && !rules.allows(labels)
+                {
+                    tx.execute(
+                        "DELETE FROM inbox_bodies WHERE a=? AND id=?",
+                        params![a, u.id],
+                    )?;
+                }
+                tx.execute(
+                    "UPDATE headers SET unread=?,labels=coalesce(?,labels) WHERE a=? AND id=?",
+                    params![u.unread, u.labels.map(|l| json!(l).to_string()), a, u.id],
+                )?;
+                Self::set_star(&tx, a, &u.id, u.starred)?;
+                if !u.unread {
+                    tx.execute(
+                        "DELETE FROM local_seen WHERE a=? AND id=?",
+                        params![a, u.id],
+                    )?;
+                    tx.execute("DELETE FROM arrivals WHERE a=? AND id=?", params![a, u.id])?;
+                }
+            }
+            for id in page
+                .deleted
+                .into_iter()
+                .filter(|id| !protected.contains(id))
+            {
                 tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
             }
             let tracking: bool = tx.query_row(
@@ -504,6 +568,12 @@ impl Profile {
             for h in &page.rows {
                 tx.execute("DELETE FROM reconcile WHERE a=? AND id=?", params![a, h.id])?;
                 if h.received < state.since || !rules.allows(&h.labels) {
+                    if s.needs_known_flags() {
+                        tx.execute(
+                            "INSERT OR REPLACE INTO imap_skipped VALUES(?,?,?)",
+                            params![a, h.id, policy],
+                        )?;
+                    }
                     // An archive can move a message outside an inbox-only filter.
                     tx.execute(
                         "DELETE FROM inbox_bodies WHERE a=? AND id=?",
@@ -530,6 +600,17 @@ impl Profile {
                     "INSERT OR REPLACE INTO reply_headers VALUES(?,?,?,?)",
                     params![a, h.id, h.reply_to, h.recipients],
                 )?;
+                if let Some(key) = h.conversation_key() {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO conversation_keys VALUES(?,?,?)",
+                        params![a, h.id, key],
+                    )?;
+                } else {
+                    tx.execute(
+                        "DELETE FROM conversation_keys WHERE a=? AND id=?",
+                        params![a, h.id],
+                    )?;
+                }
                 Self::set_star(&tx, a, &h.id, h.starred)?;
                 if h.message_id.contains("@plunder.invalid") {
                     tx.execute("UPDATE sent_actions SET anchor=? WHERE a=? AND mid=?
@@ -576,6 +657,27 @@ impl Profile {
                 }
             }
             if page.done {
+                if s.needs_known_flags() && state.mark.is_none() {
+                    tx.execute(
+                        "DELETE FROM imap_marks WHERE a=? AND archive=?",
+                        params![a, archive],
+                    )?;
+                }
+                if let Some((prefix, seq)) = &state.mark {
+                    tx.execute(
+                        "INSERT OR REPLACE INTO imap_marks VALUES(?,?,?,?,?)",
+                        params![
+                            a,
+                            archive,
+                            prefix,
+                            seq.to_string(),
+                            state.older_offset[usize::from(archive)]
+                        ],
+                    )?;
+                }
+                if s.needs_known_flags() {
+                    tx.execute("DELETE FROM imap_skipped WHERE rowid IN (SELECT rowid FROM imap_skipped WHERE a=? ORDER BY rowid DESC LIMIT -1 OFFSET 5000)",[a])?;
+                }
                 state.ready = true;
             }
             if !archive {
@@ -596,7 +698,6 @@ impl Profile {
                     .collect()
             };
             tx.commit()?;
-            drop(guard);
             committed();
             // A vanished row in a bounded scan is not a deletion. Check the
             // provider explicitly and preserve outstanding checks on failure.
@@ -611,14 +712,14 @@ impl Profile {
                         break;
                     }
                     let missing = s.missing(&ids)?;
-                    let (_guard, current) = self.edit_barrier(false)?;
-                    if generation != current {
-                        return Ok(false);
-                    }
-                    let tx = self.db.unchecked_transaction()?;
+                    let tx = rusqlite::Transaction::new_unchecked(
+                        &self.db,
+                        rusqlite::TransactionBehavior::Immediate,
+                    )?;
                     for id in ids {
                         if missing.contains(&id) {
-                            tx.execute("DELETE FROM headers WHERE a=? AND id=?", params![a, id])?;
+                            tx.execute("DELETE FROM headers WHERE a=?1 AND id=?2 AND NOT EXISTS(SELECT 1 FROM sync_touched WHERE a=?1 AND id=?2 UNION SELECT 1 FROM pending_edits WHERE a=?1 AND id=?2)", params![a, id])?;
+                            tx.execute("INSERT OR IGNORE INTO sync_conflicts SELECT a,id FROM headers WHERE a=? AND id=?",params![a,id])?;
                         }
                         tx.execute("DELETE FROM reconcile WHERE a=? AND id=?", params![a, id])?;
                     }
@@ -632,7 +733,7 @@ impl Profile {
                 alerts.latest.and_then(|_| self.mail_alert.take()),
             );
             if page.done {
-                return Ok(true);
+                return Ok(());
             }
         }
     }
@@ -743,19 +844,21 @@ pub(crate) mod fixtures {
                 _: &mut HashMap<String, (bool, bool)>,
             ) -> Result<Page> {
                 self.1 += 1;
-                if self.1 == 1 {
-                    let _edit = self.0.edit_barrier(true)?;
-                    self.0
-                        .db
-                        .execute("DELETE FROM headers WHERE a='a' AND id='same'", [])?;
-                    return Ok(Page {
-                        rows: vec![row("Stale inbox row")],
-                        done: true,
-                        ..Default::default()
-                    });
-                }
-                assert_eq!(self.1, 2);
+                assert_eq!(self.1, 1);
+                self.0.db.execute_batch(
+                    "BEGIN;
+                    INSERT INTO sync_touched VALUES('a','same');
+                    DELETE FROM headers WHERE a='a' AND id='same';
+                    COMMIT;",
+                )?;
                 Ok(Page {
+                    rows: vec![
+                        row("Stale inbox row"),
+                        Header {
+                            id: "other".into(),
+                            ..row("New row")
+                        },
+                    ],
                     done: true,
                     ..Default::default()
                 })
@@ -775,8 +878,10 @@ pub(crate) mod fixtures {
         let editor = open();
         let mut source = Interrupted(&editor, 0);
         sync.pull("a", &mut source).unwrap();
-        assert_eq!(source.1, 2);
-        assert_eq!(sync.headers("a", 0).unwrap()["total"], 0);
+        assert_eq!(source.1, 1);
+        let page = sync.headers("a", 0).unwrap();
+        assert_eq!(page["total"], 1);
+        assert_eq!(page["headers"][0]["id"], "other");
     }
 
     #[test]

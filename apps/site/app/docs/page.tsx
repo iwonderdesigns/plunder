@@ -62,7 +62,8 @@ export default function UserGuide() {
             </section>
             <section id="drafts">
               <h2>Save a draft</h2>
-              <p>Choose <b>Reply</b> on a message, type a few words and choose <b>Save draft</b>. Open <b>Drafts</b> to continue writing. The standard build keeps drafts on this computer, including for read-only accounts. It doesn’t send mail or sync drafts to your provider.</p>
+              <p>Choose <b>Reply</b> on a message, type a few words and choose <b>Save draft</b>. Open <b>Drafts</b> to continue writing. Drafts stay on this computer, including for read-only accounts.</p>
+              <p>In releases that support sending, choose a writable account in <b>Preferences → Accounts</b>. Open <b>More → Set up sending</b>, confirm your address and choose <b>Enable sending</b>. You can undo a send during the countdown.</p>
               <p><b>Recovery copy saved</b> means Plunder has a local copy of your latest edits. After an unexpected restart, look in Drafts for a separate copy. If saving fails, keep the editor open until you can save again. Copy any unconfirmed text somewhere safe before quitting.</p>
             </section>
             <section id="keys">

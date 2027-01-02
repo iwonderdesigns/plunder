@@ -19,6 +19,7 @@ mod drafts;
 mod edits;
 mod extract;
 mod images;
+mod imap_delta;
 mod imap_gmail;
 mod imap_sent;
 #[cfg(test)]
@@ -27,6 +28,8 @@ mod macros;
 mod mailbox;
 mod pages;
 mod policy;
+mod query;
+mod quota;
 mod reader;
 mod reminders;
 mod search;
@@ -52,6 +55,7 @@ enum Error {
     Invalid,
     Offline,
     Authorization,
+    SessionExpired,
     Throttled(u64),
     Missing,
     Stale,
@@ -132,6 +136,7 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS command_settings(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,generation TEXT NOT NULL,scope TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS alert_rules(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,mode TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS policies(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,rules TEXT,due INTEGER);
+ CREATE TABLE IF NOT EXISTS gmail_budgets(identity TEXT COLLATE NOCASE,project TEXT,token TEXT NOT NULL DEFAULT (lower(hex(randomblob(16)))),PRIMARY KEY(identity,project));
  CREATE TABLE IF NOT EXISTS progress(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE, state TEXT NOT NULL DEFAULT '{}', retry INTEGER DEFAULT 0);
  CREATE TABLE IF NOT EXISTS headers(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,received INTEGER,sender TEXT,subject TEXT,unread INTEGER,labels TEXT,PRIMARY KEY(a,id));
  CREATE INDEX IF NOT EXISTS newest ON headers(a,received DESC);
@@ -204,6 +209,11 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS edit_undo(a TEXT,id TEXT,generation TEXT NOT NULL,batch TEXT NOT NULL,
     inverse TEXT NOT NULL,expected TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE,
     FOREIGN KEY(a) REFERENCES edit_grants ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS sync_touched(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,PRIMARY KEY(a,id));
+ CREATE TABLE IF NOT EXISTS sync_conflicts(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS imap_marks(a TEXT REFERENCES accounts ON DELETE CASCADE,archive INTEGER,prefix TEXT,seq TEXT,offset INTEGER,PRIMARY KEY(a,archive));
+ CREATE TABLE IF NOT EXISTS imap_skipped(a TEXT REFERENCES accounts ON DELETE CASCADE,id TEXT,policy TEXT,PRIMARY KEY(a,id));
+ CREATE TABLE IF NOT EXISTS role_cache(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,generation TEXT,epoch INTEGER,expires INTEGER);
  CREATE TABLE IF NOT EXISTS pending_edits(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS stars(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reconcile(a TEXT,id TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
@@ -213,7 +223,12 @@ impl Profile {
  CREATE TABLE IF NOT EXISTS reader_html(a TEXT,id TEXT,document TEXT,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS reader_sheets(a TEXT,id TEXT,sheet TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
  CREATE TABLE IF NOT EXISTS manifests(a TEXT,id TEXT,files TEXT NOT NULL,html INTEGER NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS part_refs(a TEXT,id TEXT,generation TEXT,refs TEXT NOT NULL,PRIMARY KEY(a,id),FOREIGN KEY(a,id) REFERENCES manifests ON DELETE CASCADE);
+ CREATE TABLE IF NOT EXISTS download_keys(a TEXT PRIMARY KEY REFERENCES accounts ON DELETE CASCADE,salt BLOB DEFAULT(randomblob(32)));
  CREATE TABLE IF NOT EXISTS parts(a TEXT,id TEXT,part INTEGER,data BLOB NOT NULL,PRIMARY KEY(a,id,part),FOREIGN KEY(a,id) REFERENCES headers ON DELETE CASCADE);")?;
+        if !cfg!(debug_assertions) {
+            submission::migrate_release_outbox(&db)?;
+        }
         Self::install_views(&db)?;
         Self::install_attachment_index(&db)?;
         Self::install_smart_alerts(&db)?;
@@ -296,7 +311,19 @@ impl Profile {
             self.access(a, false)?;
         }
         tx.execute("DELETE FROM account_secrets WHERE a=?", [a])?;
+        let mut forgotten = Vec::new();
+        if remove {
+            forgotten=tx.prepare("DELETE FROM gmail_budgets WHERE NOT EXISTS(
+                SELECT 1 FROM accounts WHERE accounts.identity=gmail_budgets.identity COLLATE NOCASE) RETURNING token")?
+                .query_map([],|row|row.get::<_,String>(0))?.collect::<rusqlite::Result<_>>()?;
+        }
         tx.commit()?;
+        for token in forgotten {
+            if token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit()) {
+                let _ =
+                    std::fs::remove_file(Path::new(&self.namespace).join(format!("quota-{token}")));
+            }
+        }
         Ok(())
     }
     fn setup(&self, a: &str, existing: bool) -> Result<()> {
@@ -542,6 +569,11 @@ impl Profile {
             }
             ["discover-archive", a, generation] if valid(a) => self.discover_archive(a, generation),
             ["sync", a] => self.sync(a, None),
+            ["draft", a, "--local"] if valid(a) => {
+                let input = Self::bounded_input(4 * 1024 * 1024)?;
+                println!("{}", self.local_draft(a, &input)?);
+                Ok(())
+            }
             ["draft", a] if valid(a) || *a == "*" => {
                 println!("{}", self.draft(a, &Self::bounded_input(4 * 1024 * 1024)?)?);
                 Ok(())
@@ -556,13 +588,13 @@ impl Profile {
             }
             ["viewed", a] if valid(a) => {
                 let input = Self::input()?;
-                let _guard = self.edit_barrier(false)?;
+                let _writer =
+                    lock_profile(Path::new(&self.namespace), &["edit", a]).map_err(offline)?;
                 println!("{}", self.viewed(a, &input)?);
                 Ok(())
             }
             ["local-label", a] if valid(a) => {
                 let input = Self::input()?;
-                let _guard = self.edit_barrier(false)?;
                 println!("{}", self.local_label(a, &input)?);
                 Ok(())
             }
@@ -629,7 +661,7 @@ fn lock_profile(dir: &Path, args: &[&str]) -> io::Result<(std::fs::File, Option<
     let busy = |_| io::Error::other("Plunder service already running");
     let lock = open("readonly.lock")?;
     let worker = match args {
-        ["edit" | "local-label", _] => Some("readonly-writer.lock"),
+        ["edit" | "local-label", _] | ["draft", _, "--local"] => Some("readonly-writer.lock"),
         ["viewed", _]
         | ["discover-archive", _, _]
         | ["sync", _]
@@ -812,7 +844,24 @@ fn sync_allows_one_reader_and_one_mailbox_edit_but_excludes_setup() {
     let edit = lock_profile(dir, &["edit", "a"]).unwrap();
     assert!(lock_profile(dir, &["local-label", "a"]).is_err());
     assert!(lock_profile(dir, &["remove", "a"]).is_err());
+    assert!(lock_profile(dir, &["draft", "a", "--local"]).is_err());
     drop(edit);
+    assert!(lock_profile(dir, &["draft", "a"]).is_err());
+    {
+        let _local = lock_profile(dir, &["draft", "a", "--local"]).unwrap();
+        let drafts = Profile::open_keyed(&path, String::new(), &[5; 32]).unwrap();
+        let mut input = json!({"action":"checkpoint","generation":writer.generation("a").unwrap(),
+            "id":"reply","revision":0,"content":{"format":"plain","recipient":"to@example.invalid",
+            "subject":"Re: First page","body":"In progress"}});
+        let revision = drafts.local_draft("a", &input).unwrap()["revision"].clone();
+        input["revision"] = revision;
+        input["action"] = json!("queue");
+        assert_eq!(drafts.local_draft("a", &input), Err(Error::Invalid));
+        input["action"] = json!("save");
+        drafts.local_draft("a", &input).unwrap();
+        assert_eq!(writer.draft_count("a").unwrap(), 1);
+        assert_eq!(drafts.local_draft("a", &input), Err(Error::Stale));
+    }
     assert!(lock_profile(dir, &["poll", "--desktop"]).is_err());
     assert!(lock_profile(dir, &["tick", "--desktop"]).is_err());
     assert!(lock_profile(dir, &["browse", "*"]).is_err());

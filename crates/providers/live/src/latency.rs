@@ -267,7 +267,7 @@ fn loopback_imap() -> Session<std::net::TcpStream> {
     client.read_greeting().unwrap();
     let mut inbox = client.login("fixture", "test").map_err(|_| ()).unwrap();
     let epoch = inbox.examine("INBOX").unwrap().uid_validity.unwrap();
-    Session::Imap(Box::new(inbox), epoch, "INBOX".into())
+    Session::Imap(Box::new(inbox), epoch, "INBOX".into(), Default::default())
 }
 
 #[test]

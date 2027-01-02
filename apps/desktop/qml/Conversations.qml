@@ -91,7 +91,7 @@ FocusScope {
                 visible: !pane.selection.active && (pane.app.narrow || pane.app.unified)
                 objectName: "listCompose"
                 iconOnly: true
-                text: qsTr("Compose")
+                text: pane.app.commands.editor.minimized ? action.text : qsTr("Compose")
                 glyph: "square-pen"
                 action: pane.app.commands.compose
             }

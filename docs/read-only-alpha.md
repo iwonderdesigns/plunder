@@ -10,13 +10,28 @@ If the local account store can’t be opened at startup, unlock your system
 credential store and choose **Retry**. The desktop waits for the account
 check before showing the mailbox.
 
-After sign-in, close Preferences to see connected mail. With one connection,
-Plunder opens that account’s cached mail across folders. With multiple
-connections, it opens **Unified inbox**. The first import starts automatically.
+After sign-in, close Preferences to see connected mail. Plunder starts in
+**Inbox** for one connection or **Unified inbox** for several, unless it
+restores an existing tab. Select an account in the sidebar to see **All mail**
+across its cached folders. The first import starts automatically.
 Headers appear as each page arrives. Choose an account and press **Sync**
-to refresh it at any time. Opening a folder reads the local cache. The list shows up to 50 messages per page. The search field
-matches sender, subject and downloaded plain text in the current view.
-Press Return to search or use the filter button to show only unread mail.
+to refresh it at any time. Opening a folder reads the local cache. The list shows
+up to 50 messages per page. A preview uses cached plain text when available.
+Showing the list never downloads missing bodies or marks a message read.
+
+Press Return to search the current view. Try `from:maya has:attachment` or
+`subject:"Winter notes" is:unread`. The scope above the list shows where
+Plunder searched. Choose **Search all downloaded mail** to include other
+folders and accounts. With Focus on, the wider search stays within Focus.
+Escape clears the search and returns to the original mailbox. Search uses
+downloaded data, so a missing body or file can still affect the results.
+
+A number beside a message opens its conversation across cached folders in
+that account. Choose **Back** to return to the original list. The list keeps
+one row per message. Starring, moving or labeling a row affects only that
+message unless you explicitly select several. Grouping uses provider thread
+IDs or reply headers received during sync. Messages without that information,
+including older cached headers, may appear separately.
 
 Select a message or press Return to read it. Plunder downloads the body if it is missing.
 Escape cancels a download or returns to the list in narrow windows. A failed
@@ -37,12 +52,13 @@ readable while it remains on that page. Choose **Keep offline (days)** in Sync s
 
 Displaying the message body marks the message as read. Selecting a row or
 canceling the download before the body appears leaves it unread. Plunder
-saves this change locally for read-only accounts and asks the provider to
-mark it read for accounts with edit access. During sync the row updates
-immediately and the change waits for sync to finish. If the account is offline
-or rate limited, the read flag stays local until sync can deliver it. Each sync
-checks uncertain changes with the provider before sending up to 100 unsent
-read updates for the same connection. No read receipt is sent.
+saves this change locally, including during sync. For accounts with edit
+access, the desktop writer groups pending reads for the same connection.
+A manual mark-unread takes priority over an unsent read. If the account is
+offline or rate limited, the read flag stays local until delivery resumes.
+Sync checks uncertain changes before sending up to 16 pending reads per
+account. Read-only connections keep these changes local. No read receipt
+is sent.
 
 **Stop sync** ends the current run, including any remaining
 accounts in a scheduled run. Committed pages stay on disk. The next sync
@@ -153,17 +169,31 @@ Changing them selects a separate directory and leaves the old data intact.
 ## Synchronization
 
 Run `sync ALIAS` to import recent headers, then repeat to refresh. Interrupt
-and rerun to recover committed pages. Gmail replays history after listing,
-JMAP uses Email/changes, and IMAP compares UID membership, unread flags and stars
-separately for Inbox and the discovered Archive mailbox. Each IMAP pass
-uses the configured history window and fetches changed headers in batches
-of 40. Older cached IDs missing from the window get targeted membership
-checks before removal. Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
+and rerun to recover committed pages. Gmail groups up to ten header reads
+per HTTP request, charges each read against a shared budget, and replays
+history after listing. JMAP can request matching IDs and headers together,
+then replay Email/changes from the state captured before the scan. IMAP
+tracks Inbox and Archive separately. It uses CONDSTORE or QRESYNC when
+available and falls back to UID searches. A change to the read flag or star
+alone needs no new header. Older cached messages outside the date window
+get rotating membership checks in groups of up to 250 before removal.
+
+Invalid history starts a fresh scan. After a history gap, Gmail and JMAP
 recheck previously cached IDs missing from the fresh scan. A message
 falling outside a date range alone never authorizes deletion. While the profile is unlocked, `plunderd` checks for due mail at startup and
 keeps checking after the last desktop window closes. **Quit Plunder** stops
 the service. Manual accounts only sync on request. Without a running service,
 use `poll` for a single check or `tick` to include scheduled sending.
+
+If Gmail limits requests, Plunder keeps your edit permission and downloaded
+mail. It waits for Gmail’s retry interval (one minute by default) before
+allowing more requests. Automatic sync resumes from the last saved page
+at the next eligible check. If an access token expires during sync, the
+next connection uses the saved sign-in to request another token.
+
+If an older build already shows **Sign in needed**, choose
+**Preferences → Accounts → More → Allow mailbox edits** to reconnect
+with edit access. **Sign in again** reconnects in read-only mode.
 
 Use `read ALIAS ID` for plain text or `attachment ALIAS ID NUMBER` for a
 one-based part (base64url). Transfer byte counts and cache completion are reported on stderr.
@@ -198,7 +228,13 @@ IMAP needs a writable inbox and JMAP needs a token with write access.
 Revoke credentials at the provider to withdraw its grant. Normal sign-in
 without the explicit edit request restores read-only mode.
 
-After opening a message you can mark it unread again or change its star. Gmail supports archive, return to Inbox, trash
+Hover over a message or focus its row to reveal the checkbox and star.
+Click the star or press **S** to change it without opening the message.
+Right-click a row or press **Shift+F10** for read status, **Move to…** and
+**Local label…**. Moves sync to the account where supported. A local label
+stays on this device and also works with read-only accounts.
+
+Gmail supports archive, return to Inbox, trash
 and restore. The account view lists cached mail across labels, so a moved
 message can remain visible. JMAP moves require writable inbox and destination
 roles and a matching Email state. Standard IMAP moves require MOVE and an unambiguous
@@ -209,12 +245,14 @@ When a connected, writable IMAP account has no saved archive destination,
 Plunder checks the server’s folders automatically after opening cached mail.
 This check runs once per connection in each window and does not download
 messages or create folders. Accounts set to manual sync discover folders
-when you choose **Sync mail**. Regular sync also refreshes the folder list.
+when you choose **Sync mail**. Regular sync caches folder roles for up to
+15 minutes. Moves check current destinations before writing.
 
-Open a message in **Unified inbox** and click **Archive** or press **E**. Open it in
-**Archive** and choose **Move to inbox** or press **E** again. An account
-view includes both folders, so use Unified inbox to check that the message
-left Inbox. Moving back is a separate operation. IMAP bulk Undo and
+In **Inbox** or **Unified inbox**, click **Archive** or press **E**.
+The message leaves Inbox. In **All mail**, the same action removes the
+Inbox marker and leaves the message visible. Pressing **E** again in that
+view leaves it archived. To restore it, choose **Move to inbox** or open
+**Archive** and press **E** there. Moving back is a separate operation. IMAP bulk Undo and
 restoring from Trash remain unavailable.
 
 ### Gmail over IMAP
@@ -375,6 +413,15 @@ error details, label names or search terms.
 
 ## Drafts and downloads
 
+You can compose, reply to an open message, forward and save a local draft
+while mail syncs. Sending and adding attachments wait for sync to finish.
+
+Choose **Minimize draft** (the down arrow) to consult other mail. Plunder
+keeps the editor open and continues saving recovery copies. If a save fails,
+the bottom bar shows **Couldn’t save**. Choose **Resume draft** or use the
+Compose shortcut to return to the same text and cursor. Save or close that
+draft before starting another in the same window.
+
 With multiple accounts, choose **From** before typing a new draft. Compose
 starts with the account in view, the selected message’s account in a combined
 view, or the first account when the list is empty. Once you start typing,
@@ -392,8 +439,16 @@ account login and its configured sending addresses. If exactly one sending
 address matches the original To or Cc headers, the desktop suggests it in
 From. Otherwise it uses the account default. Review From and the recipients
 before saving or sending.
-Forwarding quotes the plain text and excludes attachments. Plain, rich
-source and Markdown drafts, Cc and Bcc and recovery copies stay in the
+
+Forwarding quotes the plain text. If the message has attachments, choose
+**Include files** to copy them into the draft or **Leave out** to omit them.
+You can type while Plunder fetches missing files. If the download fails,
+retry or leave the files out. The 32-file and 16 MiB limits apply to the
+whole draft. If the original file list is unknown, check for attachments
+in the reader before starting a new forward. You can save a draft while
+undecided. Sending, scheduling and copying to the provider require a choice.
+
+Plain, rich source and Markdown drafts, Cc and Bcc and recovery copies stay in the
 account’s local encrypted database. Local saves and recovery never upload
 a message or appear in sample Drafts. Keep a separate copy before deleting a local
 draft. Account removal is blocked until the local drafts are deleted.
@@ -483,12 +538,19 @@ before taking further action. There is no automatic two-way sync.
 
 ## Controlled sending
 
-**The standard `bin/run` preset builds Release and keeps sending disabled.**
-For approved test mailboxes only, use a desktop build with a debug Rust
-service and set `PLUNDER_TEST_SEND=1` at launch. Choose a writable account
-under **Preferences → Accounts → More → Set up sending** and confirm the
-test address. IMAP needs a separate SMTP login with implicit TLS on port 465.
+The standard `bin/run` preset builds Release. In **Preferences → Accounts**,
+choose a writable account, open **More → Set up sending**, confirm the
+address and choose **Enable sending**. Read-only accounts can save local
+drafts. Choose **Allow edits** and complete authorization before setting up
+sending. You can turn sending off again under **More → Disable sending**.
+
+IMAP needs a separate SMTP login with implicit TLS on port 465.
 Gmail uses the connected identity and JMAP accepts up to ten comma-separated submission identities. Each address must match a provider identity. The first is the default. Choosing another address in From saves it with the draft.
+
+On the first upgrade to a Release build with sending, Plunder holds any
+queued or scheduled development messages for review in **Pending**. Choose
+**Edit draft** to review and send or schedule them again. New schedules
+survive restarts. Debug services still require `PLUNDER_TEST_SEND=1` at launch.
 
 **Send contacts the provider after the countdown.** Undo returns to editing.
 **Send now** skips the remaining delay. Closing the editor during the countdown
@@ -532,7 +594,7 @@ does not shift them. Each copy has its own Pending entry and delivery checks.
 **Cancel schedule** can return one copy or all remaining scheduled copies
 to Drafts. Already claimed sends still require their usual delivery checks.
 
-With test sending enabled, a provider tick checks for due schedules even on
+With sending enabled, a provider tick checks for due schedules even on
 accounts with manual mail sync. The service checks about once a minute while
 the profile is unlocked, even without an open window. Keep the computer
 awake and online and leave the service running. Missed times run on the next eligible check.
@@ -563,8 +625,7 @@ Plunder does not deliver these events to plugins yet.
 
 ### Optional IMAP Sent copies
 
-Leave this off when the provider saves outgoing mail. In a sending-enabled
-test build with SMTP configured, open **Preferences → Accounts → More →
+Leave this off when the provider saves outgoing mail. With SMTP configured, open **Preferences → Accounts → More →
 Save IMAP Sent copies**. Review the sending address and account, then
 choose **Save copies**. The setting allows Plunder to upload the sent
 message and attachments to that account's IMAP server. It excludes the
@@ -703,7 +764,7 @@ Run `build/plunderd --check-send-guard` to test the supervised worker with two
 fixed synthetic subjects. This opens no profile, sends no mail and fails in
 safe mode. It verifies worker availability independently of account consent.
 
-In a sending-enabled test build, open **Preferences → Accounts → More →
+Open **Preferences → Accounts → More →
 Require a subject check** on a writable account. The bundled plugin requests
 `mail.headers` to read only the saved subject and `send.cancel` to block a
 blank one. It receives no addresses, body or attachments. The editor already
@@ -738,7 +799,7 @@ Subject check. Each guard receives only the saved subject, with its own
 approval for the account, connection and bundled code. Neither can edit mail.
 
 Run `build/plunderd --check-send-guards` for an offline probe. To manage
-guards in a sending-enabled development profile, read `provider status`.
+guards in a development profile, read `provider status`.
 The account’s `sendGuards` entries give the plugin ID, requested permissions,
 status, approval and last decision. Choose the relevant entry and pass a
 JSON object like this to `provider manage ALIAS` on stdin. Replace
@@ -893,7 +954,7 @@ keeps existing labels and reminders. Ordinary reminders remain available.
 
 In **Preferences → Follow-ups**, pick the account and turn on **Remind me after sending**. Review the access request. The default deadline is 9 AM local time on the day after acceptance. Pick another time in half-hour increments. **Cancel when recipients reply** is on by default. Both choices apply to future sends.
 
-- Only confirmed Plunder submissions create reminders. Sending still needs a sending-enabled test build, edit access and a configured sender. A scheduled draft starts tracking when accepted. A send confirmed through Check Sent also qualifies. Importing Sent mail from another client does not start tracking.
+- Only confirmed Plunder submissions create reminders. Sending requires edit access and a configured sender. A scheduled draft starts tracking when accepted. A send confirmed through Check Sent also qualifies. Importing Sent mail from another client does not start tracking.
 - Plunder tracks To and Cc separately, excluding configured sending identities. The plugin gets one recipient at a time, the sent subject and timing information. It never receives Bcc or the body. The list groups outstanding recipients under one message. SMTP uses the local Sent copy. Gmail and JMAP need their Sent header downloaded and included by sync policy.
 - A new reply must come from a tracked address in the same account, arrive after acceptance and reference the original Message-ID in In-Reply-To or References. A message already read on another device can qualify. The first import is ignored. A missing or rewritten Message-ID can prevent matching.
 - A manual reschedule replaces automatic tracking for that message. Marking complete closes it for all recipients. Turning off automation or changing the connection generation clears automatic tracking for the account. Manual reminders remain separate.
@@ -1037,9 +1098,12 @@ quiet hours still apply.
 Open an individual connected mailbox and choose **More → Smart folders…**.
 Give the search a name and enter literal text, enable **Unread only**, or use both.
 Choose **Preview** to count matches before saving. A plain search includes
-sender, subject, downloaded body, known filenames and indexed text. Use one
-prefix to narrow a query, for example `from:alex`, `subject:budget`, `body:agenda`,
-`file:invoice`, `type:pdf` or `content:Winter garden`. Sender and subject matches can
+sender, subject, downloaded body, known filenames and indexed text. Combine
+up to 16 conditions. Each must match. Supported fields include `from:alex`,
+`subject:budget`, `body:agenda`, `file:invoice`, `type:pdf`, `content:Winter garden`,
+`has:attachment`, `is:read`, `is:unread` and `is:starred`. Use double quotes
+to keep a phrase together. Saved searches appear under **Smart folders**
+in the sidebar. Sender and subject matches can
 alert immediately. For up to 24 hours after arrival, unlocked background
 checks can also alert when a cached body, filename or indexed attachment
 matches a folder that existed at arrival. Marking the message read or

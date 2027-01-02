@@ -7,6 +7,16 @@ Sheet {
     id: editor
     objectName: "draftEditor"
     property var files: []
+    property var originalFiles: null
+    property bool includingFiles: false
+    function includeOriginalFiles() {
+        if (!originalFiles?.files.length || !canUseProvider || conflict || app.locked || !app.visible) return
+        fileProblem = ""
+        pending = contents()
+        includingFiles = writing = writeLocal("attach-forward")
+        if (!writing) fileProblem = qsTr("Couldn’t add the original files. Try again.")
+        else body.forceActiveFocus()
+    }
     property bool externalEditing: false
     property string externalError: ""
     property int spellRequest: 0
@@ -74,6 +84,15 @@ Sheet {
         row.account === fromId && row.generation === connectedDraft.generation) : null
     readonly property var identities: sourceAccount?.identities ?? (sourceAccount?.sender ? [sourceAccount.sender] : [])
     readonly property string sender: identities.includes(selectedIdentity) ? selectedIdentity : ""
+    readonly property string senderHelp: {
+        if (!connectedDraft || sender || frozen) return ""
+        if (!sourceAccount || ["disconnected", "revoked"].includes(sourceAccount.status))
+            return qsTr("Reconnect this account in Preferences to send.")
+        if (identities.length) return qsTr("Choose a From address to send.")
+        if (!sourceAccount.writable) return qsTr("Read-only account. Allow edits in Preferences → Accounts to send.")
+        if (!sourceAccount.sendSetup) return qsTr("Sending is unavailable in this build.")
+        return qsTr("Preferences → Accounts → More → Set up sending")
+    }
     readonly property var writingSettings: connectedDraft ? app.providers.accounts.find(row =>
         row.account === fromId && row.generation === connectedDraft.generation)?.writing : null
     property int savedRevision: 0
@@ -105,7 +124,7 @@ Sheet {
         if (!visible || !connectedDraft || writing || saving || discarding || app.locked || !app.visible) return
         if (action === "dispatch" && senderInterrupted) return
         if ((action === "dispatch" || action === "check-send") && !sender) return
-        if (action === "queue" && (!canSave || !sender || conflict)) return
+        if (action === "queue" && (!canUseProvider || !sender || conflict || originalFiles)) return
         if (action === "queue" && writingSettings?.warn !== false && !files.length &&
                 /\battach(?:ed|ing|ments?)?\b/i.test(subject.text + " " + body.text.split("\n>").shift()) &&
                 confirmedContent !== contents() + JSON.stringify([at, repeatAt])) {
@@ -138,7 +157,7 @@ Sheet {
     property bool attaching: false
     property string fileProblem: ""
     function attach(path) {
-        if (!connectedDraft || !path || !canSave || app.locked || !app.visible || conflict) return
+        if (!connectedDraft || !path || !canUseProvider || app.locked || !app.visible || conflict) return
         fileProblem = ""
         attaching = true
         writing = writeLocal("attach", path)
@@ -160,7 +179,10 @@ Sheet {
     property bool expanded: false
     property string quoted: ""
     readonly property var reader: app.connectedMail.replyPane
-    readonly property bool inReader: replying && !expanded && !split && reader.visible &&
+    property string replyMessage: ""
+    readonly property bool atOriginalMessage: replying && replyMessage === app.connectedMail.openedId &&
+        fromId === app.connectedMail.openedAccount && connectedDraft?.generation === app.connectedMail.openedGeneration
+    readonly property bool inReader: atOriginalMessage && !expanded && !split && reader.visible &&
         reader.width >= 540 && reader.height >= 520
     function showQuote(below = false) {
         if (!quoted) return
@@ -171,7 +193,44 @@ Sheet {
         body.cursorPosition = cursor + prefix.length
         body.forceActiveFocus()
     }
-    readonly property bool canSave: visible && !externalEditing && !frozen && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.busy : app.ready || app.disconnected)
+    readonly property bool canSave: visible && !externalEditing && !frozen && !saving && !confirmDiscard.visible && (connectedDraft ? !writing && !app.providers.editBusy : app.ready || app.disconnected)
+    readonly property bool canUseProvider: !!connectedDraft && canSave && !app.providers.syncing
+    property bool minimized: false
+    readonly property bool active: visible || minimized
+    readonly property string draftTitle: subject.text.trim() || heading
+    property Item lastField: null
+    Connections {
+        target: editor.app
+        function onActiveFocusItemChanged() {
+            const item = editor.app.activeFocusItem
+            if (editor.visible && [recipient, cc, bcc, subject, body].includes(item))
+                editor.lastField = item
+        }
+    }
+    function minimize() {
+        if (!visible || frozen || saving || discarding || externalEditing || attaching || confirmDiscard.visible) return
+        // Keep this exact editor alive, including its undo stack and any
+        // checkpoint already in flight. Only dismiss the modal surface.
+        minimized = true
+        close()
+        app.restoreMailFocus()
+    }
+    function resume() {
+        if (!minimized) return
+        const previous = lastField
+        open()
+        minimized = false
+        const field = previous?.visible ? previous : body
+        field.forceActiveFocus(Qt.TabFocusReason)
+    }
+    component MinimizeButton: Tool {
+        objectName: visible ? "minimizeDraft" : ""
+        visible: !editor.frozen && !editor.externalEditing
+        iconOnly: true
+        glyph: "chevron-down"
+        text: qsTr("Minimize draft")
+        onClicked: editor.minimize()
+    }
     property bool saving: false
     property bool saveFailed: false
     property string recovery: ""
@@ -190,7 +249,7 @@ Sheet {
     Timer {
         interval: 500
         repeat: true
-        running: editor.visible && !editor.frozen && (editor.connectedDraft ? !editor.app.providers.busy && !editor.saveFailed : editor.app.ready) && !editor.saving && !editor.discarding
+        running: editor.active && !editor.frozen && (editor.connectedDraft ? !editor.app.providers.editBusy && !editor.saveFailed : editor.app.ready) && !editor.saving && !editor.discarding
             && !editor.writing && editor.recovery !== editor.wanted
         onTriggered: editor.checkpoint()
     }
@@ -209,13 +268,13 @@ Sheet {
     function writeLocal(action, path = "", now = false, scheduleAt = null, repeatAt = []) {
         const d = connectedDraft
         return app.providers.draft(fromId, {action, path, sender, now, scheduleAt, repeatAt, afterSend: nextAction.choice, copyFrom: d.copyFrom ?? "", generation: d.generation, id: d.id, revision: d.revision,
-            content: {format, files, identity: selectedIdentity, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
+            content: {format, files, forward: originalFiles || undefined, identity: selectedIdentity, recipient: recipient.text, cc: cc.text, bcc: bcc.text, subject: subject.text, body: body.text + quoted}})
     }
     Connections {
         target: editor.app.providers
         function onMailReady(operation, account, action, result, failure) {
             const d = editor.connectedDraft
-            if (!d || operation !== "draft" || account !== editor.fromId || !editor.visible) return
+            if (!d || operation !== "draft" || account !== editor.fromId || !editor.active) return
             if (!editor.writing && !editor.saving) return
             if (!failure) d.revision = result.revision
             if (["queue", "undo-send", "cancel-series", "dispatch", "check-send"].includes(action)) {
@@ -257,6 +316,24 @@ Sheet {
             // A stale revision no longer owns its checkpoint. Never discard a
             // newer window’s recovery copy when leaving this editor.
             if (editor.conflict) editor.recovery = ""
+            if (action === "attach-forward") {
+                editor.includingFiles = false
+                editor.writing = false
+                if (failure || result.added?.length !== editor.originalFiles.files.length) {
+                    if (!editor.conflict)
+                        editor.fileProblem = qsTr("Couldn’t add the original files. Check your connection and the 16 MiB limit.")
+                } else {
+                    // A download may outlast edits to the recipients or text.
+                    // Only acknowledge the snapshot that the worker stored.
+                    const unchanged = editor.contents() === editor.pending
+                    editor.files = editor.files.concat(result.added)
+                    editor.originalFiles = null
+                    editor.recovery = unchanged ? editor.contents() : editor.pending
+                }
+                editor.pending = ""
+                if (editor.discarding) editor.discard()
+                return
+            }
             if (action === "attach") {
                 editor.attaching = false
                 editor.writing = false
@@ -294,6 +371,7 @@ Sheet {
         providerCopy = draft?.copy ?? null
         const value = draft?.content
         files = value?.files ?? []
+        originalFiles = value?.forward ?? null
         fileProblem = ""
         connectedDraft = {generation, id: draft?.id ?? app.providers.draftId(), revision: draft?.revision ?? 0}
         saved = null
@@ -312,6 +390,7 @@ Sheet {
         showCc = !!cc.text
         showBcc = !!bcc.text
         replying = !!draft?.reply
+        replyMessage = replying ? app.connectedMail.openedId : ""
         expanded = false
         quoted = replying ? value.body : ""
         subject.text = value?.subject ?? ""
@@ -333,8 +412,8 @@ Sheet {
             const target = sender ? checkSent : cancelButton
             target.forceActiveFocus(Qt.TabFocusReason)
         }
-        else if (draft) { body.cursorPosition = 0; body.forceActiveFocus() }
-        else recipient.forceActiveFocus()
+        else if (!draft || (draft.seed && !draft.reply)) recipient.forceActiveFocus()
+        else { body.cursorPosition = 0; body.forceActiveFocus() }
     }
     function recoveryResult(ok) {
         writing = false
@@ -563,7 +642,7 @@ Sheet {
     property int draftId: 0
     // Keep the original for atomic comparison by the service, even after reconnect.
     property var saved: null
-    readonly property bool dirty: visible && original !== contents()
+    readonly property bool dirty: active && original !== contents()
     // Close the window, too, once the changes are discarded.
     property bool leaving: false
     property string heading
@@ -587,7 +666,7 @@ Sheet {
         Ink { Layout.preferredWidth: 56; muted: true; text: line.label }
     }
     function contents() {
-        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text + quoted, cc.text, bcc.text, files, selectedIdentity])
+        return JSON.stringify([format, fromId, recipient.text, subject.text, body.text + quoted, cc.text, bcc.text, files, selectedIdentity, originalFiles])
     }
     function cancel(leave = false) {
         if (externalEditing) return
@@ -604,6 +683,8 @@ Sheet {
         else discard()
     }
     onClosed: {
+        if (minimized) return
+        lastField = null
         compareEdit.close()
         snippets.close()
         snippetFeedback.reset()
@@ -616,6 +697,7 @@ Sheet {
         if (externalEditing) { externalEditing = false; app.formats.stopExternal() }
         externalError = ""
         replying = false
+        replyMessage = ""
         quoted = ""
         confirmDiscard.close()
         seconds = 0
@@ -624,6 +706,7 @@ Sheet {
         sendProblem = ""
         if (connectedDraft) {
             files = []
+            originalFiles = null
             fileProblem = ""
             choosingAccount = false
             selectedIdentity = ""
@@ -695,12 +778,18 @@ Sheet {
             autoRepeat: false
             onActivated: editor.app.commands.save.trigger()
         }
-        Ink {
+        RowLayout {
             visible: !editor.inReader
+            Layout.fillWidth: true
             Layout.preferredHeight: 55
             Layout.leftMargin: 16
-            styleName: "heading"
-            text: editor.heading
+            Layout.rightMargin: 8
+            Ink {
+                Layout.fillWidth: true
+                styleName: "heading"
+                text: editor.heading
+            }
+            MinimizeButton {}
         }
         Divider { visible: !editor.inReader }
         HeaderLine {
@@ -766,20 +855,21 @@ Sheet {
             Tool {
                 objectName: "draftCopy"
                 visible: !!editor.sourceAccount?.copySender && editor.savedRevision > 0 && !editor.frozen
-                enabled: editor.canSave && !editor.conflict && !editor.dirty && !editor.hasRecovery
+                enabled: editor.canUseProvider && !editor.originalFiles && !editor.conflict && !editor.dirty && !editor.hasRecovery
                     && editor.savedRevision === editor.connectedDraft?.revision
                 plain: true
                 text: qsTr("Provider copy…")
                 onClicked: copyReview.open()
             }
             Tool {
-                visible: editor.replying && !editor.split
+                visible: editor.atOriginalMessage && !editor.split
                 objectName: "expandReply"
                 plain: true
                 text: editor.inReader ? qsTr("Expand reply") : qsTr("Back to reader")
                 enabled: editor.inReader || (editor.reader.width >= 540 && editor.reader.height >= 520)
                 onClicked: { editor.expanded = !editor.expanded; body.forceActiveFocus() }
             }
+            MinimizeButton { visible: editor.inReader && !editor.frozen && !editor.externalEditing }
         }
         Divider {}
         HeaderLine {
@@ -873,7 +963,7 @@ Sheet {
                     placeholderTextColor: theme.colors["text-muted"]
                     // Tab moves between controls, as everywhere else.
                     KeyNavigation.priority: KeyNavigation.BeforeItem
-                    KeyNavigation.tab: cancelButton
+                    KeyNavigation.tab: editor.originalFiles ? (includeFiles.visible ? includeFiles : omitFiles) : cancelButton
                     KeyNavigation.backtab: subject
                 }
             }
@@ -892,6 +982,69 @@ Sheet {
                     font.pixelSize: editor.app.messageSize
                     color: theme.colors["text-primary"]
                     text: editor.visible && editor.split ? editor.app.formats.convert(body.text, editor.format, "preview") : ""
+                }
+            }
+        }
+        Rectangle {
+            visible: !!editor.originalFiles
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.preferredHeight: 46
+            color: "transparent"
+            radius: theme.assets.sizes["radius-md"]
+            border.color: theme.colors.divider
+            RowLayout {
+                anchors.fill: parent
+                anchors.leftMargin: 12
+                anchors.rightMargin: 4
+                spacing: 8
+                Glyph { name: "file" }
+                Ink {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    styleName: "ui-strong"
+                    id: originalNames
+                    readonly property var originals: editor.originalFiles?.files ?? []
+                    readonly property string names: originals.map(file => file.name).join(", ")
+                    text: !originals.length ? qsTr("Original files unknown")
+                        : originals.length === 1 ? names : qsTr("%1 files · %2").arg(originals.length).arg(names)
+                    elide: Text.ElideMiddle
+                    HoverHandler { id: fileHover }
+                    ToolTip {
+                        visible: originalNames.truncated && (fileHover.hovered || includeFiles.visualFocus || omitFiles.visualFocus)
+                        delay: 500
+                        contentItem: Ink { text: originalNames.names; wrapMode: Text.WrapAnywhere }
+                        width: Math.min(420, editor.width - 32)
+                    }
+                }
+                Ink {
+                    visible: editor.originalFiles?.files.length === 1 && editor.originalFiles.files[0].size != null
+                    muted: true
+                    styleName: "small"
+                    text: visible ? Qt.locale().formattedDataSize(editor.originalFiles.files[0].size) : ""
+                }
+                Tool {
+                    id: includeFiles
+                    objectName: "includeOriginalFiles"
+                    Accessible.description: originalNames.names
+                    visible: !!editor.originalFiles?.files.length
+                    enabled: editor.canUseProvider && !editor.conflict
+                    text: editor.includingFiles ? qsTr("Adding…") : qsTr("Include files")
+                    framed: true
+                    onClicked: editor.includeOriginalFiles()
+                }
+                Tool {
+                    id: omitFiles
+                    objectName: "omitOriginalFiles"
+                    enabled: !editor.includingFiles && !editor.externalEditing
+                    text: qsTr("Leave out")
+                    framed: true
+                    onClicked: {
+                        editor.originalFiles = null
+                        editor.fileProblem = ""
+                        body.forceActiveFocus()
+                    }
                 }
             }
         }
@@ -996,7 +1149,7 @@ Sheet {
                 glyph: "paperclip"
                 iconOnly: true
                 text: qsTr("Attach file…")
-                enabled: editor.canSave && !editor.conflict
+                enabled: editor.canUseProvider && !editor.conflict
                 onClicked: editor.attach(editor.app.providers.pickAttachment())
             }
             Tool {
@@ -1096,14 +1249,20 @@ Sheet {
                     : editor.fileProblem || (!editor.connectedDraft && editor.app.disconnected ? qsTr("Disconnected. Keep this draft open and reconnect.")
                     : editor.conflict ? qsTr("Draft or account changed. Save a copy or keep this window open.")
                     : editor.saveFailed ? qsTr("Couldn’t save. Your draft is still open.")
+                    : editor.includingFiles ? qsTr("Adding original files…")
                     : editor.saving || editor.writing ? qsTr("Saving…")
-                    : editor.dirty && editor.recovery === editor.wanted ? qsTr("Recovery copy saved")
+                    : editor.originalFiles && !editor.originalFiles.files.length ? qsTr("Check for files in the original message or leave them out.")
+                    : editor.originalFiles ? qsTr("Review original files before sending.")
+                    : editor.sender && editor.app.providers.syncing ? qsTr("You can save this draft. Sending waits for sync to finish.")
+                    : editor.dirty && editor.recovery === editor.wanted ? (editor.senderHelp ?
+                        qsTr("Recovery copy saved. %1").arg(editor.senderHelp) : qsTr("Recovery copy saved"))
+                    : editor.senderHelp ? editor.senderHelp
                     : editor.sender ? qsTr("From %1").arg(editor.sender)
                     : qsTr("Drafts stay on this device. No mail will be sent.")))
             }
             Tool {
                 objectName: "deleteLocalDraft"
-                enabled: !editor.externalEditing
+                enabled: editor.canUseProvider
                 visible: !editor.frozen && !!editor.connectedDraft?.revision && !editor.dirty && !editor.writing && !editor.conflict
                 iconOnly: true
                 glyph: "trash-2"
@@ -1151,15 +1310,18 @@ Sheet {
             Tool {
                 id: sendButton
                 objectName: "sendConnected"
-                visible: !!editor.sender && !editor.frozen
-                enabled: editor.canSave && !editor.conflict && !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
-                primary: true
+                visible: !!editor.connectedDraft && !editor.frozen
+                enabled: !!editor.sender && editor.canUseProvider && !editor.originalFiles && !editor.conflict &&
+                    !!recipient.text.trim() && !!subject.text.trim() && !!body.text.trim()
+                Accessible.description: editor.senderHelp
+                primary: !!editor.sender
+                framed: !editor.sender
                 glyph: "send"
                 text: qsTr("Send")
                 onClicked: editor.sendAction("queue")
             }
             Tool {
-                visible: sendButton.visible
+                visible: sendButton.visible && !!editor.sender
                 enabled: sendButton.enabled
                 objectName: "scheduleSend"
                 glyph: "chevron-down"
@@ -1440,7 +1602,7 @@ Sheet {
                     objectName: "confirmCopy"
                     primary: true
                     text: copyReview.checking ? qsTr("Check copy") : qsTr("Create copy")
-                    enabled: !copyReview.pending && editor.canSave && !editor.dirty && !editor.conflict
+                    enabled: !copyReview.pending && editor.canUseProvider && !editor.dirty && !editor.conflict
                         && !!editor.sourceAccount?.copySender && (copyReview.checking || copyReview.complete)
                     onClicked: {
                         const d = editor.connectedDraft

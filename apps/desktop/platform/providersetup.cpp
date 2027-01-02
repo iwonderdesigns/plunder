@@ -39,6 +39,9 @@ ProviderSetup::ProviderSetup(QString profile, QString executable, ReaderMode mod
   auto syncEnv = env;
   syncEnv.insert("PLUNDER_DESKTOP_PROGRESS", "1");
   syncProcess.setProcessEnvironment(syncEnv);
+  viewDrain.setSingleShot(true);
+  viewDrain.setInterval(500);
+  connect(&viewDrain, &QTimer::timeout, this, &ProviderSetup::drainViews);
   editIdle.setSingleShot(true);
   editIdle.setInterval(60000);
   connect(&editIdle, &QTimer::timeout, this, &ProviderSetup::closeWriter);
@@ -289,20 +292,29 @@ QString ProviderSetup::draftId() const {
 }
 
 bool ProviderSetup::draft(const QString &account, const QVariantMap &input) {
-  if (busy() || account.isEmpty() || (account == "*" && input.value("action").toString() != "list"))
+  const auto action = input.value("action").toString();
+  const bool local = action == "checkpoint" || action == "save" || action == "discard";
+  if (editBusy() || (syncing() && !local) || account.isEmpty() || (account == "*" && action != "list"))
     return false;
-  request = {"draft", account, input.value("action").toString(), input.value("id").toString()};
-  start({"provider", "draft", account},
+  request = {"draft", account, action, input.value("id").toString()};
+  QStringList args{"provider", "draft", account};
+  if (local) args.append("--local");
+  start(args,
         QJsonDocument(QJsonObject::fromVariantMap(input)).toJson(QJsonDocument::Compact));
   return true;
 }
 
 // Use the writer slot, leaving the reader pipe free for navigation.
 bool ProviderSetup::markViewed(const QString &account, const QString &generation, const QString &id) {
-  if (busy() || account.isEmpty() || generation.isEmpty() || id.isEmpty()) return false;
+  if ((readerMode == ReaderMode::Persistent ? writerBusy() : busy()) ||
+      account.isEmpty() || generation.isEmpty() || id.isEmpty()) return false;
   viewAccount = account;
   viewGeneration = generation;
   marking = true;
+  if (readerMode == ReaderMode::Persistent) {
+    sendWriterFrame("viewed", account, {{"generation", generation}, {"id", id}}, 0);
+    return true;
+  }
   emit changed();
   viewProcess.start(program, {"provider", "viewed", account});
   viewProcess.write(QJsonDocument(QJsonObject{{"generation", generation}, {"id", id}}).toJson(QJsonDocument::Compact));
@@ -325,7 +337,18 @@ static QString providerFailure(const QByteArray &err) {
 
 void ProviderSetup::finishView(bool success) {
   const auto result = QJsonDocument::fromJson(viewProcess.readAllStandardOutput()).object();
-  const auto err = viewProcess.readAllStandardError();
+  viewResult(success, result, viewProcess.readAllStandardError());
+}
+
+void ProviderSetup::drainViews() {
+  if (pendingViews.isEmpty()) return;
+  if (writerBusy()) { viewDrain.start(); return; }
+  const auto owner = pendingViews.firstKey();
+  const auto generation = pendingViews.take(owner);
+  sendWriterFrame("flush-views", owner, {{"generation", generation}}, 0);
+}
+
+void ProviderSetup::viewResult(bool success, const QJsonObject &result, const QByteArray &err) {
   success = success && result["generation"].toString() == viewGeneration &&
             result["badges"].isObject() && result["unread"].isDouble();
   if (success) {
@@ -337,6 +360,10 @@ void ProviderSetup::finishView(bool success) {
       counts["inboxUnread"] = result["badges"].toObject()["inbox"].toInt();
       row = counts;
     }
+  }
+  if (success && readerMode == ReaderMode::Persistent && editProcess && !editProcess->property("retiring").toBool()) {
+    pendingViews.insert(viewAccount, viewGeneration);
+    viewDrain.start();
   }
   marking = false;
   emit viewSaved(success ? QString{} : providerFailure(err));
@@ -351,6 +378,8 @@ void ProviderSetup::closeReader() {
 }
 
 void ProviderSetup::closeWriter() {
+  viewDrain.stop();
+  pendingViews.clear();
   editIdle.stop();
   if (!editProcess) return;
   if (writing) { editProcess->setProperty("retiring", true); editProcess->closeWriteChannel(); }
@@ -426,6 +455,19 @@ void ProviderSetup::finishEdits(bool success) {
   const auto owner = editAccount;
   const auto version = editGeneration;
   const auto method = editMethod;
+  if (method == "viewed") {
+    writing = false;
+    viewResult(success, result, err);
+    return;
+  }
+  if (method == "flush-views") {
+    writing = false;
+    if (success && editProcess && result["generation"].toString() == version && result["more"].toBool())
+      pendingViews.insert(owner, version);
+    if (!pendingViews.isEmpty()) viewDrain.start();
+    emit changed();
+    return;
+  }
   const bool valid = result["generation"].toString() == version &&
       (result.value("updated").toInt() == editCount || (method == "local-label" && editCount == 1 && !result.contains("updated")));
   result["confirmedIndexes"] = QJsonArray::fromVariantList(editIndexes);
@@ -439,7 +481,12 @@ bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   if (writerBusy() || account.isEmpty() || account == "*") return false;
   const int count = change.contains("ids") ? change.value("ids").toList().size() : 1;
   if (count < 1 || count > 100) return false;
-  editMethod = change.contains("label") ? "local-label" : "edit";
+  sendWriterFrame(change.contains("label") ? "local-label" : "edit", account, change, count);
+  return true;
+}
+
+void ProviderSetup::sendWriterFrame(const QString &method, const QString &account, const QVariantMap &change, int count) {
+  editMethod = method;
   editAccount = account;
   editGeneration = change.value("generation").toString();
   editCount = count;
@@ -449,7 +496,7 @@ bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
   emit changed();
   editIdle.stop();
   if (!editProcess) startWriter();
-  if (!editProcess) return true;
+  if (!editProcess) return;
   const auto input = QJsonObject::fromVariantMap(change);
   if (readerMode == ReaderMode::Persistent) {
     const QJsonObject frame{{"account",account},{"method",editMethod},{"input",input}};
@@ -458,7 +505,6 @@ bool ProviderSetup::edit(const QString &account, const QVariantMap &change) {
     editProcess->write(QJsonDocument(input).toJson(QJsonDocument::Compact));
     editProcess->closeWriteChannel();
   }
-  return true;
 }
 
 QString ProviderSetup::pickAttachment() {

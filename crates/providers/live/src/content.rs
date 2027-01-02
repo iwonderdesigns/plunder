@@ -1,5 +1,5 @@
 use super::*;
-use auth::GMAIL;
+
 use base64::{
     Engine,
     engine::general_purpose::{URL_SAFE, URL_SAFE_NO_PAD},
@@ -50,7 +50,16 @@ fn file(files: &mut Vec<Value>, name: Option<&str>, size: Option<u64>) {
 }
 fn gmail_files(v: &Value, files: &mut Vec<Value>) {
     if v["filename"].as_str().is_some_and(|n| !n.is_empty()) {
+        if files.len() >= 128 {
+            return;
+        }
         file(files, v["filename"].as_str(), v["body"]["size"].as_u64());
+        if let Some(token) = v["body"]["attachmentId"]
+            .as_str()
+            .filter(|t| safe_id(t).is_ok())
+        {
+            files.last_mut().unwrap()["_ref"] = json!({"gmail":token});
+        }
     } else {
         for sub in v["parts"].as_array().into_iter().flatten() {
             gmail_files(sub, files);
@@ -284,7 +293,154 @@ fn with_alternative(
     primary
 }
 
+fn imap_section<T: Read + io::Write>(
+    c: &mut imap::Session<T>,
+    uid: u32,
+    path: Vec<u32>,
+    encoding: &str,
+    size: usize,
+) -> Result<Vec<u8>> {
+    if path.is_empty()
+        || path.contains(&0)
+        || path.len() > 128
+        || size > LIMIT
+        || !matches!(encoding, "binary" | "base64" | "quoted-printable")
+    {
+        return Err(Error::Invalid);
+    }
+    let number = path
+        .iter()
+        .map(u32::to_string)
+        .collect::<Vec<_>>()
+        .join(".");
+    let mut bytes = Vec::with_capacity(size);
+    let section = SectionPath::Part(path, None);
+    while bytes.len() < size {
+        let offset = bytes.len();
+        let count = (size - offset).min(256 * 1024);
+        connections::count("section", 1);
+        let fetched = c
+            .uid_fetch(
+                uid.to_string(),
+                format!("(UID BODY.PEEK[{number}]<{offset}.{count}>)"),
+            )
+            .map_err(offline)?;
+        let chunk = fetched
+            .iter()
+            .find(|f| f.uid == Some(uid))
+            .and_then(|f| f.section(&section))
+            .ok_or(Error::Missing)?;
+        if chunk.is_empty() || chunk.len() > count {
+            return Err(Error::Invalid);
+        }
+        bytes.extend_from_slice(chunk);
+        eprintln!("{}", json!({"receivedBytes":bytes.len(),"totalBytes":size}));
+    }
+    let mut raw = format!("Content-Transfer-Encoding: {encoding}\r\n\r\n").into_bytes();
+    raw.extend(bytes);
+    mailparse::parse_mail(&raw)
+        .map_err(invalid)?
+        .get_body_raw()
+        .map_err(invalid)
+}
+
+fn jmap_args(ids: &[&str], body: bool, html_only: bool) -> Value {
+    let mut args = json!({"ids":ids,"properties":["id","textBody","htmlBody","attachments"]});
+    if body {
+        args["properties"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!("bodyValues"));
+        args["fetchHTMLBodyValues"] = json!(true);
+        args["fetchTextBodyValues"] = json!(!html_only);
+        args["maxBodyValueBytes"] = json!(plunder_mail::reader::MAX_SOURCE);
+    }
+    args
+}
+
+fn jmap_content(
+    (w, url, a): (&auth::Web, &str, &str),
+    m: &Value,
+    part: usize,
+    files: &mut Vec<Value>,
+    html: &mut HtmlBody,
+    html_only: bool,
+) -> Result<Vec<u8>> {
+    let body = part == 0;
+    for att in m["attachments"].as_array().into_iter().flatten().take(128) {
+        file(files, att["name"].as_str(), att["size"].as_u64());
+        if let Some(token) = att["blobId"].as_str().filter(|t| safe_id(t).is_ok()) {
+            files.last_mut().unwrap()["_ref"] = json!({"jmap":token});
+        }
+    }
+    let alternative = jmap_html(m);
+    let fetch = |part: &Value| {
+        if body && let Some(bytes) = jmap_value(m, part) {
+            return Ok(bytes);
+        }
+        w.blob(url, a, field(part, "blobId")?)
+    };
+    if html_only {
+        *html = HtmlBody::Only;
+        return alternative.map_or_else(|| Ok(vec![]), fetch);
+    }
+    let p = if body {
+        let Some(data) = m["textBody"]
+            .as_array()
+            .and_then(|xs| xs.iter().find(|p| p["type"] == "text/plain"))
+            .or(alternative)
+        else {
+            return no_body(files);
+        };
+        if data["type"] == "text/html" {
+            *html = HtmlBody::Only;
+        }
+        data
+    } else {
+        &m["attachments"][part - 1]
+    };
+    let primary = fetch(p);
+    if body
+        && matches!(&primary, Ok(_) | Err(Error::Missing))
+        && matches!(html, HtmlBody::Absent)
+        && let Some(alt) = alternative
+        && alt["size"].as_u64().unwrap_or(0) <= plunder_mail::reader::MAX_SOURCE as u64
+        && let Ok(data) = fetch(alt)
+    {
+        return with_alternative(primary, html, data);
+    }
+    primary
+}
+
 impl<T: Read + io::Write> Session<T> {
+    fn referenced(&mut self, id: &str, r: &Value) -> Result<Vec<u8>> {
+        match self {
+            Self::Gmail(w) => {
+                let token = safe_id(field(r, "gmail")?)?;
+                let reply = w.attachment(&format!(
+                    "{}/messages/{}/attachments/{token}",
+                    w.gmail_base(),
+                    safe_id(id)?
+                ))?;
+                let data = field(&reply, "data")?;
+                URL_SAFE
+                    .decode(data)
+                    .or_else(|_| URL_SAFE_NO_PAD.decode(data))
+                    .map_err(invalid)
+            }
+            Self::Jmap(w, url, a) => w.blob(url, a, safe_id(field(r, "jmap")?)?),
+            Self::Imap(c, epoch, folder, ..) => {
+                let uid = pages::imap_uid(id, folder, *epoch)?;
+                imap_section(
+                    c,
+                    uid,
+                    serde_json::from_value(r["section"].clone()).map_err(invalid)?,
+                    field(r, "encoding")?,
+                    r["length"].as_u64().ok_or(Error::Invalid)? as usize,
+                )
+            }
+        }
+    }
     fn content(
         &mut self,
         id: &str,
@@ -297,7 +453,7 @@ impl<T: Read + io::Write> Session<T> {
         let body = part == 0;
         match self {
             Self::Gmail(w) => {
-                let url = format!("{GMAIL}/messages/{}", safe_id(id)?);
+                let url = format!("{}/messages/{}", w.gmail_base(), safe_id(id)?);
                 let m = w.get(&format!("{url}?format=full"))?;
                 if m["id"] != id {
                     return Err(Error::Invalid);
@@ -349,65 +505,17 @@ impl<T: Read + io::Write> Session<T> {
                 primary
             }
             Self::Jmap(w, url, a) => {
-                let mut args =
-                    json!({"ids":[id],"properties":["id","textBody","htmlBody","attachments"]});
-                if body {
-                    args["properties"]
-                        .as_array_mut()
-                        .unwrap()
-                        .push(json!("bodyValues"));
-                    args["fetchHTMLBodyValues"] = json!(true);
-                    args["fetchTextBodyValues"] = json!(!html_only);
-                    args["maxBodyValueBytes"] = json!(plunder_mail::reader::MAX_SOURCE);
-                }
+                let args = jmap_args(&[id], body, html_only);
                 let v = w.call(url, a, "Email/get", args)?;
                 let m = &v["list"][0];
                 if m["id"] != id {
                     return Err(Error::Missing);
                 }
-                for att in m["attachments"].as_array().into_iter().flatten() {
-                    file(files, att["name"].as_str(), att["size"].as_u64());
-                }
-                let alternative = jmap_html(m);
-                let fetch = |part: &Value| {
-                    if body && let Some(bytes) = jmap_value(m, part) {
-                        return Ok(bytes);
-                    }
-                    w.blob(url, a, field(part, "blobId")?)
-                };
-                if html_only {
-                    *html = HtmlBody::Only;
-                    return alternative.map_or_else(|| Ok(vec![]), fetch);
-                }
-                let p = if body {
-                    let Some(data) = m["textBody"]
-                        .as_array()
-                        .and_then(|xs| xs.iter().find(|p| p["type"] == "text/plain"))
-                        .or(alternative)
-                    else {
-                        return no_body(files);
-                    };
-                    if data["type"] == "text/html" {
-                        *html = HtmlBody::Only;
-                    }
-                    data
-                } else {
-                    &m["attachments"][part - 1]
-                };
-                let primary = fetch(p);
-                if body
-                    && matches!(&primary, Ok(_) | Err(Error::Missing))
-                    && matches!(html, HtmlBody::Absent)
-                    && let Some(alt) = alternative
-                    && alt["size"].as_u64().unwrap_or(0) <= plunder_mail::reader::MAX_SOURCE as u64
-                    && let Ok(data) = fetch(alt)
-                {
-                    return with_alternative(primary, html, data);
-                }
-                primary
+                jmap_content((w, url, a), m, part, files, html, html_only)
             }
-            Self::Imap(c, epoch, folder) => {
+            Self::Imap(c, epoch, folder, ..) => {
                 let uid = pages::imap_uid(id, folder, *epoch)?;
+                connections::count("structure", 1);
                 let fetched = c
                     .uid_fetch(uid.to_string(), "(UID BODYSTRUCTURE)")
                     .map_err(offline)?;
@@ -418,6 +526,16 @@ impl<T: Read + io::Write> Session<T> {
                     .ok_or(Error::Missing)?;
                 let mut path = vec![];
                 imap_files(b, files, legacy);
+                if body {
+                    for (index, file) in files.iter_mut().enumerate() {
+                        let mut section = Vec::new();
+                        if let Ok(Some((enc, len))) =
+                            imap_part(b, &mut (index + 1), ImapKind::File, &mut section, legacy)
+                        {
+                            file["_ref"] = json!({"section":section,"encoding":enc,"length":len});
+                        }
+                    }
+                }
                 let (encoding, size) = match imap_part(
                     b,
                     &mut part,
@@ -443,43 +561,9 @@ impl<T: Read + io::Write> Session<T> {
                     }
                     _ => return Err(Error::Missing),
                 };
-                let mut download =
-                    |path: Vec<u32>, encoding: &str, size: usize| -> Result<Vec<u8>> {
-                        let number = path
-                            .iter()
-                            .map(u32::to_string)
-                            .collect::<Vec<_>>()
-                            .join(".");
-                        let mut bytes = Vec::with_capacity(size);
-                        let section = SectionPath::Part(path, None);
-                        while bytes.len() < size {
-                            let offset = bytes.len();
-                            let count = (size - offset).min(256 * 1024);
-                            let fetched = c
-                                .uid_fetch(
-                                    uid.to_string(),
-                                    format!("(UID BODY.PEEK[{number}]<{offset}.{count}>)"),
-                                )
-                                .map_err(offline)?;
-                            let chunk = fetched
-                                .iter()
-                                .find(|f| f.uid == Some(uid))
-                                .and_then(|f| f.section(&section))
-                                .ok_or(Error::Missing)?;
-                            if chunk.is_empty() || chunk.len() > count {
-                                return Err(Error::Invalid);
-                            }
-                            bytes.extend_from_slice(chunk);
-                            eprintln!("{}", json!({"receivedBytes":bytes.len(),"totalBytes":size}));
-                        }
-                        let mut raw =
-                            format!("Content-Transfer-Encoding: {encoding}\r\n\r\n").into_bytes();
-                        raw.extend(bytes);
-                        mailparse::parse_mail(&raw)
-                            .map_err(invalid)?
-                            .get_body_raw()
-                            .map_err(invalid)
-                    };
+                let mut download = |path: Vec<u32>, encoding: &str, size: usize| {
+                    imap_section(c, uid, path, encoding, size)
+                };
                 if html_only {
                     return download(path, encoding, size);
                 }
@@ -500,7 +584,75 @@ impl<T: Read + io::Write> Session<T> {
         }
     }
 }
+// Only an opaque digest with an encrypted random salt reaches the filesystem.
+// Background work skips busy parts. Foreground reads recheck after acquiring.
+struct Download {
+    file: std::fs::File,
+    path: std::path::PathBuf,
+}
+impl Drop for Download {
+    fn drop(&mut self) {
+        use std::os::unix::fs::MetadataExt;
+        if let (Ok(open), Ok(path)) = (self.file.metadata(), self.path.symlink_metadata())
+            && open.ino() == path.ino()
+        {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+fn split_refs(files: &mut [Value]) -> Vec<Value> {
+    files
+        .iter_mut()
+        .map(|file| {
+            file.as_object_mut()
+                .and_then(|o| o.remove("_ref"))
+                .unwrap_or(Value::Null)
+        })
+        .collect()
+}
+
 impl Profile {
+    fn download_lock(
+        &self,
+        a: &str,
+        id: &str,
+        part: usize,
+        foreground: bool,
+    ) -> Result<Option<Download>> {
+        use sha2::{Digest, Sha256};
+        use std::os::unix::fs::OpenOptionsExt;
+        if self.namespace.is_empty() {
+            return Ok(None);
+        }
+        self.db
+            .execute("INSERT OR IGNORE INTO download_keys(a) VALUES(?)", [a])?;
+        let salt: Vec<u8> =
+            self.db
+                .query_row("SELECT salt FROM download_keys WHERE a=?", [a], |r| {
+                    r.get(0)
+                })?;
+        let hash = Sha256::new()
+            .chain_update(salt)
+            .chain_update(id)
+            .chain_update(part.to_be_bytes())
+            .finalize();
+        let path = Path::new(&self.namespace).join(format!("download-{hash:x}"));
+        let file = std::fs::File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .mode(0o600)
+            .open(&path)
+            .map_err(storage)?;
+        if foreground {
+            file.lock().map_err(storage)?
+        } else if file.try_lock().is_err() {
+            return Ok(None);
+        }
+        Ok(Some(Download { file, path }))
+    }
+
     pub fn cached(&self, a: &str, id: &str, part: usize) -> Result<Option<Vec<u8>>> {
         Ok(self
             .db
@@ -531,6 +683,14 @@ impl Profile {
     ) -> Result<Vec<u8>> {
         let cached = self.cached(a, id, part)?;
         if !refresh && let Some(data) = cached {
+            connections::cache_hit(self, a);
+            return Ok(data);
+        }
+        let _download = self.download_lock(a, id, part, true)?;
+        if !refresh
+            && _download.is_some()
+            && let Some(data) = self.cached(a, id, part)?
+        {
             return Ok(data);
         }
         let html_only = refresh && part == 0 && cached.is_some();
@@ -551,9 +711,46 @@ impl Profile {
             let result = connect().content(id, part, &mut files, &mut html, legacy, false);
             return self.cache_download(a, id, part, files, html, result);
         }
+        let expected = if part > 0 {
+            self.manifest(a, id)?.0[part - 1].clone()
+        } else {
+            Value::Null
+        };
+        let reference = if !expected.is_null() {
+            let refs:Option<String>=self.db.query_row(
+                "SELECT refs FROM part_refs JOIN connections USING(a,generation) WHERE a=? AND id=?",
+                params![a,id],|r|r.get(0)).optional()?;
+            refs.and_then(|v| serde_json::from_str::<Value>(&v).ok())
+                .map(|v| v[part - 1].clone())
+                .unwrap_or_default()
+        } else {
+            Value::Null
+        };
         let result = self.online(a, connections::Operation::Download, |s| {
             s.select_message(id, false)?;
-            s.content(id, part, &mut files, &mut html, legacy, html_only)
+            if !reference.is_null() {
+                match s.referenced(id, &reference) {
+                    Ok(data)
+                        if reference.get("section").is_some()
+                            || expected["size"]
+                                .as_u64()
+                                .is_none_or(|n| n == data.len() as u64) =>
+                    {
+                        return Ok(data);
+                    }
+                    Ok(_) | Err(Error::Missing | Error::Invalid) => (),
+                    Err(e) => return Err(e),
+                }
+            }
+            let data = s.content(id, part, &mut files, &mut html, legacy, html_only)?;
+            if !expected.is_null() {
+                let mut actual = files.get(part - 1).cloned().ok_or(Error::Missing)?;
+                actual.as_object_mut().ok_or(Error::Invalid)?.remove("_ref");
+                if actual != expected {
+                    return Err(Error::Stale);
+                }
+            }
+            Ok(data)
         });
         if html_only && let Some(plain) = cached {
             self.cache_html(a, id, &files, &result?)?;
@@ -564,6 +761,8 @@ impl Profile {
     // A refresh must not depend on a second successful plain-text fetch or
     // renumber files in an existing manifest.
     fn cache_html(&self, a: &str, id: &str, files: &[Value], bytes: &[u8]) -> Result<()> {
+        let mut files = files.to_vec();
+        split_refs(&mut files);
         let document = sanitized(bytes);
         let tx = self.db.unchecked_transaction()?;
         tx.execute(
@@ -584,34 +783,77 @@ impl Profile {
         session: &mut Session<T>,
     ) -> Result<()> {
         let start = std::time::Instant::now();
-        for _ in 0..12 {
+        let ids=self.db.prepare("SELECT id FROM inbox_bodies WHERE a=? AND bytes IS NULL AND expires>unixepoch() ORDER BY received DESC LIMIT 12")?
+            .query_map([a],|r|r.get(0))?.collect::<rusqlite::Result<Vec<String>>>()?;
+        let size = match session {
+            Session::Jmap(w, ..) => w.limits.get.min(4),
+            _ => 1,
+        };
+        for group in ids.chunks(size) {
             if start.elapsed() >= std::time::Duration::from_secs(3) {
                 break;
             }
-            let id: Option<String> = self.db.query_row(
-                "SELECT id FROM inbox_bodies WHERE a=? AND bytes IS NULL AND expires>unixepoch()
-                 ORDER BY received DESC LIMIT 1", [a], |r| r.get(0)).optional()?;
-            let Some(id) = id else { break };
-            let mut files = vec![];
-            let mut html = HtmlBody::Absent;
-            let result = session.content(
-                &id,
-                0,
-                &mut files,
-                &mut html,
-                self.legacy_parts(a, &id, 0)?,
-                false,
-            );
-            match self.store_download(a, &id, None, files, html, result) {
-                Ok(_) => (),
-                Err(Error::Invalid | Error::Missing) => {
-                    // An oversized or unavailable body must not block the queue.
-                    self.db.execute(
-                        "DELETE FROM inbox_bodies WHERE a=? AND id=? AND bytes IS NULL",
-                        params![a, id],
-                    )?;
+            let mut work = Vec::new();
+            for id in group {
+                let guard = self.download_lock(a, id, 0, false)?;
+                if guard.is_none() && !self.namespace.is_empty() {
+                    continue;
                 }
-                Err(e) => return Err(e),
+                if self.cached(a, id, 0)?.is_none() {
+                    work.push((id.as_str(), guard))
+                }
+            }
+            if work.is_empty() {
+                continue;
+            }
+            let response = if let Session::Jmap(w, url, account) = session {
+                let ids = work.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+                Some(w.call(url, account, "Email/get", jmap_args(&ids, true, false))?)
+            } else {
+                None
+            };
+            for (id, _guard) in work {
+                let mut files = vec![];
+                let mut html = HtmlBody::Absent;
+                let result =
+                    if let (Session::Jmap(w, url, account), Some(v)) = (&mut *session, &response) {
+                        match v["list"]
+                            .as_array()
+                            .ok_or(Error::Invalid)?
+                            .iter()
+                            .find(|m| m["id"] == id)
+                        {
+                            Some(m) => {
+                                jmap_content((w, url, account), m, 0, &mut files, &mut html, false)
+                            }
+                            None if v["notFound"]
+                                .as_array()
+                                .is_some_and(|list| list.iter().any(|v| v == id)) =>
+                            {
+                                Err(Error::Missing)
+                            }
+                            None => return Err(Error::Invalid),
+                        }
+                    } else {
+                        session.content(
+                            id,
+                            0,
+                            &mut files,
+                            &mut html,
+                            self.legacy_parts(a, id, 0)?,
+                            false,
+                        )
+                    };
+                match self.store_download(a, id, None, files, html, result) {
+                    Ok(_) => (),
+                    Err(Error::Invalid | Error::Missing) => {
+                        self.db.execute(
+                            "DELETE FROM inbox_bodies WHERE a=? AND id=? AND bytes IS NULL",
+                            params![a, id],
+                        )?;
+                    }
+                    Err(e) => return Err(e),
+                }
             }
         }
         Ok(())
@@ -638,6 +880,8 @@ impl Profile {
         source: HtmlBody,
         result: Result<Vec<u8>>,
     ) -> Result<Vec<u8>> {
+        let mut files = files;
+        let refs = split_refs(&mut files);
         let part = requested.unwrap_or(0);
         let d = result?;
         let html = matches!(source, HtmlBody::Only);
@@ -694,6 +938,10 @@ impl Profile {
                 params![a, id, json!(files).to_string(), html],
             )?;
         }
+        if refs.iter().any(|v| !v.is_null()) {
+            tx.execute("INSERT OR REPLACE INTO part_refs SELECT a,id,generation,? FROM manifests JOIN connections USING(a) WHERE a=? AND id=? AND files=?",
+                params![json!(refs).to_string(),a,id,json!(files).to_string()])?;
+        }
         tx.execute(
             "INSERT OR REPLACE INTO parts VALUES(?,?,?,?)",
             params![a, id, part, d],
@@ -718,7 +966,7 @@ impl Profile {
             .map(|s| serde_json::from_str(&s).map_err(storage))
             .transpose()
     }
-    fn manifest(&self, a: &str, id: &str) -> Result<(Value, bool)> {
+    pub(super) fn manifest(&self, a: &str, id: &str) -> Result<(Value, bool)> {
         let row: Option<(String, bool)> = self
             .db
             .query_row(
@@ -1142,4 +1390,41 @@ fn late_prefetch_preserves_opened_body_and_disabling_removes_it() {
     p.configure("a", r#"{"bodyDays":0}"#).unwrap();
     assert!(p.cached("a", "same", 0).unwrap().is_none());
     assert!(p.document("a", "same").unwrap().is_none());
+}
+
+#[test]
+fn held_download_only_blocks_the_same_message_part() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("readonly.sqlite");
+    let open =
+        || Profile::open_keyed(&path, dir.path().to_str().unwrap().into(), &[4; 32]).unwrap();
+    let p = open();
+    p.db.execute_batch(
+        r#"INSERT INTO accounts VALUES('a','"Gmail"','lab','connected');
+        INSERT INTO headers VALUES('a','one',1,'','',1,'[]');
+        INSERT INTO headers VALUES('a','two',1,'','',1,'[]');"#,
+    )
+    .unwrap();
+    let reader = open();
+    let held = p.download_lock("a", "one", 0, false).unwrap().unwrap();
+    assert!(
+        reader
+            .download_lock("a", "one", 0, false)
+            .unwrap()
+            .is_none()
+    );
+    assert!(reader.download_lock("a", "two", 0, true).unwrap().is_some());
+    assert!(reader.download_lock("a", "one", 1, true).unwrap().is_some());
+    std::thread::scope(|scope| {
+        let (start, ready) = std::sync::mpsc::channel();
+        let task = scope.spawn(move || {
+            start.send(()).unwrap();
+            reader.part_bytes("a", "one", 0, false)
+        });
+        ready.recv().unwrap();
+        p.db.execute("INSERT INTO parts VALUES('a','one',0,x'6869')", [])
+            .unwrap();
+        drop(held);
+        assert_eq!(task.join().unwrap().unwrap(), b"hi");
+    });
 }

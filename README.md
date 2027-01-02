@@ -2,7 +2,7 @@
 
 Plunder is an open-source desktop email client in development for macOS and Linux, with a focus on Omarchy. The design pairs a keyboard-driven inbox with a TypeScript plugin SDK.
 
-This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. Without connections, the desktop opens sample mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Read and edit** or **Read-only** before sign-in. Connected accounts replace the samples in the main window. While Plunder is unlocked, the local service imports recent headers automatically and checks for mail about every five minutes, even after the last window closes. It caches new inbox bodies for up to seven days from receipt, clearing automatic copies on archive or deletion. Choose **More → Sync settings** to adjust offline days, change the interval or switch an account to manual sync. Existing read-only connections need [explicit authorization](docs/read-only-alpha.md#editing-a-connected-mailbox) for edits. Encrypted local drafts work with either permission. The standard build saves drafts locally. [Controlled sending](docs/read-only-alpha.md#controlled-sending) requires a separate debug build and account setup.
+This repository contains a Qt Quick desktop app, a mail CLI, a local Rust service and a plugin developer CLI. Without connections, the desktop opens sample mail. **Preferences → Accounts → Add account** connects [controlled test accounts](docs/read-only-alpha.md). Choose **Read and edit** or **Read-only** before sign-in. Connected accounts replace the samples in the main window. While Plunder is unlocked, the local service imports recent headers automatically and checks for mail about every five minutes, even after the last window closes. It caches new inbox bodies for up to seven days from receipt, clearing automatic copies on archive or deletion. Choose **More → Sync settings** to adjust offline days, change the interval or switch an account to manual sync. Existing read-only connections need [explicit authorization](docs/read-only-alpha.md#editing-a-connected-mailbox) for edits. Encrypted local drafts work with either permission. In Release builds, [set up sending](docs/read-only-alpha.md#controlled-sending) for each writable account under **Preferences → Accounts → More → Set up sending**.
 
 - [User guide](#run-the-website) · Explore the sample inbox, shortcuts and test account setup.
 - [Implementation milestones](MILESTONES.md) · [Product decisions](DECISIONS.md) · [Engineering plan](PLAN.md) · [Release review](REVIEW.md) · [Design guide](DESIGN.md)
@@ -65,6 +65,8 @@ The default profile lives in `~/.plunder/preview/`. One SQLCipher database, `mai
 
 **Profile upgrade.** A fresh desktop launch can [replace an idle older service](docs/decisions/0001-local-service.md#startup-and-shutdown). Use **Quit Plunder** first if the old desktop is still in the tray or you started the service with custom options. On first open, the rebuilt service [upgrades the profile to schema 14](docs/decisions/0001-local-service.md#encrypted-profile-upgrades). For version 1 or 2 it first saves an encrypted copy as `mail.before-v3.sqlite`. Upgrading from version 3 adds attachment caches. Version 5 builds header tables and version 6 indexes local text for both sample accounts. Version 7 adds the encrypted sample outbox. Version 8 records Follow-ups acknowledgments and retry state. Version 9 adds body retention and offline pins. Version 10 adds local query history, smart folders and extracted document text. Version 14 folds `work.sqlite` and `personal.sqlite` into the profile database. The first provider open imports `readonly.sqlite`. Each upgrade removes its source files after commit. Keep enough free space for the import and journal. Upgrades from version 3 onward do not make a new backup. Older services cannot open the upgraded profile. The copy includes drafts and plugin data as of the upgrade and does not track later changes or deletions. It requires the original profile key. Use the [offline backup commands](#back-up-and-restore-the-sample-mailbox) for current data. Lost keys cannot be recovered. If space runs out, free space and relaunch.
 
+Use **Minimize draft** (the down arrow in the editor) to read other messages while you write. Choose **Resume draft** at the bottom of the window or press the Compose shortcut to return. Each window holds one open draft. During sync you can start a message, reply to downloaded mail and save locally.
+
 While connected, the editor requests a local recovery copy every 500 ms while edits are pending. **Recovery copy saved** confirms that the current text reached the store. An unexpected disconnect or restart restores that copy as a separate draft. **Save draft** commits the draft and clears the recovery copy together. **Discard changes** clears the connected editor’s copy. Edits since the last confirmation can still be lost if the app crashes. Keep the editor open on save failure or while disconnected.
 
 Install Git, CMake 3.24+, a C++17 compiler, stable Rust with Cargo, Node.js 24+ and Qt 6.8+ with Quick Controls, Widgets, Network, SVG and Qt Test. CMake fetches CXX-Qt build support and Cargo dependencies on the first build. Allow several minutes to compile the Qt bindings.
@@ -99,11 +101,13 @@ Both copies of `plunderd` use the same signature. The build caches the signed he
 
 Use **Ctrl+Shift+P** (Command+Shift+P on Mac) to cover the current mail window, including open drafts, and again to reveal it. The layout stays in place with bars over names, subjects and text, and connected accounts are numbered. Times, labels and unread counts stay visible. This is a visual mask. It does not authenticate the user or detect screen sharing on its own.
 
-Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
+Use **Ctrl+T** to add a mailbox tab, **Ctrl+Tab** to cycle tabs and **Ctrl+Shift+W** to close the current tab. Use Command on Mac. With the Outlook preset on Mac, **Option+Command+T** opens a new tab. Mouse Back and Forward over the tab bar switch tabs. Up to eight built-in routes, their reader positions and the active tab restore from the profile’s `mail-layout.ini`. Sample and connected tabs are stored separately. Account-specific tabs reopen in Unified inbox to keep aliases private. Search text and message IDs are excluded. Separate windows use the last saved layout when opened.
 
 Click a conversation to select it alone. Hold Shift and press Up or Down to extend or shrink the range from that conversation. Shift+click or press and hold another row to select everything between the two, including both ends. Command+click (Ctrl+click on Linux) adds or removes individual conversations. In selection mode, click a checkbox or press Space to toggle a row.
 
-With the conversation list visible, press **Command+A** (**Ctrl+A** on Linux) to select every conversation on the loaded page. In a text field, the shortcut selects the text. For connected mail with more results, choose **Select all** followed by the matching count to include up to 5,000 messages. Press **E** to archive the selected conversations. Escape or **Done** clears the selection.
+In connected mail, hover over a row or focus it to select or star a message. Right-click or press **Shift+F10** for filing options. A number opens related messages in the same account. Each row still represents one message. Search the current view with `from:maya has:attachment` or widen the scope to downloaded mail.
+
+With the list visible, press **Command+A** (**Ctrl+A** on Linux) to select every row on the loaded page. In a text field, the shortcut selects the text. For connected mail with more results, choose **Select all** followed by the matching count to include up to 5,000 messages. Press **E** to archive the selection. Escape or **Done** clears the selection.
 
 In sample mail, **Select conversations** also enters selection mode. Use the toolbar to archive, move to trash, mark read or unread, or label up to 100 messages. Undo reverses the last move as a group.
 
@@ -111,9 +115,25 @@ In the search palette, press **Tab** to cycle through Mail, Commands and Go to. 
 
 With the default bindings, press **?** for keyboard help. Use **J/K** to select a conversation, **Enter** to open it, **Esc** to return, **S** to star and **E** to archive. Use **Ctrl+Z** to undo the last move, **Ctrl+K** to search this view, **Ctrl+N** for a new draft and **Ctrl+R** to reply. Use Command in place of Ctrl on macOS.
 
-The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. On macOS, the system menu bar uses those actions. On Linux, press **F10** or choose **More → Application menu**. F10 also works from the list when the reader is hidden. **Ctrl+W** (Command+W on Mac) closes the window and checks for unsaved edits. **Quit Plunder** stops the shared service. Mailbox shortcuts pause while a menu, drawer or sheet has focus.
+In connected mail, select an account to see **All mail**. Archiving removes the Inbox marker and leaves the message visible there. Pressing **E** again leaves it archived. Use **Move to inbox** to bring it back, or press **E** in **Archive**.
 
-In **Preferences → Shortcuts**, choose Plunder, Gmail or Vim for this window. The sample presets change search, compose and reply. Select a binding to record a letter, number, slash, a supported modified key or two unmodified keys in sequence. Enter applies, Backspace retries and Esc cancels. Reassigning a shortcut explicitly clears the conflicting binding. Reset one changed binding or restore all defaults. Esc stays reserved for going back.
+The [command registry](apps/desktop/qml/CommandRegistry.qml) defines the preview’s actions and keyboard bindings. On macOS, the system menu bar uses those actions. On Linux, press **F10** or choose **More → Application menu**. F10 also works from the list when the reader is hidden. **Ctrl+W** (Command+W on Mac) closes the window and checks for unsaved edits. **Quit Plunder** stops the shared service. On Linux, **Ctrl+Q** asks before the first keyboard quit in a profile. Press Escape to keep Plunder running. After you confirm, the shortcut quits immediately. Choosing Quit from the menu or tray still quits immediately. Mailbox shortcuts pause while a menu, drawer or sheet has focus.
+
+In **Preferences → Shortcuts**, choose Plunder, Gmail, Vim, Outlook or Apple Mail. Changes apply immediately in this window. New windows in the same profile remember your preset, custom bindings and single-key setting. Press **?** in the mailbox to check the active shortcuts.
+
+| Preset | Search | Reply all | Forward | Archive | Trash | Read / unread |
+| --- | --- | --- | --- | --- | --- | --- |
+| Gmail | / | A | F | E | # | Shift+I / Shift+U |
+| Outlook on Linux | Ctrl+E | Ctrl+Shift+R | Ctrl+F | Backspace | Delete | Ctrl+Q / Ctrl+U |
+| Outlook on Mac | Option+Command+F | Shift+Command+R | Command+J | Control+E | Delete | Command+T / Shift+Command+T |
+| Apple Mail on Linux | Ctrl+Alt+F | Ctrl+Shift+R | Ctrl+Shift+F | Ctrl+Alt+A | Backspace | Ctrl+Shift+U toggles |
+| Apple Mail on Mac | Option+Command+F | Shift+Command+R | Shift+Command+F | Control+Command+A | Delete | Shift+Command+U toggles |
+
+Gmail also uses **C** to compose, **R** to reply and **X** to toggle the focused row in a selection. With Outlook on Linux, **Insert** toggles the star. Use the menu or tray to quit. With Apple Mail, Forward takes the default Follow up shortcut. You can give Follow up a different binding in the Plugins section.
+
+Reply all and Forward use an open message in connected mail. Reply all needs additional recipients. Forward keeps the attachment review. Trash moves mail to Trash and never permanently deletes it. In search fields, typing and deletion edit your query.
+
+Select a binding to record a letter, number, slash, a supported modified key or two unmodified keys in sequence. Enter applies, Backspace retries and Esc cancels. Reassigning a shortcut explicitly clears the conflicting binding. Reset one changed binding or restore all defaults. Esc stays reserved for going back.
 
 Below 1120 pixels, mailboxes move into a drawer by default. Below 900 pixels, the list and reader share one pane. In **Preferences → Accounts**, rename or recolor either sample account, choose the default sender for new messages or change which accounts appear in the unified inbox and CLI list. The service restores these choices on restart. Replies and saved drafts keep their sender.
 
@@ -350,7 +370,7 @@ Open a downloaded message and choose **More → Follow up**. Choose one hour, 24
 
 This works on read-only accounts. Each approval lets the bundled plugin use the selected sender, subject and message date once. The reminder stays with your [local copy](docs/read-only-alpha.md#connected-follow-ups).
 
-For future messages sent from Plunder, open **Preferences → Follow-ups**, select the connected account and turn on **Remind me after sending**. Connected sending still requires a sending-enabled test build and a configured sender. Choose a local time for the next day. By default the reminder stays open until all tracked recipients reply. You can turn off reply cancellation for future messages.
+For future messages sent from Plunder, open **Preferences → Follow-ups**, select the connected account and turn on **Remind me after sending**. Sending requires edit access and a configured sender. Choose a local time for the next day. By default the reminder stays open until all tracked recipients reply. You can turn off reply cancellation for future messages.
 
 In **Follow-ups → Completed**, search past reminders and open the original message. Repeated completions share one row, with the latest date and reason. Use **More → Follow up** to set another reminder.
 
@@ -445,15 +465,16 @@ These are specified in the [design guide](DESIGN.md) and missing from the previe
 - Server-side search, automatic discovery, and push sync
 - Pause syncing, Linux fingerprint unlock, custom notification schedules and Archive and Reply buttons on alerts (Tray-Notifications)
 - Full sender styling, clickable links, trusted sender and domain controls, and inline attachment previews (section 8, Mail content and trust)
-- In-place rich rendering, continuous spell checking, separate compose windows, multiple signature rules and reopening editor sessions (section 6, Composer)
-- Multi-account smart folders, advanced query editing, document text results and search history
+- In-place rich rendering, continuous spell checking, separate compose windows, switching between multiple open drafts, multiple signature rules and reopening editor sessions (section 6, Composer)
+- Multi-account smart folders, advanced query editing, document text results and search history. Connected smart folders are saved per account.
+- Arbitrary provider folders and conversation-wide actions. Connected mail shows related messages across cached folders and supports moves to provider roles such as Archive.
 - Pinned and detachable tabs, independent split views, configurable gestures and a desktop activity view. The [connected edit history](docs/read-only-alpha.md#connected-edit-history) is available through the service command
 - Inline mail result rows and provider matches in the palette (section 6, Search and command palette)
 - Configurable Traditional columns, arbitrary Custom fields including plugin fields and real sender photos (sections 5 and 6)
 - Resizable, remembered panes (section 2)
 - Interface text that follows the system text scale (section 4)
 - Choosing a color for a connected account. Colors are currently assigned in account order (section 3)
-- A separate Preferences window, additional account settings, a theme editor, saved appearance preferences and saved shortcut overrides (section 2)
+- A separate Preferences window, additional account settings, a theme editor and saved appearance preferences (section 2)
 
 Update this list when you build one of them.
 

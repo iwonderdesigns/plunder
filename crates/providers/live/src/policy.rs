@@ -90,6 +90,7 @@ impl Profile {
             )?;
         }
         if old.days != rules.days || old.include != rules.include || old.exclude != rules.exclude {
+            tx.execute("DELETE FROM imap_marks WHERE a=?", [a])?;
             tx.execute("UPDATE progress SET state='{}' WHERE a=?", [a])?;
         }
         tx.commit()?;

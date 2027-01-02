@@ -50,8 +50,13 @@ Platform.MenuBar {
     Platform.Menu {
         title: qsTr("Message")
         Entry { command: bar.commands.reply }
+        Entry { command: bar.commands.replyAll }
+        Entry { command: bar.commands.forward }
+        Entry { command: bar.commands.toggleSelection; visible: !!command.sequence }
         Platform.MenuSeparator {}
         Entry { command: bar.commands.read }
+        Entry { command: bar.commands.markRead; visible: !!command.sequence }
+        Entry { command: bar.commands.markUnread; visible: !!command.sequence }
         Entry { command: bar.commands.star }
         Platform.Menu {
             id: labels

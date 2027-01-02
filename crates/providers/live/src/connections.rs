@@ -46,6 +46,23 @@ fn append(dir: &Path, line: &[u8], limit: u64) -> io::Result<()> {
     open(path)?.write_all(line)
 }
 
+// A worker executes one request at a time. Drain at each login, reuse
+// and operation boundary. Keys are fixed at compile time, never provider data.
+thread_local! {
+    static COUNTS:RefCell<std::collections::BTreeMap<&'static str,u64>>=const {RefCell::new(std::collections::BTreeMap::new())};
+}
+pub(super) fn count(key: &'static str, n: u64) {
+    COUNTS.with_borrow_mut(|counts| *counts.entry(key).or_default() += n);
+}
+pub(super) fn cache_hit(p: &Profile, a: &str) {
+    // Avoid a log write on the hot local path unless explicitly requested.
+    if std::env::var_os("PLUNDER_REQUEST_COUNTS").is_some()
+        && let Ok(Some((config, ..))) = p.account(a)
+    {
+        log(&p.namespace, &config, "cache-hit", Instant::now(), &Ok(()));
+    }
+}
+
 // Only fixed operation names and typed errors go to disk. Logging failures
 // must never change a confirmed result or cause an edit to be replayed.
 pub(super) fn log<T>(
@@ -55,6 +72,7 @@ pub(super) fn log<T>(
     start: Instant,
     result: &Result<T>,
 ) {
+    let counts = COUNTS.take();
     if dir.is_empty() {
         return;
     }
@@ -69,11 +87,12 @@ pub(super) fn log<T>(
         Err(Error::Invalid) => "invalid",
         Err(Error::Offline) => "offline",
         Err(Error::Authorization) => "authorization",
+        Err(Error::SessionExpired) => "session-expired",
         Err(Error::Throttled(_)) => "throttled",
         Err(Error::Missing) => "missing",
         Err(Error::Stale) => "stale",
     };
-    let row = json!({"time":chrono::Utc::now().to_rfc3339(),"pid":std::process::id(),"protocol":protocol,"event":event,"elapsed_us":start.elapsed().as_micros() as u64,"result":outcome});
+    let row = json!({"counts":counts,"time":chrono::Utc::now().to_rfc3339(),"pid":std::process::id(),"protocol":protocol,"event":event,"elapsed_us":start.elapsed().as_micros() as u64,"result":outcome});
     let _ = append(Path::new(dir), format!("{row}\n").as_bytes(), LIMIT);
 }
 
@@ -167,8 +186,10 @@ impl Profile {
                 if ticket.is_err() {
                     log(&self.namespace, &config, "ticket", start, &ticket);
                 }
-                ticket?.login().and_then(|mut session| {
-                    operation.prepare(&mut session, false)?;
+                ticket?.login_for(Some(operation)).and_then(|mut session| {
+                    if !matches!(session, Session::Imap(..)) {
+                        operation.prepare(&mut session, false)?;
+                    }
                     Ok(Idle {
                         account: a.into(),
                         generation,
@@ -180,7 +201,13 @@ impl Profile {
             }
         };
         let result = session.and_then(|mut entry| {
+            if let Session::Gmail(w) = &mut entry.session {
+                w.budget.background = operation == Operation::Sync;
+            }
             let value = work(&mut entry.session)?;
+            if let Session::Gmail(w) = &mut entry.session {
+                w.budget.background = false;
+            }
             if self.pool.enabled {
                 entry.returned = Instant::now();
                 self.pool.idle.replace(Some(entry));

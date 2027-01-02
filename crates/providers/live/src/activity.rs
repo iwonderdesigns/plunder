@@ -6,6 +6,7 @@ use super::*;
 pub(super) enum Source {
     User,
     Core,
+    DeferredView,
 }
 
 #[derive(serde::Deserialize, Default)]
@@ -50,7 +51,7 @@ impl Profile {
     ) -> Result<i64> {
         let actor = match source {
             Source::User => "user",
-            Source::Core => "core",
+            Source::Core | Source::DeferredView => "core",
         };
         Ok(self.db.query_row(
             "INSERT INTO activity(a,source,action,outcome,batch,reversal)

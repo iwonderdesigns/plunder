@@ -152,7 +152,7 @@ Sheet {
                       qsTr("Stop checking subjects? Queued and scheduled messages will stay in Pending until you review them.") :
                       qsTr("Allow Plunder’s bundled Subject check to read the subject and stop sending if it’s blank. If the check can’t run, the message stays in Pending for review.")) :
                   dialog.sending ? (dialog.account.sender ? qsTr("Disable sending from %1?").arg(dialog.account.sender) :
-                      qsTr("Use an approved test identity. Send will submit real mail after the countdown.")) :
+                      qsTr("Enter the address you send from. Send delivers real mail after the Undo countdown.")) :
                   dialog.removing && dialog.account.drafts > 0 ? qsTr("Delete or copy your local drafts before removing this account.") :
                   dialog.removing ? qsTr("Downloaded mail, local settings and credentials for this account will be deleted. Mail on the server won’t change.") :
                   dialog.disabling ? qsTr("This stops edits in Plunder. To revoke provider access, change your provider settings.") :

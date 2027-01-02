@@ -120,6 +120,7 @@ ApplicationWindow {
     onLockedChanged: {
         if (!initialized) return
         if (locked) {
+            quitPrompt.close()
             selection.clear()
             const present = visible && visibility !== Window.Minimized
             hide()
@@ -154,6 +155,7 @@ ApplicationWindow {
         }
         if (!editor.dirty && !editor.hasRecovery) return
         close.accepted = false
+        editor.resume()
         editor.cancel(true)
     }
     palette.window: color
@@ -386,8 +388,14 @@ ApplicationWindow {
     readonly property var focusedAccount: providers?.accounts.find(a => a.focused)
     readonly property var unifiedAccounts: focusedAccount ? [focusedAccount] : providers?.accounts ?? []
     readonly property int providerUnread: unifiedAccounts.reduce((n, row) => n + (row.inboxUnread ?? row.unread ?? 0), 0)
+    readonly property var savedFolders: (providers?.accounts ?? []).reduce((folders, row) => folders.concat(
+        (row.smartFolders ?? []).map(f => ({
+            key: "smart:" + row.account + ":" + f.name, account: row.account, filter: f,
+            name: providers.accounts.length > 1 ? qsTr("%1 · %2").arg(f.name).arg(row.account) : f.name,
+            icon: "folder"
+        }))), [])
     readonly property var views: awaitingAccounts ? [] : connected ? [
-        {key: "provider:*", name: focusedAccount ? qsTr("Focus · %1").arg(focusedAccount.focusSender || focusedAccount.focusLabel || focusedAccount.account) : qsTr("Unified inbox"), icon: "inbox"},
+        {key: "provider:*", name: focusedAccount ? qsTr("Focus · %1").arg(focusedAccount.focusSender || focusedAccount.focusLabel || focusedAccount.account) : providers.accounts.length === 1 ? qsTr("Inbox") : qsTr("Unified inbox"), icon: "inbox"},
         {key: "live:stars", name: qsTr("Starred"), icon: "star"},
         {key: "live:drafts", name: qsTr("Drafts"), icon: "file"},
         ...(providers.accounts.some(a => a.sender || a.pendingCount) ?
@@ -404,6 +412,7 @@ ApplicationWindow {
             key: "provider:" + row.account, name: row.account, icon: "mail", hue: accountHue(row.account),
             section: i === 0 ? qsTr("Accounts") : ""
         })),
+        ...savedFolders.map((row, i) => Object.assign({section: i === 0 ? qsTr("Smart folders") : ""}, row)),
         ...labels.map((row, i) => ({key: "live:label:" + row.name, name: row.name,
             icon: row.icon, hue: row.hue, section: i === 0 ? qsTr("Local labels") : ""}))
     ] : [
@@ -440,6 +449,7 @@ ApplicationWindow {
         return m.folder === key || (m.folder !== "trash" && m.label === key)
     }
     function countFor(key) {
+        if (key.startsWith("smart:")) return ""
         if (key === "provider:*") return providerUnread ? String(providerUnread) : ""
         if (key.startsWith("provider:")) {
             const row = providers.accounts.find(a => a.account === key.slice(9))
@@ -686,7 +696,9 @@ ApplicationWindow {
         if (key.startsWith("provider:")) { openProvider(key.slice(9)); return }
         if (connected) {
             drawer.close()
-            if (key === "inbox" || key.startsWith("live:")) live.begin("*", key === "inbox" ? key : key.slice(5))
+            const saved = savedFolders.find(row => row.key === key)
+            if (saved) live.begin(saved.account, "all", [], false, Object.assign({savedKey:key}, saved.filter))
+            else if (key === "inbox" || key.startsWith("live:")) live.begin("*", key === "inbox" ? key : key.slice(5))
             return
         }
         if (agenda && agendaViews.some(v => v.key === key)) {
@@ -782,6 +794,11 @@ ApplicationWindow {
     }
     function preferences() { drawer.close(); prefs.open() }
     function compose(fromSelection) {
+        if (editor.minimized) {
+            drawer.close()
+            editor.resume()
+            return
+        }
         if (connected) {
             drawer.close()
             if (fromSelection) live.respond("reply")
@@ -820,6 +837,40 @@ ApplicationWindow {
         if (action !== "undo") args.target = target(current)
         sendCommand(args)
     }
+    function askToQuit() {
+        if (!quitPrompt.visible) quitPrompt.open()
+    }
+    Sheet {
+        id: quitPrompt
+        onOpened: keepRunning.forceActiveFocus(Qt.TabFocusReason)
+        contentItem: ColumnLayout {
+            spacing: 16
+            Ink { Layout.fillWidth: true; styleName: "heading"; text: qsTr("Quit Plunder?") }
+            Ink {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Quitting stops mail sync and notifications until you reopen Plunder. If you quit now, Ctrl+Q will quit without asking next time.")
+            }
+            RowLayout {
+                Layout.alignment: Qt.AlignRight
+                spacing: 8
+                Tool {
+                    objectName: "confirmQuit"
+                    framed: true
+                    text: qsTr("Quit Plunder")
+                    enabled: registry.quit.available
+                    onClicked: { quitPrompt.close(); registry.confirmKeyboardQuit() }
+                }
+                Tool {
+                    id: keepRunning
+                    objectName: "keepRunning"
+                    primary: true
+                    text: qsTr("Keep running")
+                    onClicked: quitPrompt.close()
+                }
+            }
+        }
+    }
     function quitService() {
         if (disconnected) Qt.quit()
         else if (!backend.shutdown()) toast.show(qsTr("Mailbox busy. Try again."), false)
@@ -829,7 +880,7 @@ ApplicationWindow {
     // Older v5 services omit the aggregate. Use the existing sidebar count then.
     readonly property var trayState: locked || masked ? ({
         locked: true, unread: -2, details: "", status: locked ? qsTr("Locked") : qsTr("Privacy screen"),
-        quit: !editor.visible
+        quit: !editor.active
     }) : ({
         canLock: !!appLock,
         unread: connected ? providerUnread : ready ? state.unread ?? Number(countFor("inbox")) : -1,
@@ -883,7 +934,7 @@ ApplicationWindow {
 
     function trayAction(key) {
         if (locked) {
-            if (key === "quit" && !editor.visible) quitService()
+            if (key === "quit" && !editor.active) quitService()
             else shield.present()
             return
         }
@@ -911,7 +962,7 @@ ApplicationWindow {
     property var nativeUpdater: null
     property bool packagedUpdates: false
     readonly property alias updates: releases
-    readonly property bool serverWorkPending: editor.visible || editor.hasRecovery || live.editingNote ||
+    readonly property bool serverWorkPending: editor.active || editor.hasRecovery || live.editingNote ||
         edits.pending.length > 0 || selection.busy || outbox.visible || !!providers?.writerBusy || live.activeWriter
     readonly property bool canRestartForUpdate: !serverWorkPending && !backend.restarting &&
         !providers?.busy && !live.busy && !mailJob?.running
@@ -984,10 +1035,11 @@ ApplicationWindow {
         return index < 0 ? "" : qsTr("Account %1").arg(index + 1)
     }
     function maskedName(key) {
+        if (key.startsWith("smart:")) return qsTr("Smart folder")
         if (key.startsWith("provider:") && key !== "provider:*") return accountLabel(key.slice(9))
         return views.find(v => v.key === key)?.name ?? ""
     }
-    readonly property bool mailActive: !draftReview.visible && !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !list.popupOpen && !workspace.popupOpen
+    readonly property bool mailActive: !quitPrompt.visible && !draftReview.visible && !outbox.visible && !masked && !locked && !help.visible && !find.visible && !editor.visible && !prefs.visible && !drawer.visible && !live.popupOpen && !reader.popupOpen && !list.popupOpen && !workspace.popupOpen
     readonly property alias commands: registry
     CommandRegistry { id: registry; app: win; editor: editor }
 
@@ -1029,6 +1081,7 @@ ApplicationWindow {
         visible: !win.locked
         anchors.fill: parent
         anchors.topMargin: !win.unified && win.mailTabStrip.visible ? win.mailTabStrip.height : 0
+        anchors.bottomMargin: draftBar.visible ? draftBar.height : 0
         spacing: 0
         FocusScope {
             id: dock
@@ -1131,6 +1184,37 @@ ApplicationWindow {
     DraftReview { id: draftReview; app: win }
     ShortcutsSheet { id: help; objectName: "shortcutsSheet"; commands: registry.shortcuts }
     DraftEditor { id: editor; app: win }
+    Rectangle {
+        id: draftBar
+        visible: editor.minimized && !win.locked && !win.masked
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.bottom: parent.bottom
+        height: 48
+        color: theme.colors["surface-raised"]
+        Divider { width: parent.width }
+        RowLayout {
+            anchors.fill: parent
+            anchors.leftMargin: 16
+            anchors.rightMargin: 12
+            spacing: 12
+            Ink {
+                Layout.fillWidth: true
+                text: qsTr("Draft · %1").arg(editor.draftTitle)
+            }
+            Ink {
+                visible: editor.saveFailed || editor.conflict || editor.writing
+                color: theme.colors[editor.writing ? "text-muted" : "status-danger"]
+                text: editor.writing ? qsTr("Saving…") : qsTr("Couldn’t save")
+            }
+            Tool {
+                objectName: "resumeDraft"
+                action: win.commands.compose
+                glyph: "square-pen"
+                framed: true
+            }
+        }
+    }
     Toast {
         id: toast
         anchors.right: parent.right

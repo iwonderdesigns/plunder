@@ -64,8 +64,8 @@ try {
   const tests = fileURLToPath(new URL('apps.test.mjs', import.meta.url))
   execFileSync(process.execPath, [tests, ...programs], { cwd, env, stdio: 'inherit', timeout: 45000 })
 
-  // The capture hook uses its own disposable service. Prove rendering works
-  // first, then verify Quit exits before the fallback screenshot timer fires.
+  // Each capture starts a fresh disposable profile. The hook can activate
+  // shortcuts only. The desktop test verifies cancellation and confirmed shutdown.
   const capture = (name, keys) => {
     const path = join(root, name)
     execFileSync(desktop, [], {
@@ -80,7 +80,13 @@ try {
   }
   const png = readFileSync(capture('reader.png', ''))
   assert.equal(png.toString('ascii', 1, 4), 'PNG')
-  assert.equal(existsSync(capture('quit.png', 'Ctrl+Q')), false, 'Quit shortcut did not exit')
+  const quit = capture('quit.png', 'Ctrl+Q')
+  if (process.platform === 'linux') {
+    assert.ok(existsSync(quit), 'First Ctrl+Q exited without confirmation')
+    assert.ok(!readFileSync(quit).equals(png), 'Ctrl+Q left the reader unchanged')
+  } else {
+    assert.equal(existsSync(quit), false, 'Quit shortcut did not exit')
+  }
 
   // Opt in from a live Omarchy session. The portal and GTK launcher must both
   // discover the temporary desktop entry and its executable on the same bus.
