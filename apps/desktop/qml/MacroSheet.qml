@@ -24,14 +24,30 @@ Sheet {
     function group(step) { return groups[choices.indexOf(step)] }
     function remote(step) { return choices.indexOf(step) >= 6 }
     readonly property bool server: shown.some(s => remote(s))
-    readonly property bool allowed: (!server || mailbox.canEdit) &&
-        (!shown.includes("archive") || (mailbox.canArchive && !!target?.inbox)) &&
-        (!shown.some(s => group(s) === "snooze") || (!!target?.inbox && !target?.trash))
-    readonly property bool ready: !!target && !pending && mailbox.canLabel && !mailbox.service.busy &&
-        mailbox.matches(mailbox.current, target) && !mailbox.app.locked
+    property var selection: []
+    readonly property bool bulk: selection.length > 0
+    readonly property var previewRows: {
+        if (!bulk) return []
+        const page = new Map(mailbox.headers.map(m => [mailbox.targetKey(m), m]))
+        return selection.map(m => m.subject !== undefined ? m : page.get(mailbox.targetKey(m))).filter(Boolean)
+    }
+    readonly property bool allowed: (!server || (bulk ? mailbox.batchWritable : mailbox.canEdit)) &&
+        (!shown.includes("archive") || (bulk ? mailbox.batchArchive : mailbox.canArchive && !!target?.inbox)) &&
+        (!shown.some(s => group(s) === "snooze") ||
+            (bulk ? selection : [target]).every(m => m?.inbox && !m.trash))
+    readonly property bool ready: !!target && !pending && !mailbox.service.busy && !mailbox.app.locked &&
+        (bulk ? mailbox.canSelect && !mailbox.service.editBusy && selection.length === mailbox.picked.length &&
+            selection.every((m,i) => mailbox.matches(m, mailbox.picked[i])) :
+            mailbox.canLabel && mailbox.matches(mailbox.current, target))
     function begin() {
-        if (!mailbox.canLabel || mailbox.service.busy) return
-        target = mailbox.current
+        if (mailbox.service.busy || (mailbox.selecting ? !mailbox.canSelect : !mailbox.canLabel)) return
+        const rows = mailbox.picked
+        if (rows.some(m => m.account !== rows[0].account || m.generation !== rows[0].generation)) {
+            notice(qsTr("Select messages from one account to run a macro."), true)
+            return
+        }
+        selection = rows.slice()
+        target = rows[0] ?? mailbox.current
         items = []
         recording = false
         open()
@@ -67,6 +83,22 @@ Sheet {
     }
     function run() {
         if (!ready || !selected || !allowed) return
+        if (bulk) {
+            const groups = []
+            const token = server && shown.length === 1 ? mailbox.service.draftId() : ""
+            for (let i = 0; i < selection.length; i += 16) {
+                const targets = selection.slice(i, i + 16).map(m => ({
+                    id:m.id, previousLabel:m.label ?? "", previousWake:m.wake ?? 0
+                }))
+                const change = {action:"macro", macro:selected, approved:true, approvedProvider:server,
+                    generation:target.generation, ids:targets.map(m => m.id), targets}
+                if (token) change.batch = token
+                groups.push({account:target.account, change})
+            }
+            mailbox.startBatch(groups, selection.length)
+            close()
+            return
+        }
         const requestData = {action:"macro", macro:selected, approved:true, approvedProvider:server, id:target.id, generation:target.generation,
             previousLabel:target.label ?? "", previousWake:target.wake ?? 0}
         if (mailbox.service.edit(target.account, requestData)) {
@@ -76,7 +108,7 @@ Sheet {
             close()
         } else notice(qsTr("Account busy. Try again."), true)
     }
-    onClosed: { target = null; pending = ""; items = []; steps = []; original = null; titleField.clear() }
+    onClosed: { target = null; selection = []; pending = ""; items = []; steps = []; original = null; titleField.clear() }
     Connections {
         target: sheet.mailbox.app
         function onLockedChanged() { if (sheet.mailbox.app.locked) sheet.close() }
@@ -100,7 +132,26 @@ Sheet {
     contentItem: ColumnLayout {
         spacing: 10
         Ink { styleName: "heading"; text: sheet.recording ? qsTr("Record macro") : qsTr("Macros") }
-        Ink { Layout.fillWidth: true; text: (sheet.target?.account ?? "") + " · " + (sheet.target?.subject || qsTr("(No subject)")) }
+        Ink {
+            objectName: "macroScope"
+            Layout.fillWidth: true
+            text: (sheet.target?.account ?? "") + " · " + (sheet.bulk ?
+                qsTr("%1 selected").arg(sheet.selection.length) : sheet.target?.subject || qsTr("(No subject)"))
+        }
+        Select {
+            objectName: "macroMessages"
+            visible: sheet.bulk && !sheet.recording
+            Layout.fillWidth: true
+            Accessible.name: qsTr("Review selected messages")
+            displayText: qsTr("Preview · %1").arg(currentText)
+            popup.height: Math.min(popup.implicitHeight, 196)
+            model: sheet.previewRows.map((m,i) => qsTr("%1. %2").arg(i + 1).arg(m.subject || qsTr("(No subject)")))
+        }
+        Ink {
+            Layout.fillWidth: true
+            visible: sheet.bulk && !sheet.recording && sheet.selection.length > sheet.previewRows.length
+            text: qsTr("Includes %1 more outside this page").arg(sheet.selection.length - sheet.previewRows.length)
+        }
         Select {
             id: picker
             objectName: "macroPicker"
@@ -134,7 +185,7 @@ Sheet {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             text: sheet.recording ? qsTr("Actions are saved in order. Recording leaves mail unchanged.")
-                : sheet.selected && !sheet.allowed ? qsTr("This message can’t use all these actions. Check the folder and account edit permissions.")
+                : sheet.selected && !sheet.allowed ? qsTr("Check the folder and account edit permissions for the selected mail.")
                 : sheet.server ? qsTr("Server changes affect other devices. If a step fails, earlier changes may remain.")
                 : sheet.selected ? qsTr("Review changes on this computer before running.") : sheet.pending ? qsTr("Loading…") : qsTr("Record a sequence of actions for this account.")
         }

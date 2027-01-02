@@ -97,6 +97,17 @@ Pane {
             live.undoBulk()
         }
     }
+    Toast {
+        objectName: "macroProgress"
+        undoName: "macroProgressUndo"
+        parent: live
+        z: 5
+        anchors.right: bulkToast.right
+        anchors.bottom: bulkToast.bottom
+        width: Math.min(implicitWidth, parent.width - 48)
+        visible: live.macroBatch && live.editingBatch && !bulkToast.visible && !feedback.visible
+        text: qsTr("Applying macro · %1 of %2 complete").arg(live.confirmed + live.batchProcessed).arg(live.batchSize)
+    }
     function announceBatch() {
         const token = pendingNotice
         pendingNotice = ""
@@ -256,7 +267,9 @@ Pane {
         }
         startBatch(groups, picked.length)
     }
+    property bool macroBatch: false
     function startBatch(groups, count) {
+        macroBatch = groups[0].change.action === "macro"
         feedback.reset()
         stoppingBatch = false
         pendingNotice = groups[0].change.batch ?? ""
@@ -278,6 +291,13 @@ Pane {
         editError = failed ? qsTr("Confirmed %1 of %2. Sync to check the remaining messages before retrying.").arg(confirmed + batchProcessed).arg(batchSize) : ""
         if (!failed && stoppingBatch && confirmed < batchSize)
             editError = qsTr("Stopped after %1 of %2. Remaining messages were skipped.").arg(confirmed).arg(batchSize)
+        if (macroBatch) {
+            if (failed)
+                editError = qsTr("Macro stopped. Confirmed %1 of %2. Earlier steps may have completed. Sync before retrying.").arg(confirmed + batchProcessed).arg(batchSize)
+            else if (confirmed === batchSize && !pendingNotice)
+                feedback.post(qsTr("Macro applied to %1 messages").arg(confirmed), false)
+            macroBatch = false
+        }
         finishMove(failed || stoppingBatch, confirmedIndexes)
         batches = []
         picked = []
@@ -1035,6 +1055,7 @@ Pane {
         if (!service.edit(owner, change)) return false
         const ids = (change.ids ?? []).filter((_,i) => {
             const action = change.actions?.[i] ?? change.action
+            if (action === "macro") return change.macro.steps.some(s => ["read","unread","archive"].includes(s))
             return !!action && !["star", "unstar"].includes(action)
         })
         pendingReadOverride = ids.length ? {owner, generation: change.generation, ids} : null
@@ -1868,6 +1889,14 @@ Pane {
                     visible: live.selecting && !live.busy
                     spacing: 4
                     Tool { objectName: "bulkArchive"; iconOnly: true; glyph: "archive"; action: live.app.commands.archive }
+                    Tool {
+                        objectName: "bulkMacros"
+                        iconOnly: true
+                        glyph: "layers"
+                        text: qsTr("Macros…")
+                        enabled: !!live.service && !live.service.busy
+                        onClicked: macros.begin()
+                    }
                     Tool { objectName: "bulkTrash"; iconOnly: true; glyph: "trash-2"; text: qsTr("Move to Trash"); enabled: live.batchTrash; onClicked: live.bulk("trash") }
                     Tool {
                         objectName: "bulkRead"

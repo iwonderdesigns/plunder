@@ -94,8 +94,11 @@ A macro writer request carries one account generation, a reviewed definition
 and either one message or up to 100 distinct ordered IDs with matching
 per-message label and wake snapshots. Select All returns these fields while
 omitting senders and subjects. The writer checks the selection before
-applying each action across the group in recorded order.
-
+applying each action across the group in recorded order. The desktop submits
+up to 16 targets per frame to bound request size and provide cancellation
+between groups. Each server step uses the normal provider edit pool. Only
+the final step reports completed messages. A failed group can retain
+earlier writes, so only a single server step accepts a bulk undo token.
 
 The [background timer](apps/server/src/background.rs) checks for eligible work at startup and roughly once a minute while unlocked. [Account policy](crates/providers/live/src/policy.rs) determines whether a poll is due. Defaults are five-minute polling, 90 days of history and seven days of automatic inbox body retention from receipt. Manual sync and desktop refresh can also invoke provider work.
 

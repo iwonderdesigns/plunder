@@ -159,6 +159,7 @@
 - Select All carries wake times as well as labels for macro review without loading message text from other pages.
 - The disposable [Stalwart harness](docs/local-stalwart.md#benchmark-mailbox-sessions) passed on both protocols with four labels, verified flags, archive and restore per run.
 - SDK command reviews expose exact arguments and routes. Simulations require approval, recheck grants between targets and support cancellation. Native script execution remains open.
+- Qt previews account, selected count, on-page subjects and action destinations. One account per run, groups of 16, stop between groups and partial-result toasts.
 <!-- mail-features -->
 
 **Linux x86_64 progress.** The [M4 workflow](#m4--synthetic-daily-workflow) and [M5 plugin](#m5--plugin-beta-verification) tables record work on all 23 sections. Both milestones remain open. The sample Work service and SDK share receipt IDs. Connected journal tests still use synthetic consumers. Production delivery to plugins stays disabled.
