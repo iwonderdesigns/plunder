@@ -193,19 +193,25 @@ impl Profile {
     }
 
     pub(super) fn run_macro(&self, a: &str, v: &Value) -> Result<Value> {
-        self.replay(a, v, |change| {
-            self.edit_as(a, change, activity::Source::User).map(|_| ())
+        self.replay(a, v, |change, last| {
+            let source = if last {
+                activity::Source::User
+            } else {
+                activity::Source::MacroStep
+            };
+            self.edit_as(a, change, source).map(|_| ())
         })
     }
     pub(super) fn replay(
         &self,
         a: &str,
         v: &Value,
-        mut provider: impl FnMut(&Value) -> Result<()>,
+        mut provider: impl FnMut(&Value, bool) -> Result<()>,
     ) -> Result<Value> {
         let (m, targets) = self.reviewed_macro(a, v)?;
         let ids: Vec<_> = targets.iter().map(|row| &row["id"]).collect();
-        for step in m.steps {
+        let last = m.steps.len() - 1;
+        for (index, step) in m.steps.into_iter().enumerate() {
             use Step::*;
             match step {
                 Studio | Travel | Receipts | ClearLabel => {
@@ -225,12 +231,14 @@ impl Profile {
                     let due = chrono::Utc::now().timestamp() + days * 86400;
                     for row in targets {
                         self.snooze(
-                        a,
-                        &json!({"id":row["id"],"generation":v["generation"],"previous":row["previousWake"],"due":due}),
-                    )?;
+                            a,
+                            &json!({"id":row["id"],"generation":v["generation"],"previous":row["previousWake"],"due":due}),
+                        )?;
                     }
                 }
-                Read | Unread | Star | Unstar | Archive => provider(&step.request(v))?,
+                Read | Unread | Star | Unstar | Archive => {
+                    provider(&step.request(v), index == last)?
+                }
             }
         }
         Ok(json!({"updated":targets.len(),"generation":v["generation"]}))
@@ -367,7 +375,8 @@ mod tests {
         assert_eq!(p.edit("a", &v), Err(Error::Authorization));
         v["approvedProvider"] = json!(true);
         let mut calls = vec![];
-        let result = p.replay("a", &v, |change| {
+        let result = p.replay("a", &v, |change, last| {
+            assert!(!last);
             assert_eq!(change["ids"], v["ids"]);
             calls.push(change["action"].clone());
             if change["action"] == "read" {

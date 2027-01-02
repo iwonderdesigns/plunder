@@ -904,7 +904,10 @@ impl Profile {
             if s.grouped(self, a, &plan, source)? {
                 return Ok(());
             }
-            if matches!(source, Source::User) && plan.len() >= 2 && !self.namespace.is_empty() {
+            if matches!(source, Source::User | Source::MacroStep)
+                && plan.len() >= 2
+                && !self.namespace.is_empty()
+            {
                 return self.pooled_edits(a, s, &plan, v, source);
             }
             for (index, (id, action, request)) in plan.iter().enumerate() {
@@ -931,6 +934,7 @@ struct EditQueue {
 fn drain_edits(
     queue: &std::sync::Mutex<EditQueue>,
     count: usize,
+    report: bool,
     mut apply: impl FnMut(usize) -> Result<()>,
 ) -> Result<()> {
     loop {
@@ -952,7 +956,9 @@ fn drain_edits(
         state.confirmed += 1;
         // Completion order can differ from selection order. Report indexes,
         // never mailbox IDs, so the desktop can retain confirmed edits.
-        eprintln!("{}", json!({"updated":state.confirmed,"index":index}));
+        if report {
+            eprintln!("{}", json!({"updated":state.confirmed,"index":index}));
+        }
     }
 }
 
@@ -970,7 +976,7 @@ impl Profile {
         let http = s.shared_http();
         let state_gate = matches!(s, Session::Jmap(..)).then(|| std::sync::Mutex::new(()));
         let run = |profile: &Profile, session: &mut Session| {
-            drain_edits(&queue, plan.len(), |i| {
+            drain_edits(&queue, plan.len(), matches!(source, Source::User), |i| {
                 let (id, action, request) = &plan[i];
                 profile.apply_edit_as(
                     a,
@@ -1030,7 +1036,7 @@ fn edit_workers_overlap_without_reclaiming_failed_jobs() {
     let queue = Mutex::new(EditQueue::default());
     let both = Barrier::new(2);
     let work = || {
-        drain_edits(&queue, 10, |i| {
+        drain_edits(&queue, 10, true, |i| {
             if i < 2 {
                 both.wait();
             }
@@ -1103,7 +1109,7 @@ mod tests {
         let queue = Mutex::new(EditQueue::default());
         let (started, events) = mpsc::channel();
         let work = |p: Profile, mut session: HeldMove| {
-            drain_edits(&queue, 2, |i| {
+            drain_edits(&queue, 2, true, |i| {
                 p.apply_edit(
                     "a",
                     &mut session,
@@ -1755,7 +1761,8 @@ mod tests {
             "* 2 FETCH (UID 7 FLAGS ())\r\na4 OK fetch\r\na5 OK store\r\n* 2 FETCH (UID 7 FLAGS (\\Seen))\r\na6 OK fetch\r\n",
             &mut commands,
         );
-        p.replay("a", &request, |change| {
+        p.replay("a", &request, |change, last| {
+            assert!(last);
             let plan = p.plan("a", change)?;
             p.apply_edit("a", &mut session, &plan[0].0, &plan[0].1, change)
         })

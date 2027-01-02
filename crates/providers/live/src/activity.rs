@@ -5,6 +5,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Source {
     User,
+    MacroStep,
     Core,
     DeferredView,
 }
@@ -50,7 +51,7 @@ impl Profile {
         undo: Option<&str>,
     ) -> Result<i64> {
         let actor = match source {
-            Source::User => "user",
+            Source::User | Source::MacroStep => "user",
             Source::Core | Source::DeferredView => "core",
         };
         Ok(self.db.query_row(
