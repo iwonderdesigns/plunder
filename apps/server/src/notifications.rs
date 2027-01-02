@@ -120,7 +120,7 @@ impl Activations {
             .map(|(_, target)| target)
     }
 
-    fn open(&self, target: Value, token: Option<String>) {
+    pub(super) fn open(&self, target: Value, token: Option<String>) {
         self.pending.send_replace(Some((Instant::now(), target)));
         if self.pending.receiver_count() == 0 {
             let Ok(exe) = std::env::current_exe() else {

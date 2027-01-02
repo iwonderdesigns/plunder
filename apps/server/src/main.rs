@@ -809,6 +809,21 @@ mod tests {
     }
 
     #[test]
+    fn notification_click_can_be_claimed_by_only_one_desktop() {
+        let activations = notifications::Activations::default();
+        let first = activations.subscribe();
+        let second = activations.subscribe();
+        let target = json!({"followUps": true});
+
+        activations.open(target.clone(), None);
+
+        assert!(first.has_changed().unwrap());
+        assert!(second.has_changed().unwrap());
+        assert_eq!(activations.take(), Some(target));
+        assert_eq!(activations.take(), None);
+    }
+
+    #[test]
     fn failed_delivery_stays_silent() {
         let service = Service {
             mailbox: Mutex::new(Store::disposable(vec![], plunder_fake::NOW, 1).unwrap()).into(),
